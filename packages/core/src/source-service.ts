@@ -11,6 +11,7 @@ import {
   type AgentKind,
   type Conversation,
   type CredentialStatus,
+  type ResolvedSourceUrl,
   type RpcParsedParams,
   type SourceDescriptor,
   type SourceInbox,
@@ -18,7 +19,8 @@ import {
   type SourceSnapshot,
   type Task,
   type TaskImage,
-  type TaskSource
+  type TaskSource,
+  type WorkbenchUrlMatcher
 } from '@conclave/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { CredentialStore } from './credential-store'
@@ -28,6 +30,8 @@ import type { SourceConfigStore } from './source-config'
 import { sourceProblem, sourceRejection } from './source-error'
 import type { FlowOwner, LoginFlows } from './source-login-flow'
 import type { SourceCredential, SourceIssueDetail, SourceProvider, SourceSettings } from './source-provider'
+import { fetchPublicGithubIssue, parseSourceUrl } from './source-url-resolver'
+import type { WorkbenchStore } from './workbench-store'
 
 const POLL_MS = 15 * 60_000
 // Trackers rate-limit per user; a stuck refresh button should not burn through that.
@@ -39,8 +43,17 @@ const MAX_ISSUES = 200
 
 export type SourceTasks = {
   importedKeys(provider: string, instance: string): Set<string>
-  importTask(input: { title: string; agent: AgentKind | null; source: TaskSource; snapshot: SourceSnapshot }): Task
+  importTask(input: {
+    title: string
+    agent: AgentKind | null
+    source: TaskSource
+    snapshot: SourceSnapshot
+    spaceId?: string
+    triage?: boolean
+    repos?: readonly string[]
+  }): Task
   get(id: string): Task
+  list?(): Task[]
   setSnapshot(id: string, snapshot: SourceSnapshot): Task
 }
 
@@ -57,7 +70,7 @@ export type SourceConversations = {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass: boolean | undefined,
-    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; modelProvider?: string },
+    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; modelProvider?: string; spaceId?: string },
     issue: { source: TaskSource; title: string; brief: string; readable: readonly string[] },
     note: string,
     references?: ChatReference[]
@@ -303,6 +316,15 @@ export class SourceService {
     this.conversations = conversations
   }
 
+  private workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'templates'> | null = null
+  private publicFetch: typeof fetch = fetch
+  setWorkbenches(workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'templates'>): void {
+    this.workbenches = workbenches
+  }
+  setPublicFetch(http: typeof fetch): void {
+    this.publicFetch = http
+  }
+
   inboxes(): SourceInbox[] {
     return this.list().flatMap((descriptor) =>
       descriptor.instances.map((entry) => this.inbox(descriptor.provider, entry.instance))
@@ -370,11 +392,23 @@ export class SourceService {
     return this.track(id, () => done)
   }
 
-  import(id: string, instance: string, rawKey: string, agent: AgentKind | null): Promise<Task> {
-    return this.track(id, () => this.importInner(id, instance, rawKey, agent))
+  import(
+    id: string,
+    instance: string,
+    rawKey: string,
+    agent: AgentKind | null,
+    options: { spaceId?: string; triage?: boolean; repos?: readonly string[] } = {}
+  ): Promise<Task> {
+    return this.track(id, () => this.importInner(id, instance, rawKey, agent, options))
   }
 
-  private async importInner(id: string, instance: string, rawKey: string, agent: AgentKind | null): Promise<Task> {
+  private async importInner(
+    id: string,
+    instance: string,
+    rawKey: string,
+    agent: AgentKind | null,
+    options: { spaceId?: string; triage?: boolean; repos?: readonly string[] } = {}
+  ): Promise<Task> {
     const check = this.guard(id, instance)
     const ready = this.requireReady(id, instance)
     const key = await this.checkedKey(ready.provider, rawKey)
@@ -389,7 +423,10 @@ export class SourceService {
       title: detail.issue.title.trim() || detail.issue.key,
       agent,
       source: { provider: id, instance, name: ready.provider.name, key: detail.issue.key, url: detail.issue.url },
-      snapshot: detail.snapshot
+      snapshot: detail.snapshot,
+      spaceId: options.spaceId,
+      triage: options.triage,
+      repos: options.repos
     })
     this.emitInbox(id, instance)
     return task
@@ -454,6 +491,164 @@ export class SourceService {
     this.provider(id)
     this.dismissals.restoreIssue(id, instance, key)
     return this.emitInbox(id, instance)
+  }
+
+  private findReadyForHost(providerId: string, host?: string): { instance: string; ready: Ready } | null {
+    const descriptor = this.list().find((entry) => entry.provider === providerId)
+    if (!descriptor) return null
+    if (host) {
+      const normalized = host.toLowerCase()
+      for (const inst of descriptor.instances) {
+        const candidateHost = (inst.settings.host ?? inst.settings.site ?? '').toLowerCase()
+        if (candidateHost.includes(normalized)) {
+          const ready = this.ready(providerId, inst.instance)
+          if (ready) return { instance: inst.instance, ready }
+        }
+      }
+    }
+    for (const inst of descriptor.instances) {
+      const ready = this.ready(providerId, inst.instance)
+      if (ready) return { instance: inst.instance, ready }
+    }
+    return null
+  }
+
+  private findExistingTaskId(provider: string, instance: string, key: string): string | null {
+    const tasks = this.tasks.list?.() ?? []
+    return tasks.find((task) => task.source?.provider === provider && task.source.instance === instance && task.source.key === key)?.id ?? null
+  }
+
+  async resolveUrl(rawUrl: string, _spaceId?: string): Promise<ResolvedSourceUrl> {
+    const githubHosts = this.config.list().filter((c) => c.provider === 'github').map((c) => c.settings.host ?? '').filter(Boolean)
+    const gitlabHosts = this.config.list().filter((c) => c.provider === 'gitlab').map((c) => c.settings.host ?? '').filter(Boolean)
+    const jiraHosts = this.config.list().filter((c) => c.provider === 'jira').map((c) => c.settings.site ?? '').filter(Boolean)
+    const pluginMatchers: WorkbenchUrlMatcher[] = (this.workbenches?.templates() ?? []).flatMap((t) => t.urlMatchers)
+    const parsed = parseSourceUrl(rawUrl, { githubHosts, gitlabHosts, jiraHosts, pluginMatchers })
+    if (!parsed) {
+      throw new Rejection('source-invalid-url', '暂未识别该链接格式（支持 GitHub Issue/PR、GitLab Issue/MR、Jira 链接及已安装工作台插件声明的链接格式）')
+    }
+
+    const matchedReady = this.findReadyForHost(
+      parsed.provider,
+      parsed.kind === 'plugin' ? undefined : parsed.host
+    )
+
+    if (matchedReady) {
+      const rawKey = parsed.kind === 'plugin' ? parsed.rawKey : parsed.key
+      const key = await this.checkedKey(matchedReady.ready.provider, rawKey)
+      const detail = await this.fetch(matchedReady.ready, key, this.state(parsed.provider, matchedReady.instance).controller.signal)
+      return {
+        provider: parsed.provider,
+        instance: matchedReady.instance,
+        sourceName: matchedReady.ready.provider.name,
+        issue: detail.issue,
+        snapshot: detail.snapshot,
+        alreadyTaskId: this.findExistingTaskId(parsed.provider, matchedReady.instance, detail.issue.key)
+      }
+    }
+
+    if (parsed.kind === 'github') {
+      let rawDetail: SourceIssueDetail
+      try {
+        rawDetail = await this.call((signal) => fetchPublicGithubIssue(parsed, signal, this.publicFetch), FETCH_TIMEOUT_MS)
+      } catch (error) {
+        throw sourceRejection(error)
+      }
+      const issue = acceptIssue(rawDetail)
+      if (!issue) throw new Rejection('source-request-failed', 'GitHub 返回了无效单据数据')
+      const snapshot: SourceSnapshot = {
+        markdown: rawDetail.markdown.slice(0, MAX_SNAPSHOT_LENGTH),
+        fetchedAt: this.now(),
+        images: []
+      }
+      return {
+        provider: 'github',
+        instance: DEFAULT_INSTANCE,
+        sourceName: 'GitHub',
+        issue,
+        snapshot,
+        alreadyTaskId: this.findExistingTaskId('github', DEFAULT_INSTANCE, issue.key)
+      }
+    }
+
+    throw new Rejection('source-not-configured', `请先在事项渠道中配置并登录 ${parsed.provider} 后再拉取该链接`)
+  }
+
+  async importUrl(params: RpcParsedParams<'sources.importUrl'>): Promise<Task> {
+    const resolved = await this.resolveUrl(params.url, params.spaceId)
+    if (resolved.alreadyTaskId) {
+      return this.tasks.get(resolved.alreadyTaskId)
+    }
+    const spaceDefaults = params.spaceId ? this.workbenches?.defaultsFor(params.spaceId, params.agent) : null
+    const repos = params.repos ?? (spaceDefaults && spaceDefaults.projectPaths.length > 0 ? spaceDefaults.projectPaths : undefined)
+    const agent = params.agent !== undefined ? params.agent : (spaceDefaults?.defaultAgent ?? null)
+    const task = this.tasks.importTask({
+      title: resolved.issue.title.trim() || resolved.issue.key,
+      agent,
+      source: {
+        provider: resolved.provider,
+        instance: resolved.instance,
+        name: resolved.sourceName,
+        key: resolved.issue.key,
+        url: resolved.issue.url
+      },
+      snapshot: resolved.snapshot,
+      spaceId: params.spaceId,
+      triage: params.triage,
+      repos
+    })
+    if (this.providers.some((p) => p.id === resolved.provider)) {
+      this.emitInbox(resolved.provider, resolved.instance)
+    }
+    return task
+  }
+
+  async investigateUrl(params: RpcParsedParams<'sources.investigateUrl'>): Promise<Conversation> {
+    const conversations = this.conversations
+    if (!conversations) throw new Rejection('source-investigate-unavailable', 'conversations are not ready yet')
+    const resolved = await this.resolveUrl(params.url, params.spaceId)
+    const spaceDefaults = params.spaceId ? this.workbenches?.defaultsFor(params.spaceId, params.agent) : null
+    const agent = params.agent ?? spaceDefaults?.defaultAgent ?? 'claude'
+    const projectPaths = params.projectPaths ?? spaceDefaults?.projectPaths ?? []
+    const source: TaskSource = {
+      provider: resolved.provider,
+      instance: resolved.instance,
+      name: resolved.sourceName,
+      key: resolved.issue.key,
+      url: resolved.issue.url
+    }
+    const images = await Promise.all(
+      resolved.snapshot.images.map(async (image) => ({ name: image.name, path: await this.attachments.pathOf(image.id) }))
+    )
+    const title = resolved.issue.title.trim() || resolved.issue.key
+    const descriptor = agentDescriptor(agent)
+    if (descriptor.capabilities.readOnly === false) {
+      throw new Rejection('read-only-unsupported', `${descriptor.label} 不支持只读排查`)
+    }
+    const permissionMode = params.permissionMode ?? descriptor.discussionMode
+    const conversation = await conversations.investigate(
+      agent,
+      projectPaths,
+      permissionMode === 'bypass',
+      {
+        permissionMode,
+        model: params.model,
+        effort: params.effort,
+        modelProvider: params.modelProvider,
+        spaceId: params.spaceId
+      },
+      {
+        source,
+        title,
+        brief: investigationBrief(source, resolved.snapshot, images),
+        readable: images.flatMap((image) => (image.path ? [image.path] : []))
+      },
+      params.note?.trim() || `分析 ${source.name} ${source.key}：${title}`
+    )
+    if (this.providers.some((p) => p.id === resolved.provider)) {
+      this.emitInbox(resolved.provider, resolved.instance)
+    }
+    return conversation
   }
 
   // Deleting a task puts its issue back in its inbox; deleting a conversation, out of looking into.

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEve
 import { create } from 'zustand'
 import { AGENT_KINDS, DEFAULT_INSTANCE, type AgentKind, type SourceDescriptor, type SourceInbox, type Task } from '@conclave/protocol'
 import { timeAgo } from '../conversation-state'
-import { selectTask, setInboxOpen, setNewTaskOpen, setSettingsOpen, useCore } from '../core-store'
+import { selectTask, setInboxOpen, setNewTaskOpen, setSettingsOpen, perform, useActiveSpace, useCore } from '../core-store'
 import { agentLabel, STATUS_LABEL } from '../labels'
 import { setPreference, TASK_SORTS, usePreferences } from '../preferences'
 import { TASK_SHORTCUT_LABEL } from '../shortcut-keys'
@@ -11,11 +11,20 @@ import { activeInboxes, inboxKey } from '../source-inboxes'
 import { boardColumns, boardProjects, type BoardColumn, type BoardFilter, type TaskSort } from '../task-board'
 import { waitingOn } from '../task-waiting'
 import { saveTaskText } from '../unsaved-edits'
+import {
+  activeBoardTasks,
+  archivedTasksForSpace,
+  filterInboxesForSpace,
+  filterSourcesForSpace,
+  triageTasksForSpace
+} from '../workbench-filter'
+import { AgendaDigestView } from './AgendaDigestView'
 import { AgendaSourceChannel } from './AgendaSourceChannel'
+import { AgendaTriagePanel } from './AgendaTriagePanel'
 import { ChatPicker } from './ChatPicker'
 import { menuPoint, type MenuPoint } from './ContextMenu'
 import { EvolutionPanel } from './EvolutionDialog'
-import { AgentIcon, CloseIcon } from './icons'
+import { AgentIcon, ArchiveIcon, CloseIcon } from './icons'
 import { projectName, projectNames } from './ProjectPicker'
 import { Spinner } from './Spinner'
 import { StatusIcon } from './StatusIcon'
@@ -27,7 +36,7 @@ import { TaskActivity } from './TaskActivity'
 import { TaskDependencies } from './TaskDependencies'
 import { useTaskActivity } from '../work-activity'
 
-export type AgendaChannel = 'all' | 'local' | 'evolution' | `source:${string}`
+export type AgendaChannel = 'all' | 'local' | 'triage' | 'digest' | 'evolution' | `source:${string}`
 export type AgendaViewMode = 'board' | 'list'
 
 export function BoardCrumb() {
@@ -72,14 +81,23 @@ export function TaskBoard() {
   const inboxTabWanted = useCore((s) => s.inboxTab)
   const evolutionSupported = useCore((s) => s.rpc?.features.includes('evolution') ?? false)
   const pluginsSupported = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
+  const archiveSupported = useCore((s) => s.rpc === null || s.rpc.features.includes('task-archive'))
   const evolutionStatus = useCore((s) => s.evolutionStatus)
+  const { space, template } = useActiveSpace()
   const filter = useBoardFilter()
   const sort = usePreferences((p) => p.taskSort)
   const abandoned = usePreferences((p) => p.showAbandonedTasks)
 
-  const allTasks = useMemo(() => Object.values(tasks), [tasks, getLocale()])
-  const sourceList = sources ?? []
-  const activeSourceInboxes = useMemo(() => activeInboxes(sources, inboxes), [sources, inboxes])
+  const rawTasks = useMemo(() => Object.values(tasks), [tasks, getLocale()])
+  const allTasks = useMemo(() => activeBoardTasks(rawTasks, space.id), [rawTasks, space.id])
+  const triageTasks = useMemo(() => triageTasksForSpace(rawTasks, space.id), [rawTasks, space.id])
+  const archivedTasks = useMemo(() => archivedTasksForSpace(rawTasks, space.id), [rawTasks, space.id])
+  const scopedSources = useMemo(() => filterSourcesForSpace(sources, space), [sources, space])
+  const scopedInboxes = useMemo(() => filterInboxesForSpace(inboxes, space), [inboxes, space])
+  const sourceList = scopedSources ?? []
+  const activeSourceInboxes = useMemo(() => activeInboxes(scopedSources, scopedInboxes), [scopedSources, scopedInboxes])
+  const triageLabel = t('Triage.tab')
+  const boardHeading = template.builtin ? t('TaskBoard.runs') : space.name
 
   // If opened via legacy setInboxOpen(true), focus the matching active source channel automatically.
   useEffect(() => {
@@ -191,6 +209,19 @@ export function TaskBoard() {
               column={column}
               narrowed={narrowed}
               top={allowQuickAdd && column.status === 'pending' && <TaskQuickAdd onCreated={setFreshId} />}
+              action={
+                archiveSupported && column.status === 'done' && column.total > 0 ? (
+                  <button
+                    type="button"
+                    className="task-board-archive-done"
+                    title={t('Archive.archiveCompleted')}
+                    onClick={() => void perform((rpc) => rpc.call('tasks.archiveCompleted', { spaceId: space.id }))}
+                  >
+                    <ArchiveIcon />
+                    <span>{t('Archive.archiveCompleted')}</span>
+                  </button>
+                ) : null
+              }
             >
               {column.tasks.map((task) => (
                 <TaskCard
@@ -214,7 +245,7 @@ export function TaskBoard() {
   return (
     <section className="task-board" aria-label={t('GitInspector.task')}>
       <header className="task-board-header">
-        <h2>{t('TaskBoard.runs')}</h2>
+        <h2>{boardHeading}</h2>
         <input
           className="input task-board-search"
           type="search"
@@ -279,8 +310,18 @@ export function TaskBoard() {
           {localCount > 0 && <span className="agenda-channel-count">{localCount}</span>}
         </button>
 
+        <button
+          type="button"
+          className="agenda-channel-tab"
+          aria-pressed={filter.channel === 'triage'}
+          onClick={() => useBoardFilter.setState({ channel: 'triage' })}
+        >
+          <span>{triageLabel}</span>
+          {triageTasks.length > 0 && <span className="agenda-channel-count">{triageTasks.length}</span>}
+        </button>
+
         {sourceList.map((source) => {
-          const box = inboxes[inboxKey({ provider: source.provider, instance: DEFAULT_INSTANCE })]
+          const box = scopedInboxes[inboxKey({ provider: source.provider, instance: DEFAULT_INSTANCE })]
           const connected = Boolean(box?.active)
           const failed = Boolean(box?.problem)
           const remoteCount = box?.items.length ?? 0
@@ -321,6 +362,18 @@ export function TaskBoard() {
             {(evolutionStatus?.openFrictionCount ?? 0) > 0 && (
               <span className="agenda-channel-count">{evolutionStatus?.openFrictionCount}</span>
             )}
+          </button>
+        )}
+
+        {archiveSupported && (
+          <button
+            type="button"
+            className="agenda-channel-tab"
+            aria-pressed={filter.channel === 'digest'}
+            onClick={() => useBoardFilter.setState({ channel: 'digest' })}
+          >
+            <span>{t('Archive.tab')}</span>
+            {archivedTasks.length > 0 && <span className="agenda-channel-count">{archivedTasks.length}</span>}
           </button>
         )}
 
@@ -371,7 +424,11 @@ export function TaskBoard() {
         </div>
       )}
 
-      {filter.channel === 'evolution' ? (
+      {filter.channel === 'triage' ? (
+        <AgendaTriagePanel items={triageTasks} triageLabel={triageLabel} onPromoted={setFreshId} />
+      ) : filter.channel === 'digest' ? (
+        <AgendaDigestView />
+      ) : filter.channel === 'evolution' ? (
         <div className="agenda-evolution-page">
           <EvolutionPanel />
           {channelTasks.length > 0 && (
@@ -384,7 +441,7 @@ export function TaskBoard() {
       ) : selectedSource ? (
         <AgendaSourceChannel
           source={selectedSource}
-          inbox={inboxes[inboxKey({ provider: selectedSource.provider, instance: DEFAULT_INSTANCE })]}
+          inbox={scopedInboxes[inboxKey({ provider: selectedSource.provider, instance: DEFAULT_INSTANCE })]}
           query={filter.query}
           trackedCount={channelTasks.length}
           trackedContent={renderTrackedItems(false)}
@@ -534,7 +591,7 @@ function AgendaChannelModal({
   )
 }
 
-function Column({ column, narrowed, top, children }: { column: BoardColumn; narrowed: boolean; top?: ReactNode; children: ReactNode }) {
+function Column({ column, narrowed, top, action, children }: { column: BoardColumn; narrowed: boolean; top?: ReactNode; action?: ReactNode; children: ReactNode }) {
   const hidden = column.total - column.tasks.length
   return (
     <section className="task-board-column" aria-label={STATUS_LABEL[column.status]} data-status={column.status}>
@@ -542,6 +599,7 @@ function Column({ column, narrowed, top, children }: { column: BoardColumn; narr
         <StatusIcon status={column.status} decorative />
         <span>{STATUS_LABEL[column.status]}</span>
         <span className="count">{column.total}</span>
+        {action}
       </h3>
       {top}
       {column.total === 0 ? !top && <p className="task-board-column-empty">{narrowed ? t('DependencyPicker.noMatchingTasks') : t('TaskBoard.empty')}</p> : children}

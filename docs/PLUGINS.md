@@ -1,12 +1,62 @@
-# 任务来源插件
+# 来源与专属工作台插件
 
-首版只提供任务来源，不提供 Agent 接入或自定义界面。插件是可信的本机程序：独立 Node 进程隔离崩溃，但不限制文件或网络访问；登录和同步会把对应来源的凭据交给它。
+Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插件若不声明 `entry` 则无需常驻子进程），支持扩展两类能力：
+1. **事项来源（`contributes.sources`）**：同步外部 Issue / 链接平台，登录和同步会把对应来源的凭据交给插件进程。
+2. **专属工作台模具（`contributes.workbench`）**：声明自定义事项字段（`fields`）、外部链接匹配规则（`urlMatchers`）、一键工作流动作（`workflows`）、内容分发渠道记录（`publishers`）与配套技能文档（`skillPaths`），供用户在新建工作台空间时选用。
 
-[安装与使用](#使用) · [开发插件](#开发一个任务来源插件) · [Manifest](#manifest) · [通信协议](#协议-v1)
+[安装与使用](#使用) · [私有 Git 仓库安装](#从私有-git-仓库安装专属工作台) · [开发来源插件](#开发一个任务来源插件) · [Manifest](#manifest) · [通信协议](#协议-v1)
 
 ## 使用
 
-「设置 → 插件」的推荐列表包含 GitHub、Jira、Linear 和禅道，只保存独立 GitHub 仓库的信息。点击安装时，core 下载对应仓库最新正式 Release 的 ZIP；启动、查看列表和构建应用都不会下载或安装来源插件。也可以安装本地目录、ZIP 或 GitHub Release。目录和 ZIP 的根目录必须有 `manifest.json`；目录安装会复制文件，后续修改开发目录不会改变已安装版本。GitHub 输入 `owner/repository`，可指定 Release 标签和 ZIP 附件名；未指定标签时使用最新正式 Release，多个 ZIP 时必须指定附件。查 Release 先用 GitHub 接口；接口因同一出口 IP 请求过多拒绝（403、429，多人共用的 VPN 常见）时，改从仓库的发布页读标签（`releases/latest` 的跳转）和附件列表（`releases/expanded_assets/<标签>`），下载地址同样只接受该仓库的 `releases/download/`。
+「设置 → 插件」支持四种安装来源：**本地目录或 ZIP**、**Git 仓库（SSH / HTTPS，支持私有仓库）**、**GitHub Release** 以及推荐列表（GitHub、Jira、Linear、禅道）。此外，GitHub、GitLab 与 Jira 已在事项工作台中提供开箱即用的内置直连渠道。
+
+### 从私有 Git 仓库安装专属工作台
+
+个人或团队独有的工作流插件无需放入 Conclave 主仓库，可保存在独立的私有 Git 仓库中，在「设置 → 插件 → 从其他位置安装」选择 **Git 仓库**，填写 SSH 或 HTTPS 地址（如 `git@github.com:owner/my-workbench-plugin.git`），可选填写分支/Tag（`ref`）与 Monorepo 子目录（`subdir`）。core 调用本机 `git clone --depth 1` 拉取（自动复用本机 SSH Key 或 Git 凭据助手），若仓库存在预构建产物 `dist/plugin/manifest.json` 则优先读取，否则读取仓库根目录并自动剔除 `.git`、`node_modules`、`src`、`*.ts` 等开发期文件。私有仓库推新提交后，可在已安装列表中点击 **重新加载** 原地拉取生效。
+
+在 `manifest.json` 中声明 `contributes.workbench` 即可注册工作台模具（也可配合 `@conclave/plugin-sdk` 的 `defineWorkbenchTemplate` 做类型校验）：
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "studio.creator-workbench",
+  "name": "内容创作工作台",
+  "version": "0.1.0",
+  "engines": { "conclave": ">=0.2.0" },
+  "contributes": {
+    "sources": [],
+    "workbench": {
+      "templateId": "creator.studio",
+      "name": "自媒体创作工作台",
+      "nameEn": "Creator Studio",
+      "defaultTarget": "directory",
+      "fields": [
+        { "key": "hook", "label": "开场钩子", "type": "text" }
+      ],
+      "urlMatchers": [
+        {
+          "id": "github-issue",
+          "label": "GitHub Issue 参考",
+          "pattern": "^https://github\\.com/[^/]+/[^/]+/issues/\\d+$",
+          "provider": "github"
+        }
+      ],
+      "workflows": [
+        {
+          "id": "outline",
+          "name": "提炼分镜脚本",
+          "promptTemplate": "请围绕《{{title}}》拆解三段式脚本大纲。",
+          "defaultMode": "plan"
+        }
+      ],
+      "publishers": [
+        { "id": "video-channel", "name": "视频号" }
+      ],
+      "skillPaths": []
+    }
+  }
+}
+```
 
 安装文件放在 `CONCLAVE_HOME/plugins/<id>/<version>/`（默认 `~/.conclave/plugins/`）。`active.json` 原子记录启用状态、当前版本、安装来源和来源 ID 归属。版本目录不覆盖；重新开发需要增加版本号。手动更新使用原安装来源，GitHub 更新检查最新正式 Release；不兼容版本拒绝安装。界面可以切换到保留的旧版。
 

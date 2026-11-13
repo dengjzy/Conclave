@@ -45,9 +45,11 @@ Conclave 直接驱动你在本机装好、登录好的各 Agent CLI，配置与�
 - **Conclave fixing Conclave**：看板顶栏内置「自我迭代」工作台（`EvolutionService` + `EvolutionDialog`），从可复现改进项出发，在隔离影子 Worktree 中自动完成修复。
 - **严苛 5 重门禁拦截**：类型检查、完整单测、构建打包、独立 Headless Core 启动冒烟（`self:smoke`）及单测防删防 skip 审查（`self:tests`），全绿灯后自动提交并快进推进 `self/evolve` 分支。
 
-### 3. 多渠道统一「事项」工作台与独立 Worktree 隔离
-- **开箱即用的多渠道事项汇聚**：侧边栏统一收敛为单一「事项」入口，在同一工作台顶栏无缝切换 `全部`、`本地事项`、`GitHub`、`GitLab`、`Jira`、`自我迭代` 以及可扩展插件渠道（`Linear`、`禅道` 等）。
-- **本机 CLI 零配置接入与 PR/MR 同步**：内置 `GitHub` 与 `GitLab` 渠道自动检测并复用本机 `gh` / `glab` CLI 登录凭据（同时支持手动配置 PAT 与企业自建域名），支持同步开放的 Issues 与 Pull Requests / Merge Requests（含分支、评审结论与行级代码评论上下文），一键立项并在 `~/.conclave/worktrees/` 隔离工作树中启动自治推进。
+### 3. 多工作台空间（Multi-Workbench Spaces）与通用「事项」底座
+- **模具与空间分离，工作 + 副业六重隔离**：内置开箱即用的「通用事项工作台」，支持按场景创建多个独立工作台空间（如主业研发、开源维护、内容副业）。每个空间独立隔离：① 事项与会话列表、② 专属 Agent 账号绑定（`agentAccounts`，主副业独立消耗额度互不串号）、③ 模型服务商与默认 Agent、④ 关联事项渠道、⑤ 默认代码仓与 MCP 工具集、⑥ 跨空间专注角标隐私模式（`privacyBadgeOnly`）及独立月报统计。
+- **链接即拉即分析（Omnibar Link Pull & Analyze）**：在快速录入栏粘贴外部单据链接（如 `https://github.com/vitejs/vite/issues/18000`、GitLab Issue/MR、Jira 链接或插件自定义 `urlMatchers`），自动识别并提供 **拉取并分析**（只读排查会话）、**拉取立项** 或 **存入点子池**（公开 GitHub 链接免配置直拉）。
+- **点子池分拣、归档沉淀与月报台账**：碎片灵感与参考链接先入「点子池」，支持单条立项或多选「合并立项」；事项验收完成时自动快照关联仓库的 Git 提交统计（`deliverables`），支持归档隐藏（保留本机 worktree 不误删）并在「归档与月报」页按月导出各空间的 Markdown 交付台账或一键唤起 AI 提炼月度总结。
+- **私有 Git 仓库自定义工作台插件**：除内置 `GitHub` / `GitLab` / `Jira` 直连渠道（自动复用本机 `gh` / `glab` 登录态）外，支持从 SSH / HTTPS 私有 Git 仓库直接安装专属工作台插件（`contributes.workbench`），注入自定义字段、链接解析器、工作流预设动作与分发渠道记录，主仓库保持 100% 通用纯净。
 
 ### 4. 会话上下文无缝移交
 - 在当前会话或任务中随时切换执行的 Agent，聊天记录与上下文自动传递给新 Agent 继续执行，无需手动复制粘贴。

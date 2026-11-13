@@ -30,7 +30,7 @@ import { OtherProjectsHint } from './OtherProjectsHint'
 import { PickerItem } from './ChatPicker'
 import { effortLabel, modeLabel, modeOptions } from './ChatOptionsBar'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
-import { ChatIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, DocumentIcon, FolderRemoveIcon, HandoffIcon, InspectorIcon, MoreIcon, PencilIcon, PlayIcon, ReopenIcon, SubmitIcon, TrashIcon } from './icons'
+import { ArchiveIcon, ChatIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, DocumentIcon, FolderRemoveIcon, HandoffIcon, InspectorIcon, MoreIcon, PencilIcon, PlayIcon, ReopenIcon, SubmitIcon, TrashIcon } from './icons'
 import { Popover } from './Popover'
 import { cleanWithConfirm } from './WorktreeManager'
 import { TaskExecutorPicker } from './TaskExecutorPicker'
@@ -785,6 +785,8 @@ export function TaskContextMenu({ task, at, onClose, onRename }: {
   const startBlocker = task.status === 'pending' ? checkStart(task, dependencies) : null
   const clean = useWorktreeCleaning(task)
   const cancelling = useCancelling(task)
+  const archiveSupported = useCore((s) => s.rpc?.features.includes('task-archive') ?? false)
+  const canArchive = archiveSupported && (task.archivedAt != null || task.status === 'done' || task.status === 'abandoned')
   const actions: ReactElement[] = []
   if (task.status === 'pending' && startBlocker !== 'planning') {
     const plan = startKind(dependencies) === 'plan'
@@ -827,6 +829,13 @@ export function TaskContextMenu({ task, at, onClose, onRename }: {
       <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
       <MenuItem label={t('TaskActions.copyTaskId_2008')} icon={<CopyIcon />} hint={`${shortTaskId(task.id)}…`} onSelect={pick(() => copyTaskId(task.id))} />
       {clean && <MenuItem label={t('TaskActions.cleanWorktree_2009')} icon={<FolderRemoveIcon />} hint={t('TaskActions.branchKept')} onSelect={pick(clean)} />}
+      {canArchive && (
+        <MenuItem
+          label={task.archivedAt != null ? t('Archive.unarchiveTask') : t('Archive.archiveTask')}
+          icon={task.archivedAt != null ? <ReopenIcon /> : <ArchiveIcon />}
+          onSelect={pick(() => void perform((rpc) => rpc.call('tasks.archive', { ids: [task.id], archived: task.archivedAt == null })))}
+        />
+      )}
       {cancelling && <MenuItem label={cancelling.label} icon={<cancelling.Icon />} onSelect={pick(cancelling.run)} />}
       <div className="menu-separator" role="separator" />
       <MenuItem label={t('TaskActions.deleteTask_2010')} icon={<TrashIcon />} danger onSelect={pick(() => void deleteTask(task))} />

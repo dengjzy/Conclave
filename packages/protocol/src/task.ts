@@ -94,6 +94,39 @@ export const RepoStartOptions = z.object({
 })
 export type RepoStartOptions = z.infer<typeof RepoStartOptions>
 
+export const TaskRepoCommit = z.object({
+  sha: z.string(),
+  subject: z.string()
+})
+export type TaskRepoCommit = z.infer<typeof TaskRepoCommit>
+
+export const TaskRepoSummary = z.object({
+  path: z.string(),
+  branch: z.string().nullable(),
+  commitCount: z.number().int().nonnegative(),
+  commits: z.array(TaskRepoCommit).default([])
+})
+export type TaskRepoSummary = z.infer<typeof TaskRepoSummary>
+
+// Captured when an item is accepted as done, so monthly digests retain git commit counts and outputs
+// even if worktrees or temporary branches are cleaned up later.
+export const TaskDeliverable = z.object({
+  capturedAt: z.number(),
+  repos: z.array(TaskRepoSummary).default([]),
+  artifacts: z.array(z.string()).default([]),
+  metrics: z.record(z.string(), z.union([z.number(), z.string()])).default({})
+})
+export type TaskDeliverable = z.infer<typeof TaskDeliverable>
+
+export const TaskPublication = z.object({
+  channel: z.string().min(1).max(80),
+  url: z.string().max(2000).nullable().default(null),
+  publishedAt: z.number(),
+  status: z.enum(['draft', 'published', 'failed']).default('published'),
+  note: z.string().max(1000).nullable().default(null)
+})
+export type TaskPublication = z.infer<typeof TaskPublication>
+
 export const Task = z.object({
   id: z.string(),
   title: z.string(),
@@ -110,6 +143,17 @@ export const Task = z.object({
   autoRun: z.boolean().optional(),
   agent: AgentKind.nullable(),
   squadId: z.string().uuid().nullable().optional(),
+  // Workbench space this item belongs to; absent on older cores, which reads as 'default'.
+  spaceId: z.string().optional(),
+  // Unscheduled idea/link sitting in the space's triage pool rather than the active pending column.
+  triage: z.boolean().optional(),
+  // Structured fields defined by the space's workbench template.
+  customFields: z.record(z.string(), z.string()).optional(),
+  completedAt: z.number().nullable().optional(),
+  archivedAt: z.number().nullable().optional(),
+  resolutionSummary: z.string().nullable().optional(),
+  deliverables: TaskDeliverable.nullable().optional(),
+  publications: z.array(TaskPublication).optional(),
   // The abandoned task this one redoes, from before redoing kept the task.
   derivedFrom: z.string().nullable().default(null),
   // Why the task was cancelled (or, from before, given up for a redo).
@@ -133,6 +177,25 @@ export const Task = z.object({
   updatedAt: z.number()
 })
 export type Task = z.infer<typeof Task>
+
+export const MonthlyDigestBucket = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  totalDone: z.number().int().nonnegative(),
+  totalArchived: z.number().int().nonnegative(),
+  totalCommits: z.number().int().nonnegative(),
+  bySource: z.record(z.string(), z.number().int().nonnegative()),
+  byProject: z.record(z.string(), z.number().int().nonnegative()),
+  tasks: z.array(Task),
+  markdown: z.string()
+})
+export type MonthlyDigestBucket = z.infer<typeof MonthlyDigestBucket>
+
+export const MonthlyDigestResult = z.object({
+  months: z.array(z.string().regex(/^\d{4}-\d{2}$/)),
+  selectedMonth: z.string().regex(/^\d{4}-\d{2}$/),
+  bucket: MonthlyDigestBucket
+})
+export type MonthlyDigestResult = z.infer<typeof MonthlyDigestResult>
 
 export type ProjectEditBlocker = 'task-running' | 'task-abandoned' | 'run-in-progress'
 

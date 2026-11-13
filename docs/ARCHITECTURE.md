@@ -41,10 +41,10 @@
 
 | 包 | 职责 |
 |---|---|
-| `packages/protocol` | 唯一的类型来源：Task / Contract / Flow / Evolution / Conversation 模型、状态流转规则、RPC 方法与通知的 zod schema、客户端。`/node` 子入口放路径、端点发现、daemon 协议 |
-| `packages/core` | 独立的事项与契约自治流（Flow）、自演化（Evolution）、内置多渠道事项源（GitHub / GitLab / Jira，支持复用本机 `gh` / `glab` 凭据并兼容外部插件覆盖）与会话存储及业务逻辑；事项创建 git worktree；通过 daemon 启动 Agent CLI；另有给 Agent 用的极简 MCP 服务（`mcp-main.ts`，文件预览、终端与可选历史读取工具），由 Agent 作为独立进程启动 |
+| `packages/protocol` | 唯一的类型来源：Task / Workbench（Space & Template） / Contract / Flow / Evolution / Conversation 模型、状态流转规则、RPC 方法与通知的 zod schema、客户端。`/node` 子入口放路径、端点发现、daemon 协议 |
+| `packages/core` | 多工作台空间（`WorkbenchStore`）、事项点子池与月度交付台账（`monthly-digest.ts` / `task-deliverables.ts`）、外部链接即拉即分析（`source-url-resolver.ts`）、契约自治流（Flow）、自演化（Evolution）、内置多渠道事项源（GitHub / GitLab / Jira）及插件宿主（支持本地目录、ZIP、GitHub Release 与私有 Git 仓库安装）；通过 daemon 启动 Agent CLI；另有给 Agent 用的极简 MCP 服务（`mcp-main.ts`） |
 | `packages/daemon` | 进程宿主，独立进程：Agent 跑在 stdio 管道上，终端面板的 shell 跑在 PTY 里；缓存最近输出，供重新连接时回放 |
-| `packages/web` | Web 前端：多渠道统一「事项」工作台（看板/列表双视图、内联外部事项接入与同步、自我迭代面板）、事项说明与契约编辑（含指标棘轮）、自治轨迹与环境补给、聊天界面、终端面板；纯 Vite + React SPA 直连 core |
+| `packages/web` | Web 前端：顶栏多工作台空间切换器与六重隔离配置、统一「事项」工作台（看板/列表、点子池、归档与月报、链接即拉即分析）、事项说明与契约编辑（含指标棘轮）、自治轨迹与环境补给、聊天界面、终端面板；纯 Vite + React SPA 直连 core |
 
 运行时数据在 `~/.conclave/`（可用 `CONCLAVE_HOME` 覆盖）：`conclave.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`、`sessions/`、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
 
@@ -103,6 +103,12 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 - **重做**：把这个任务标记为「已废弃」（worktree 保留），自动新建一个继承标题、详情、项目、Agent 和依赖的任务，从干净的分支开始；依赖原任务的任务改为依赖新任务。可以填一句废弃原因，规划和执行新任务时会告诉 Agent，让它参考但不照搬上次的尝试。
 
 「已完成」的任务也可以接着改或重做。执行过的任务不会回到「未执行」。
+
+### 多工作台空间、点子池与归档月报
+
+- **模具（`WorkbenchTemplate`）与空间（`WorkbenchSpace`）分离**：`WorkbenchStore` 默认初始化 `default`（通用工作台）与内置 `general` 模具；启用带 `contributes.workbench` 的插件后自动注册扩展模具。用户可基于同一模具或不同插件模具创建多套独立空间（例如「研发主业」与「内容副业」），在 `tasks` 与 `conversations` 上按 `space_id` 隔离，并为每个空间独立绑定 `agentAccounts`（启动会话时向 `AgentAccountStore.launch(agent, preferredAccount)` 传入专属账号）、`modelProvider`、`sourceBindings`、`projectPaths`、`mcpServers` 与跨空间专注角标模式（`privacyBadgeOnly`）。
+- **链接即拉即分析（`sources.resolveUrl` / `importUrl` / `investigateUrl`）**：`source-url-resolver.ts` 解析 GitHub Issue/PR（如 `https://github.com/vitejs/vite/issues/18000`，公开仓库支持免配置匿名 API 回退拉取）、GitLab Issue/MR、Jira `/browse/KEY-123` 以及插件声明的 `urlMatchers`，在快速录入栏一键转入只读分析会话、正式看板或点子池。
+- **点子池（`triage`）与归档月报（`archivedAt` / `deliverables` / `monthlyDigest`）**：五阶段状态流转保持不变；`triage: true` 的轻量灵感独立收拢在「点子池」，通过 `tasks.promoteTriage` 单条转正或多条合并立项。事项进入 `done` 时记录 `completedAt` 并通过 `captureTaskDeliverables` 快照关联仓库自起点以来的 Git commit 数量与摘要。`tasks.archive` / `tasks.archiveCompleted` 仅隐藏看板显示而不触碰本机 worktree，`tasks.monthlyDigest` 按空间与 `YYYY-MM` 聚合交付统计并生成结构化 Markdown 台账。
 
 ### 验收契约、自治执行（Flow）与自我迭代（Evolution）
 

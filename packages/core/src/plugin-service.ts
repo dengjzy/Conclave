@@ -18,7 +18,7 @@ const Installed = z.object({ manifest: PluginManifest, enabled: z.boolean(), ver
 type Installed = z.infer<typeof Installed>
 const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()) })
 type Registry = z.infer<typeof Registry>
-type Loaded = { process: PluginProcess; providers: SourceProvider[] }
+type Loaded = { manifest: PluginManifest; process: PluginProcess | null; providers: SourceProvider[] }
 
 export class PluginService {
   private registry: Registry = { version: 1, plugins: [], owners: { jira: 'builtin', github: 'conclave.github' } }
@@ -45,7 +45,7 @@ export class PluginService {
       if (!record.enabled) continue
       try {
         const candidate = await this.prepare(path.join(this.root, record.manifest.id, record.manifest.version))
-        if (!isDeepStrictEqual(candidate.process.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变')
+        if (!isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变')
         this.loaded.set(record.manifest.id, candidate)
       } catch (error) { this.problems.set(record.manifest.id, this.message(error)) }
     }
@@ -73,6 +73,7 @@ export class PluginService {
   list(): PluginInfo[] {
     return this.registry.plugins.map((record) => ({
       id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources,
+      workbench: record.manifest.contributes.workbench ?? null,
       enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
       problem: this.problems.get(record.manifest.id) ?? null
     }))
@@ -89,7 +90,21 @@ export class PluginService {
         ? { kind: 'github' as const, repository: this.recommendation(id).repository }
         : record.origin
       const source = origin.kind === 'github' ? { ...origin, tag: undefined } : origin
-      return this.installInner(source, id)
+      const allowOverwrite = origin.kind === 'local' || origin.kind === 'git'
+      return this.installInner(source, id, source, allowOverwrite)
+    })
+  }
+
+  reload(id: string): Promise<PluginInfo> {
+    return this.serialize(async () => {
+      const record = this.record(id)
+      if (record.origin.kind === 'bundled' || record.origin.kind === 'github') {
+        const origin = record.origin.kind === 'bundled'
+          ? { kind: 'github' as const, repository: this.recommendation(id).repository }
+          : { ...record.origin, tag: undefined }
+        return this.installInner(origin, id, origin, true)
+      }
+      return this.installInner(record.origin, id, record.origin, true)
     })
   }
 
@@ -97,7 +112,7 @@ export class PluginService {
     return this.serialize(async () => {
       const record = this.record(id)
       const candidate = enabled ? await this.prepare(path.join(this.root, id, record.manifest.version)) : undefined
-      if (candidate && !isDeepStrictEqual(candidate.process.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变，请安装新的版本')
+      if (candidate && !isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变，请安装新的版本')
       await this.activate({ ...record, enabled }, candidate)
       return this.info(id)
     })
@@ -108,8 +123,8 @@ export class PluginService {
       const record = this.record(id)
       if (!record.versions.includes(version)) throw new Error('没有保留这个版本')
       const candidate = await this.prepare(path.join(this.root, id, version))
-      if (candidate.process.manifest.id !== id || candidate.process.manifest.version !== version) throw new Error('版本目录与 manifest 不匹配')
-      await this.activate({ ...record, manifest: candidate.process.manifest }, record.enabled ? candidate : undefined, candidate)
+      if (candidate.manifest.id !== id || candidate.manifest.version !== version) throw new Error('版本目录与 manifest 不匹配')
+      await this.activate({ ...record, manifest: candidate.manifest }, record.enabled ? candidate : undefined, candidate)
       return this.info(id)
     })
   }
@@ -123,7 +138,7 @@ export class PluginService {
         const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id) }
         await writePrivateJson(this.pointer, next)
         this.registry = next
-        this.loaded.get(id)?.process.stop()
+        this.loaded.get(id)?.process?.stop()
         this.loaded.delete(id)
         this.problems.delete(id)
       } finally { this.publish(ids) }
@@ -134,9 +149,9 @@ export class PluginService {
 
   async close(): Promise<void> {
     this.closing = true
-    for (const plugin of this.loaded.values()) plugin.process.stop()
+    for (const plugin of this.loaded.values()) plugin.process?.stop()
     await this.pending.catch(() => {})
-    for (const plugin of this.loaded.values()) plugin.process.stop()
+    for (const plugin of this.loaded.values()) plugin.process?.stop()
   }
 
   private get pointer(): string { return path.join(this.root, 'active.json') }
@@ -150,53 +165,92 @@ export class PluginService {
     return next
   }
 
-  private async installInner(source: PluginInstallSource, expectedId?: string, origin: Installed['origin'] = source): Promise<PluginInfo> {
+  private async installInner(
+    source: PluginInstallSource,
+    expectedId?: string,
+    origin: Installed['origin'] = source,
+    allowOverwrite = false
+  ): Promise<PluginInfo> {
     const staging = await mkdtemp(path.join(this.root, '.install-'))
     let installedPath: string | undefined
     let installedVersion: { id: string; version: string } | undefined
+    let backupPath: string | undefined
     try {
       await stagePlugin(source, staging)
       const manifest = await readManifest(staging, this.conclaveVersion)
       if (expectedId && manifest.id !== expectedId) throw new Error('更新包的插件 ID 不匹配')
       this.checkOwners(manifest)
       const current = this.registry.plugins.find((entry) => entry.manifest.id === manifest.id)
-      if (expectedId && current && rcompare(manifest.version, current.manifest.version) > 0) throw new Error('发布版本早于当前版本，请使用版本切换回退')
-      if (current?.versions.includes(manifest.version)) {
-        if (expectedId && current.manifest.version === manifest.version) return this.info(manifest.id)
+      if (expectedId && !allowOverwrite && current && rcompare(manifest.version, current.manifest.version) > 0) throw new Error('发布版本早于当前版本，请使用版本切换回退')
+      const replacingSameVersion = Boolean(current?.versions.includes(manifest.version))
+      if (replacingSameVersion && !allowOverwrite) {
+        if (expectedId && current?.manifest.version === manifest.version) return this.info(manifest.id)
         throw new Error('这个版本已经安装，请选择切换版本')
       }
       const preview = await this.prepare(staging)
-      await this.validateSettings(preview)
+      try {
+        await this.validateSettings(preview)
+      } finally {
+        preview.process?.stop()
+      }
       const directory = path.join(this.root, manifest.id)
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const destination = path.join(directory, manifest.version)
-      // An unreferenced directory can remain after a crash between staging and pointer commit.
+      // Stop running process before replacing its version directory in place.
+      if (replacingSameVersion && current?.manifest.version === manifest.version) {
+        this.loaded.get(manifest.id)?.process?.stop()
+      }
       try {
         const existing = await lstat(destination)
         if (!existing.isDirectory()) throw new Error('版本目录无效')
-        await rm(destination, { recursive: true })
+        if (replacingSameVersion) {
+          backupPath = path.join(directory, `.backup-${manifest.version}-${Date.now()}`)
+          await renameWhenFree(destination, backupPath)
+        } else {
+          await rm(destination, { recursive: true })
+        }
       }
       catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
       await renameWhenFree(staging, destination)
       installedPath = destination
       installedVersion = { id: manifest.id, version: manifest.version }
       const candidate = await this.prepare(destination)
-      const record: Installed = { manifest, enabled: current?.enabled ?? true, versions: [...(current?.versions ?? []), manifest.version], origin }
-      await this.activate(record, record.enabled ? candidate : undefined, candidate)
+      try {
+        const versions = current?.versions.includes(manifest.version)
+          ? [...current.versions]
+          : [...(current?.versions ?? []), manifest.version]
+        const record: Installed = { manifest, enabled: current?.enabled ?? true, versions, origin }
+        await this.activate(record, record.enabled ? candidate : undefined, candidate)
+        if (!record.enabled) candidate.process?.stop()
+      } catch (error) {
+        candidate.process?.stop()
+        throw error
+      }
+      if (backupPath) {
+        await rm(backupPath, { recursive: true, force: true })
+        backupPath = undefined
+      }
       return this.info(manifest.id)
     } finally {
       await rm(staging, { recursive: true, force: true })
-      const installed = installedVersion
-      const retained = installed && this.registry.plugins.some((record) => record.manifest.id === installed.id && record.versions.includes(installed.version))
-      if (installedPath && !retained) await rm(installedPath, { recursive: true, force: true })
+      if (backupPath) {
+        if (installedPath) await rm(installedPath, { recursive: true, force: true })
+        const destination = installedVersion ? path.join(this.root, installedVersion.id, installedVersion.version) : undefined
+        if (destination) await renameWhenFree(backupPath, destination).catch(() => {})
+      } else {
+        const installed = installedVersion
+        const retained = installed && this.registry.plugins.some((record) => record.manifest.id === installed.id && record.versions.includes(installed.version))
+        if (installedPath && !retained) await rm(installedPath, { recursive: true, force: true })
+      }
     }
   }
 
   private async prepare(directory: string): Promise<Loaded> {
     const manifest = await readManifest(directory, this.conclaveVersion)
     this.checkOwners(manifest)
+    if (!manifest.entry) return { manifest, process: null, providers: [] }
     const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main))
-    return { process, providers: await process.providers() }
+    return { manifest, process, providers: await process.providers() }
   }
 
   private checkOwners(manifest: PluginManifest): void {
@@ -242,7 +296,7 @@ export class PluginService {
       }
       await writePrivateJson(this.pointer, next)
       this.registry = next
-      this.loaded.get(id)?.process.stop()
+      this.loaded.get(id)?.process?.stop()
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
       this.problems.delete(id)

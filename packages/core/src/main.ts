@@ -35,6 +35,7 @@ import { FlowStore } from './flow-store'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
+import { WorkbenchStore } from './workbench-store'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
 import { RoutineService } from './routine-service'
@@ -86,6 +87,7 @@ await mkdir(paths.skills, { recursive: true, mode: 0o700 })
 
 // TaskStore first: its migrations create every table the other stores read.
 const store = new TaskStore(paths.database)
+const workbenches = new WorkbenchStore(paths.database)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const daemon = new DaemonClient(paths.daemonSocket)
@@ -189,6 +191,8 @@ const service = new TaskService(
 
 const taskContracts = new TaskContractStore(paths.database)
 service.setTaskContracts(taskContracts)
+service.setWorkbenches(workbenches)
+conversations.setWorkbenches(workbenches)
 
 const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
 const credentials = new CredentialStore(paths.credentials)
@@ -203,9 +207,15 @@ const sources = new SourceService(builtinSources, sourceConfig, credentials, new
   listChanged: (list) => server?.broadcast('sources.listChanged', { sources: list })
 })
 sources.setConversations(conversations)
+sources.setWorkbenches(workbenches)
 
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, builtinSources,
-  (plugins) => server?.broadcast('plugins.changed', { plugins }))
+  (list) => {
+    server?.broadcast('plugins.changed', { plugins: list })
+    workbenches.notifyChanged()
+  })
+workbenches.setPluginProvider(() => plugins.list())
+workbenches.onChange(() => server?.broadcast('workbenches.changed', workbenches.list()))
 await plugins.load()
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
@@ -511,7 +521,7 @@ try {
     handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution, workbenches)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
@@ -519,6 +529,7 @@ try {
     const owner = existing?.pid ? ` (existing Core PID ${existing.pid} in ${paths.home})` : ''
     console.error(`[conclave-core] port ${targetPort} is already in use${owner}. Run \`pnpm stop\` first, or set CONCLAVE_PORT / CONCLAVE_HOME.`)
     taskContracts.close()
+    workbenches.close()
     store.close()
     conversationsStore.close()
     runs.close()
@@ -586,6 +597,7 @@ async function shutdown(): Promise<void> {
   await server?.close()
   await removeCoreEndpoint(process.pid)
   taskContracts.close()
+  workbenches.close()
   store.close()
   conversationsStore.close()
   runs.close()

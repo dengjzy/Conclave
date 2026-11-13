@@ -6,21 +6,33 @@ import { pickPlugin } from '../desktop-bridge'
 import { SettingsGroup, Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
 
-// A plugin's GitHub repository, opened in the user's browser (main sends web links there).
 function RepositoryLink({ repository }: { repository: string }) {
   return <a className="plugin-repository" href={`https://github.com/${repository}`} target="_blank" rel="noreferrer" data-tooltip={t('PluginSettings.openOnGitHub')}>{repository}</a>
+}
+
+function pluginDisplayTitle(plugin: PluginInfo): string {
+  const sourceNames = plugin.sources.map((source) => source.name)
+  if (plugin.workbench) {
+    const tmplName = getLocale() === 'en' && plugin.workbench.nameEn ? plugin.workbench.nameEn : plugin.workbench.name
+    if (sourceNames.length === 0) return tmplName
+    return `${tmplName} · ${sourceNames.join('、')}`
+  }
+  return sourceNames.join('、') || plugin.id
 }
 
 export function PluginSettings() {
   const ids = useId()
   const rpc = useCore((state) => state.rpc)
+  const gitPluginsSupported = rpc === null || rpc.features.includes('git-plugins')
   const [recommended, setRecommended] = useState<RecommendedPlugin[]>([])
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null)
   const [busy, setBusy] = useState(false)
-  const [kind, setKind] = useState<'local' | 'github'>('local')
+  const [kind, setKind] = useState<'local' | 'git' | 'github'>('local')
   const [location, setLocation] = useState('')
   const [tag, setTag] = useState('')
   const [asset, setAsset] = useState('')
+  const [gitRef, setGitRef] = useState('')
+  const [gitSubdir, setGitSubdir] = useState('')
   const [trusted, setTrusted] = useState(false)
   const [remove, setRemove] = useState<string | null>(null)
   const [status, setStatus] = useState('')
@@ -57,9 +69,22 @@ export function PluginSettings() {
   }
 
   const install = () => {
-    const source: PluginInstallSource = kind === 'local'
-      ? { kind, path: location.trim() }
-      : { kind, repository: location.trim(), ...(tag.trim() ? { tag: tag.trim() } : {}), ...(asset.trim() ? { asset: asset.trim() } : {}) }
+    const source: PluginInstallSource =
+      kind === 'local'
+        ? { kind: 'local', path: location.trim() }
+        : kind === 'git'
+          ? {
+              kind: 'git',
+              url: location.trim(),
+              ...(gitRef.trim() ? { ref: gitRef.trim() } : {}),
+              ...(gitSubdir.trim() ? { subdir: gitSubdir.trim() } : {})
+            }
+          : {
+              kind: 'github',
+              repository: location.trim(),
+              ...(tag.trim() ? { tag: tag.trim() } : {}),
+              ...(asset.trim() ? { asset: asset.trim() } : {})
+            }
     void run((connection) => connection.call('plugins.install', { source }), t('PluginSettings.pluginInstalled'))
   }
 
@@ -110,14 +135,42 @@ export function PluginSettings() {
           <div key={plugin.id} className="plugin-row">
             <div className="settings-row">
               <div className="settings-row-text">
-                <span id={`${ids}-${plugin.id}`} className="settings-row-label">{plugin.sources.map((source) => source.name).join('、')}</span>
+                <span id={`${ids}-${plugin.id}`} className="settings-row-label">{pluginDisplayTitle(plugin)}</span>
+                {plugin.workbench && (
+                  <p className="settings-row-description">
+                    <span className="task-tag">
+                      {t('PluginSettings.workbenchTemplateBadge', {
+                        name: getLocale() === 'en' && plugin.workbench.nameEn ? plugin.workbench.nameEn : plugin.workbench.name
+                      })}
+                    </span>
+                  </p>
+                )}
                 <p className="settings-row-description">{plugin.id} · {plugin.version} · {plugin.enabled ? plugin.problem ? t('PluginSettings.failedToStart') : t('PluginSettings.enabled') : t('PluginSettings.disabled')}</p>
-                <p className="settings-row-description">{plugin.origin.kind === 'bundled' ? t('PluginSettings.bundledWithConclave') : plugin.origin.kind === 'github' ? <>GitHub · <RepositoryLink repository={plugin.origin.repository} /></> : plugin.origin.path}</p>
+                <p className="settings-row-description">
+                  {plugin.origin.kind === 'bundled'
+                    ? t('PluginSettings.bundledWithConclave')
+                    : plugin.origin.kind === 'github'
+                      ? <>GitHub · <RepositoryLink repository={plugin.origin.repository} /></>
+                      : plugin.origin.kind === 'git'
+                        ? `Git · ${plugin.origin.url}${plugin.origin.ref ? ` (${plugin.origin.ref})` : ''}${plugin.origin.subdir ? ` [${plugin.origin.subdir}]` : ''}`
+                        : plugin.origin.path}
+                </p>
               </div>
               <Toggle labelId={`${ids}-${plugin.id}`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled')) }} />
             </div>
             {plugin.problem && <p className="settings-status" role="status">{plugin.problem}</p>}
             <div className="plugin-actions">
+              {gitPluginsSupported && (plugin.origin.kind === 'local' || plugin.origin.kind === 'git') && (
+                <button
+                  className="button"
+                  disabled={busy}
+                  onClick={() => {
+                    void run((connection) => connection.call('plugins.reload', { id: plugin.id }), t('PluginSettings.pluginReloaded'))
+                  }}
+                >
+                  {t('PluginSettings.reloadPlugin')}
+                </button>
+              )}
               {(plugin.origin.kind !== 'bundled' || recommended.some((entry) => entry.id === plugin.id)) && <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.update', { id: plugin.id }), t('PluginSettings.checkedAndAppliedAvailableUpdates')) }}>{t('PluginSettings.checkAndUpdate')}</button>}
               {plugin.problem && <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded')) }}>{t('PluginSettings.retryLoading')}</button>}
               {plugin.versions.length > 1 && <ChatPicker label={t('PluginSettings.switchVersion', { value1: plugin.id })} value={plugin.version} placeholder={t('PluginSettings.chooseVersion')} size="large" placement="below" disabled={busy}
@@ -138,20 +191,50 @@ export function PluginSettings() {
           <div className="settings-field">
             <label className="settings-field-label" htmlFor={`${ids}-kind`}>{t('PluginSettings.installationSource')}</label>
             <select id={`${ids}-kind`} className="input" value={kind} disabled={busy} onChange={(event) => {
-              setKind(event.target.value === 'github' ? 'github' : 'local'); setLocation(''); setTrusted(false)
+              const next = event.target.value
+              setKind(next === 'github' ? 'github' : next === 'git' ? 'git' : 'local')
+              setLocation('')
+              setTrusted(false)
             }}>
               <option value="local">{t('PluginSettings.localDirectoryOrZip')}</option>
+              {gitPluginsSupported && <option value="git">{t('PluginSettings.gitRepository')}</option>}
               <option value="github">GitHub Release</option>
             </select>
           </div>
           <div className="settings-field">
-            <label className="settings-field-label" htmlFor={`${ids}-location`}>{kind === 'local' ? t('PluginSettings.pluginPath') : t('PluginSettings.githubRepository')}</label>
-            <input id={`${ids}-location`} className="input mono" value={location} required disabled={busy} placeholder={kind === 'local' ? t('PluginSettings.fullPathToPluginDirectoryOrZip') : 'owner/repository'} onChange={(event) => { setLocation(event.target.value); setTrusted(false) }} />
+            <label className="settings-field-label" htmlFor={`${ids}-location`}>
+              {kind === 'local' ? t('PluginSettings.pluginPath') : kind === 'git' ? t('PluginSettings.gitUrl') : t('PluginSettings.githubRepository')}
+            </label>
+            <input
+              id={`${ids}-location`}
+              className="input mono"
+              value={location}
+              required
+              disabled={busy}
+              placeholder={
+                kind === 'local'
+                  ? t('PluginSettings.fullPathToPluginDirectoryOrZip')
+                  : kind === 'git'
+                    ? t('PluginSettings.gitUrlPlaceholder')
+                    : 'owner/repository'
+              }
+              onChange={(event) => { setLocation(event.target.value); setTrusted(false) }}
+            />
             {kind === 'local' && typeof window !== 'undefined' && window.conclave?.pickPlugin && <div className="plugin-actions">
               <button className="button ghost" type="button" disabled={busy} onClick={() => { void pickPlugin('directory').then((path) => { if (path) { setLocation(path); setTrusted(false) } }) }}>{t('PluginSettings.chooseDirectory')}</button>
               <button className="button ghost" type="button" disabled={busy} onClick={() => { void pickPlugin('zip').then((path) => { if (path) { setLocation(path); setTrusted(false) } }) }}>{t('PluginSettings.chooseZip')}</button>
             </div>}
           </div>
+          {kind === 'git' && <>
+            <div className="settings-field">
+              <label className="settings-field-label" htmlFor={`${ids}-git-ref`}>{t('PluginSettings.gitRefOptional')}</label>
+              <input id={`${ids}-git-ref`} className="input mono" value={gitRef} disabled={busy} placeholder={t('PluginSettings.gitRefPlaceholder')} onChange={(event) => setGitRef(event.target.value)} />
+            </div>
+            <div className="settings-field">
+              <label className="settings-field-label" htmlFor={`${ids}-git-subdir`}>{t('PluginSettings.gitSubdirOptional')}</label>
+              <input id={`${ids}-git-subdir`} className="input mono" value={gitSubdir} disabled={busy} placeholder={t('PluginSettings.gitSubdirPlaceholder')} onChange={(event) => setGitSubdir(event.target.value)} />
+            </div>
+          </>}
           {kind === 'github' && <>
             <div className="settings-field">
               <label className="settings-field-label" htmlFor={`${ids}-tag`}>{t('PluginSettings.releaseTagOptional')}</label>

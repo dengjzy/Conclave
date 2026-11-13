@@ -53,6 +53,7 @@ import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { ProjectStar } from './project-star'
+import type { WorkbenchStore } from './workbench-store'
 
 const OK = { ok: true } as const
 
@@ -92,7 +93,8 @@ export function createRpcHandlers(
   automation?: UsageAutomation,
   projectStar?: ProjectStar,
   flows?: FlowService,
-  evolution?: EvolutionService
+  evolution?: EvolutionService,
+  workbenches?: WorkbenchStore
 ): RpcHandlers {
   const profileUnavailable = (): never => {
     throw new Rejection('profile-unavailable')
@@ -196,6 +198,10 @@ export function createRpcHandlers(
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
     return plugins
   }
+  const workbenchStore = (): WorkbenchStore => {
+    if (!workbenches) throw new Rejection('workbenches-unavailable', '当前 core 不支持多工作台')
+    return workbenches
+  }
   const todosUnavailable = (): never => {
     throw new Rejection('todos-unavailable')
   }
@@ -207,9 +213,14 @@ export function createRpcHandlers(
     'plugins.list': () => pluginService().list(),
     'plugins.install': ({ source }) => pluginService().install(source),
     'plugins.update': ({ id }) => pluginService().update(id),
+    'plugins.reload': ({ id }) => pluginService().reload(id),
     'plugins.setEnabled': ({ id, enabled }) => pluginService().setEnabled(id, enabled),
     'plugins.rollback': ({ id, version }) => pluginService().rollback(id, version),
     'plugins.uninstall': async ({ id }) => { await pluginService().uninstall(id); return OK },
+    'workbenches.list': () => workbenchStore().list(),
+    'workbenches.save': (input) => workbenchStore().save(input),
+    'workbenches.reorder': ({ ids }) => { workbenchStore().reorder(ids); return OK },
+    'workbenches.delete': ({ id }) => { workbenchStore().delete(id); return OK },
     'agentProfiles.list': () => profileUnavailable(),
     'agentProfiles.save': () => profileUnavailable(),
     'agentProfiles.archive': () => profileUnavailable(),
@@ -248,7 +259,7 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'evolution' || Boolean(evolution))) }),
+    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'evolution' || Boolean(evolution)) && (feature !== 'workbenches' || Boolean(workbenches))) }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
@@ -448,6 +459,10 @@ export function createRpcHandlers(
       await service.delete(id)
       return OK
     },
+    'tasks.archive': ({ ids, archived }) => service.archive(ids, archived),
+    'tasks.archiveCompleted': ({ spaceId }) => service.archiveCompleted(spaceId),
+    'tasks.promoteTriage': ({ ids, mergeTitle }) => service.promoteTriage(ids, mergeTitle),
+    'tasks.monthlyDigest': ({ spaceId, month }) => service.monthlyDigest(spaceId, month),
     'tasks.addImages': ({ id, images }) => service.addImages(id, images),
     'tasks.updateImage': ({ id, attachmentId, name }) => service.updateImage(id, attachmentId, name),
     'tasks.removeImage': ({ id, attachmentId }) => service.removeImage(id, attachmentId),
@@ -458,9 +473,9 @@ export function createRpcHandlers(
     'conversations.get': ({ id }) => conversations.get(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),
     'conversations.helper': ({ id }) => conversations.helper(id),
-    'conversations.create': ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, agentPreset, deferStart, helperOf, modelProvider, profileId }) => {
+    'conversations.create': ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, agentPreset, deferStart, helperOf, modelProvider, spaceId, profileId }) => {
       if (profileId) profileUnavailable()
-      return conversations.create(agent, projectPaths, allowBypass, { permissionMode, model, effort, agentPreset, worktree, branch, deferStart, helperOf, modelProvider })
+      return conversations.create(agent, projectPaths, allowBypass, { permissionMode, model, effort, agentPreset, worktree, branch, deferStart, helperOf, modelProvider, spaceId })
     },
     'conversations.chatCatalog': ({ agent, modelProvider }) => conversations.chatCatalog(agent, modelProvider),
     'conversations.translate': ({ id, text, to, model }) => translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id)),
@@ -709,8 +724,11 @@ export function createRpcHandlers(
     },
     'sources.inbox': () => sources.inboxes(),
     'sources.refresh': ({ provider, instance }) => sources.refresh(provider, instance),
-    'sources.import': ({ provider, instance, key, agent }) => sources.import(provider, instance, key, agent ?? null),
+    'sources.import': ({ provider, instance, key, agent, spaceId, triage }) => sources.import(provider, instance, key, agent ?? null, { spaceId, triage }),
     'sources.investigate': ({ provider, instance, key, ...options }) => sources.investigate(provider, instance, key, options),
+    'sources.resolveUrl': ({ url, spaceId }) => sources.resolveUrl(url, spaceId),
+    'sources.importUrl': (params) => sources.importUrl(params),
+    'sources.investigateUrl': (params) => sources.investigateUrl(params),
     'sources.dismiss': ({ provider, instance, key }) => sources.dismiss(provider, instance, key),
     'sources.restore': ({ provider, instance, key }) => sources.restore(provider, instance, key),
     'sources.resync': ({ taskId }) => sources.resync(taskId)

@@ -24,6 +24,8 @@ import {
   MAX_TASK_IMAGES,
   newCheckFailures,
   reopenStatus,
+  shortTaskId,
+  spaceIdOf,
   startKind,
   TaskContractFields,
   type AgentKind,
@@ -31,6 +33,7 @@ import {
   type Conversation,
   type FileDiff,
   type HiddenTestPlan,
+  type MonthlyDigestResult,
   type ProjectHead,
   type RepoChanges,
   type RepoStartOptions,
@@ -54,10 +57,13 @@ import type { ConversationService, HandoffChoice } from './conversation-service'
 import type { ProjectRegistry } from './project-registry'
 import { needsSlug } from './branch-slug'
 import { Rejection } from './rejection'
+import { buildMonthlyDigest } from './monthly-digest'
 import { fileDiff, repoChanges } from './task-changes'
+import { captureTaskDeliverables } from './task-deliverables'
 import type { TaskPatch, TaskStore } from './task-store'
 import type { TaskContractStore } from './task-contract-store'
 import type { TrustedSetup } from './project-config'
+import type { WorkbenchStore } from './workbench-store'
 import type { WorktreeSetup } from './worktree-setup'
 import { normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, removePlanningCheckouts, restartBranches, startOptions, withKnownWorktrees } from './workspace'
 
@@ -99,6 +105,8 @@ export class TaskService {
   private namer: BranchNamer | null = null
   private readonly naming = new Map<string, Promise<void>>()
   setBranchNamer(namer: BranchNamer): void { this.namer = namer }
+  private workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'getSpace'> | null = null
+  setWorkbenches(workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'getSpace'>): void { this.workbenches = workbenches }
   isLaunching(id: string): boolean { return this.launching.has(id) }
 
   constructor(
@@ -152,11 +160,13 @@ export class TaskService {
     return fileDiff(repo, file)
   }
 
-  create({ title, details, repos, dependsOn, agent, squadId }: RpcParsedParams<'tasks.create'>): Task {
+  create({ title, details, repos, dependsOn, agent, squadId, spaceId, triage, customFields, resolutionSummary, publications }: RpcParsedParams<'tasks.create'>): Task {
     // Validate before the row exists, so a bad repo path or id leaves nothing behind.
     const repoPaths = repos && [...new Set(repos.map(normalizeRepoPath))]
     // Nothing depends on a task that does not exist yet, so no loop is possible.
     const dependencyIds = dependsOn && this.resolveIds(dependsOn)
+    const spaceDefaults = spaceId ? this.workbenches?.defaultsFor(spaceId, agent) : null
+    const resolvedAgent = agent !== undefined ? agent : (spaceDefaults?.defaultAgent ?? undefined)
     const task = this.store.create(title)
     if (repoPaths) {
       this.projects.remember(repoPaths)
@@ -164,7 +174,12 @@ export class TaskService {
     const patch: TaskPatch = {
       details,
       squadId,
-      agent,
+      agent: resolvedAgent,
+      spaceId: spaceDefaults?.spaceId ?? spaceId,
+      triage,
+      customFields,
+      resolutionSummary,
+      publications,
       repos: repoPaths && withKnownWorktrees([], repoPaths),
       dependsOn: dependencyIds
     }
@@ -174,9 +189,43 @@ export class TaskService {
 
   // A task made from an issue: the issue's text stays in its snapshot and the details start empty,
   // for the user (or a refining agent) to write the plan in. No repos yet: issues rarely say which.
-  importTask({ title, agent, source, snapshot }: { title: string; agent: AgentKind | null; source: TaskSource; snapshot: SourceSnapshot }): Task {
+  importTask({
+    title,
+    agent,
+    source,
+    snapshot,
+    spaceId,
+    triage,
+    repos,
+    customFields
+  }: {
+    title: string
+    agent: AgentKind | null
+    source: TaskSource
+    snapshot: SourceSnapshot
+    spaceId?: string
+    triage?: boolean
+    repos?: readonly string[]
+    customFields?: Record<string, string>
+  }): Task {
+    const repoPaths = repos && repos.length > 0 ? [...new Set(repos.map(normalizeRepoPath))] : undefined
+    const spaceDefaults = spaceId ? this.workbenches?.defaultsFor(spaceId, agent) : null
+    const resolvedAgent = agent ?? spaceDefaults?.defaultAgent ?? null
     const task = this.store.create(title)
-    return this.named(this.changed(this.store.update(task.id, { agent, source, sourceSnapshot: snapshot })))
+    if (repoPaths) this.projects.remember(repoPaths)
+    return this.named(
+      this.changed(
+        this.store.update(task.id, {
+          agent: resolvedAgent,
+          source,
+          sourceSnapshot: snapshot,
+          spaceId: spaceDefaults?.spaceId ?? spaceId,
+          triage: triage ?? false,
+          repos: repoPaths && withKnownWorktrees([], repoPaths),
+          customFields
+        })
+      )
+    )
   }
 
   // Keys of the issues tasks were imported from, abandoned ones included: a redo keeps its source.
@@ -246,10 +295,39 @@ export class TaskService {
     return this.changed(this.store.update(task.id, { sourceSnapshot: snapshot }))
   }
 
-  update({ id, title, details, repos, dependsOn, agent, squadId, starts, references, launch, autoRun }: RpcParsedParams<'tasks.update'>): Task {
+  update({
+    id,
+    title,
+    details,
+    repos,
+    dependsOn,
+    agent,
+    squadId,
+    spaceId,
+    triage,
+    customFields,
+    resolutionSummary,
+    publications,
+    starts,
+    references,
+    launch,
+    autoRun
+  }: RpcParsedParams<'tasks.update'>): Task {
     const task = this.get(id)
     if ((autoRun !== undefined || dependsOn !== undefined) && this.isLaunching(task.id)) throw new Rejection('run-in-progress')
-    const patch: TaskPatch = { title, details, agent, launch, squadId, autoRun }
+    const patch: TaskPatch = {
+      title,
+      details,
+      agent,
+      launch,
+      squadId,
+      spaceId,
+      triage,
+      customFields,
+      resolutionSummary,
+      publications,
+      autoRun
+    }
     // Words for an old title would name the branch after what the task no longer is.
     if (title !== undefined && title !== task.title) patch.slug = null
     // Another agent has models and modes of its own, so what was picked for the last one goes.
@@ -482,12 +560,14 @@ export class TaskService {
       if (modeBlocker) throw new Rejection(modeBlocker)
       if (permissionMode === 'bypass' && !allowBypass && unattended !== 'bypass') throw new Rejection('chat-option-invalid', '全部放行需要先在设置中开启')
       await chats.validateStartOptions(agent, { ...launch, permissionMode }, this.providerOf(task, launch))
-      if (!unattended) this.changed(this.store.update(task.id, { launch: { ...launch, permissionMode } }))
+      if (!unattended) this.changed(this.store.update(task.id, { launch: { ...launch, permissionMode }, ...(task.triage ? { triage: false } : {}) }))
+      else if (task.triage) this.changed(this.store.update(task.id, { triage: false }))
       const images = await this.images(task)
       const imageIds = this.chatImageIds(task, images.prompt)
+      const taskRef = { id: task.id, title: task.title, agent, spaceId: spaceIdOf(task) }
       if (startKind(dependencies) === 'plan') {
         const workspace = await prepareRefineWorkspace(task, dependencies, this.worktreesRoot)
-        const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
+        const conversation = await chats.startForTask(taskRef, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'new',
           readable: images.readable, allowBypass, ...launch, permissionMode
         })
@@ -506,7 +586,7 @@ export class TaskService {
       const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, this.worktreesRoot)
       checkDependenciesNow()
       this.store.update(task.id, { repos: workspace.repos })
-      const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
+      const conversation = await chats.startForTask(taskRef, {
         cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'new', readable: images.readable,
         allowBypass: unattended === 'bypass' || allowBypass, ...launch, permissionMode
       })
@@ -579,9 +659,10 @@ export class TaskService {
     return this.launchChat(task, async () => {
       const images = await this.images(task)
       const kept = () => agent === task.agent ? this.get(task.id) : this.changed(this.store.update(task.id, { agent }))
+      const taskRef = { id: task.id, title: task.title, agent, spaceId: spaceIdOf(task) }
       if (task.status === 'pending') {
         const workspace = await prepareRefineWorkspace(task, dependencies, this.worktreesRoot, { refresh: false })
-        await chats.startForTask({ id: task.id, title: task.title, agent }, {
+        await chats.startForTask(taskRef, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'resume',
           readable: images.readable, allowBypass, handoffNote, ...choice
         })
@@ -590,7 +671,7 @@ export class TaskService {
       const setups = await this.trustedSetups(task)
       const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, this.worktreesRoot)
       this.store.update(task.id, { repos: workspace.repos })
-      const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
+      const conversation = await chats.startForTask(taskRef, {
         cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'resume', readable: images.readable, allowBypass, handoffNote, ...choice
       })
       // A worktree the user removed comes back without what setup put there; a failure shows in its tab.
@@ -828,6 +909,92 @@ export class TaskService {
     })
   }
 
+  archive(ids: readonly string[], archived: boolean): Task[] {
+    const resolved = this.resolveIds(ids)
+    const tasks = resolved.map((id) => this.get(id))
+    for (const task of tasks) {
+      if (archived && (task.status === 'running' || this.isLaunching(task.id))) {
+        throw new Rejection('task-running', 'cannot archive a running task')
+      }
+    }
+    const at = archived ? Date.now() : null
+    return tasks.map((task) => this.changed(this.store.update(task.id, { archivedAt: at }, false)))
+  }
+
+  archiveCompleted(spaceId?: string): { archived: number } {
+    const candidates = this.store.list().filter((task) => {
+      if (spaceId && spaceIdOf(task) !== spaceId) return false
+      if (task.archivedAt != null) return false
+      return task.status === 'done' || task.status === 'abandoned'
+    })
+    const at = Date.now()
+    for (const task of candidates) {
+      this.changed(this.store.update(task.id, { archivedAt: at }, false))
+    }
+    return { archived: candidates.length }
+  }
+
+  promoteTriage(ids: readonly string[], mergeTitle?: string): Task {
+    const resolved = this.resolveIds(ids)
+    const items = resolved.map((id) => this.get(id))
+    if (items.length === 0) throw new Rejection('task-not-found')
+    const [first] = items
+    if (!first) throw new Rejection('task-not-found')
+    if (items.length === 1 && !mergeTitle) {
+      return this.changed(this.store.update(first.id, { triage: false, archivedAt: null }))
+    }
+    const spaceId = spaceIdOf(first)
+    const title = mergeTitle?.trim() || first.title
+    const repoPaths = [...new Set(items.flatMap((item) => item.repos.map((r) => r.path)))].slice(0, 10)
+    const mergedFields: Record<string, string> = {}
+    for (const item of items) {
+      for (const [k, v] of Object.entries(item.customFields ?? {})) {
+        if (v && !mergedFields[k]) mergedFields[k] = v
+      }
+    }
+    const sections = items.map((item, index) => {
+      const lines = [`### ${index + 1}. ${item.title}`]
+      if (item.source) lines.push(`- 来源：[${item.source.name} ${item.source.key}](${item.source.url})`)
+      if (item.details.trim()) lines.push(item.details.trim())
+      if (item.sourceSnapshot?.markdown.trim()) {
+        const snippet = item.sourceSnapshot.markdown.trim().slice(0, 1500)
+        lines.push(snippet)
+      }
+      return lines.join('\n')
+    })
+    const agent = items.find((item) => item.agent !== null)?.agent ?? this.workbenches?.defaultsFor(spaceId).defaultAgent ?? null
+    const created = this.create({
+      title,
+      details: sections.join('\n\n'),
+      repos: repoPaths.length > 0 ? repoPaths : undefined,
+      agent,
+      spaceId,
+      triage: false,
+      customFields: mergedFields
+    })
+    const withSource = first.source && first.sourceSnapshot
+      ? this.changed(this.store.update(created.id, { source: first.source, sourceSnapshot: first.sourceSnapshot }))
+      : created
+    const now = Date.now()
+    for (const item of items) {
+      this.changed(
+        this.store.update(item.id, {
+          status: 'done',
+          triage: false,
+          completedAt: now,
+          archivedAt: now,
+          resolutionSummary: `已合并立项至 #${shortTaskId(withSource.id)}（${withSource.title}）`
+        })
+      )
+    }
+    return withSource
+  }
+
+  monthlyDigest(spaceId?: string | null, month?: string): MonthlyDigestResult {
+    const spaceName = spaceId ? (this.workbenches?.getSpace(spaceId)?.name ?? spaceId) : '全部工作台'
+    return buildMonthlyDigest(this.store.list(), { spaceId, spaceName, month })
+  }
+
   // The task's images as files on this machine: for the prompt, and for what the agent may read.
   private async images(task: Task): Promise<{ prompt: PromptImages; readable: string[] }> {
     const attached = await Promise.all(
@@ -862,7 +1029,18 @@ export class TaskService {
   // the record is secondary: failing to never fails the move itself.
   private save(id: string, patch: TaskPatch): Task {
     const before = this.store.get(id)
-    const after = this.store.update(id, patch.status && patch.status !== 'pending' ? { ...patch, autoRun: false } : patch)
+    const enriched: TaskPatch = patch.status && patch.status !== 'pending' ? { ...patch, autoRun: false } : { ...patch }
+    if (enriched.status === 'done' && before?.status !== 'done') {
+      const now = Date.now()
+      if (enriched.completedAt === undefined) enriched.completedAt = now
+      if (enriched.triage === undefined && before?.triage) enriched.triage = false
+      if (enriched.deliverables === undefined && before) {
+        enriched.deliverables = captureTaskDeliverables(before, now)
+      }
+    } else if (enriched.status && enriched.status !== 'done' && before?.status === 'done') {
+      if (enriched.completedAt === undefined) enriched.completedAt = null
+    }
+    const after = this.store.update(id, enriched)
     if (this.runs && before) {
       try {
         this.runs.transition(before, after, (run, endedAt) =>

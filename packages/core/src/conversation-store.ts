@@ -16,7 +16,7 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_
   task_id AS taskId, pinned_at AS pinnedAt, archived_at AS archivedAt, routine_id AS routineId, forked_from_id AS forkedFromId,
   discussion_id AS discussionId, squad_run_id AS squadRunId, workspace_read_only AS workspaceReadOnly, helper_of AS helperOf, source,
   agent_profile AS profile, parent_conversation_id AS parentConversationId, agent_call_id AS agentCallId,
-  mcp_servers AS mcpServers,
+  mcp_servers AS mcpServers, space_id AS spaceId, preferred_account AS preferredAccount,
   model_provider AS modelProvider, initial_message AS initialMessage
   FROM conversations`
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
@@ -143,6 +143,10 @@ export class ConversationStore {
   // of its own and they get every server the agent may use.
   setMcpServers(id: string, names: readonly string[] | null): void {
     this.db.prepare('UPDATE conversations SET mcp_servers = ? WHERE id = ?').run(names === null ? null : JSON.stringify(names), id)
+  }
+
+  setSpace(id: string, spaceId: string, preferredAccount: string | null = null): void {
+    this.db.prepare('UPDATE conversations SET space_id = ?, preferred_account = ? WHERE id = ?').run(spaceId, preferredAccount, id)
   }
 
   setSquad(id: string, runId: string | null, readOnly: boolean): void {

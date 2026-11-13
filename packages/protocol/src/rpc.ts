@@ -2,13 +2,14 @@ import { z } from 'zod'
 import { ChatReference } from './chat-reference'
 import { AgentProfile, AgentProfileFields, AgentCall, AgentCallTarget } from './agent-profile'
 import { GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, GitAction, GitResult, GitOutgoing } from './git'
-import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskStatus } from './task'
+import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, MonthlyDigestResult, RepoStartOptions, Task, TaskPublication, TaskStatus } from './task'
 import { CheckResult, TaskContract, TaskContractFields } from './contract'
 import { Flow } from './flow'
 import { EvolutionGeneration, EvolutionStatus, FrictionItem } from './evolution'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
-import { LoginNotice, LoginPrompt, SourceDescriptor, SourceId, SourceInbox, SourceProblem } from './source'
+import { LoginNotice, LoginPrompt, ResolvedSourceUrl, SourceDescriptor, SourceId, SourceInbox, SourceProblem } from './source'
 import { PluginId, PluginInfo, PluginInstallSource, PluginVersion, RecommendedPlugin } from './plugin'
+import { SpaceId, WorkbenchSpace, WorkbenchSpaceInput, WorkbenchTemplate } from './workbench'
 import { AgentUsage, ResetCreditOutcome } from './usage'
 import { UsageFilter, UsageHistory, UsageScanStatus, UsageForecast, UsageAutomationPolicy, UsageAutomationState } from './usage-analytics'
 import { AgentStats, ConversationStats } from './agent-stats'
@@ -59,7 +60,12 @@ const TaskFields = z.object({
   repos: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS).optional(),
   dependsOn: z.array(z.string().trim().min(1)).max(50).optional(),
   agent: AgentKind.nullable().optional(),
-  squadId: z.string().uuid().nullable().optional()
+  squadId: z.string().uuid().nullable().optional(),
+  spaceId: SpaceId.optional(),
+  triage: z.boolean().optional(),
+  customFields: z.record(z.string(), z.string()).optional(),
+  resolutionSummary: z.string().max(10_000).nullable().optional(),
+  publications: z.array(TaskPublication).max(50).optional()
 })
 const SessionRef = z.object({ sessionId: z.string().min(1) })
 const InstanceRef = z.object({ provider: SourceId, instance: SourceId })
@@ -111,7 +117,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // durable-initial-message: core saves the first message before starting its agent (conversations.submit).
 // task-contracts: a task keeps what "done" means (tasks.contract, tasks.setContract) and can run
 // flows: core runs a task autonomously, one implement turn and one check at a time (flows.*).
-export const CORE_FEATURES = ['conversation-session-cleanup', 'chat-references', 'conversation-references', 'plugins', 'plugin-recommendations', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'browser', 'keep-awake', 'terminal-commands', 'bookmarks', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'durable-initial-message', 'task-contracts', 'flows', 'evolution', 'ideas'] as const
+export const CORE_FEATURES = ['conversation-session-cleanup', 'chat-references', 'conversation-references', 'plugins', 'plugin-recommendations', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'browser', 'keep-awake', 'terminal-commands', 'bookmarks', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'durable-initial-message', 'task-contracts', 'flows', 'evolution', 'ideas', 'workbenches', 'task-archive', 'source-resolve-url', 'git-plugins'] as const
 // session-import: core lists the sessions agents ran outside Conclave and imports them as conversations (sessionImports.*).
 // agent-accounts: Claude and Codex sign in to several accounts, one active each, and a usage limit
 // moves the agent to the next with quota (accounts.*); usage readings name their account.
@@ -154,9 +160,14 @@ export const rpcMethods = {
   'plugins.list': { params: z.object({}), result: z.array(PluginInfo) },
   'plugins.install': { params: z.object({ source: PluginInstallSource }), result: PluginInfo },
   'plugins.update': { params: z.object({ id: PluginId }), result: PluginInfo },
+  'plugins.reload': { params: z.object({ id: PluginId }), result: PluginInfo },
   'plugins.setEnabled': { params: z.object({ id: PluginId, enabled: z.boolean() }), result: PluginInfo },
   'plugins.rollback': { params: z.object({ id: PluginId, version: PluginVersion }), result: PluginInfo },
   'plugins.uninstall': { params: z.object({ id: PluginId }), result: Ok },
+  'workbenches.list': { params: z.object({}), result: z.object({ spaces: z.array(WorkbenchSpace), templates: z.array(WorkbenchTemplate) }) },
+  'workbenches.save': { params: WorkbenchSpaceInput, result: WorkbenchSpace },
+  'workbenches.reorder': { params: z.object({ ids: z.array(SpaceId).min(1).max(50) }), result: Ok },
+  'workbenches.delete': { params: z.object({ id: SpaceId }), result: Ok },
   'agentProfiles.list': { params: z.object({}), result: z.array(AgentProfile) },
   'agentProfiles.save': { params: AgentProfileFields.extend({ id: z.string().uuid().optional() }), result: AgentProfile },
   'agentProfiles.archive': { params: z.object({ id: z.string().uuid(), archived: z.boolean() }), result: AgentProfile },
@@ -390,6 +401,10 @@ export const rpcMethods = {
   'tasks.handoff': { params: TaskRef.extend({ agent: AgentKind, note: z.string().max(10000), allowBypass: AllowBypass }).extend(HandoffOptions.shape), result: Task },
   'tasks.savePlan': { params: TaskRef.extend({ stageId: z.string().uuid(), requestId: z.string().min(1).max(200) }), result: Task },
   'tasks.delete': { params: TaskRef, result: Ok },
+  'tasks.archive': { params: z.object({ ids: z.array(z.string().min(1)).min(1).max(500), archived: z.boolean() }), result: z.array(Task) },
+  'tasks.archiveCompleted': { params: z.object({ spaceId: SpaceId.optional() }), result: z.object({ archived: z.number().int().nonnegative() }) },
+  'tasks.promoteTriage': { params: z.object({ ids: z.array(z.string().min(1)).min(1).max(50), mergeTitle: TaskTitle.optional() }), result: Task },
+  'tasks.monthlyDigest': { params: z.object({ spaceId: SpaceId.nullable().optional(), month: z.string().regex(/^\d{4}-\d{2}$/).optional() }), result: MonthlyDigestResult },
   // Appended on the server, so uploads that finish together do not overwrite each other.
   'tasks.addImages': { params: TaskRef.extend({ images: z.array(ImageRef).min(1).max(MAX_TASK_IMAGES) }), result: Task },
   'tasks.updateImage': { params: TaskRef.extend({ attachmentId: AttachmentId, name: ImageRef.shape.name }), result: Task },
@@ -429,7 +444,8 @@ export const rpcMethods = {
       agentPreset: z.string().trim().min(1).max(100).optional(),
       // The model provider it runs on (Conversation.modelProvider), which must serve the agent; a
       // helper runs on its parent's. Needs model-providers.
-      modelProvider: ModelProviderId.optional()
+      modelProvider: ModelProviderId.optional(),
+      spaceId: SpaceId.optional()
     }),
     result: Conversation
   },
@@ -848,7 +864,7 @@ export const rpcMethods = {
   'sources.inbox': { params: z.object({}), result: z.array(SourceInbox) },
   'sources.refresh': { params: InstanceRef, result: SourceInbox },
   // Turns an issue into a pending task that carries the issue's text as a snapshot.
-  'sources.import': { params: IssueRef.extend({ agent: AgentKind.nullable().optional() }), result: Task },
+  'sources.import': { params: IssueRef.extend({ agent: AgentKind.nullable().optional(), spaceId: SpaceId.optional(), triage: z.boolean().optional() }), result: Task },
   // Opens a conversation to look into an issue, handed the issue's text the way a handoff is, in
   // a mode that reads and plans unless another is asked for.
   'sources.investigate': {
@@ -861,6 +877,32 @@ export const rpcMethods = {
       note: z.string().trim().max(100000).optional(),
       references: z.array(ChatReference).max(1000).optional(),
       allowBypass: AllowBypass,
+      permissionMode: ChatPermissionMode.optional(),
+      model: z.string().trim().min(1).max(200).optional(),
+      effort: z.string().trim().min(1).max(200).optional(),
+      modelProvider: ModelProviderId.optional(),
+      spaceId: SpaceId.optional()
+    }),
+    result: Conversation
+  },
+  'sources.resolveUrl': { params: z.object({ url: z.string().trim().min(1).max(2000), spaceId: SpaceId.optional() }), result: ResolvedSourceUrl },
+  'sources.importUrl': {
+    params: z.object({
+      url: z.string().trim().min(1).max(2000),
+      spaceId: SpaceId.optional(),
+      triage: z.boolean().optional(),
+      agent: AgentKind.nullable().optional(),
+      repos: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS).optional()
+    }),
+    result: Task
+  },
+  'sources.investigateUrl': {
+    params: z.object({
+      url: z.string().trim().min(1).max(2000),
+      spaceId: SpaceId.optional(),
+      agent: AgentKind.optional(),
+      projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS).optional(),
+      note: z.string().trim().max(100000).optional(),
       permissionMode: ChatPermissionMode.optional(),
       model: z.string().trim().min(1).max(200).optional(),
       effort: z.string().trim().min(1).max(200).optional(),
@@ -932,6 +974,7 @@ export const rpcNotifications = {
   // Worktrees were cleaned, or their sizes counted: list them again.
   'worktrees.changed': z.object({}),
   'plugins.changed': z.object({ plugins: z.array(PluginInfo) }),
+  'workbenches.changed': z.object({ spaces: z.array(WorkbenchSpace), templates: z.array(WorkbenchTemplate) }),
   'sources.listChanged': z.object({ sources: z.array(SourceDescriptor) }),
   'sources.inboxChanged': z.object({ inbox: SourceInbox }),
   // Sent only to the connection that started the flow.

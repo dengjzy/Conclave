@@ -353,8 +353,19 @@ export class ConversationService {
   // The user's model providers, for a conversation started on one; without them none can be.
   private providers: ModelProviderStore | null = null
   private accounts: (Pick<AgentAccountStore, 'launch' | 'activeOf'> & Partial<Pick<AgentAccountStore, 'validateLaunch'>>) | null = null
+  private workbenches: { defaultsFor(spaceId?: string | null, agent?: AgentKind | null): { spaceId: string; preferredAccount: string | null; modelProvider: string | null; mcpServers: string[] | null } } | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf'> & Partial<Pick<AgentAccountStore, 'validateLaunch'>>): void { this.accounts = accounts }
+  setWorkbenches(workbenches: { defaultsFor(spaceId?: string | null, agent?: AgentKind | null): { spaceId: string; preferredAccount: string | null; modelProvider: string | null; mcpServers: string[] | null } }): void {
+    this.workbenches = workbenches
+  }
+
+  private resolveAccountFor(conversation: Pick<Conversation, 'agent' | 'spaceId' | 'preferredAccount'>, agent: AgentKind): string | undefined {
+    const fromSpace = this.workbenches?.defaultsFor(conversation.spaceId, agent).preferredAccount
+    if (fromSpace) return fromSpace
+    if (agent === conversation.agent && conversation.preferredAccount) return conversation.preferredAccount
+    return undefined
+  }
 
   // What the agent's next stage here runs on (see decideRoute).
   private routeFor(conversation: Pick<Conversation, 'id' | 'modelProvider'>, agent: AgentKind): RouteDecision {
@@ -609,7 +620,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; mcpServers?: readonly string[] | null; parentId?: string; callId?: string; readOnly?: boolean; referencePaths?: readonly string[] } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string; spaceId?: string; profile?: AgentProfile; mcpServers?: readonly string[] | null; parentId?: string; callId?: string; readOnly?: boolean; referencePaths?: readonly string[] } = {},
     routine: { id: string; title: string } | null = null,
     id: string = randomUUID(),
     discussion: { id: string; title: string } | null = null,
@@ -635,21 +646,29 @@ export class ConversationService {
       const currentParent = this.get(parent.id)
       if (this.retiring.has(parent.id) || !canHaveHelper(currentParent) || this.store.helper(parent.id)) throw new Rejection('invalid-params', '不能创建小助手或已有小助手')
       this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), null, null, null, parent.id)
+      this.store.setSpace(id, currentParent.spaceId ?? 'default', this.resolveAccountFor(currentParent, agent) ?? null)
       this.store.setModelProvider(id, modelProvider)
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort } })
       if (start.mcpServers !== undefined) this.store.setMcpServers(id, start.mcpServers)
+      else if (currentParent.mcpServers !== undefined) this.store.setMcpServers(id, currentParent.mcpServers)
       this.changed(this.get(id))
       return start.deferStart ? this.get(id) : this.start(id, agent, '', false)
     }
     if (projectPaths.length > MAX_TASK_REPOS) throw new Rejection('too-many-projects')
+    const inheritedSpaceId = start.spaceId ?? (start.parentId ? this.store.get(start.parentId)?.spaceId : undefined)
+    const spaceDefaults = inheritedSpaceId ? this.workbenches?.defaultsFor(inheritedSpaceId, agent) : null
+    const effectiveModelProvider = start.modelProvider ?? spaceDefaults?.modelProvider ?? undefined
+    const effectiveMcpServers = start.mcpServers !== undefined
+      ? start.mcpServers
+      : (spaceDefaults?.mcpServers !== null && spaceDefaults?.mcpServers !== undefined ? spaceDefaults.mcpServers : undefined)
     const { permissionMode, model, effort, worktree = false, branch } = start
     const readOnly = Boolean(start.readOnly || discussion || start.profile?.capability === 'readOnly' || squad?.readOnly)
     this.checkReadOnly(agent, readOnly, Boolean(discussion))
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
     if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
-    if (start.modelProvider) this.requireProvider(start.modelProvider, agent)
-    await this.validateStartOptions(agent, { permissionMode, model, effort }, start.modelProvider)
+    if (effectiveModelProvider) this.requireProvider(effectiveModelProvider, agent)
+    await this.validateStartOptions(agent, { permissionMode, model, effort }, effectiveModelProvider)
     const resolved = await resolveProjects(projectPaths)
     const { picked } = resolved
     const primary = resolved.projects[0]
@@ -684,9 +703,12 @@ export class ConversationService {
     this.deletion.requireWritable(id)
     if (start.parentId) this.deletion.requireWritable(start.parentId)
     const created = this.store.create(agent, workspace, projects, id, starts, null, routine, discussion)
-    if (start.modelProvider) this.store.setModelProvider(id, start.modelProvider)
+    if (spaceDefaults || inheritedSpaceId) {
+      this.store.setSpace(id, spaceDefaults?.spaceId ?? inheritedSpaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
+    }
+    if (effectiveModelProvider) this.store.setModelProvider(id, effectiveModelProvider)
     if (start.profile) this.store.setProfile(id, start.profile, start.parentId ?? null, start.callId ?? null)
-    if (start.mcpServers !== undefined) this.store.setMcpServers(id, start.mcpServers)
+    if (effectiveMcpServers !== undefined) this.store.setMcpServers(id, effectiveMcpServers)
     if (readOnly) this.store.setWorkspaceReadOnly(id, true)
     if (start.referencePaths?.length) this.store.setReferencePaths(id, start.referencePaths)
     if (squad) this.store.setSquad(id, squad.runId, squad.readOnly)
@@ -766,20 +788,32 @@ export class ConversationService {
 
   // A task's chat: made on the task's first start, then moved to wherever its agent works next.
   // Resolves once the agent can take a message, which the task then sends.
-  async startForTask(task: { id: string; title: string; agent: AgentKind }, launch: TaskChatLaunch): Promise<Conversation> {
+  async startForTask(task: { id: string; title: string; agent: AgentKind; spaceId?: string }, launch: TaskChatLaunch): Promise<Conversation> {
     this.checkReadOnly(task.agent, Boolean(launch.workspaceReadOnly))
     const cwd = await realpath(launch.cwd)
     const extraDirs = await Promise.all(launch.extraDirs.map((dir) => realpath(dir)))
     const projectPaths = [cwd, ...extraDirs]
     const referencePaths = await Promise.all((launch.referenceDirs ?? []).map((dir) => realpath(dir)))
     const existing = this.store.byTask(task.id)
+    const spaceDefaults = task.spaceId ? this.workbenches?.defaultsFor(task.spaceId, task.agent) : null
+    const initialModelProvider = launch.modelProvider ?? (!existing ? (spaceDefaults?.modelProvider ?? undefined) : undefined)
     // The provider is settled with the conversation: a later start may only name the same one.
     if (existing && launch.modelProvider !== undefined && launch.modelProvider !== (existing.modelProvider ?? null)) {
       throw new Rejection('model-provider-fixed', '任务的服务商在第一次启动时已定下')
     }
-    if (!existing && launch.modelProvider) this.requireProvider(launch.modelProvider, task.agent)
+    if (!existing && initialModelProvider) this.requireProvider(initialModelProvider, task.agent)
     const conversation = existing ?? this.store.create(task.agent, cwd, projectPaths, randomUUID(), {}, { id: task.id, title: task.title })
-    if (!existing && launch.modelProvider) this.store.setModelProvider(conversation.id, launch.modelProvider)
+    if (!existing) {
+      if (spaceDefaults || task.spaceId) {
+        this.store.setSpace(conversation.id, spaceDefaults?.spaceId ?? task.spaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
+      }
+      if (spaceDefaults?.mcpServers !== null && spaceDefaults?.mcpServers !== undefined) {
+        this.store.setMcpServers(conversation.id, spaceDefaults.mcpServers)
+      }
+      if (initialModelProvider) this.store.setModelProvider(conversation.id, initialModelProvider)
+    } else if (task.spaceId && task.spaceId !== existing.spaceId) {
+      this.store.setSpace(conversation.id, spaceDefaults?.spaceId ?? task.spaceId, spaceDefaults?.preferredAccount ?? null)
+    }
     const { id } = conversation
     if (launch.profile) this.store.setProfile(id, launch.profile)
     if (this.launching.has(id)) throw new Rejection('conversation-running')
@@ -916,7 +950,8 @@ export class ConversationService {
   async leaveSpentAccount(id: string): Promise<void> {
     const current = this.get(id)
     const stage = this.store.latestStage(id, current.agent)
-    if (!this.accounts || !stage?.account || stage.route || stage.account === this.accounts.activeOf(current.agent)) return
+    const targetAccount = this.accounts ? (this.resolveAccountFor(current, current.agent) ?? this.accounts.activeOf(current.agent)) : null
+    if (!this.accounts || !stage?.account || stage.route || stage.account === targetAccount) return
     if (!current.sessionId || this.launching.has(id) || !this.chats.idle(id)) return
     await this.stop(id)
   }
@@ -973,7 +1008,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass: boolean | undefined,
-    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; modelProvider?: string },
+    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; modelProvider?: string; spaceId?: string },
     issue: { source: TaskSource; title: string; brief: string; readable: readonly string[] },
     note: string,
     references?: ChatReference[]
@@ -1050,6 +1085,8 @@ export class ConversationService {
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
     const id = randomUUID()
     const created = this.store.create(agent, source.workspacePath, source.projectPaths, id, this.store.projectStarts(sourceId))
+    this.store.setSpace(id, source.spaceId ?? 'default', this.resolveAccountFor(source, agent) ?? null)
+    if (source.mcpServers !== undefined) this.store.setMcpServers(id, source.mcpServers)
     this.store.setForkedFrom(id, sourceId)
     this.store.setModelProvider(id, source.modelProvider ?? null)
     this.store.setChatOptions(id, this.store.chatOptions(sourceId))
@@ -1169,7 +1206,7 @@ export class ConversationService {
       await writeFile(handoffPath, buildHandoff(current, messages, note, current.agent, agent), { mode: 0o600 })
     }
     if (launch.brief) handoffPath = launch.brief
-    const account = route ? null : await this.accounts?.launch(agent) ?? null
+    const account = route ? null : await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
     const stageId = randomUUID()
     const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
@@ -1199,7 +1236,7 @@ export class ConversationService {
       recordPath = path.join(directory, `${randomUUID()}.md`)
       await writeFile(recordPath, buildForkRecord(current, messages, agent), { mode: 0o600 })
     }
-    const account = route ? null : await this.accounts?.launch(agent) ?? null
+    const account = route ? null : await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
     const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, route, account?.id ?? null)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
     return this.startChat(current, stage, native, recordPath === null ? null : { path: recordPath, note: '', fork: true }, [], whole ? WHOLE_SESSION_FORK : native ? fork.at : null, provider, account)

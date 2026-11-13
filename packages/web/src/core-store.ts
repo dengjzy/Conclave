@@ -34,8 +34,19 @@ import {
   type ChatSettings,
   type Environment,
   type EvolutionStatus,
-  type ScheduledRun
+  type ScheduledRun,
+  type WorkbenchSpace,
+  type WorkbenchTemplate,
+  spaceIdOf
 } from '@conclave/protocol'
+import {
+  FALLBACK_DEFAULT_SPACE,
+  FALLBACK_GENERAL_TEMPLATE,
+  filterConversationsForSpace,
+  filterTaskMapForSpace,
+  resolveActiveSpace,
+  resolveSpaceTemplate
+} from './workbench-filter'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
 import { usePreferences } from './preferences'
@@ -193,6 +204,10 @@ export type CoreState = {
   // The user's model providers (Settings → 服务商), on a core that keeps them.
   modelProviders: ModelProvider[]
   login: LoginState | null
+  spaces: WorkbenchSpace[]
+  templates: WorkbenchTemplate[]
+  workbenchDialogOpen: boolean
+  editingSpaceId: string | null
 }
 
 export const useCore = create<CoreState>()(() => ({
@@ -270,7 +285,11 @@ export const useCore = create<CoreState>()(() => ({
   skillRepos: [],
   mcpServers: [],
   modelProviders: [],
-  login: null
+  login: null,
+  spaces: [FALLBACK_DEFAULT_SPACE],
+  templates: [FALLBACK_GENERAL_TEMPLATE],
+  workbenchDialogOpen: false,
+  editingSpaceId: null
 }))
 
 // One side of the room beside the content at a time: the terminal, ports or files panel, or an inspector.
@@ -668,10 +687,61 @@ function finishedUnseen(s: CoreState, previous: Conversation | undefined, next: 
 // An issue as the new-conversation page shows it: which inbox it is in, and what to call it.
 export type DraftIssue = { provider: string; instance: string; key: string; title: string; url: string; source: string }
 
-// `projects`: what the page starts with, as from a project's group; without, it starts with none.
+export function activeSpaceSnapshot(state = useCore.getState()): {
+  space: WorkbenchSpace
+  template: WorkbenchTemplate
+} {
+  const activeSpaceId = usePreferences.getState().activeSpaceId
+  const space = resolveActiveSpace(state.spaces, activeSpaceId)
+  return { space, template: resolveSpaceTemplate(space, state.templates) }
+}
+
+export function useActiveSpace(): { space: WorkbenchSpace; template: WorkbenchTemplate } {
+  const activeSpaceId = usePreferences((p) => p.activeSpaceId)
+  const spaces = useCore((s) => s.spaces)
+  const templates = useCore((s) => s.templates)
+  return useMemo(() => {
+    const space = resolveActiveSpace(spaces, activeSpaceId)
+    return { space, template: resolveSpaceTemplate(space, templates) }
+  }, [spaces, templates, activeSpaceId])
+}
+
+export function switchSpace(spaceId: string): void {
+  usePreferences.setState({ activeSpaceId: spaceId, splitPanes: [], splitLast: [] })
+  useCore.setState((s) => {
+    const selectedTask = s.selectedId ? s.tasks[s.selectedId] : undefined
+    const selectedConversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
+    const taskMismatch = selectedTask !== undefined && spaceIdOf(selectedTask) !== spaceId
+    const convMismatch = selectedConversation !== undefined && spaceIdOf(selectedConversation) !== spaceId
+    return {
+      ...(taskMismatch ? { selectedId: null, view: 'detail' as const } : {}),
+      ...(convMismatch ? { selectedConversationId: null } : {}),
+      ...(s.conversationDraft
+        ? {
+            conversationDraftKey: crypto.randomUUID(),
+            conversationDraftProjects: null,
+            conversationDraftIssue: null,
+            conversationDraftFrom: null
+          }
+        : {})
+    }
+  })
+}
+
+export function openWorkbenchDialog(spaceId: string | null = null): void {
+  dismissError()
+  useCore.setState({ workbenchDialogOpen: true, editingSpaceId: spaceId })
+}
+
+export function closeWorkbenchDialog(): void {
+  useCore.setState({ workbenchDialogOpen: false, editingSpaceId: null })
+}
+
+// `projects`: what the page starts with, as from a project's group; without, it starts with the active space's defaults.
 // `issue`: the inbox issue the conversation is opened to look into.
 export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null): void {
-  useCore.setState({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from })
+  const effectiveProjects = projects ?? (activeSpaceSnapshot().space.projectPaths.length > 0 ? activeSpaceSnapshot().space.projectPaths : undefined)
+  useCore.setState({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: effectiveProjects ? { paths: [...effectiveProjects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from })
 }
 
 export function conversationDraftVisible(state: Pick<CoreState, 'section' | 'conversationDraft' | 'selectedConversationId' | 'settingsOpen' | 'overviewOpen' | 'inboxOpen' | 'worktreesOpen' | 'routinesOpen'>): boolean {
@@ -824,7 +894,12 @@ export function useActionableItems(): ActionableItem[] {
   const conversations = useCore((s) => s.conversations)
   const mode = useCore((s) => s.attentionSummaryMode)
   const schedules = useCore((s) => s.schedules)
-  return useMemo(() => actionableItems({ tasks, conversations, schedules }, mode === 'complete'), [tasks, conversations, schedules, mode, getLocale()])
+  const { space } = useActiveSpace()
+  return useMemo(() => {
+    const scopedTasks = filterTaskMapForSpace(tasks, space.id)
+    const scopedConversations = filterConversationsForSpace(conversations, space.id)
+    return actionableItems({ tasks: scopedTasks, conversations: scopedConversations, schedules }, mode === 'complete')
+  }, [tasks, conversations, schedules, mode, space.id, getLocale()])
 }
 
 export function setOverviewView(view: OverviewPane): void {
@@ -846,13 +921,25 @@ export function useOverview(): Overview {
   const routines = useCore((s) => s.routines)
   const schedules = useCore((s) => s.schedules)
   const mode = useCore((s) => s.attentionSummaryMode)
+  const { space } = useActiveSpace()
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(timer)
   }, [])
-  return useMemo(() => overview({ tasks, conversations, unseen, routines, schedules, now,
-    includeTaskSummaries: mode === 'complete' }), [tasks, conversations, unseen, routines, schedules, now, mode, getLocale()])
+  return useMemo(() => {
+    const scopedTasks = filterTaskMapForSpace(tasks, space.id)
+    const scopedConversations = filterConversationsForSpace(conversations, space.id)
+    return overview({
+      tasks: scopedTasks,
+      conversations: scopedConversations,
+      unseen,
+      routines,
+      schedules,
+      now,
+      includeTaskSummaries: mode === 'complete'
+    })
+  }, [tasks, conversations, unseen, routines, schedules, now, mode, space.id, getLocale()])
 }
 
 export function openAttentionItem(item: ActionableItem): void {
@@ -1297,6 +1384,13 @@ export function startCoreConnection(): void {
         rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
         rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
+        rpc.on('workbenches.changed', ({ spaces, templates }) => {
+          useCore.setState({ spaces, templates })
+          const activeSpaceId = usePreferences.getState().activeSpaceId
+          if (!spaces.some((space) => space.id === activeSpaceId)) {
+            switchSpace(FALLBACK_DEFAULT_SPACE.id)
+          }
+        })
         rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs })
@@ -1335,6 +1429,7 @@ export function startCoreConnection(): void {
         if (rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         const accounts = rpc.features.includes('agent-accounts') ? await rpc.call('accounts.list', {}).catch(() => null) : null
+        const workbenches = rpc.features.includes('workbenches') ? await rpc.call('workbenches.list', {}).catch(() => null) : null
         if (rpc.features.includes('environment')) void rpc.call('system.environment', {}).then((environment) => useCore.setState({ environment })).catch(() => {})
         if (rpc.features.includes('evolution')) void rpc.call('evolution.status', {}).then((evolutionStatus) => useCore.setState({ evolutionStatus })).catch(() => {})
         useCore.setState((s) => ({
@@ -1348,6 +1443,7 @@ export function startCoreConnection(): void {
           attentionSummaryLoading: false,
           attentionSummaryError: summaryError,
           accounts,
+          ...(workbenches ? { spaces: workbenches.spaces, templates: workbenches.templates } : {}),
           ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
           sources,
           modelProviders,

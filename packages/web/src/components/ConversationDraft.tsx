@@ -1,7 +1,7 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { agentDescriptor, ChatPermissionMode, type AgentKind, type ChatCatalog, type ExternalSession } from '@conclave/protocol'
-import { closeConversationDraft, perform, selectConversation, setNewTaskOpen, setSettingsOpen, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
+import { closeConversationDraft, perform, selectConversation, setNewTaskOpen, setSettingsOpen, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
@@ -58,13 +58,14 @@ export function ConversationDraft() {
   const installed = useInstalledAgents()
   const recommendation = useRecommendation(installed)
   const from = useCore((s) => s.conversationDraftFrom)
+  const { space } = useActiveSpace()
   const initial = from?.configuration
   const composerId = from?.key ?? null
-  const defaultAgentKind = initial?.agent ?? defaultAgent(useCore.getState().tasks, useCore.getState().conversations)
+  const defaultAgentKind = initial?.agent ?? space.defaultAgent ?? defaultAgent(useCore.getState().tasks, useCore.getState().conversations)
   const [agent, setAgent] = useState<AgentKind | null>(() => defaultAgentKind ?? null)
   // Asked for again while the page is open (another project's ＋), it takes the new ones.
   const requested = useCore((s) => s.conversationDraftProjects)
-  const [projectPaths, setProjectPaths] = useState<string[]>(() => [...(requested?.paths ?? [])])
+  const [projectPaths, setProjectPaths] = useState<string[]>(() => [...(requested?.paths ?? space.projectPaths)])
   useEffect(() => { if (requested) setProjectPaths([...requested.paths]) }, [requested])
   const investigateSupported = useSourceInvestigateSupported()
   const draftIssue = useCore((s) => s.conversationDraftIssue)
@@ -88,7 +89,7 @@ export function ConversationDraft() {
     [initial.agent]: { model: initial.model ?? undefined, effort: initial.effort ?? undefined }
   } : {})
   // The model provider picked, for whichever agent it serves; null is the agent's own account.
-  const [providerId, setProviderId] = useState<string | null>(() => initial?.modelProvider ?? null)
+  const [providerId, setProviderId] = useState<string | null>(() => initial?.modelProvider ?? space.modelProvider ?? null)
   const providers = useCore((s) => s.modelProviders)
   const accounts = useCore((s) => s.accounts)
   const environment = useCore((s) => s.environment)
@@ -208,7 +209,7 @@ export function ConversationDraft() {
   }
   // A start on a provider spends its plan, not the agent's own quota.
   const quotaAllows = (kind: AgentKind) => providerOf(kind) !== null || confirmQuota(kind, modelFor(kind))
-  const where = { projectPaths, ...(inWorktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
+  const where = { spaceId: space.id, projectPaths, ...(inWorktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
   // The page is how a chat start begins, as settings choose; a terminal start has its dialog.
   const create = (allowSchedule = false) => {
     if (!agent || (!allowSchedule && !quotaAllows(agent))) return Promise.resolve(null)

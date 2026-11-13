@@ -156,3 +156,13 @@ export type SourceInbox = z.infer<typeof SourceInbox>
 export function sourceLabel(source: Pick<TaskSource, 'name' | 'key'>): string {
   return `${source.name} ${source.key}`
 }
+
+export const ResolvedSourceUrl = z.object({
+  provider: SourceId,
+  instance: SourceId,
+  sourceName: z.string().max(64),
+  issue: SourceIssue,
+  snapshot: SourceSnapshot,
+  alreadyTaskId: z.string().nullable().default(null)
+})
+export type ResolvedSourceUrl = z.infer<typeof ResolvedSourceUrl>

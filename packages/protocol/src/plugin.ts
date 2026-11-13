@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { MAX_ATTACHMENT_BYTES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourceProblem } from './source'
+import { WorkbenchContribution } from './workbench'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
@@ -10,20 +11,35 @@ export const PluginManifest = z.object({
   id: PluginId,
   version: PluginVersion,
   engines: z.object({ conclave: z.string().min(1).max(100) }),
-  contributes: z.object({ sources: z.array(PluginSource).min(1).max(16) }),
-  entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }),
+  contributes: z.object({
+    sources: z.array(PluginSource).max(16).default([]),
+    workbench: WorkbenchContribution.optional()
+  }).refine((contributes) => contributes.sources.length > 0 || contributes.workbench !== undefined, {
+    message: 'Plugin must contribute at least one source or workbench template'
+  }),
+  entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
+}).refine((manifest) => manifest.contributes.sources.length === 0 || manifest.entry !== undefined, {
+  message: 'Plugin contributing sources must declare entry.main',
+  path: ['entry']
 })
 
 export type PluginManifest = z.infer<typeof PluginManifest>
 export const PluginInstallSource = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }),
-  z.object({ kind: z.literal('github'), repository: z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/), tag: z.string().min(1).max(128).optional(), asset: z.string().min(1).max(200).optional() })
+  z.object({ kind: z.literal('github'), repository: z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/), tag: z.string().min(1).max(128).optional(), asset: z.string().min(1).max(200).optional() }),
+  z.object({
+    kind: z.literal('git'),
+    url: z.string().trim().min(1).max(2000),
+    ref: z.string().trim().min(1).max(128).optional(),
+    subdir: z.string().trim().min(1).max(400).optional()
+  })
 ])
 export type PluginInstallSource = z.infer<typeof PluginInstallSource>
 export const PluginInfo = z.object({
   id: PluginId, version: PluginVersion, enabled: z.boolean(),
   sources: z.array(PluginSource), versions: z.array(PluginVersion),
+  workbench: WorkbenchContribution.nullable().optional(),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable()
 })

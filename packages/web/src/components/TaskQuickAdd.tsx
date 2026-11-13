@@ -1,43 +1,58 @@
-import { t, tr } from '../i18n'
+import { getLocale, t, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import type { AgentKind } from '@conclave/protocol'
-import { perform, setNewTaskOpen, useCore } from '../core-store'
+import { activeSpaceSnapshot, perform, selectConversation, setNewTaskOpen, useActiveSpace, useCore } from '../core-store'
 import { defaultAgent } from '../default-agent'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
-import { useInstalledAgents } from '../installed-agents'
+import { currentInstalledAgents, useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { latestProjects } from '../task-board'
+import { activeBoardTasks, detectOmnibarUrl } from '../workbench-filter'
 import { ChatPicker } from './ChatPicker'
-import { AgentIcon, FolderIcon } from './icons'
+import { startOptions } from './ConversationActions'
+import { AgentIcon, FolderIcon, LinkIcon, SparkIcon } from './icons'
 import { parentDir, projectName, projectNames } from './ProjectPicker'
 
-// What is being written, kept while the board is away so a half-written title is still there.
-// Projects and agent are null until the first open, which takes them from the latest task; after
-// that they stay as picked, since a batch of tasks usually shares them.
-type QuickAdd = { open: boolean; title: string; repos: readonly string[] | null; agent: AgentKind | null | undefined }
-const useQuickAdd = create<QuickAdd>(() => ({ open: false, title: '', repos: null, agent: undefined }))
+type QuickAdd = {
+  open: boolean
+  title: string
+  repos: readonly string[] | null
+  agent: AgentKind | null | undefined
+  triage: boolean
+}
+const useQuickAdd = create<QuickAdd>(() => ({
+  open: false,
+  title: '',
+  repos: null,
+  agent: undefined,
+  triage: false
+}))
 
 export function openQuickAdd(): void {
-  const { tasks, conversations } = useCore.getState()
+  const state = useCore.getState()
+  const { space } = activeSpaceSnapshot(state)
+  const scopedTasks = activeBoardTasks(Object.values(state.tasks), space.id)
   useQuickAdd.setState((s) => ({
     open: true,
-    repos: s.repos ?? latestProjects(Object.values(tasks)),
-    agent: s.agent === undefined ? defaultAgent(tasks, conversations) : s.agent
+    repos: s.repos ?? (space.projectPaths.length > 0 ? [...space.projectPaths] : latestProjects(scopedTasks)),
+    agent: s.agent === undefined ? (space.defaultAgent ?? defaultAgent(state.tasks, state.conversations)) : s.agent
   }))
 }
 
-// Writing a task down at the top of the pending column: Enter creates it and leaves the field for
-// the next, Shift+Enter carries it into the full dialog, Esc or a click elsewhere folds it away.
 export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void }) {
-  const { open, title, repos, agent } = useQuickAdd()
+  const { open, title, repos, agent, triage } = useQuickAdd()
   const connected = useCore((s) => s.connection === 'connected')
+  const urlResolveSupported = useCore((s) => s.rpc?.features.includes('source-resolve-url') ?? false)
+  const { space } = useActiveSpace()
   const editor = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false)
   const fold = useCallback(() => useQuickAdd.setState({ open: false }), [])
 
-  // A click outside folds it, but not one in a menu it opened, which is portaled elsewhere.
+  const triageLabel = t('Triage.tab')
+  const detectedUrl = urlResolveSupported ? detectOmnibarUrl(title) : null
+
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent) => {
@@ -47,7 +62,6 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [open, fold])
 
-  // The title grows with what is written rather than scrolling inside one line.
   useLayoutEffect(() => {
     const element = input.current
     if (!element) return
@@ -61,15 +75,70 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
 
   if (!open) {
     return (
-      <button type="button" className="task-quick-add-row" onClick={openQuickAdd}>{tr('TaskQuickAdd.writeATask', { value1: <kbd>N</kbd> })}</button>
+      <button type="button" className="task-quick-add-row" onClick={openQuickAdd}>
+        {tr('TaskQuickAdd.writeATask', { value1: <kbd>N</kbd> })}
+      </button>
     )
   }
 
   const draft = { title: title.trim(), repos: repos ?? [], agent: agent ?? null }
+
+  const importDetectedUrl = async (asTriage: boolean) => {
+    if (!detectedUrl || busy || !connected) return
+    setBusy(true)
+    const created = await perform((rpc) =>
+      rpc.call('sources.importUrl', {
+        url: detectedUrl,
+        spaceId: space.id,
+        triage: asTriage,
+        repos: [...draft.repos],
+        agent: draft.agent
+      })
+    )
+    setBusy(false)
+    if (!created) return
+    useQuickAdd.setState({ title: '' })
+    onCreated(created.id)
+    input.current?.focus()
+  }
+
+  const investigateDetectedUrl = async () => {
+    const chosenAgent = draft.agent ?? space.defaultAgent ?? currentInstalledAgents()[0] ?? null
+    if (!detectedUrl || !chosenAgent || busy || !connected) return
+    setBusy(true)
+    const opened = await perform((rpc) =>
+      rpc.call('sources.investigateUrl', {
+        url: detectedUrl,
+        agent: chosenAgent,
+        spaceId: space.id,
+        projectPaths: [...draft.repos],
+        ...startOptions(),
+        ...(space.modelProvider ? { modelProvider: space.modelProvider } : {})
+      })
+    )
+    setBusy(false)
+    if (!opened) return
+    useQuickAdd.setState({ open: false, title: '' })
+    useCore.setState((s) => ({ conversations: { ...s.conversations, [opened.id]: opened } }))
+    selectConversation(opened.id)
+  }
+
   const createTask = async () => {
     if (!draft.title || busy || !connected) return
+    if (detectedUrl) {
+      await importDetectedUrl(triage)
+      return
+    }
     setBusy(true)
-    const task = await perform((rpc) => rpc.call('tasks.create', { title: draft.title, repos: [...draft.repos], agent: draft.agent }))
+    const task = await perform((rpc) =>
+      rpc.call('tasks.create', {
+        title: draft.title,
+        spaceId: space.id,
+        triage,
+        repos: [...draft.repos],
+        agent: draft.agent
+      })
+    )
     setBusy(false)
     if (!task) return
     useQuickAdd.setState({ title: '' })
@@ -84,9 +153,9 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
         className="task-quick-add-title"
         rows={1}
         aria-label={t('TaskQuickAdd.newTaskTitle')}
-        placeholder={t('TaskQuickAdd.whatNeedsDoingOneSentenceIsEnough')}
+        placeholder={urlResolveSupported ? t('Omnibar.placeholder') : t('TaskQuickAdd.whatNeedsDoingOneSentenceIsEnough')}
         value={title}
-        maxLength={200}
+        maxLength={300}
         onChange={(event) => useQuickAdd.setState({ title: event.target.value.replace(/\n/g, ' ') })}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return
@@ -103,9 +172,54 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
           }
         }}
       />
+
+      {detectedUrl && (
+        <div className="omnibar-url-bar" role="region" aria-label={t('Omnibar.detectedUrl')}>
+          <span className="omnibar-url-badge">
+            <LinkIcon />
+            <span>{t('Omnibar.detectedUrl')}</span>
+          </span>
+          <div className="omnibar-url-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy}
+              onClick={() => void investigateDetectedUrl()}
+            >
+              <SparkIcon />
+              {t('Omnibar.pullAndAnalyze')}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={busy}
+              onClick={() => void importDetectedUrl(false)}
+            >
+              {t('Omnibar.pullToBoard')}
+            </button>
+            <button
+              type="button"
+              className="button ghost"
+              disabled={busy}
+              onClick={() => void importDetectedUrl(true)}
+            >
+              {t('Omnibar.saveToTriage', { triage: triageLabel })}
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="task-quick-add-picks">
         <ProjectPick repos={draft.repos} />
         <AgentPick agent={draft.agent} />
+        <button
+          type="button"
+          className="task-board-chip omnibar-triage-toggle"
+          aria-pressed={triage}
+          onClick={() => useQuickAdd.setState({ triage: !triage })}
+        >
+          {t('Omnibar.triageMode', { triage: triageLabel })}
+        </button>
       </div>
       <div className="task-quick-add-hint">
         <span>{tr('TaskQuickAdd.create', { value1: <kbd>↵</kbd> })}</span>
@@ -116,8 +230,6 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
   )
 }
 
-// One project for the new task, from those used lately; several, or none, in the full dialog too.
-// What it has now stays a choice, even several at once, as the latest task may have left it.
 function ProjectPick({ repos }: { repos: readonly string[] }) {
   const [recent, setRecent] = useState<readonly string[]>([])
   useEffect(() => {

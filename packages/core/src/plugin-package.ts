@@ -1,5 +1,8 @@
-import { mkdir, readdir, readFile, lstat, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, readFile, rm, lstat, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { fromBuffer } from 'yauzl'
 import { satisfies, valid, validRange } from 'semver'
 import { PluginManifest, type PluginInstallSource } from '@conclave/protocol'
@@ -7,8 +10,11 @@ import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
 
+const execFileAsync = promisify(execFile)
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 2048
+const IGNORED_DEV_DIRS = new Set(['.git', 'node_modules', 'src', 'test', 'tests', '.github', '.turbo', '.vscode', 'coverage'])
+const IGNORED_DEV_FILES = /^(?:\.gitignore|\.npmrc|\.editorconfig|\.prettierrc.*|eslint\.config\..*|vitest\.config\..*|tsconfig(?:\..+)?\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|.*\.(?:ts|tsx|mts|cts))$/i
 
 export function packagePath(root: string, name: string): string {
   if (!name || name.includes('\\') || name.includes(':') || name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '.' || /[. ]$/.test(part))) throw new Error('插件包包含不安全的路径')
@@ -33,24 +39,34 @@ export async function readManifest(root: string, conclaveVersion: string): Promi
     if (new Set(source.settings.map((field) => field.key)).size !== source.settings.length) throw new Error('插件重复声明了设置字段')
   }
   pluginEnvironment(manifest.env, {})
-  if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
-  const main = packagePath(root, manifest.entry.main)
-  if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
+  if (manifest.entry) {
+    if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
+    const main = packagePath(root, manifest.entry.main)
+    if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
+  }
+  for (const skillPath of manifest.contributes.workbench?.skillPaths ?? []) {
+    const resolved = packagePath(root, skillPath)
+    const skillStat = await lstat(resolved)
+    if (!skillStat.isFile() && !skillStat.isDirectory()) throw new Error(`找不到插件技能路径：${skillPath}`)
+  }
   return manifest
 }
 
-export async function copyPlugin(from: string, to: string): Promise<void> {
+export async function copyPlugin(from: string, to: string, options: { ignoreDevFiles?: boolean } = {}): Promise<void> {
   let bytes = 0
   let count = 0
   const seen = new Set<string>()
   const walk = async (folder: string, prefix: string) => {
     for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const source = path.join(folder, entry.name)
+      const info = await lstat(source)
+      if (info.isSymbolicLink()) throw new Error('插件仅支持纯 JS 包，不接受符号链接或二进制文件')
+      if (options.ignoreDevFiles && info.isDirectory() && IGNORED_DEV_DIRS.has(entry.name)) continue
+      if (options.ignoreDevFiles && info.isFile() && IGNORED_DEV_FILES.test(entry.name)) continue
       const name = `${prefix}${entry.name}`
       if (++count > MAX_FILES || seen.has(name.toLowerCase())) throw new Error('插件文件过多或重名')
       seen.add(name.toLowerCase())
       const target = packagePath(to, name)
-      const source = path.join(folder, entry.name)
-      const info = await lstat(source)
       if (info.isDirectory()) {
         await mkdir(target, { recursive: true, mode: 0o700 })
         await walk(source, `${name}/`)
@@ -179,12 +195,57 @@ async function releaseFromSite(source: GitHubSource): Promise<Release> {
   return { tag_name: tag, assets: [...links].map((href) => ({ name: decodeURIComponent(href.slice(href.lastIndexOf('/') + 1)), browser_download_url: `https://github.com${href}` })) }
 }
 
+async function resolvePluginFolder(root: string): Promise<string> {
+  const direct = await lstat(path.join(root, 'manifest.json')).catch(() => null)
+  if (direct?.isFile()) return root
+  const distPlugin = path.join(root, 'dist', 'plugin')
+  const built = await lstat(path.join(distPlugin, 'manifest.json')).catch(() => null)
+  if (built?.isFile()) return distPlugin
+  return root
+}
+
+async function stageGitPlugin(source: Extract<PluginInstallSource, { kind: 'git' }>, target: string): Promise<void> {
+  const url = source.url.trim()
+  if (!url || url.startsWith('-')) throw new Error('Git 仓库地址无效')
+  if (source.ref && source.ref.startsWith('-')) throw new Error('Git 分支或标签名无效')
+  const cloneRoot = await mkdtemp(path.join(os.tmpdir(), 'conclave-git-plugin-'))
+  const cloneDir = path.join(cloneRoot, 'repo')
+  try {
+    const args = ['clone', '--depth', '1']
+    if (source.ref) args.push('--branch', source.ref)
+    args.push('--', url, cloneDir)
+    try {
+      await execFileAsync('git', args, {
+        timeout: 60_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+      })
+    } catch (error) {
+      const detail = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.trim()
+        ? error.stderr.trim().split('\n').at(-1)
+        : (error instanceof Error ? error.message : String(error))
+      throw new Error(`克隆插件仓库失败：${detail}`)
+    }
+    const subRoot = source.subdir ? packagePath(cloneDir, source.subdir.replace(/^\/+|\/+$/g, '')) : cloneDir
+    const pluginFolder = await resolvePluginFolder(subRoot)
+    await copyPlugin(pluginFolder, target, { ignoreDevFiles: true })
+  } finally {
+    await rm(cloneRoot, { recursive: true, force: true })
+  }
+}
+
 export async function stagePlugin(source: PluginInstallSource, target: string): Promise<void> {
   if (source.kind === 'local') {
     const info = await lstat(source.path)
-    if (info.isDirectory()) await copyPlugin(source.path, target)
+    if (info.isDirectory()) {
+      const pluginFolder = await resolvePluginFolder(source.path)
+      await copyPlugin(pluginFolder, target, { ignoreDevFiles: true })
+    }
     else if (info.isFile() && info.size <= MAX_BYTES && /\.zip$/i.test(source.path)) await extractPlugin(await readFile(source.path), target)
     else throw new Error('请选择插件目录或 ZIP 文件')
+    return
+  }
+  if (source.kind === 'git') {
+    await stageGitPlugin(source, target)
     return
   }
   const release = await releaseOf(source)

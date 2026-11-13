@@ -33,6 +33,8 @@ import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
 import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { EvolutionDialog } from './components/EvolutionDialog'
+import { WorkbenchSwitcher } from './components/WorkbenchSwitcher'
+import { WorkbenchDialog } from './components/WorkbenchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
 import type { UtilityPanelKind } from './utility-panel-order'
@@ -64,6 +66,7 @@ export function App() {
   const error = useCore((s) => s.error)
   const newTaskOpen = useCore((s) => s.newTaskOpen)
   const evolutionOpen = useCore((s) => s.evolutionOpen)
+  const workbenchDialogOpen = useCore((s) => s.workbenchDialogOpen)
   const taskLaunchId = useCore((s) => s.taskLaunchId)
   const settingsOpen = useCore((s) => s.settingsOpen)
   const worktreesOpen = useCore((s) => s.worktreesOpen)
@@ -260,6 +263,7 @@ export function App() {
               onDrawerClose={() => setMobileDrawerOpen(false)}
               onItemSelect={onMobileSelect}
             >
+              <WorkbenchSwitcher />
               <OverviewEntry />
               <RoutinesEntry />
               <EnvironmentNotice />
@@ -305,6 +309,7 @@ export function App() {
       {fileQuickOpen && <FileQuickOpen />}
       {newTaskOpen && <NewTaskDialog />}
       {evolutionOpen && <EvolutionDialog />}
+      {workbenchDialogOpen && <WorkbenchDialog />}
       {taskLaunchId && <TaskLaunchDialog key={taskLaunchId} taskId={taskLaunchId} />}
       {loginOpen && <SourceLoginDialog />}
       <ProjectTrustDialog />

@@ -1,7 +1,7 @@
-import { t, tr } from '../i18n'
+import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { AgentKind, IMAGE_MIME_TYPES, type TaskImage } from '@conclave/protocol'
-import { dismissError, perform, selectTask, setNewTaskOpen, useCore } from '../core-store'
+import { dismissError, perform, selectTask, setNewTaskOpen, useActiveSpace, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
 import { AgentQuotaHint, useRecommendation } from './AgentQuota'
@@ -33,10 +33,19 @@ export function NewTaskDialog() {
   const imageInput = useRef<HTMLInputElement>(null)
   const ids = useId()
   // Opened on a task already begun (the board's quick add), it goes on from there.
+  const { space, template } = useActiveSpace()
   const [draft] = useState(() => useCore.getState().newTaskDraft)
   const [title, setTitle] = useState(draft?.title ?? '')
-  const [repos, setRepos] = useState<string[]>(() => [...(draft?.repos ?? [])])
-  const [agent, setAgent] = useState<AgentKind | null>(() => (draft ? draft.agent : null))
+  const [repos, setRepos] = useState<string[]>(() => [...(draft?.repos ?? space.projectPaths)])
+  const [agent, setAgent] = useState<AgentKind | null>(() => (draft ? draft.agent : space.defaultAgent))
+  const [triage, setTriage] = useState(false)
+  const [customFields, setCustomFields] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {}
+    for (const field of template.fields) {
+      if (field.default !== undefined) initial[field.key] = field.default
+    }
+    return initial
+  })
   const installed = useInstalledAgents()
   const recommended = useRecommendation(installed)?.agent ?? null
   const [dependsOn, setDependsOn] = useState<string[]>([])
@@ -92,6 +101,9 @@ export function NewTaskDialog() {
       rpc.call('tasks.create', {
         title: title.trim(),
         details: details.trim() ? details : undefined,
+        spaceId: space.id,
+        triage,
+        ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
         repos,
         dependsOn,
         agent,
@@ -103,7 +115,7 @@ export function NewTaskDialog() {
     if (!task) {
       return
     }
-    if (hasProject && autoRun && canAutoRun) {
+    if (!triage && hasProject && autoRun && canAutoRun) {
       await perform((rpc) => rpc.call('flows.start', { id: task.id }))
     }
     if (createMore) {
@@ -206,6 +218,50 @@ export function NewTaskDialog() {
             label={t('NewTaskDialog.taskDetails')}
             hint={t('NewTaskDialog.addDetailsMarkdownSupported')}
           />
+          {template.fields.length > 0 && (
+            <div className="workbench-custom-fields">
+              {template.fields.map((field) => {
+                const fieldLabel =
+                  getLocale() === 'en' && field.translations?.en?.label ? field.translations.en.label : field.label
+                const val = customFields[field.key] ?? ''
+                return (
+                  <label key={field.key} className="workbench-custom-field">
+                    <span className="settings-field-label">{fieldLabel}</span>
+                    {field.type === 'select' ? (
+                      <select
+                        className="input"
+                        value={val}
+                        onChange={(e) => setCustomFields((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      >
+                        <option value="">—</option>
+                        {(field.options ?? []).map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {getLocale() === 'en' && opt.translations?.en?.label ? opt.translations.en.label : opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : field.type === 'textarea' ? (
+                      <textarea
+                        className="input"
+                        rows={2}
+                        value={val}
+                        placeholder={field.placeholder ?? ''}
+                        onChange={(e) => setCustomFields((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      />
+                    ) : (
+                      <input
+                        className="input"
+                        type={field.type === 'url' ? 'url' : 'text'}
+                        value={val}
+                        placeholder={field.placeholder ?? ''}
+                        onChange={(e) => setCustomFields((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      />
+                    )}
+                  </label>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         {(images.length > 0 || uploading > 0) && (
@@ -290,8 +346,13 @@ export function NewTaskDialog() {
             }}
           />
           <span className="new-task-footer-spacer" />
-          {!hasProject && <span className="muted modal-created">{t('NewTaskDialog.backlogHint')}</span>}
-          {hasProject && canAutoRun && <label className="switch new-task-auto-run"><input type="checkbox" role="switch" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)} /><span className="switch-track" aria-hidden="true" /><span>{t('NewTaskDialog.autoRun')}</span></label>}
+          <label className="switch">
+            <input type="checkbox" role="switch" checked={triage} onChange={(e) => setTriage(e.target.checked)} />
+            <span className="switch-track" aria-hidden="true" />
+            <span>{t('Omnibar.triageMode', { triage: t('Triage.tab') })}</span>
+          </label>
+          {!triage && !hasProject && <span className="muted modal-created">{t('NewTaskDialog.backlogHint')}</span>}
+          {!triage && hasProject && canAutoRun && <label className="switch new-task-auto-run"><input type="checkbox" role="switch" checked={autoRun} onChange={(e) => setAutoRun(e.target.checked)} /><span className="switch-track" aria-hidden="true" /><span>{t('NewTaskDialog.autoRun')}</span></label>}
           <label className="switch">{tr('NewTaskDialog.createMore', { value1: <input type="checkbox" role="switch" checked={createMore} onChange={(e) => setCreateMore(e.target.checked)} />, value2: <span className="switch-track" aria-hidden="true" /> })}</label>
           {createMore && lastCreated && <span className="muted modal-created">{tr('NewTaskDialog.created', { lastCreated: lastCreated })}</span>}
           <button type="button" className="button primary modal-submit" disabled={!canSubmit} onClick={() => void submit()}>{!hasProject ? tr('NewTaskDialog.saveToBacklog', { value1: <kbd>{PRIMARY_KEY_LABEL}↵</kbd> }) : autoRun && canAutoRun ? t('NewTaskDialog.createAndRun') : tr('NewTaskDialog.createTask', { value1: <kbd>{PRIMARY_KEY_LABEL}↵</kbd> })}</button>

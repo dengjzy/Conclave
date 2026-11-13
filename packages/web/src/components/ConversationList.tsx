@@ -1,7 +1,8 @@
 import { localized, t, tr } from '../i18n'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Conversation } from '@conclave/protocol'
-import { openBeside, selectConversation, useCore, useSplitPanes } from '../core-store'
+import { openBeside, selectConversation, useActiveSpace, useCore, useSplitPanes } from '../core-store'
+import { filterConversationsForSpace } from '../workbench-filter'
 import { arrangeHistory, conversationHistory, historyGroupOf, historyMatches, shownHistoryRows, sortHistory, type ConversationHistoryEntry } from '../conversation-history'
 import { canSplit } from '../conversation-split'
 import { endConversationDrag, startConversationDrag } from '../conversation-drag'
@@ -179,7 +180,12 @@ function ViewMenu({ at, trigger, archived, onClose }: { at: MenuPoint; trigger: 
 export function ConversationList() {
   const now = useMinute()
   const [collapsed, setCollapsed] = useState(false)
-  const conversations = useCore((s) => s.conversations)
+  const allConversations = useCore((s) => s.conversations)
+  const { space } = useActiveSpace()
+  const conversations = useMemo(
+    () => filterConversationsForSpace(allConversations, space.id),
+    [allConversations, space.id]
+  )
   const selected = useCore((s) => s.selectedConversationId)
   const panes = useSplitPanes()
   // Opening beside the conversation in front: there has to be one, and another to put next to it.

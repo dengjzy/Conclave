@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { DEFAULT_INSTANCE, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@conclave/protocol'
 import { getLocale, t, tr } from '../i18n'
-import { openConversationDraft, perform, selectConversation, selectTask, useCore, useSourceInvestigateSupported } from '../core-store'
+import { openConversationDraft, perform, selectConversation, selectTask, useActiveSpace, useCore, useSourceInvestigateSupported } from '../core-store'
 import { defaultAgent } from '../default-agent'
 import { sourceProblemText } from '../labels'
 import { inboxKey, investigationProjects } from '../source-inboxes'
@@ -87,6 +87,7 @@ export function AgendaSourceChannel({
 }) {
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
+  const { space } = useActiveSpace()
   const investigateSupported = useSourceInvestigateSupported()
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [showDismissed, setShowDismissed] = useState(false)
@@ -117,7 +118,12 @@ export function AgendaSourceChannel({
   const importIssue = (key: string, openImmediately: boolean) =>
     act(key, async () => {
       const created = await perform((rpc) =>
-        rpc.call('sources.import', { ...target, key, agent: defaultAgent(tasks, conversations) })
+        rpc.call('sources.import', {
+          ...target,
+          key,
+          spaceId: space.id,
+          agent: space.defaultAgent ?? defaultAgent(tasks, conversations)
+        })
       )
       if (created && openImmediately) {
         selectTask(created.id)

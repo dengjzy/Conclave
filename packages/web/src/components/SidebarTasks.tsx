@@ -1,8 +1,9 @@
 import { t } from '../i18n'
 import { tasksWaitingOnUser } from '../attention'
-import { selectTask, setNewTaskOpen, useActionableItems, useCore, useTaskBoardOpen } from '../core-store'
+import { selectTask, setNewTaskOpen, useActionableItems, useActiveSpace, useCore, useTaskBoardOpen } from '../core-store'
 import { IS_MAC } from '../shortcut-keys'
 import { activeInboxes } from '../source-inboxes'
+import { filterInboxesForSpace, filterSourcesForSpace } from '../workbench-filter'
 import { CountBadge } from './CountBadge'
 import { BoardIcon, PlusIcon } from './icons'
 
@@ -12,15 +13,19 @@ export function SidebarTasks() {
   const inboxOpen = useCore((s) => s.inboxOpen)
   const sources = useCore((s) => s.sources)
   const inboxes = useCore((s) => s.inboxes)
+  const { space } = useActiveSpace()
   const open = boardOpen || inboxOpen
   const waitingTasks = tasksWaitingOnUser(useActionableItems())
-  const active = activeInboxes(sources, inboxes)
+  const scopedSources = filterSourcesForSpace(sources, space)
+  const scopedInboxes = filterInboxesForSpace(inboxes, space)
+  const active = activeInboxes(scopedSources, scopedInboxes)
   const remoteWaiting = active.reduce((sum, entry) => sum + entry.inbox.items.length, 0)
   const syncFailed = active.some((entry) => entry.inbox.problem !== null)
   const totalBadge = waitingTasks + remoteWaiting
+  const label = t('sidebar.tasks')
 
   return (
-    <nav className="sidebar-tasks" aria-label={t('sidebar.tasks')}>
+    <nav className="sidebar-tasks" aria-label={label}>
       <div className="sidebar-tasks-entry">
         <button
           type="button"
@@ -32,7 +37,7 @@ export function SidebarTasks() {
           onClick={() => selectTask(null)}
         >
           <BoardIcon />
-          <span>{t('sidebar.tasks')}</span>
+          <span>{label}</span>
           {syncFailed ? (
             <span className="inbox-entry-alert" title={t('SourceInboxView.syncFailed')}>!</span>
           ) : (

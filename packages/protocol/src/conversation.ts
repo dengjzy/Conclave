@@ -118,7 +118,11 @@ export const Conversation = z.object({
   // The model provider it was started on, fixed for good; null on the agents' own accounts. route:
   // what its agent's next stage runs on. Older cores leave both out.
   modelProvider: ModelProviderId.nullable().optional(),
-  route: ConversationRoute.nullable().optional()
+  route: ConversationRoute.nullable().optional(),
+  // Workbench space this conversation belongs to; absent on older cores, which reads as 'default'.
+  spaceId: z.string().optional(),
+  // Account id pinned by the conversation's workbench space so stages stay isolated from other spaces.
+  preferredAccount: z.string().nullable().optional()
 })
 export type Conversation= z.infer<typeof Conversation>
 

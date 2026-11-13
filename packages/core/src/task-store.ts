@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
-import { SourceSnapshot, Task, TaskAttempt, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@conclave/protocol'
+import { DEFAULT_SPACE_ID, SourceSnapshot, Task, TaskAttempt, TaskDeliverable, TaskImage, TaskLaunchOptions, TaskPlan, TaskPublication, TaskSource, TaskStart, type TaskStatus } from '@conclave/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
@@ -405,11 +405,33 @@ export const MIGRATIONS = [
    CREATE INDEX ideas_status ON ideas(status, updated_at DESC);`,
   // The user's MCP servers a conversation hands its agents, by name (JSON); null when it has none
   // of its own. A child agent (test author, replanner) keeps the selection it works for.
-  `ALTER TABLE conversations ADD COLUMN mcp_servers TEXT;`
+  `ALTER TABLE conversations ADD COLUMN mcp_servers TEXT;`,
+  // Multi-workbench spaces, triage pool, archiving, deliverables and monthly digest metadata.
+  `ALTER TABLE tasks ADD COLUMN space_id TEXT NOT NULL DEFAULT 'default';
+   ALTER TABLE tasks ADD COLUMN triage INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE tasks ADD COLUMN custom_fields TEXT;
+   ALTER TABLE tasks ADD COLUMN completed_at INTEGER;
+   ALTER TABLE tasks ADD COLUMN archived_at INTEGER;
+   ALTER TABLE tasks ADD COLUMN resolution_summary TEXT;
+   ALTER TABLE tasks ADD COLUMN deliverables TEXT;
+   ALTER TABLE tasks ADD COLUMN publications TEXT;
+   CREATE INDEX tasks_space ON tasks(space_id, archived_at, updated_at DESC);
+   ALTER TABLE conversations ADD COLUMN space_id TEXT NOT NULL DEFAULT 'default';
+   ALTER TABLE conversations ADD COLUMN preferred_account TEXT;
+   CREATE INDEX conversations_space ON conversations(space_id, updated_at DESC);
+   CREATE TABLE workbench_spaces (
+     id TEXT PRIMARY KEY,
+     position INTEGER NOT NULL,
+     data TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   );`
 ]
 
 
 const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squadId,
+  space_id AS spaceId, triage, custom_fields AS customFields, completed_at AS completedAt,
+  archived_at AS archivedAt, resolution_summary AS resolutionSummary, deliverables, publications,
   derived_from AS derivedFrom, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, images,
   awaiting_input AS awaitingInput, auto_run AS autoRun, plan, launch, attempts,
   (SELECT id FROM conversations WHERE task_id = tasks.id ORDER BY created_at DESC LIMIT 1) AS conversationId,
@@ -419,6 +441,10 @@ const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squa
 const TaskRow = Task.omit({
   repos: true,
   dependsOn: true,
+  triage: true,
+  customFields: true,
+  deliverables: true,
+  publications: true,
   source: true,
   sourceSnapshot: true,
   images: true,
@@ -428,6 +454,10 @@ const TaskRow = Task.omit({
   launch: true,
   attempts: true
 }).extend({
+  triage: z.number(),
+  customFields: z.string().nullable(),
+  deliverables: z.string().nullable(),
+  publications: z.string().nullable(),
   source: z.string().nullable(),
   sourceSnapshot: z.string().nullable(),
   images: z.string().nullable(),
@@ -439,6 +469,8 @@ const TaskRow = Task.omit({
 })
 const TaskImages = z.array(TaskImage)
 const TaskAttempts = z.array(TaskAttempt)
+const TaskCustomFields = z.record(z.string(), z.string())
+const TaskPublications = z.array(TaskPublication)
 
 // A column that fails to parse reads as empty, but says so: losing where a task came from silently
 // would be worse than a noisy log.
@@ -482,6 +514,14 @@ export type TaskPatch = Partial<
     | 'status'
     | 'squadId'
     | 'agent'
+    | 'spaceId'
+    | 'triage'
+    | 'customFields'
+    | 'completedAt'
+    | 'archivedAt'
+    | 'resolutionSummary'
+    | 'deliverables'
+    | 'publications'
     | 'derivedFrom'
     | 'abandonReason'
     | 'source'
@@ -505,6 +545,10 @@ const SCALAR_KEYS = [
   'status',
   'agent',
   'squadId',
+  'spaceId',
+  'completedAt',
+  'archivedAt',
+  'resolutionSummary',
   'derivedFrom',
   'abandonReason'
 ] as const
@@ -516,6 +560,10 @@ const SCALAR_COLUMNS: Record<(typeof SCALAR_KEYS)[number], string> = {
   status: 'status',
   agent: 'agent',
   squadId: 'squad_id',
+  spaceId: 'space_id',
+  completedAt: 'completed_at',
+  archivedAt: 'archived_at',
+  resolutionSummary: 'resolution_summary',
   derivedFrom: 'derived_from',
   abandonReason: 'abandon_reason'
 }
@@ -599,6 +647,14 @@ export class TaskStore {
     )
     return rows.map((row) => ({
       ...row,
+      spaceId: row.spaceId || DEFAULT_SPACE_ID,
+      triage: row.triage !== 0,
+      customFields: parseColumn(TaskCustomFields, row.customFields, `custom fields of task ${row.id}`) ?? {},
+      completedAt: row.completedAt ?? null,
+      archivedAt: row.archivedAt ?? null,
+      resolutionSummary: row.resolutionSummary ?? null,
+      deliverables: parseColumn(TaskDeliverable, row.deliverables, `deliverables of task ${row.id}`),
+      publications: parseColumn(TaskPublications, row.publications, `publications of task ${row.id}`) ?? [],
       source: parseColumn(TaskSource, row.source, `source of task ${row.id}`),
       sourceSnapshot: parseColumn(SourceSnapshot, row.sourceSnapshot, `source snapshot of task ${row.id}`),
       images: parseColumn(TaskImages, row.images, `images of task ${row.id}`) ?? [],
@@ -677,7 +733,7 @@ export class TaskStore {
     return this.require(id)
   }
 
-  update(id: string, patch: TaskPatch): Task {
+  update(id: string, patch: TaskPatch, touchUpdatedAt = true): Task {
     this.transaction(() => {
       const sets: string[] = []
       const values: SQLInputValue[] = []
@@ -687,6 +743,22 @@ export class TaskStore {
           sets.push(`${SCALAR_COLUMNS[key]} = ?`)
           values.push(value)
         }
+      }
+      if (patch.triage !== undefined) {
+        sets.push('triage = ?')
+        values.push(Number(patch.triage))
+      }
+      if (patch.customFields !== undefined) {
+        sets.push('custom_fields = ?')
+        values.push(JSON.stringify(patch.customFields))
+      }
+      if (patch.deliverables !== undefined) {
+        sets.push('deliverables = ?')
+        values.push(patch.deliverables === null ? null : JSON.stringify(patch.deliverables))
+      }
+      if (patch.publications !== undefined) {
+        sets.push('publications = ?')
+        values.push(JSON.stringify(patch.publications))
       }
       if (patch.source !== undefined) {
         sets.push('source = ?')
@@ -720,9 +792,13 @@ export class TaskStore {
         sets.push('attempts = ?')
         values.push(JSON.stringify(patch.attempts))
       }
-      sets.push('updated_at = ?')
-      values.push(this.now())
-      this.db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values, id)
+      if (touchUpdatedAt) {
+        sets.push('updated_at = ?')
+        values.push(this.now())
+      }
+      if (sets.length > 0) {
+        this.db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values, id)
+      }
 
       if (patch.repos) {
         this.db.prepare('DELETE FROM task_repos WHERE task_id = ?').run(id)

@@ -102,7 +102,9 @@ const Preferences = z.object({
   discussionSideBySide: z.boolean().catch(true),
   // The model each agent does small jobs with (helpers, titles, commit messages), where
   // the user picked one; otherwise its cheapest.
-  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({})
+  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // Currently active workbench space ID (work, side-project, or default).
+  activeSpaceId: z.string().min(1).max(64).catch('default')
 })
 export type Preferences = z.infer<typeof Preferences>
 
