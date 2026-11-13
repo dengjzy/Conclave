@@ -25,6 +25,7 @@ export type SourceIssueDetail = SourceIssue & {
 export type SourceProvider = {
   readonly id: string
   readonly name: string
+  readonly inbox?: boolean
   readonly settings: readonly SettingField[]
   // Checks and canonicalizes settings before they are saved; throws SourceError('invalid-settings').
   normalizeSettings(values: SourceSettings): Record<string, string> | Promise<Record<string, string>>

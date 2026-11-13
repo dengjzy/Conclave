@@ -141,7 +141,7 @@ export class WorkbenchStore {
       defaultAgent: null,
       agentAccounts: {},
       modelProvider: null,
-      sourceBindings: [],
+      sourceBindings: null,
       projectPaths: [],
       mcpServers: null,
       privacyBadgeOnly: false,
@@ -162,7 +162,19 @@ export class WorkbenchStore {
     const spaces: WorkbenchSpace[] = []
     for (const row of rows) {
       try {
-        spaces.push(WorkbenchSpace.parse(JSON.parse(row.data)))
+        const raw: unknown = JSON.parse(row.data)
+        const parsed = WorkbenchSpace.parse(raw)
+        // Migrate untouched default-space rows seeded before nullable sourceBindings so default keeps showing all channels.
+        if (
+          parsed.id === DEFAULT_SPACE_ID &&
+          Array.isArray(parsed.sourceBindings) &&
+          parsed.sourceBindings.length === 0 &&
+          parsed.createdAt === parsed.updatedAt
+        ) {
+          spaces.push({ ...parsed, sourceBindings: null })
+        } else {
+          spaces.push(parsed)
+        }
       } catch {
         // Keep a fallback default entry readable even if JSON was corrupted externally.
         if (row.id === DEFAULT_SPACE_ID) {
@@ -248,7 +260,7 @@ export class WorkbenchStore {
       defaultAgent: input.defaultAgent !== undefined ? input.defaultAgent : (existing?.defaultAgent ?? null),
       agentAccounts: input.agentAccounts !== undefined ? input.agentAccounts : (existing?.agentAccounts ?? {}),
       modelProvider: input.modelProvider !== undefined ? input.modelProvider : (existing?.modelProvider ?? null),
-      sourceBindings: input.sourceBindings !== undefined ? input.sourceBindings : (existing?.sourceBindings ?? []),
+      sourceBindings: input.sourceBindings !== undefined ? input.sourceBindings : (existing ? existing.sourceBindings : null),
       projectPaths: input.projectPaths !== undefined ? input.projectPaths : (existing?.projectPaths ?? []),
       mcpServers: input.mcpServers !== undefined ? input.mcpServers : (existing?.mcpServers ?? null),
       privacyBadgeOnly: input.privacyBadgeOnly !== undefined ? input.privacyBadgeOnly : (existing?.privacyBadgeOnly ?? false),

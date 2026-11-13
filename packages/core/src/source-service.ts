@@ -222,6 +222,7 @@ export class SourceService {
       return {
         provider: provider.id,
         name: provider.name,
+        ...(provider.inbox !== undefined ? { inbox: provider.inbox } : {}),
         settings: [...provider.settings],
         instances: instances.map((entry) => ({
           instance: entry.instance,
@@ -316,9 +317,9 @@ export class SourceService {
     this.conversations = conversations
   }
 
-  private workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'templates'> | null = null
+  private workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'templates' | 'getSpace'> | null = null
   private publicFetch: typeof fetch = fetch
-  setWorkbenches(workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'templates'>): void {
+  setWorkbenches(workbenches: Pick<WorkbenchStore, 'defaultsFor' | 'templates' | 'getSpace'>): void {
     this.workbenches = workbenches
   }
   setPublicFetch(http: typeof fetch): void {
@@ -518,11 +519,19 @@ export class SourceService {
     return tasks.find((task) => task.source?.provider === provider && task.source.instance === instance && task.source.key === key)?.id ?? null
   }
 
-  async resolveUrl(rawUrl: string, _spaceId?: string): Promise<ResolvedSourceUrl> {
+  async resolveUrl(rawUrl: string, spaceId?: string): Promise<ResolvedSourceUrl> {
     const githubHosts = this.config.list().filter((c) => c.provider === 'github').map((c) => c.settings.host ?? '').filter(Boolean)
     const gitlabHosts = this.config.list().filter((c) => c.provider === 'gitlab').map((c) => c.settings.host ?? '').filter(Boolean)
     const jiraHosts = this.config.list().filter((c) => c.provider === 'jira').map((c) => c.settings.site ?? '').filter(Boolean)
-    const pluginMatchers: WorkbenchUrlMatcher[] = (this.workbenches?.templates() ?? []).flatMap((t) => t.urlMatchers)
+    const allTemplates = this.workbenches?.templates() ?? []
+    const activeTemplateId = spaceId ? (this.workbenches?.getSpace?.(spaceId)?.templateId ?? null) : null
+    const orderedTemplates = activeTemplateId
+      ? [
+          ...allTemplates.filter((t) => t.templateId === activeTemplateId),
+          ...allTemplates.filter((t) => t.templateId !== activeTemplateId)
+        ]
+      : allTemplates
+    const pluginMatchers: WorkbenchUrlMatcher[] = orderedTemplates.flatMap((t) => t.urlMatchers)
     const parsed = parseSourceUrl(rawUrl, { githubHosts, gitlabHosts, jiraHosts, pluginMatchers })
     if (!parsed) {
       throw new Rejection('source-invalid-url', '暂未识别该链接格式（支持 GitHub Issue/PR、GitLab Issue/MR、Jira 链接及已安装工作台插件声明的链接格式）')
@@ -657,9 +666,10 @@ export class SourceService {
   }
 
   private refreshAll(): void {
-    this.list().forEach((source) =>
+    this.list().forEach((source) => {
+      if (source.inbox === false) return
       source.instances.forEach((instance) => void this.refresh(source.provider, instance.instance))
-    )
+    })
   }
 
   private async fetch(ready: Ready, key: string, abort: AbortSignal): Promise<{ issue: SourceIssue; snapshot: SourceSnapshot }> {

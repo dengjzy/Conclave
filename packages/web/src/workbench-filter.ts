@@ -39,7 +39,7 @@ export const FALLBACK_DEFAULT_SPACE: WorkbenchSpace = {
   agentAccounts: {},
   modelProvider: null,
   projectPaths: [],
-  sourceBindings: [],
+  sourceBindings: null,
   mcpServers: null,
   privacyBadgeOnly: false,
   createdAt: 0,
@@ -118,6 +118,9 @@ export function filterSourcesForSpace(
 ): SourceDescriptor[] | null {
   if (sources === null) return null
   return sources.filter((source) => {
+    if (source.inbox === false && space.sourceBindings === null) {
+      return false
+    }
     if (source.instances.length === 0) {
       return spaceMatchesSource(space, source.provider, DEFAULT_INSTANCE)
     }

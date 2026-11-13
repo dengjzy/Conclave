@@ -24,6 +24,7 @@ import {
   detectOmnibarUrl,
   FALLBACK_GENERAL_TEMPLATE,
   filterConversationsForSpace,
+  filterSourcesForSpace,
   resolveActiveSpace,
   triageTasksForSpace
 } from './workbench-filter'
@@ -214,5 +215,26 @@ describe('Multi-workbench space filtering, omnibar detection, privacy badges, an
 
     const pluginHtml = renderToStaticMarkup(createElement(PluginSettings))
     expect(pluginHtml).toContain('Git 仓库')
+  })
+
+  it('distinguishes global sourceBindings (null), zero external trackers ([]), specific channels, and non-inbox URL extractors', () => {
+    const sampleSources = [
+      { provider: 'github', name: 'GitHub', settings: [], instances: [] },
+      { provider: 'gitlab', name: 'GitLab', settings: [], instances: [] },
+      { provider: 'jira', name: 'Jira', settings: [], instances: [] },
+      { provider: 'link-extractor', name: 'Link Extractor', inbox: false, settings: [], instances: [] }
+    ]
+
+    const generalSpace = makeSpace({ id: DEFAULT_SPACE_ID, name: '通用工作台', sourceBindings: null })
+    const creatorSpace = makeSpace({ id: 'creator', name: '自媒体创作台', sourceBindings: [] })
+    const firmwareSpace = makeSpace({ id: 'fw', name: '固件研发台', sourceBindings: ['gitlab'] })
+
+    expect(filterSourcesForSpace(sampleSources, generalSpace)?.map((s) => s.provider)).toEqual([
+      'github',
+      'gitlab',
+      'jira'
+    ])
+    expect(filterSourcesForSpace(sampleSources, creatorSpace)).toEqual([])
+    expect(filterSourcesForSpace(sampleSources, firmwareSpace)?.map((s) => s.provider)).toEqual(['gitlab'])
   })
 })

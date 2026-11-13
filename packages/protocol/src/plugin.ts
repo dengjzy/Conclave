@@ -6,7 +6,13 @@ import { WorkbenchContribution } from './workbench'
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
 export const PluginVersion = z.string().max(80).regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/)
-export const PluginSource = z.object({ id: SourceId, name: z.string().min(1).max(64), settings: z.array(SettingField).max(32) })
+export const PluginSource = z.object({
+  id: SourceId,
+  name: z.string().min(1).max(64),
+  // False marks an on-demand URL extractor that resolves pasted links without adding a polled inbox tab.
+  inbox: z.boolean().optional(),
+  settings: z.array(SettingField).max(32)
+})
 export const PluginManifest = z.object({
   id: PluginId,
   version: PluginVersion,

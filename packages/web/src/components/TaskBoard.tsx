@@ -377,14 +377,16 @@ export function TaskBoard() {
           </button>
         )}
 
-        <button
-          type="button"
-          className="agenda-channel-more"
-          data-tooltip={t('Agenda.addChannelHint')}
-          onClick={() => setChannelHubOpen(true)}
-        >
-          {t('Agenda.addChannel')}
-        </button>
+        {(space.sourceBindings === null || space.sourceBindings.length > 0) && (
+          <button
+            type="button"
+            className="agenda-channel-more"
+            data-tooltip={t('Agenda.addChannelHint')}
+            onClick={() => setChannelHubOpen(true)}
+          >
+            {t('Agenda.addChannel')}
+          </button>
+        )}
       </nav>
 
       {filter.channel === 'all' && totalRemoteWaiting > 0 && (

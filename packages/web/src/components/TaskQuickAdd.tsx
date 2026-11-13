@@ -1,7 +1,7 @@
 import { getLocale, t, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
-import type { AgentKind } from '@conclave/protocol'
+import { GENERAL_TEMPLATE_ID, type AgentKind } from '@conclave/protocol'
 import { activeSpaceSnapshot, perform, selectConversation, setNewTaskOpen, useActiveSpace, useCore } from '../core-store'
 import { defaultAgent } from '../default-agent'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
@@ -44,7 +44,7 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
   const { open, title, repos, agent, triage } = useQuickAdd()
   const connected = useCore((s) => s.connection === 'connected')
   const urlResolveSupported = useCore((s) => s.rpc?.features.includes('source-resolve-url') ?? false)
-  const { space } = useActiveSpace()
+  const { space, template } = useActiveSpace()
   const editor = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [busy, setBusy] = useState(false)
@@ -52,6 +52,18 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
 
   const triageLabel = t('Triage.tab')
   const detectedUrl = urlResolveSupported ? detectOmnibarUrl(title) : null
+  const omnibarPlaceholder = !urlResolveSupported
+    ? t('TaskQuickAdd.whatNeedsDoingOneSentenceIsEnough')
+    : template.templateId !== GENERAL_TEMPLATE_ID && template.urlMatchers.length > 0
+      ? t('Omnibar.placeholderCustom', {
+          matchers: template.urlMatchers
+            .slice(0, 3)
+            .map((m) => m.label)
+            .join(' / ')
+        })
+      : space.sourceBindings !== null && space.sourceBindings.length === 0
+        ? t('Omnibar.placeholderLocal')
+        : t('Omnibar.placeholder')
 
   useEffect(() => {
     if (!open) return
@@ -153,7 +165,7 @@ export function TaskQuickAdd({ onCreated }: { onCreated: (id: string) => void })
         className="task-quick-add-title"
         rows={1}
         aria-label={t('TaskQuickAdd.newTaskTitle')}
-        placeholder={urlResolveSupported ? t('Omnibar.placeholder') : t('TaskQuickAdd.whatNeedsDoingOneSentenceIsEnough')}
+        placeholder={omnibarPlaceholder}
         value={title}
         maxLength={300}
         onChange={(event) => useQuickAdd.setState({ title: event.target.value.replace(/\n/g, ' ') })}

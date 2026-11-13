@@ -4,6 +4,7 @@ import {
   DEFAULT_INSTANCE,
   DEFAULT_SPACE_ID,
   GENERAL_TEMPLATE_ID,
+  McpServerName,
   accountsSupported,
   type AgentAccount
 } from '@conclave/protocol'
@@ -45,10 +46,21 @@ export function WorkbenchDialog() {
   )
   const [modelProvider, setModelProvider] = useState<string | null>(existing?.modelProvider ?? null)
   const [projectPaths, setProjectPaths] = useState<string[]>(() => [...(existing?.projectPaths ?? [])])
+  const [sourceMode, setSourceMode] = useState<'all' | 'custom' | 'none'>(() => {
+    if (!existing || existing.sourceBindings === null) return 'all'
+    return existing.sourceBindings.length === 0 ? 'none' : 'custom'
+  })
   const [sourceBindings, setSourceBindings] = useState<string[]>(() => [...(existing?.sourceBindings ?? [])])
+  const [mcpMode, setMcpMode] = useState<'all' | 'custom'>(() =>
+    existing && existing.mcpServers !== null ? 'custom' : 'all'
+  )
   const [selectedMcp, setSelectedMcp] = useState<string[]>(() => [...(existing?.mcpServers ?? [])])
+  const [mcpDraft, setMcpDraft] = useState('')
   const [privacyBadgeOnly, setPrivacyBadgeOnly] = useState(Boolean(existing?.privacyBadgeOnly))
   const [busy, setBusy] = useState(false)
+
+  const inboxSources = sources.filter((src) => src.inbox !== false)
+  const activeTemplate = templates.find((item) => item.templateId === templateId) ?? null
 
   useEffect(() => {
     const element = dialog.current
@@ -64,11 +76,38 @@ export function WorkbenchDialog() {
     setTemplateId(nextId)
     if (!existing) {
       const tmpl = templates.find((item) => item.templateId === nextId)
-      const matchedProviders = (tmpl?.urlMatchers ?? [])
-        .map((m) => m.provider)
-        .filter((p): p is string => Boolean(p))
-      if (matchedProviders.length > 0 && sourceBindings.length === 0) {
-        setSourceBindings([...new Set(matchedProviders)])
+      if (tmpl?.recommendedSources !== undefined) {
+        if (tmpl.recommendedSources === null) {
+          setSourceMode('all')
+          setSourceBindings([])
+        } else if (tmpl.recommendedSources.length === 0) {
+          setSourceMode('none')
+          setSourceBindings([])
+        } else {
+          setSourceMode('custom')
+          setSourceBindings([...tmpl.recommendedSources])
+        }
+      } else {
+        const matchedProviders = (tmpl?.urlMatchers ?? [])
+          .map((m) => m.provider)
+          .filter((p): p is string => Boolean(p))
+          .filter((p) => sources.find((src) => src.provider === p)?.inbox !== false)
+        if (matchedProviders.length > 0) {
+          setSourceMode('custom')
+          setSourceBindings([...new Set(matchedProviders)])
+        } else if (nextId === GENERAL_TEMPLATE_ID) {
+          setSourceMode('all')
+          setSourceBindings([])
+        }
+      }
+      if (tmpl?.recommendedMcpServers !== undefined) {
+        if (tmpl.recommendedMcpServers === null) {
+          setMcpMode('all')
+          setSelectedMcp([])
+        } else {
+          setMcpMode('custom')
+          setSelectedMcp([...tmpl.recommendedMcpServers])
+        }
       }
     }
   }
@@ -85,6 +124,17 @@ export function WorkbenchDialog() {
     )
   }
 
+  const addCustomMcp = () => {
+    const trimmed = mcpDraft.trim().toLowerCase()
+    if (!trimmed) return
+    const parsed = McpServerName.safeParse(trimmed)
+    if (!parsed.success) return
+    if (!selectedMcp.includes(parsed.data)) {
+      setSelectedMcp((current) => [...current, parsed.data])
+    }
+    setMcpDraft('')
+  }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!name.trim() || busy) return
@@ -96,6 +146,9 @@ export function WorkbenchDialog() {
         cleanedAccounts[parsed.data] = accId
       }
     }
+    const effectiveSources =
+      sourceMode === 'all' ? null : sourceMode === 'none' ? [] : sourceBindings
+    const effectiveMcp = mcpMode === 'all' ? null : selectedMcp
     const saved = await perform((rpc) =>
       rpc.call('workbenches.save', {
         ...(existing ? { id: existing.id } : {}),
@@ -105,8 +158,8 @@ export function WorkbenchDialog() {
         agentAccounts: cleanedAccounts,
         modelProvider,
         projectPaths,
-        sourceBindings,
-        mcpServers: selectedMcp.length > 0 ? selectedMcp : null,
+        sourceBindings: effectiveSources,
+        mcpServers: effectiveMcp,
         privacyBadgeOnly
       })
     )
@@ -308,11 +361,41 @@ export function WorkbenchDialog() {
             />
           </div>
 
-          {sources.length > 0 && (
-            <div className="settings-field">
-              <span className="settings-field-label">{t('Workbench.sourceBindings')}</span>
+          <div className="settings-field">
+            <span className="settings-field-label">{t('Workbench.sourceBindings')}</span>
+            <div className="workbench-mode-pills" role="radiogroup" aria-label={t('Workbench.sourceBindings')}>
+              <button
+                type="button"
+                className="workbench-mode-pill"
+                aria-pressed={sourceMode === 'all'}
+                disabled={busy}
+                onClick={() => setSourceMode('all')}
+              >
+                {t('Workbench.sourcesAll')}
+              </button>
+              <button
+                type="button"
+                className="workbench-mode-pill"
+                aria-pressed={sourceMode === 'custom'}
+                disabled={busy}
+                onClick={() => setSourceMode('custom')}
+              >
+                {t('Workbench.sourcesCustom')}
+              </button>
+              <button
+                type="button"
+                className="workbench-mode-pill"
+                aria-pressed={sourceMode === 'none'}
+                disabled={busy}
+                onClick={() => setSourceMode('none')}
+              >
+                {t('Workbench.sourcesNone')}
+              </button>
+            </div>
+            {sourceMode === 'none' && <p className="settings-note">{t('Workbench.sourcesNoneHint')}</p>}
+            {sourceMode === 'custom' && inboxSources.length > 0 && (
               <div className="workbench-chip-checks">
-                {sources.map((src) => {
+                {inboxSources.map((src) => {
                   const key = src.provider
                   const checked =
                     sourceBindings.includes(key) || sourceBindings.includes(`${src.provider}/${DEFAULT_INSTANCE}`)
@@ -329,30 +412,94 @@ export function WorkbenchDialog() {
                   )
                 })}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {mcpServers.length > 0 && (
-            <div className="settings-field">
-              <span className="settings-field-label">{t('Workbench.mcpServers')}</span>
-              <div className="workbench-chip-checks">
-                {mcpServers.map((server) => {
-                  const checked = selectedMcp.includes(server.name)
-                  return (
-                    <label key={server.name} className="workbench-check-pill" data-checked={checked || undefined}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        disabled={busy}
-                        onChange={() => toggleMcp(server.name)}
-                      />
-                      <span>{server.name}</span>
-                    </label>
-                  )
-                })}
-              </div>
+          <div className="settings-field">
+            <span className="settings-field-label">{t('Workbench.mcpServers')}</span>
+            <div className="workbench-mode-pills" role="radiogroup" aria-label={t('Workbench.mcpServers')}>
+              <button
+                type="button"
+                className="workbench-mode-pill"
+                aria-pressed={mcpMode === 'all'}
+                disabled={busy}
+                onClick={() => setMcpMode('all')}
+              >
+                {t('Workbench.mcpAll')}
+              </button>
+              <button
+                type="button"
+                className="workbench-mode-pill"
+                aria-pressed={mcpMode === 'custom'}
+                disabled={busy}
+                onClick={() => setMcpMode('custom')}
+              >
+                {t('Workbench.mcpCustom')}
+              </button>
             </div>
-          )}
+            {mcpMode === 'custom' && (
+              <>
+                {mcpServers.length === 0 && <p className="settings-note">{t('Workbench.mcpEmptyHint')}</p>}
+                {(() => {
+                  const registered = new Set(mcpServers.map((s) => s.name))
+                  const allNames = [
+                    ...new Set([
+                      ...mcpServers.map((s) => s.name),
+                      ...(activeTemplate?.recommendedMcpServers ?? []),
+                      ...selectedMcp
+                    ])
+                  ]
+                  return (
+                    <>
+                      {allNames.length > 0 && (
+                        <div className="workbench-chip-checks">
+                          {allNames.map((serverName) => {
+                            const checked = selectedMcp.includes(serverName)
+                            const isKnown = registered.has(serverName)
+                            return (
+                              <label
+                                key={serverName}
+                                className="workbench-check-pill"
+                                data-checked={checked || undefined}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={busy}
+                                  onChange={() => toggleMcp(serverName)}
+                                />
+                                <span>{serverName}</span>
+                                {!isKnown && (
+                                  <span className="workbench-mcp-unregistered">
+                                    ({t('Workbench.mcpUnregistered')})
+                                  </span>
+                                )}
+                              </label>
+                            )
+                          })}
+                        </div>
+                      )}
+                      <div className="workbench-mcp-add-row">
+                        <input
+                          className="input"
+                          value={mcpDraft}
+                          disabled={busy}
+                          placeholder={t('Workbench.mcpAddPlaceholder')}
+                          onChange={(e) => setMcpDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              addCustomMcp()
+                            }
+                          }}
+                        />
+                      </div>
+                    </>
+                  )
+                })()}
+              </>
+            )}
+          </div>
 
           <label className="plugin-trust workbench-privacy-check">
             <input

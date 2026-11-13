@@ -74,6 +74,10 @@ export const WorkbenchContribution = z.object({
   descriptionEn: z.string().max(500).optional(),
   icon: z.string().max(32).optional(),
   defaultTarget: WorkbenchTargetKind.default('repo'),
+  // Optional preset channel bindings for new spaces: null = all global channels, [] = no external tracker tabs, [...] = specific channels.
+  recommendedSources: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
+  // Optional preset MCP server names for new spaces (e.g. ['agent-search'] for a content research workbench).
+  recommendedMcpServers: z.array(z.string().min(1).max(200)).max(100).nullable().optional(),
   fields: z.array(WorkbenchField).max(24).default([]),
   urlMatchers: z.array(WorkbenchUrlMatcher).max(16).default([]),
   workflows: z.array(WorkbenchWorkflowPreset).max(16).default([]),
@@ -99,10 +103,10 @@ export const WorkbenchSpace = z.object({
   // Per-agent account id override so different spaces can run separate accounts concurrently.
   agentAccounts: z.partialRecord(AgentKind, z.string().min(1).max(80)).default({}),
   modelProvider: ModelProviderId.nullable().default(null),
-  // Empty means all sources; non-empty restricts visible inbox tabs to listed provider or provider/instance ids.
-  sourceBindings: z.array(z.string().min(1).max(80)).max(50).default([]),
+  // Null follows all enabled global channels; [] hides external tracker tabs (local + triage + digest only); non-empty restricts to listed ids.
+  sourceBindings: z.array(z.string().min(1).max(80)).max(50).nullable().default(null),
   projectPaths: z.array(z.string().trim().min(1)).max(20).default([]),
-  // Null hands all configured MCP servers; an array restricts this space's agents to the named servers.
+  // Null hands all configured MCP servers; [] mounts none; a non-empty array restricts this space's agents to the named servers.
   mcpServers: z.array(z.string().min(1).max(200)).max(100).nullable().default(null),
   // Hides item titles outside this space, showing only a numeric badge on the space switcher.
   privacyBadgeOnly: z.boolean().default(false),
@@ -120,7 +124,7 @@ export const WorkbenchSpaceInput = z.object({
   defaultAgent: AgentKind.nullable().optional(),
   agentAccounts: z.partialRecord(AgentKind, z.string().min(1).max(80)).optional(),
   modelProvider: ModelProviderId.nullable().optional(),
-  sourceBindings: z.array(z.string().min(1).max(80)).max(50).optional(),
+  sourceBindings: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
   projectPaths: z.array(z.string().trim().min(1)).max(20).optional(),
   mcpServers: z.array(z.string().min(1).max(200)).max(100).nullable().optional(),
   privacyBadgeOnly: z.boolean().optional()
@@ -132,6 +136,7 @@ export function spaceIdOf(entity: { spaceId?: string | null }): string {
 }
 
 export function spaceMatchesSource(space: Pick<WorkbenchSpace, 'sourceBindings'>, provider: string, instance = 'default'): boolean {
-  if (space.sourceBindings.length === 0) return true
+  if (space.sourceBindings === null) return true
+  if (space.sourceBindings.length === 0) return false
   return space.sourceBindings.includes(provider) || space.sourceBindings.includes(`${provider}/${instance}`)
 }

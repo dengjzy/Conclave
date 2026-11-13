@@ -39,7 +39,7 @@ describe('WorkbenchStore', () => {
       defaultAgent: null,
       agentAccounts: {},
       modelProvider: null,
-      sourceBindings: [],
+      sourceBindings: null,
       projectPaths: [],
       mcpServers: null,
       privacyBadgeOnly: false

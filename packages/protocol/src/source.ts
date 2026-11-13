@@ -98,6 +98,7 @@ export type SourceInstanceInfo = z.infer<typeof SourceInstanceInfo>
 export const SourceDescriptor = z.object({
   provider: SourceId,
   name: z.string(),
+  inbox: z.boolean().optional(),
   settings: z.array(SettingField),
   instances: z.array(SourceInstanceInfo)
 })
