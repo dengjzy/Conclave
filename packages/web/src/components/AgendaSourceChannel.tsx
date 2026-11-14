@@ -3,9 +3,12 @@ import { DEFAULT_INSTANCE, type SourceDescriptor, type SourceInbox, type SourceI
 import { getLocale, t, tr } from '../i18n'
 import { openConversationDraft, perform, selectConversation, selectTask, useActiveSpace, useCore, useSourceInvestigateSupported } from '../core-store'
 import { defaultAgent } from '../default-agent'
+import { currentInstalledAgents } from '../installed-agents'
 import { sourceProblemText } from '../labels'
 import { inboxKey, investigationProjects } from '../source-inboxes'
-import { GearIcon, RefreshIcon } from './icons'
+import { detectOmnibarUrl } from '../workbench-filter'
+import { startOptions } from './ConversationActions'
+import { GearIcon, LinkIcon, RefreshIcon, SparkIcon } from './icons'
 import { SourceSettingsSection } from './SourceSettingsSection'
 
 function syncClock(ms: number): string {
@@ -87,15 +90,152 @@ export function AgendaSourceChannel({
 }) {
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
+  const workbenchTemplates = useCore((s) => s.templates)
+  const urlResolveSupported = useCore((s) => s.rpc?.features.includes('source-resolve-url') ?? false)
   const { space } = useActiveSpace()
   const investigateSupported = useSourceInvestigateSupported()
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [showDismissed, setShowDismissed] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [quickInput, setQuickInput] = useState('')
 
   const target = { provider: source.provider, instance: inbox?.instance ?? DEFAULT_INSTANCE }
   const active = Boolean(inbox?.active)
   const normalizedQuery = query.trim().toLowerCase()
+
+  const resolveQuickUrl = (raw: string): string | null => {
+    const direct = detectOmnibarUrl(raw)
+    if (direct) return direct
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    const idMatch = /^(?:[a-z]+\/)?(\d{4,14})$/i.exec(trimmed)
+    if (!idMatch) return null
+    const siteSetting =
+      source.instances[0]?.settings.site ??
+      source.settings.find((field) => field.key === 'site')?.default ??
+      ''
+    if (!siteSetting.startsWith('http://') && !siteSetting.startsWith('https://')) return null
+    const candidate = `${siteSetting.replace(/\/+$/, '')}/issues/${idMatch[1]}`
+    const matchers = workbenchTemplates.flatMap((tpl) => tpl.urlMatchers)
+    for (const matcher of matchers) {
+      if (matcher.provider !== source.provider) continue
+      try {
+        if (new RegExp(matcher.pattern, 'i').test(candidate)) return candidate
+      } catch {}
+    }
+    return null
+  }
+
+  const quickUrl = resolveQuickUrl(quickInput)
+  const canQuickAct = urlResolveSupported && (Boolean(quickUrl) || (active && quickInput.trim() !== ''))
+
+  const pullAndAnalyzeQuick = async () => {
+    const trimmed = quickInput.trim()
+    if (!trimmed || busyKey !== null) return
+    const chosenAgent = space.defaultAgent ?? defaultAgent(tasks, conversations) ?? currentInstalledAgents()[0] ?? null
+    if (quickUrl) {
+      if (!chosenAgent) return
+      await act('__quick__', async () => {
+        const opened = await perform((rpc) =>
+          rpc.call('sources.investigateUrl', {
+            url: quickUrl,
+            agent: chosenAgent,
+            spaceId: space.id,
+            projectPaths: [...space.projectPaths],
+            ...startOptions(),
+            ...(space.modelProvider ? { modelProvider: space.modelProvider } : {})
+          })
+        )
+        if (opened) {
+          setQuickInput('')
+          useCore.setState((s) => ({ conversations: { ...s.conversations, [opened.id]: opened } }))
+          selectConversation(opened.id)
+        }
+      })
+      return
+    }
+    if (active) {
+      setQuickInput('')
+      openConversationDraft(
+        space.projectPaths.length > 0 ? [...space.projectPaths] : investigationProjects(inboxKey(target)),
+        {
+          provider: target.provider,
+          instance: target.instance,
+          key: trimmed,
+          title: trimmed,
+          url: '',
+          source: source.name
+        }
+      )
+    }
+  }
+
+  const pullAndImportQuick = async () => {
+    const trimmed = quickInput.trim()
+    if (!trimmed || busyKey !== null) return
+    const chosenAgent = space.defaultAgent ?? defaultAgent(tasks, conversations)
+    if (quickUrl) {
+      await act('__quick__', async () => {
+        const created = await perform((rpc) =>
+          rpc.call('sources.importUrl', {
+            url: quickUrl,
+            spaceId: space.id,
+            repos: [...space.projectPaths],
+            agent: chosenAgent
+          })
+        )
+        if (created) {
+          setQuickInput('')
+          selectTask(created.id)
+        }
+      })
+      return
+    }
+    if (active) {
+      await importIssue(trimmed, true)
+      setQuickInput('')
+    }
+  }
+
+  const quickPullBar = urlResolveSupported ? (
+    <div className="agenda-quick-pull" role="region" aria-label={t('Omnibar.pullAndAnalyze')}>
+      <span className="agenda-quick-pull-icon" aria-hidden="true">
+        <LinkIcon />
+      </span>
+      <input
+        className="input agenda-quick-pull-input"
+        type="text"
+        value={quickInput}
+        placeholder={t('Agenda.quickPullPlaceholder', { name: source.name })}
+        onChange={(event) => setQuickInput(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && canQuickAct) {
+            event.preventDefault()
+            void pullAndAnalyzeQuick()
+          }
+        }}
+      />
+      <div className="agenda-quick-pull-actions">
+        <button
+          type="button"
+          className="button primary"
+          disabled={!canQuickAct || busyKey !== null}
+          onClick={() => void pullAndAnalyzeQuick()}
+        >
+          <SparkIcon />
+          {t('Omnibar.pullAndAnalyze')}
+        </button>
+        <button
+          type="button"
+          className="button"
+          disabled={!canQuickAct || busyKey !== null}
+          onClick={() => void pullAndImportQuick()}
+        >
+          {t('Omnibar.pullToBoard')}
+        </button>
+      </div>
+    </div>
+  ) : null
 
   const matchesQuery = (issue: SourceIssue) =>
     !normalizedQuery ||
@@ -150,6 +290,7 @@ export function AgendaSourceChannel({
   if (!active || !inbox) {
     return (
       <div className="agenda-channel-body">
+        {quickPullBar}
         <section className="agenda-connect-card" aria-label={t('Agenda.connectTitle', { value1: source.name })}>
           <header className="agenda-connect-header">
             <div>
@@ -175,6 +316,7 @@ export function AgendaSourceChannel({
 
   return (
     <div className="agenda-channel-body">
+      {quickPullBar}
       <section className="agenda-remote-section" aria-label={t('SourceInboxView.inbox', { name: source.name })}>
         <header className="agenda-remote-header">
           <div className="agenda-remote-title">

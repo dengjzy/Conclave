@@ -131,6 +131,43 @@ export class EvolutionService {
     return friction
   }
 
+  async updateFriction(patch: {
+    id: string
+    status?: FrictionStatus
+    summary?: string
+    repro?: string
+    expect?: string
+  }): Promise<FrictionItem> {
+    const items = await this.listFriction()
+    const index = items.findIndex((each) => each.id === patch.id)
+    if (index < 0) {
+      throw new Rejection('friction-not-found', `未找到改进项 ${patch.id}`)
+    }
+    const existing = items[index]!
+    const updated: FrictionItem = {
+      ...existing,
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.summary !== undefined ? { summary: patch.summary.trim() } : {}),
+      ...(patch.repro !== undefined ? { repro: patch.repro.trim() } : {}),
+      ...(patch.expect !== undefined ? { expect: patch.expect.trim() } : {}),
+      updatedAt: new Date().toISOString()
+    }
+    const next = items.map((each, at) => (at === index ? updated : each))
+    await this.writeFriction(next)
+    this.announce()
+    return updated
+  }
+
+  async removeFriction(id: string): Promise<void> {
+    const items = await this.listFriction()
+    const next = items.filter((each) => each.id !== id)
+    if (next.length === items.length) {
+      throw new Rejection('friction-not-found', `未找到改进项 ${id}`)
+    }
+    await this.writeFriction(next)
+    this.announce()
+  }
+
   async listGenerations(limit = 10): Promise<EvolutionGeneration[]> {
     const dir = path.join(this.selfDir, 'generations')
     try {

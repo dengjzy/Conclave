@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, Task, type RpcConnection, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@conclave/protocol'
-import { useCore } from '../core-store'
+import { switchSpace, useCore } from '../core-store'
 import { buildTurnStops, ChatTurnRail } from './ChatTurnRail'
 import { conversationSessionId } from './ConversationActions'
 import { PluginSettings } from './PluginSettings'
@@ -75,7 +75,7 @@ function connectWorkbench(): void {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = {
     ...client,
-    features: ['plugins', 'evolution', 'source-investigate'],
+    features: ['plugins', 'evolution', 'source-investigate', 'source-resolve-url'],
     close: () => {},
     closed: new Promise(() => {})
   }
@@ -143,6 +143,7 @@ function connectWorkbench(): void {
 
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
+  switchSpace('default')
   setAgendaChannel('all')
 })
 
@@ -192,6 +193,34 @@ describe('unified Agenda workbench', () => {
     expect(html).toContain('接入 Jira 事项流')
     expect(html).toContain('未连接')
     expect(html).toContain('>登录</button>')
+    expect(html).toContain('拉取并分析')
+  })
+
+  it('hides self-evolution tab inside custom workbench spaces', () => {
+    connectWorkbench()
+    useCore.setState({
+      spaces: [
+        {
+          id: 'alos',
+          name: 'ALOS 研发工作台',
+          templateId: 'general.agenda',
+          icon: 'cpu',
+          color: null,
+          defaultAgent: null,
+          agentAccounts: {},
+          modelProvider: null,
+          projectPaths: [],
+          sourceBindings: null,
+          mcpServers: null,
+          privacyBadgeOnly: false,
+          createdAt: now,
+          updatedAt: now
+        }
+      ]
+    })
+    switchSpace('alos')
+    const html = renderToStaticMarkup(createElement(TaskBoard))
+    expect(html).not.toContain('>自我迭代</span>')
   })
 
   it('marks GitHub, GitLab, and Jira as built-in inside PluginSettings instead of uninstalled plugins', () => {

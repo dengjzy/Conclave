@@ -580,7 +580,83 @@ export class SourceService {
       }
     }
 
-    throw new Rejection('source-not-configured', `请先在事项渠道中配置并登录 ${parsed.provider} 后再拉取该链接`)
+    const fallbackProvider = this.providers.find((candidate) => candidate.id === parsed.provider) ?? null
+    const rawCandidateKey = parsed.kind === 'plugin' ? parsed.rawKey : parsed.key
+    let fallbackKey = ''
+    if (fallbackProvider) {
+      try {
+        fallbackKey = await this.checkedKey(fallbackProvider, rawCandidateKey)
+      } catch {
+        fallbackKey = ''
+      }
+    }
+    if (!fallbackKey) {
+      if (parsed.kind !== 'plugin' && SOURCE_KEY_PATTERN.test(parsed.key)) {
+        fallbackKey = parsed.key
+      } else {
+        const u = new URL(parsed.url)
+        const slug = `${u.hostname}${u.pathname}`
+          .replace(/[^A-Za-z0-9._/#!-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 120)
+        fallbackKey = slug || 'link/item'
+      }
+    }
+
+    if (fallbackProvider) {
+      const settings = this.configured(fallbackProvider, DEFAULT_INSTANCE)?.settings ?? this.defaults(fallbackProvider)
+      try {
+        const detail = await this.fetch(
+          { provider: fallbackProvider, settings, credential: { kind: 'anonymous', payload: {} } },
+          fallbackKey,
+          this.state(parsed.provider, DEFAULT_INSTANCE).controller.signal
+        )
+        return {
+          provider: parsed.provider,
+          instance: DEFAULT_INSTANCE,
+          sourceName: fallbackProvider.name,
+          issue: detail.issue,
+          snapshot: detail.snapshot,
+          alreadyTaskId: this.findExistingTaskId(parsed.provider, DEFAULT_INSTANCE, detail.issue.key)
+        }
+      } catch {
+        // Fall through to URL skeleton when anonymous fetch requires authentication
+      }
+    }
+
+    const sourceName = fallbackProvider?.name ?? pluginMatchers.find((m) => m.provider === parsed.provider)?.label ?? parsed.provider
+    const now = this.now()
+    const issue: SourceIssue = {
+      key: fallbackKey,
+      title: `${sourceName} ${fallbackKey}`.slice(0, MAX_ISSUE_TITLE_LENGTH),
+      url: parsed.url,
+      status: 'OPEN',
+      statusCategory: 'todo',
+      type: 'Issue',
+      priority: null,
+      updatedAt: now,
+      conversationId: null
+    }
+    const snapshot: SourceSnapshot = {
+      markdown: [
+        `# ${issue.title}`,
+        '',
+        `- **单号**: \`${fallbackKey}\``,
+        `- **原始链接**: ${parsed.url}`,
+        '',
+        `> 当前渠道（${sourceName}）尚未完成后台登录或受企业 SSO 鉴权保护，已基于链接生成跟踪快照。Agent 可结合已挂载的浏览器工具或关联代码仓直接开展排查。`
+      ].join('\n'),
+      fetchedAt: now,
+      images: []
+    }
+    return {
+      provider: parsed.provider,
+      instance: DEFAULT_INSTANCE,
+      sourceName,
+      issue,
+      snapshot,
+      alreadyTaskId: this.findExistingTaskId(parsed.provider, DEFAULT_INSTANCE, fallbackKey)
+    }
   }
 
   async importUrl(params: RpcParsedParams<'sources.importUrl'>): Promise<Task> {

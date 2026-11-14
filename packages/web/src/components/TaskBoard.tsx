@@ -1,9 +1,11 @@
 import { getLocale, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { AGENT_KINDS, DEFAULT_INSTANCE, type AgentKind, type SourceDescriptor, type SourceInbox, type Task } from '@conclave/protocol'
+import { AGENT_KINDS, DEFAULT_INSTANCE, DEFAULT_SPACE_ID, type AgentKind, type SourceDescriptor, type SourceInbox, type Task } from '@conclave/protocol'
 import { timeAgo } from '../conversation-state'
-import { selectTask, setInboxOpen, setNewTaskOpen, setSettingsOpen, perform, useActiveSpace, useCore } from '../core-store'
+import { selectConversation, selectTask, setInboxOpen, setNewTaskOpen, setSettingsOpen, perform, useActiveSpace, useCore } from '../core-store'
+import { defaultAgent } from '../default-agent'
+import { currentInstalledAgents } from '../installed-agents'
 import { agentLabel, STATUS_LABEL } from '../labels'
 import { setPreference, TASK_SORTS, usePreferences } from '../preferences'
 import { TASK_SHORTCUT_LABEL } from '../shortcut-keys'
@@ -14,6 +16,7 @@ import { saveTaskText } from '../unsaved-edits'
 import {
   activeBoardTasks,
   archivedTasksForSpace,
+  detectOmnibarUrl,
   filterInboxesForSpace,
   filterSourcesForSpace,
   triageTasksForSpace
@@ -22,9 +25,10 @@ import { AgendaDigestView } from './AgendaDigestView'
 import { AgendaSourceChannel } from './AgendaSourceChannel'
 import { AgendaTriagePanel } from './AgendaTriagePanel'
 import { ChatPicker } from './ChatPicker'
+import { startOptions } from './ConversationActions'
 import { menuPoint, type MenuPoint } from './ContextMenu'
 import { EvolutionPanel } from './EvolutionDialog'
-import { AgentIcon, ArchiveIcon, CloseIcon } from './icons'
+import { AgentIcon, ArchiveIcon, CloseIcon, LinkIcon, SparkIcon } from './icons'
 import { projectName, projectNames } from './ProjectPicker'
 import { Spinner } from './Spinner'
 import { StatusIcon } from './StatusIcon'
@@ -75,12 +79,14 @@ function isEvolutionTask(task: Task): boolean {
 
 export function TaskBoard() {
   const tasks = useCore((s) => s.tasks)
+  const conversations = useCore((s) => s.conversations)
   const sources = useCore((s) => s.sources)
   const inboxes = useCore((s) => s.inboxes)
   const inboxOpen = useCore((s) => s.inboxOpen)
   const inboxTabWanted = useCore((s) => s.inboxTab)
   const evolutionSupported = useCore((s) => s.rpc?.features.includes('evolution') ?? false)
   const pluginsSupported = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
+  const urlResolveSupported = useCore((s) => s.rpc?.features.includes('source-resolve-url') ?? false)
   const archiveSupported = useCore((s) => s.rpc === null || s.rpc.features.includes('task-archive'))
   const evolutionStatus = useCore((s) => s.evolutionStatus)
   const { space, template } = useActiveSpace()
@@ -133,17 +139,24 @@ export function TaskBoard() {
     return allTasks
   }, [allTasks, filter.channel, selectedSourceProvider])
 
+  const headerUrl = urlResolveSupported ? detectOmnibarUrl(filter.query) : null
+  const effectiveFilter = useMemo(
+    () => (headerUrl ? { ...filter, query: '' } : filter),
+    [filter, headerUrl]
+  )
+
   const columns = useMemo(
-    () => boardColumns(channelTasks, filter, sort, { abandoned, allDone: filter.allDone }),
-    [channelTasks, filter, sort, abandoned, getLocale()]
+    () => boardColumns(channelTasks, effectiveFilter, sort, { abandoned, allDone: filter.allDone }),
+    [channelTasks, effectiveFilter, sort, abandoned, getLocale()]
   )
 
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [channelHubOpen, setChannelHubOpen] = useState(false)
+  const [urlBusy, setUrlBusy] = useState(false)
   const menuTask = menu ? tasks[menu.id] : undefined
-  const narrowed = filter.query.trim() !== '' || filter.project !== null || filter.agent !== null
+  const narrowed = effectiveFilter.query.trim() !== '' || filter.project !== null || filter.agent !== null
   const now = Date.now()
   const [freshId, setFreshId] = useState<string | null>(null)
 
@@ -173,6 +186,55 @@ export function TaskBoard() {
   )
   const waitingRemoteEntries = activeSourceInboxes.filter((entry) => entry.inbox.items.length > 0)
   const totalRemoteWaiting = waitingRemoteEntries.reduce((sum, entry) => sum + entry.inbox.items.length, 0)
+  const showEvolutionTab = evolutionSupported && space.id === DEFAULT_SPACE_ID
+
+  const investigateHeaderUrl = async () => {
+    const chosenAgent = space.defaultAgent ?? defaultAgent(tasks, conversations) ?? currentInstalledAgents()[0] ?? null
+    if (!headerUrl || !chosenAgent || urlBusy) return
+    setUrlBusy(true)
+    try {
+      const opened = await perform((rpc) =>
+        rpc.call('sources.investigateUrl', {
+          url: headerUrl,
+          agent: chosenAgent,
+          spaceId: space.id,
+          projectPaths: [...space.projectPaths],
+          ...startOptions(),
+          ...(space.modelProvider ? { modelProvider: space.modelProvider } : {})
+        })
+      )
+      if (opened) {
+        useBoardFilter.setState({ query: '' })
+        useCore.setState((s) => ({ conversations: { ...s.conversations, [opened.id]: opened } }))
+        selectConversation(opened.id)
+      }
+    } finally {
+      setUrlBusy(false)
+    }
+  }
+
+  const importHeaderUrl = async (asTriage: boolean) => {
+    if (!headerUrl || urlBusy) return
+    setUrlBusy(true)
+    try {
+      const created = await perform((rpc) =>
+        rpc.call('sources.importUrl', {
+          url: headerUrl,
+          spaceId: space.id,
+          triage: asTriage,
+          repos: [...space.projectPaths],
+          agent: space.defaultAgent ?? defaultAgent(tasks, conversations)
+        })
+      )
+      if (created) {
+        useBoardFilter.setState({ query: '', ...(asTriage ? { channel: 'triage' } : {}) })
+        setFreshId(created.id)
+        if (!asTriage) selectTask(created.id)
+      }
+    } finally {
+      setUrlBusy(false)
+    }
+  }
 
   const renderTrackedItems = (allowQuickAdd: boolean) =>
     filter.viewMode === 'list' ? (
@@ -250,9 +312,15 @@ export function TaskBoard() {
           className="input task-board-search"
           type="search"
           aria-label={t('DependencyPicker.searchTasks')}
-          placeholder={t('TaskBoard.titleSourceKeyOrTaskId')}
+          placeholder={urlResolveSupported ? t('TaskBoard.searchOrPasteUrl') : t('TaskBoard.titleSourceKeyOrTaskId')}
           value={filter.query}
           onChange={(event) => useBoardFilter.setState({ query: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && headerUrl && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void investigateHeaderUrl()
+            }
+          }}
         />
         <ProjectFilter tasks={channelTasks} value={filter.project} />
         <AgentFilter tasks={channelTasks} value={filter.agent} />
@@ -288,6 +356,42 @@ export function TaskBoard() {
           {tr('TaskBoard.newTask', { value1: <span className="task-board-key">{TASK_SHORTCUT_LABEL}</span> })}
         </button>
       </header>
+
+      {headerUrl && (
+        <div className="omnibar-url-bar task-board-url-banner" role="region" aria-label={t('Omnibar.detectedUrl')}>
+          <span className="omnibar-url-badge">
+            <LinkIcon />
+            <span>{t('Omnibar.detectedUrl')}</span>
+          </span>
+          <div className="omnibar-url-actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={urlBusy}
+              onClick={() => void investigateHeaderUrl()}
+            >
+              <SparkIcon />
+              {t('Omnibar.pullAndAnalyze')}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={urlBusy}
+              onClick={() => void importHeaderUrl(false)}
+            >
+              {t('Omnibar.pullToBoard')}
+            </button>
+            <button
+              type="button"
+              className="button ghost"
+              disabled={urlBusy}
+              onClick={() => void importHeaderUrl(true)}
+            >
+              {t('Omnibar.saveToTriage', { triage: triageLabel })}
+            </button>
+          </div>
+        </div>
+      )}
 
       <nav className="agenda-channel-bar" aria-label={t('Agenda.channels')}>
         <button
@@ -350,7 +454,7 @@ export function TaskBoard() {
           )
         })}
 
-        {evolutionSupported && (
+        {showEvolutionTab && (
           <button
             type="button"
             className="agenda-channel-tab"
@@ -444,7 +548,7 @@ export function TaskBoard() {
         <AgendaSourceChannel
           source={selectedSource}
           inbox={scopedInboxes[inboxKey({ provider: selectedSource.provider, instance: DEFAULT_INSTANCE })]}
-          query={filter.query}
+          query={headerUrl ? '' : filter.query}
           trackedCount={channelTasks.length}
           trackedContent={renderTrackedItems(false)}
         />

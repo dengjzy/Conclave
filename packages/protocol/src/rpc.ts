@@ -5,7 +5,7 @@ import { GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, 
 import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, MonthlyDigestResult, RepoStartOptions, Task, TaskPublication, TaskStatus } from './task'
 import { CheckResult, TaskContract, TaskContractFields } from './contract'
 import { Flow } from './flow'
-import { EvolutionGeneration, EvolutionStatus, FrictionItem } from './evolution'
+import { EvolutionGeneration, EvolutionStatus, FrictionItem, FrictionStatus } from './evolution'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, ResolvedSourceUrl, SourceDescriptor, SourceId, SourceInbox, SourceProblem } from './source'
 import { PluginId, PluginInfo, PluginInstallSource, PluginVersion, RecommendedPlugin } from './plugin'
@@ -396,6 +396,20 @@ export const rpcMethods = {
       paths: z.array(z.string()).optional()
     }),
     result: FrictionItem
+  },
+  'evolution.updateFriction': {
+    params: z.object({
+      id: z.string().trim().min(1),
+      status: FrictionStatus.optional(),
+      summary: z.string().trim().min(1).optional(),
+      repro: z.string().trim().min(1).optional(),
+      expect: z.string().trim().min(1).optional()
+    }),
+    result: FrictionItem
+  },
+  'evolution.removeFriction': {
+    params: z.object({ id: z.string().trim().min(1) }),
+    result: Ok
   },
   // Gives the task to another agent, which goes on with its chat at once from a handoff (see checkTaskHandoff).
   'tasks.handoff': { params: TaskRef.extend({ agent: AgentKind, note: z.string().max(10000), allowBypass: AllowBypass }).extend(HandoffOptions.shape), result: Task },

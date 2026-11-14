@@ -329,9 +329,11 @@ flows = new FlowService(new FlowStore(paths.database), service, conversations, {
   }
 }, new TestAuthorService(conversations), new RedFirstProvider(hiddenTests), new ReplannerService(conversations), new PlannerService(conversations))
 
-evolution = new EvolutionService(paths.home, process.cwd(), service, flows, {
-  changed: (status) => server?.broadcast('evolution.changed', { status })
-})
+if (process.env.CONCLAVE_SELF_EVOLVE === '1') {
+  evolution = new EvolutionService(paths.home, process.cwd(), service, flows, {
+    changed: (status) => server?.broadcast('evolution.changed', { status })
+  })
+}
 
 
 conversations.setNativeDeletion({
@@ -521,7 +523,7 @@ try {
     handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution, workbenches)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution ?? undefined, workbenches)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {

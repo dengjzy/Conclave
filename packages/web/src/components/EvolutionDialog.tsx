@@ -49,6 +49,28 @@ export function EvolutionPanel({ onOpenTask }: { onOpenTask?: (taskId: string) =
     if (fresh) useCore.setState({ evolutionStatus: fresh })
   }
 
+  const updateFrictionStatus = async (id: string, nextStatus: FrictionItem['status']) => {
+    setBusy(true)
+    dismissError()
+    try {
+      await perform((rpc) => rpc.call('evolution.updateFriction', { id, status: nextStatus }))
+      await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeFriction = async (id: string) => {
+    setBusy(true)
+    dismissError()
+    try {
+      await perform((rpc) => rpc.call('evolution.removeFriction', { id }))
+      await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const trigger = async (frictionId?: string) => {
     setBusy(true)
     dismissError()
@@ -236,6 +258,48 @@ export function EvolutionPanel({ onOpenTask }: { onOpenTask?: (taskId: string) =
                     >
                       {t('EvolutionDialog.triggerItem')}
                     </button>
+                  )}
+                  {item.status !== 'doing' && (
+                    <div className="evolution-item-actions">
+                      {item.status !== 'done' && (
+                        <button
+                          type="button"
+                          className="button ghost"
+                          disabled={busy}
+                          onClick={() => void updateFrictionStatus(item.id, 'done')}
+                        >
+                          {t('EvolutionDialog.markDone')}
+                        </button>
+                      )}
+                      {item.status === 'open' && (
+                        <button
+                          type="button"
+                          className="button ghost"
+                          disabled={busy}
+                          onClick={() => void updateFrictionStatus(item.id, 'dropped')}
+                        >
+                          {t('EvolutionDialog.markDropped')}
+                        </button>
+                      )}
+                      {(item.status === 'done' || item.status === 'dropped') && (
+                        <button
+                          type="button"
+                          className="button ghost"
+                          disabled={busy}
+                          onClick={() => void updateFrictionStatus(item.id, 'open')}
+                        >
+                          {t('EvolutionDialog.markOpen')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="button ghost"
+                        disabled={busy}
+                        onClick={() => void removeFriction(item.id)}
+                      >
+                        {t('EvolutionDialog.removeItem')}
+                      </button>
+                    </div>
                   )}
                 </div>
                 <p className="muted">{item.expect}</p>

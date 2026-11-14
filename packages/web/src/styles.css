@@ -10658,6 +10658,22 @@ button.squad-member-main { cursor: pointer; }
 .omnibar-url-badge svg { width: 14px; height: 14px; }
 .omnibar-url-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .omnibar-triage-toggle { margin-left: auto; }
+.task-board-url-banner { margin: var(--space-2) var(--space-6) 0; }
+
+.agenda-quick-pull { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--fill); }
+.agenda-quick-pull-icon { display: inline-flex; align-items: center; color: var(--accent); }
+.agenda-quick-pull-icon svg { width: 15px; height: 15px; }
+.agenda-quick-pull-input { flex: 1; min-width: 240px; }
+.agenda-quick-pull-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+
+.new-task-verify-row { padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.contract-checks-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.contract-advanced { display: grid; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.contract-advanced > summary { cursor: pointer; font-size: 12px; user-select: none; }
+.contract-check-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.contract-check-result { display: grid; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--border-2); border-radius: var(--radius-sm); background: var(--fill); }
+.contract-check-result-head { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; }
+.evolution-item-actions { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; }
 
 .workbench-custom-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .workbench-custom-field { display: grid; gap: var(--space-1); }

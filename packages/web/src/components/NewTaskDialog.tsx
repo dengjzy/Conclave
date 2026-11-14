@@ -1,16 +1,18 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { AgentKind, IMAGE_MIME_TYPES, type TaskImage } from '@conclave/protocol'
-import { dismissError, perform, selectTask, setNewTaskOpen, useActiveSpace, useCore } from '../core-store'
-import { useInstalledAgents } from '../installed-agents'
+import { AgentKind, IMAGE_MIME_TYPES, TaskContractFields, type TaskImage } from '@conclave/protocol'
+import { dismissError, perform, selectConversation, selectTask, setNewTaskOpen, useActiveSpace, useCore } from '../core-store'
+import { currentInstalledAgents, useInstalledAgents } from '../installed-agents'
 import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
+import { detectOmnibarUrl } from '../workbench-filter'
 import { AgentQuotaHint, useRecommendation } from './AgentQuota'
+import { startOptions } from './ConversationActions'
 import { DependencyPicker } from './DependencyPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { ImageStrip } from './ImageStrip'
 import { ImageViewer } from './ImageViewer'
 import { imageFilesOf, uploadImageFiles } from '../attachment-images'
-import { CloseIcon, MaximizeIcon, MoreIcon, RestoreIcon } from './icons'
+import { CloseIcon, LinkIcon, MaximizeIcon, MoreIcon, RestoreIcon, SparkIcon } from './icons'
 import { Popover } from './Popover'
 import { ChatPicker } from './ChatPicker'
 import { executorOptions } from './TaskExecutorPicker'
@@ -62,8 +64,36 @@ export function NewTaskDialog() {
   const [busy, setBusy] = useState(false)
   const rpc = useCore((state) => state.rpc)
   const canAutoRun = rpc?.features.includes('flows') ?? false
+  const contractsSupported = rpc?.features.includes('task-contracts') ?? false
+  const urlResolveSupported = rpc?.features.includes('source-resolve-url') ?? false
   const hasProject = repos.length > 0
   const [autoRun, setAutoRun] = useState(true)
+  const [verifyCommand, setVerifyCommand] = useState('')
+  const [verifyTouched, setVerifyTouched] = useState(false)
+  const detectedUrl = urlResolveSupported ? detectOmnibarUrl(title) : null
+  const primaryRepo = repos[0] ?? ''
+
+  useEffect(() => {
+    if (!rpc || !primaryRepo || verifyTouched) return
+    let live = true
+    void (async () => {
+      let suggested = ''
+      if (rpc.features.includes('project-config')) {
+        const cfg = await rpc.call('projects.config', { path: primaryRepo }).catch(() => null)
+        if (cfg?.config?.check) suggested = cfg.config.check
+        if (!suggested) {
+          const auto = await rpc.call('projects.suggestConfig', { path: primaryRepo }).catch(() => null)
+          if (auto?.config?.check) suggested = auto.config.check
+        }
+      }
+      if (live && !verifyTouched) {
+        setVerifyCommand(suggested)
+      }
+    })()
+    return () => {
+      live = false
+    }
+  }, [rpc, primaryRepo, verifyTouched])
   // State lags a render behind; the ref stops a double press from creating twice.
   const submitting = useRef(false)
   const canSubmit = title.trim() !== '' && connected && !busy && uploading === 0
@@ -90,6 +120,47 @@ export function NewTaskDialog() {
 
   const close = () => setNewTaskOpen(false)
 
+  const investigateDetectedUrl = async () => {
+    const chosenAgent = agent ?? recommended ?? space.defaultAgent ?? currentInstalledAgents()[0] ?? null
+    if (!detectedUrl || !chosenAgent || busy || !connected) return
+    setBusy(true)
+    dismissError()
+    const opened = await perform((conn) =>
+      conn.call('sources.investigateUrl', {
+        url: detectedUrl,
+        agent: chosenAgent,
+        spaceId: space.id,
+        projectPaths: [...repos],
+        ...startOptions(),
+        ...(space.modelProvider ? { modelProvider: space.modelProvider } : {})
+      })
+    )
+    setBusy(false)
+    if (!opened) return
+    useCore.setState((s) => ({ conversations: { ...s.conversations, [opened.id]: opened } }))
+    selectConversation(opened.id)
+    close()
+  }
+
+  const importDetectedUrl = async () => {
+    if (!detectedUrl || busy || !connected) return
+    setBusy(true)
+    dismissError()
+    const created = await perform((conn) =>
+      conn.call('sources.importUrl', {
+        url: detectedUrl,
+        spaceId: space.id,
+        triage,
+        repos: [...repos],
+        agent
+      })
+    )
+    setBusy(false)
+    if (!created) return
+    selectTask(created.id)
+    close()
+  }
+
   async function submit() {
     if (!canSubmit || submitting.current) {
       return
@@ -114,6 +185,21 @@ export function NewTaskDialog() {
     setBusy(false)
     if (!task) {
       return
+    }
+    if (!triage && hasProject && contractsSupported && verifyCommand.trim() && repos[0]) {
+      await perform((conn) =>
+        conn.call('tasks.setContract', {
+          id: task.id,
+          contract: TaskContractFields.parse({
+            goal: '',
+            autonomy: 'auto',
+            verification: {
+              autonomy: 'auto',
+              checks: [{ repo: repos[0], command: verifyCommand.trim(), timeoutMs: 600_000, required: true }]
+            }
+          })
+        })
+      )
     }
     if (!triage && hasProject && autoRun && canAutoRun) {
       await perform((rpc) => rpc.call('flows.start', { id: task.id }))
@@ -209,6 +295,33 @@ export function NewTaskDialog() {
             placeholder={t('NewTaskDialog.taskTitle')}
             maxLength={200}
           />
+          {detectedUrl && (
+            <div className="omnibar-url-bar" role="region" aria-label={t('Omnibar.detectedUrl')}>
+              <span className="omnibar-url-badge">
+                <LinkIcon />
+                <span>{t('Omnibar.detectedUrl')}</span>
+              </span>
+              <div className="omnibar-url-actions">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={busy}
+                  onClick={() => void investigateDetectedUrl()}
+                >
+                  <SparkIcon />
+                  {t('Omnibar.pullAndAnalyze')}
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={busy}
+                  onClick={() => void importDetectedUrl()}
+                >
+                  {t('Omnibar.pullToBoard')}
+                </button>
+              </div>
+            </div>
+          )}
           <MarkdownEditor
             key={detailsKey}
             className="new-task-details"
@@ -261,6 +374,21 @@ export function NewTaskDialog() {
                 )
               })}
             </div>
+          )}
+          {!triage && hasProject && canAutoRun && contractsSupported && (
+            <label className="workbench-custom-field new-task-verify-row">
+              <span className="settings-field-label">{t('NewTaskDialog.verifyCommandLabel')}</span>
+              <input
+                className="input mono"
+                type="text"
+                value={verifyCommand}
+                placeholder={t('NewTaskDialog.verifyCommandPlaceholder')}
+                onChange={(e) => {
+                  setVerifyTouched(true)
+                  setVerifyCommand(e.target.value)
+                }}
+              />
+            </label>
           )}
         </div>
 

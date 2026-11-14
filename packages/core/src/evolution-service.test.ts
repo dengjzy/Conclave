@@ -65,6 +65,13 @@ describe('EvolutionService', () => {
       expect(status.openFrictionCount).toBe(1)
       expect(status.items).toHaveLength(1)
       expect(status.stagingBranch).toBe('self/evolve')
+
+      const updated = await service.updateFriction({ id: friction.id, status: 'dropped' })
+      expect(updated.status).toBe('dropped')
+      expect((await service.status()).openFrictionCount).toBe(0)
+
+      await service.removeFriction(friction.id)
+      expect(await service.listFriction()).toHaveLength(0)
     } finally {
       await rm(tempHome, { recursive: true, force: true }).catch(() => {})
     }

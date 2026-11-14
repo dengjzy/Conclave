@@ -448,6 +448,8 @@ export function createRpcHandlers(
     'evolution.trigger': (options) => evolutionService().trigger(options),
     'evolution.listGenerations': ({ limit }) => evolutionService().listGenerations(limit),
     'evolution.addFriction': (item) => evolutionService().addFriction(item),
+    'evolution.updateFriction': (patch) => evolutionService().updateFriction(patch),
+    'evolution.removeFriction': async ({ id }) => { await evolutionService().removeFriction(id); return OK },
     'ideas.list': () => ideasUnavailable(),
     'ideas.create': () => ideasUnavailable(),
     'ideas.update': () => ideasUnavailable(),
