@@ -178,6 +178,7 @@ export function TaskContractPanel({ task }: { task: Task }) {
           <div className="contract-check" key={`${check.repo}-${index}`}>
             <select
               className="input"
+              data-testid="contract-check-repo"
               value={check.repo}
               onChange={(event) => setChecks(checks.map((each, at) => at === index ? { ...each, repo: event.target.value } : each))}
             >
@@ -291,6 +292,7 @@ export function TaskContractPanel({ task }: { task: Task }) {
               <div className="contract-grid">
                 <select
                   className="input"
+                  data-testid="contract-ratchet-direction"
                   value={ratchet.direction}
                   onChange={(event) => {
                     const parsed = RatchetDirection.safeParse(event.target.value)

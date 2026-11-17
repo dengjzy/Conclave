@@ -82,7 +82,6 @@ export function FolderBrowserModal({
         </header>
 
         <div className="modal-body" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* Quick jumps */}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {QUICK_PATHS.map((item) => (
               <button
@@ -97,7 +96,6 @@ export function FolderBrowserModal({
             ))}
           </div>
 
-          {/* Breadcrumb Path Bar */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--fill)', padding: '6px 12px', borderRadius: 'var(--radius-sm)', overflowX: 'auto' }}>
             <button
               type="button"
@@ -128,7 +126,6 @@ export function FolderBrowserModal({
             })}
           </div>
 
-          {/* Directory Content List */}
           <div
             style={{
               maxHeight: 320,

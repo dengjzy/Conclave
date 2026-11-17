@@ -124,7 +124,6 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
     ? activeState.models
     : (catalog?.models && catalog.models.length > 0 ? catalog.models : (activeState?.models ?? []))
 
-  // Resolve modelId:
   let modelId = (running && activeState) ? activeState.model : (next?.model ?? activeState?.model)
   if (!availableModels.some((m) => m.id === modelId)) {
     modelId = availableModels.find((m) => m.isDefault)?.id ?? availableModels[0]?.id ?? null

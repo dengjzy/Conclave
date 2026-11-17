@@ -23,7 +23,6 @@ export async function resolveCoreEndpoint(): Promise<CoreEndpoint | null> {
     } catch {}
   }
 
-  // 1. Try to fetch /api/auth/session from current origin
   try {
     const res = await fetch('/api/auth/session')
     if (res.ok) {
