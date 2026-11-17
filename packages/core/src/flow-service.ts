@@ -199,7 +199,9 @@ export class FlowService {
         flow.state = 'cancelled'
         flow.note = '用户停止'
         flow.report = this.report(flow)
-        return this.save(flow)
+        const saved = this.save(flow)
+        this.announce(saved)
+        return saved
       }
       if (flow.state !== 'paused' && flow.state !== 'failed' && flow.state !== 'waiting_environment') throw new Rejection('flow-not-paused')
       return this.resume(flow)
@@ -269,7 +271,8 @@ export class FlowService {
     flow.state = 'running'
     flow.demand = null
     flow.note = null
-    this.save(flow)
+    const saved = this.save(flow)
+    this.announce(saved)
     try {
       await this.chats.send(implement.conversationId, '继续完成这个任务，完成后停下来。', [], false, false, this.ref(flow, implement))
     } catch (error) {
@@ -631,7 +634,8 @@ export class FlowService {
     flow.state = 'running'
     flow.demand = null
     flow.note = null
-    this.save(flow)
+    const saved = this.save(flow)
+    this.announce(saved)
     try {
       const history = attemptHistory(flow)
       const ratchet = parseRatchetMetrics(results)

@@ -21,6 +21,7 @@ describe('FlowService', () => {
   let checkedEnv: Readonly<Record<string, string>> | undefined
   let checkpoints: string[]
   let rollbacks: string[]
+  let announced: Flow[]
   const conversationId = '00000000-0000-4000-8000-000000000001'
   let conversation: { id: string; chat: { turn: 'idle' | 'running' | 'awaiting' } }
   let items: ChatItem[]
@@ -77,6 +78,7 @@ describe('FlowService', () => {
     checkedEnv = undefined
     checkpoints = []
     rollbacks = []
+    announced = []
     conversation = { id: conversationId, chat: { turn: 'idle' } }
     items = []
     contract = { ...TaskContractFields.parse({}), updatedAt: 0 }
@@ -112,7 +114,7 @@ describe('FlowService', () => {
       interrupt: async () => {},
       stop: async () => {}
     } as unknown as ConstructorParameters<typeof FlowService>[2]
-    flows = new FlowService(store, taskService, chatsService, { changed: () => {} })
+    flows = new FlowService(store, taskService, chatsService, { changed: (flow) => announced.push(flow) })
   })
   afterEach(() => {
     flows.close()
@@ -475,11 +477,15 @@ describe('FlowService', () => {
     checkResults = [fail()]
     const flow = await start()
     expect(flow.state).toBe('paused')
+    const countBeforeResume = announced.length
     const resumed = await flows.control(flow.id, 'resume')
     expect(resumed.state).toBe('running')
     expect(sends.at(-1)).toContain('继续完成')
+    expect(announced.slice(countBeforeResume).map((each) => each.state)).toContain('running')
+    const countBeforeCancel = announced.length
     const cancelled = await flows.control(flow.id, 'cancel')
     expect(cancelled.state).toBe('cancelled')
+    expect(announced.slice(countBeforeCancel).map((each) => each.state)).toContain('cancelled')
     expect(submitted).toBe(false)
   })
 
