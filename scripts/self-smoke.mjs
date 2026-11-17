@@ -71,7 +71,7 @@ async function main() {
   const output = []
   const child = spawn(process.execPath, ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(port), '--host', '127.0.0.1'], {
     cwd: repo,
-    env: { ...process.env, CONCLAVE_HOME: home, CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1' },
+    env: { ...process.env, CONCLAVE_HOME: home, CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1', CONCLAVE_SELF_EVOLVE: '1' },
     stdio: ['ignore', 'pipe', 'pipe']
   })
   child.stdout.on('data', (data) => output.push(String(data)))
