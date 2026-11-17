@@ -33,7 +33,7 @@ Primary sources: `packages/web/src/components/WorkbenchSwitcher.tsx`, `packages/
   - Source bindings pills: `page.get_by_role("radiogroup", name="关联事项渠道")` -> `"跟随全局渠道"` / `"仅启用指定渠道"` / `"不接入外部研发渠道"`
   - MCP pills: `page.get_by_role("radiogroup", name="默认挂载 MCP 工具服务")` -> `"跟随全局已启用 MCP"` / `"指定本工作台专属 MCP"`
   - Privacy checkbox: `page.locator("dialog.workbench-dialog label.workbench-privacy-check input[type='checkbox']")`
-  - Submit button: `page.locator("dialog.workbench-dialog button[type='submit']")` (`"创建工作台"` / `"保存工作台"`)
+  - Submit button: `page.locator("dialog.workbench-dialog footer button.primary")` (or `get_by_role("button", name="创建工作台")` / `"保存工作台"`)
   - Delete button (non-default space only): `page.locator("dialog.workbench-dialog button.danger-text")` -> confirms via `ConfirmDialog` (`"删除"` / `"Delete"`)
 - **Verification flow & evidence**:
   1. Open switcher menu -> click `"＋ 新建工作台"`, create space `"QA Space"` with `privacyBadgeOnly` checked -> verify `WorkbenchSwitcher` trigger text updates to `"QA Space"` and `.workbench-privacy-icon` appears in menu.
