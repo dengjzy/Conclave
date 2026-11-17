@@ -24,7 +24,7 @@ Primary sources: `packages/web/src/components/EvolutionDialog.tsx`, `packages/we
   - Overview pane toggle (`现在` / `统计`): `page.locator("section.overview-page [role='radiogroup'] button")` (or `"现在"` / `"统计"`)
   - Overview KPIs: `page.locator("div.overview-kpis button.overview-kpi")` (`"等我"`, `"在跑"`, `"接下来"`, `"未读"`)
   - SetupGuide banner: `page.locator("aside.setup-guide")` -> dismiss `page.locator("aside.setup-guide button.setup-guide-dismiss")` or `"退出引导"`
-  - StatusBar Help menu: `page.locator("button.statusbar-help")` -> menuitem `"检查使用环境"` / `"支持与反馈"`
+  - StatusBar Help menu: `page.locator("button.statusbar-help")` -> menuitem `"使用指南"` / `"检查使用环境"` / `"支持与反馈"`
   - GuideView: `page.locator("section.guide-page")` -> `page.get_by_role("button", name="回到总览")`
   - Agenda Evolution tab: `page.locator("nav.agenda-channel-bar button.agenda-channel-tab", has_text="自我迭代")`
   - Evolution workbench: `page.locator(".evolution-workbench")`
