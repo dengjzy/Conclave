@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { ScanCheckpoint, scanUsageFiles } from './usage-scan'
 
 const Request = z.object({
-  roots: z.array(z.object({ agent: z.enum(['claude', 'codex']), home: z.string() })),
+  roots: z.array(z.object({ agent: z.enum(['claude', 'codex']), home: z.string(), folders: z.array(z.string()).optional() })),
   checkpoints: z.record(z.string(), ScanCheckpoint), opencode: z.array(z.string())
 })
 try {

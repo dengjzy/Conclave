@@ -29,7 +29,7 @@ const ConductorConfig = z.object({ scripts: z.object({ setup: z.string().nullish
 
 type Part = { from: string; setup?: string; check?: string }
 
-// Node: the package manager by its lockfile, and the project's own typecheck and test scripts.
+// Node: the package manager by its lockfile, and the project's own check or typecheck/test scripts.
 function node(files: ProjectFiles): Part | null {
   if (!files.has('package.json')) return null
   const scripts = Scripts.parse(json(files.read('package.json'))).scripts
@@ -37,7 +37,7 @@ function node(files: ProjectFiles): Part | null {
   const install = manager === 'npm' ? (files.has('package-lock.json') ? 'npm ci' : 'npm install') : `${manager} install`
   const run = (script: string) => (manager === 'npm' ? (script === 'test' ? 'npm test' : `npm run ${script}`) : manager === 'bun' ? `bun run ${script}` : `${manager} ${script}`)
   const has = (script: string) => typeof scripts[script] === 'string' && !NO_TEST.test(String(scripts[script]))
-  const check = ['typecheck', 'test'].filter(has).map(run).join(' && ')
+  const check = has('check') ? run('check') : ['typecheck', 'test'].filter(has).map(run).join(' && ')
   return { from: manager, setup: install, ...(check ? { check } : {}) }
 }
 
@@ -81,6 +81,8 @@ function imported(files: ProjectFiles): Part | null {
   return script ? { from: 'Conductor', setup: script } : null
 }
 
+const hasMakefileCheck = (makefile: string | null): boolean => Boolean(makefile && /^check\s*:/m.test(makefile))
+
 // What to fill the form with: the local files a worktree would lack, a setup imported from another
 // tool or else one per kind of project found, and each kind's checks; several kinds run one after
 // another.
@@ -88,12 +90,24 @@ export function suggestProjectConfig(files: ProjectFiles): ProjectConfigSuggesti
   const parts = RULES.flatMap((rule) => rule(files) ?? [])
   const fromTool = imported(files)
   const join = (commands: (string | undefined)[]) => commands.filter(Boolean).join(' && ')
+  const hasScriptsCheck = files.has('scripts/check')
+  const partsCheck = join(parts.map((part) => part.check))
+  const useMakefileCheck = !hasScriptsCheck && !partsCheck && hasMakefileCheck(files.read('Makefile'))
+  const check = hasScriptsCheck ? './scripts/check' : partsCheck || (useMakefileCheck ? 'make check' : undefined)
   const config = tidyProjectConfig({
     copy: LOCAL_FILES.filter((name) => files.has(name)),
     setup: fromTool?.setup ?? join(parts.map((part) => part.setup)),
-    check: join(parts.map((part) => part.check))
+    check
   })
-  return { config, from: [...(fromTool ? [fromTool.from] : []), ...parts.map((part) => part.from)] }
+  return {
+    config,
+    from: [
+      ...(fromTool ? [fromTool.from] : []),
+      ...(hasScriptsCheck ? ['scripts/check'] : []),
+      ...parts.map((part) => part.from),
+      ...(useMakefileCheck ? ['Makefile'] : [])
+    ]
+  }
 }
 
 // The suggestion for a project as its checkout stands; nothing for a folder outside git.
@@ -101,17 +115,17 @@ export async function suggestForProject(repoPath: string): Promise<ProjectConfig
   const topLevel = await gitTopLevel(repoPath)
   if (!topLevel) return { config: {}, from: [] }
   const names = [
-    'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json', 'go.mod', 'Cargo.toml', 'uv.lock',
+    'scripts/check', 'Makefile', 'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json', 'go.mod', 'Cargo.toml', 'uv.lock',
     'poetry.lock', 'requirements.txt', 'pom.xml', 'mvnw', 'build.gradle', 'build.gradle.kts', 'gradlew', 'Gemfile', 'spec',
     'composer.json', 'phpunit.xml', 'phpunit.xml.dist', '.superset/config.json', 'conductor.json', ...LOCAL_FILES
   ]
   const found = new Map<string, number>()
   await Promise.all(names.map(async (name) => {
     const info = await stat(path.join(topLevel, name)).catch(() => null)
-    if (info) found.set(name, info.isFile() ? info.size : -1)
+    if (info && (name !== 'scripts/check' || info.isFile())) found.set(name, info.isFile() ? info.size : -1)
   }))
   const texts = new Map<string, string | null>()
-  for (const name of ['package.json', '.superset/config.json', 'conductor.json']) {
+  for (const name of ['package.json', 'Makefile', '.superset/config.json', 'conductor.json']) {
     const size = found.get(name)
     if (size !== undefined && size >= 0 && size <= MAX_READ_BYTES) texts.set(name, await readFile(path.join(topLevel, name), 'utf8').catch(() => null))
   }

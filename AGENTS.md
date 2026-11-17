@@ -35,9 +35,25 @@ Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture di
 
 ## Verify
 
-`pnpm typecheck && pnpm test`, plus `pnpm build` for Web or build pipeline changes.
+`pnpm check` (`lint:arch` + `typecheck` + `test`), plus `pnpm build` for Web or build pipeline changes, and `.agents/skills/verify-conclave/SKILL.md` for end-to-end Web/Sandbox verification.
 
 To try the app by hand, run it against the test home instead of the user's real data: `CONCLAVE_HOME=~/.conclave-demo pnpm dev` (see docs/ARCHITECTURE.md, 从源码运行).
+
+## Rule Ledger
+
+| Rule | Level | Enforced By |
+|---|---|---|
+| Process boundaries (`node-pty`, `electron`, `@conclave/core`, `@conclave/daemon`, `node:*`) | L2 | `scripts/lint-arch.mjs` (`no-cross-boundary-imports`) |
+| Concept-named files (no `utils`/`helpers`) | L2 | `scripts/lint-arch.mjs` (`no-generic-filenames`) |
+| Generic `rpcSchemas`/`daemonSchemas` indexing (no `rpcMethods[`/`daemonMethods[`) | L2 | `scripts/lint-arch.mjs` (`no-raw-rpc-method-index`) |
+| Adapter/descriptor dispatch (no `agent === '<id>'` outside `agents/`) | L1 / L2 | `core/src/agents`, `scripts/lint-arch.mjs` (`no-agent-id-branching`) |
+| Argv-only process spawn (no `shell: true`, `exec`, `execSync`) | L2 | `scripts/lint-arch.mjs` (`no-shell-spawn`) |
+| No banner or numbered-step comments | L2 | `scripts/lint-arch.mjs` (`no-banner-comments`) |
+| Type assertion ceiling (`as T` ratchet) | L2 | `scripts/lint-arch.mjs` (`ratchet-type-assertions`) |
+| Theme tokens only (no new web hex colors outside `styles.css`) | L2 | `scripts/lint-arch.mjs` (`ratchet-hardcoded-colors`) |
+| Test integrity (no test shrink, skips, assertionless tests, or new relative `vi.mock`) | L2 | `scripts/self-test-policy.mjs`, `packages/core/src/test-author.ts` |
+| Worktree, contract-trust, and flow safety invariants | L3 | `*-invariants.test.ts`, `pnpm test` |
+| End-to-end runtime & browser verification | L3 | `scripts/self-smoke.mjs`, `.agents/skills/verify-conclave/SKILL.md` |
 
 ## Release
 

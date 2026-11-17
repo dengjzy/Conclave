@@ -252,7 +252,7 @@ resetCreditUses,
 const analytics = new UsageAnalytics(paths.database, {
   roots: () => accounts.homes().flatMap((account): ScanRoot[] => {
     const source = adapterOf(account.agent).usageTranscripts
-    return source ? [{ agent: source.format, home: source.home(account.home) }] : []
+    return source ? [{ agent: source.format, home: source.home(account.home), ...(source.folders ? { folders: source.folders } : {}) }] : []
   }),
   opencode: () => [process.env.OPENCODE_DB || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'opencode.db')],
   accounts: () => accounts.list(), stages: (session) => conversationsStore.usageStages(session),

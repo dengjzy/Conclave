@@ -27,7 +27,6 @@ export async function runAgentSmokeTest(
 
       const checks: AgentSmokeTestCheck[] = []
 
-      // 1. CLI Execution check
       const startTime = Date.now()
       if (!installed) {
         checks.push({
@@ -55,7 +54,6 @@ export async function runAgentSmokeTest(
         })
       }
 
-      // 2. Authentication & Credential check
       if (!installed) {
         checks.push({
           id: 'auth',
@@ -72,36 +70,33 @@ export async function runAgentSmokeTest(
             signedIn = check.signedIn
           }
 
-          if (agent === 'pi') {
-            const hasKey = Boolean(
-              process.env.ANTHROPIC_API_KEY ||
-              process.env.OPENAI_API_KEY ||
-              process.env.GEMINI_API_KEY ||
-              process.env.DEEPSEEK_API_KEY
-            )
+          if (adapter.authEnv?.mode === 'env-only') {
+            const hasKey = adapter.authEnv.vars.some((name) => Boolean(process.env[name]))
+            const exampleVars = adapter.authEnv.vars.slice(0, 2).join(' / ')
             checks.push({
               id: 'auth',
               name: '账号与凭据鉴权',
               status: hasKey ? 'ok' : 'warn',
               message: hasKey
                 ? '已检测到模型 Provider 环境变量配置'
-                : '未检测到主流 LLM 环境变量 (如 ANTHROPIC_API_KEY / OPENAI_API_KEY)'
+                : `未检测到主流 LLM 环境变量 (如 ${exampleVars})`
             })
-          } else if (agent === 'claude') {
-            const hasEnv = Boolean(process.env.ANTHROPIC_API_KEY)
-            if (signedIn || hasEnv) {
+          } else if (adapter.authEnv?.mode === 'oauth-or-env') {
+            const matchedVar = adapter.authEnv.vars.find((name) => Boolean(process.env[name]))
+            const label = adapter.authEnv.signInLabel ?? descriptor.label
+            if (signedIn || matchedVar) {
               checks.push({
                 id: 'auth',
                 name: '账号与凭据鉴权',
                 status: 'ok',
-                message: signedIn ? 'Claude OAuth 凭证有效' : '检测到 ANTHROPIC_API_KEY'
+                message: signedIn ? `${label} OAuth 凭证有效` : `检测到 ${matchedVar}`
               })
             } else {
               checks.push({
                 id: 'auth',
                 name: '账号与凭据鉴权',
                 status: 'warn',
-                message: '未找到 Claude 登录凭证，请执行 `claude login` 或配置密钥'
+                message: `未找到 ${label} 登录凭证，请执行 \`${descriptor.cli} login\` 或配置密钥`
               })
             }
           } else if (signedIn === true) {
@@ -136,7 +131,6 @@ export async function runAgentSmokeTest(
         }
       }
 
-      // 3. Protocol & Dialect check
       if (!installed) {
         checks.push({
           id: 'protocol',

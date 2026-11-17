@@ -283,7 +283,7 @@ export class ScheduleService {
     this.announce()
   }
 
-  // --- A routine's runs. The routine decides when one is due; these keep its runs.
+  // A routine's runs. The routine decides when one is due; these keep its runs.
 
   // The run for one occurrence of a routine, with the agent it spends; null when that occurrence
   // already has its run, so a routine moved on late, or twice, cannot start twice.

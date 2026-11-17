@@ -13,7 +13,11 @@ export const ScanCheckpoint = z.object({
   skipping: z.boolean().default(false)
 })
 export type ScanCheckpoint = z.infer<typeof ScanCheckpoint>
-export type ScanRoot = { agent: 'claude' | 'codex'; home: string }
+export const DEFAULT_TRANSCRIPT_FOLDERS: Record<'claude' | 'codex', readonly string[]> = {
+  claude: ['projects', 'transcripts'],
+  codex: ['sessions', 'archived_sessions']
+}
+export type ScanRoot = { agent: 'claude' | 'codex'; home: string; folders?: readonly string[] }
 export type ScanRequest = { roots: ScanRoot[]; checkpoints: Record<string, ScanCheckpoint>; opencode: string[] }
 export type ScanFile = { file: string; reset: boolean; events: UsageEvent[]; checkpoint: ScanCheckpoint | null }
 const MAX_LINE = 32 * 1024 * 1024
@@ -149,7 +153,7 @@ export async function scanUsageFiles(request: ScanRequest, emit: (file: ScanFile
   const seen = new Set<string>(), errors: string[] = []
   let files = 0
   for (const root of request.roots) {
-    const folders = root.agent === 'claude' ? ['projects', 'transcripts'] : ['sessions', 'archived_sessions']
+    const folders = root.folders ?? DEFAULT_TRANSCRIPT_FOLDERS[root.agent]
     for (const folder of folders) for (const candidate of await findFiles(path.join(root.home, folder), 8, (name) => /\.jsonl(?:\.zst)?$/.test(name))) {
       const file = await realpath(candidate.file).catch(() => candidate.file)
       if (seen.has(file)) continue

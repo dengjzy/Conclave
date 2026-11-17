@@ -48,6 +48,44 @@ describe('suggestProjectConfig', () => {
   it('has nothing to say about a project it does not know', () => {
     expect(suggestProjectConfig(project({ 'README.md': '' }))).toEqual({ config: {}, from: [] })
   })
+
+  it('prioritizes scripts/check, then Node check script before typecheck && test, then Makefile check:', () => {
+    const withCheckAndMore = JSON.stringify({ scripts: { check: 'pnpm lint && pnpm test', typecheck: 'tsc', test: 'vitest run' } })
+    expect(suggestProjectConfig(project({
+      'scripts/check': '#!/bin/sh\n',
+      'package.json': withCheckAndMore,
+      'pnpm-lock.yaml': '',
+      Makefile: 'check:\n\techo make\n'
+    }))).toEqual({
+      config: { setup: 'pnpm install', check: './scripts/check' },
+      from: ['scripts/check', 'pnpm']
+    })
+
+    expect(suggestProjectConfig(project({
+      'package.json': withCheckAndMore,
+      'pnpm-lock.yaml': '',
+      Makefile: 'check:\n\techo make\n'
+    }))).toEqual({
+      config: { setup: 'pnpm install', check: 'pnpm check' },
+      from: ['pnpm']
+    })
+
+    expect(suggestProjectConfig(project({
+      'package.json': withCheckAndMore,
+      'package-lock.json': ''
+    })).config).toEqual({ setup: 'npm ci', check: 'npm run check' })
+
+    expect(suggestProjectConfig(project({
+      Makefile: 'build:\n\techo build\ncheck:\n\techo ok\n'
+    }))).toEqual({
+      config: { check: 'make check' },
+      from: ['Makefile']
+    })
+
+    expect(suggestProjectConfig(project({
+      Makefile: 'build:\n\techo build\n'
+    }))).toEqual({ config: {}, from: [] })
+  })
 })
 
 describe('suggestForProject', () => {
@@ -60,6 +98,20 @@ describe('suggestForProject', () => {
       mkdirSync(path.join(dir, 'cmd'))
       expect(await suggestForProject(path.join(dir, 'cmd'))).toEqual({ config: { copy: ['.env'], setup: 'go mod download', check: 'go vet ./... && go test ./...' }, from: ['Go'] })
       expect(await suggestForProject(os.tmpdir())).toEqual({ config: {}, from: [] })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('detects scripts/check and Makefile check target from disk', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-suggest-make-'))
+    try {
+      execFileSync('git', ['init', '-q', dir])
+      writeFileSync(path.join(dir, 'Makefile'), 'check:\n\techo ok\n')
+      expect(await suggestForProject(dir)).toEqual({ config: { check: 'make check' }, from: ['Makefile'] })
+      mkdirSync(path.join(dir, 'scripts'))
+      writeFileSync(path.join(dir, 'scripts/check'), '#!/bin/sh\n')
+      expect(await suggestForProject(dir)).toEqual({ config: { check: './scripts/check' }, from: ['scripts/check'] })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

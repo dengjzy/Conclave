@@ -113,14 +113,12 @@ async function startServer(args) {
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-plugins.mjs')], { cwd: ROOT, stdio: 'inherit' })
   }
 
-  // 1. Ensure Web assets are built
   const webDist = path.join(ROOT, 'packages/web/dist/index.html')
   if (!existsSync(webDist)) {
     console.log('[conclave] 未检测到 Web 编译资源，正在执行首次生产构建...')
     execSync('pnpm --filter @conclave/web run build', { cwd: ROOT, stdio: 'inherit' })
   }
 
-  // 2. Ensure Daemon is alive
   const paths = conclavePaths()
   if (withDaemon) {
     const daemonLive = await probeSocket(paths.daemonSocket)
@@ -152,7 +150,6 @@ async function startServer(args) {
     }
   }
 
-  // 3. Start Core
   console.log(`[conclave] 正在启动 Conclave Core (端口: ${targetPort}, 监听: ${targetHost})...`)
   const coreArgs = ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(targetPort), '--host', targetHost]
   const coreProc = spawn(process.execPath, coreArgs, {

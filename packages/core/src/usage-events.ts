@@ -49,28 +49,29 @@ const Codex = z.looseObject({ type: z.string(), timestamp: z.string().optional()
   turn_id: z.string().optional(), info: z.looseObject({ total_token_usage: Counts.nullish(), last_token_usage: Counts.nullish() }).nullish()
 }) })
 
-export function parseUsageLine(agent: 'claude' | 'codex', raw: string, state: ParserState): UsageEvent | null {
-  let value: unknown
-  try { value = JSON.parse(raw) } catch { return null }
-  if (agent === 'claude') {
-    const parsed = Claude.safeParse(value)
-    if (!parsed.success) return null
-    const line = parsed.data
-    state.session = line.sessionId ?? state.session
-    state.cwd = line.cwd ?? state.cwd
-    if (line.type === 'user') state.turn = line.uuid ?? null
-    const usage = line.message?.usage, at = Date.parse(line.timestamp ?? '')
-    if (line.type !== 'assistant' || !usage || !Number.isFinite(at) || line.message?.model === '<synthetic>') return null
-    state.model = line.message?.model ?? null
-    const id = line.message?.id ? `${line.message.id}/${line.requestId ?? ''}` : fingerprint(raw)
-    const write = usage.cache_creation_input_tokens ?? null
-    return usageEvent(agent, id, at, state, {
-      input: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (write ?? 0), output: usage.output_tokens,
-      cacheRead: usage.cache_read_input_tokens ?? null, cacheWrite: write,
-      cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? (write === 0 ? 0 : null),
-      requestInputs: [usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (write ?? 0)]
-    })
-  }
+type UsageLineParser = (value: unknown, raw: string, state: ParserState) => UsageEvent | null
+
+function parseClaudeUsageLine(value: unknown, raw: string, state: ParserState): UsageEvent | null {
+  const parsed = Claude.safeParse(value)
+  if (!parsed.success) return null
+  const line = parsed.data
+  state.session = line.sessionId ?? state.session
+  state.cwd = line.cwd ?? state.cwd
+  if (line.type === 'user') state.turn = line.uuid ?? null
+  const usage = line.message?.usage, at = Date.parse(line.timestamp ?? '')
+  if (line.type !== 'assistant' || !usage || !Number.isFinite(at) || line.message?.model === '<synthetic>') return null
+  state.model = line.message?.model ?? null
+  const id = line.message?.id ? `${line.message.id}/${line.requestId ?? ''}` : fingerprint(raw)
+  const write = usage.cache_creation_input_tokens ?? null
+  return usageEvent('claude', id, at, state, {
+    input: usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (write ?? 0), output: usage.output_tokens,
+    cacheRead: usage.cache_read_input_tokens ?? null, cacheWrite: write,
+    cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? (write === 0 ? 0 : null),
+    requestInputs: [usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (write ?? 0)]
+  })
+}
+
+function parseCodexUsageLine(value: unknown, _raw: string, state: ParserState): UsageEvent | null {
   const parsed = Codex.safeParse(value)
   if (!parsed.success) return null
   const { type, payload, timestamp } = parsed.data
@@ -96,8 +97,19 @@ export function parseUsageLine(agent: 'claude' | 'codex', raw: string, state: Pa
     cache_write_input_tokens: Math.max(0, (total.cache_write_input_tokens ?? 0) - (before?.cache_write_input_tokens ?? 0))
   } : null)
   if (!delta) return null
-  return usageEvent(agent, fingerprint(`${timestamp}/${JSON.stringify(total)}/${JSON.stringify(last)}`), at, state, {
+  return usageEvent('codex', fingerprint(`${timestamp}/${JSON.stringify(total)}/${JSON.stringify(last)}`), at, state, {
     input: delta.input_tokens ?? 0, output: delta.output_tokens ?? 0, cacheRead: delta.cached_input_tokens ?? null,
     cacheWrite: delta.cache_write_input_tokens ?? 0, cacheWrite1h: 0, requestInputs: [delta.input_tokens ?? 0]
   })
+}
+
+const LINE_PARSERS: Record<'claude' | 'codex', UsageLineParser> = {
+  claude: parseClaudeUsageLine,
+  codex: parseCodexUsageLine
+}
+
+export function parseUsageLine(format: 'claude' | 'codex', raw: string, state: ParserState): UsageEvent | null {
+  let value: unknown
+  try { value = JSON.parse(raw) } catch { return null }
+  return LINE_PARSERS[format](value, raw, state)
 }

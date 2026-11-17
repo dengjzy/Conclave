@@ -1,4 +1,4 @@
 {
   "setup": "pnpm install",
-  "check": "pnpm typecheck && pnpm test"
+  "check": "pnpm check"
 }

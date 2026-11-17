@@ -217,6 +217,7 @@ export class EvolutionService {
 
     const base = this.resolveStagingBase(!options.dryRun)
     const checks = [
+      { repo: this.repoRoot, command: 'pnpm run lint:arch', timeoutMs: 60_000, required: true },
       { repo: this.repoRoot, command: 'pnpm typecheck', timeoutMs: 600_000, required: true },
       { repo: this.repoRoot, command: 'pnpm test', timeoutMs: 900_000, required: true },
       { repo: this.repoRoot, command: 'pnpm build', timeoutMs: 600_000, required: true },

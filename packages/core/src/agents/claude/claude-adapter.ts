@@ -9,7 +9,8 @@ import { claudeNativeSessions } from './claude-native-sessions'
 import { hasClaudeCredentials, readClaudeUsage } from './claude-usage'
 
 export const claude: AgentAdapter = {
-  usageTranscripts: { format: 'claude', home: (home) => home ?? claudeDefaultHome() },
+  usageTranscripts: { format: 'claude', folders: ['projects', 'transcripts'], home: (home) => home ?? claudeDefaultHome() },
+  authEnv: { vars: ['ANTHROPIC_API_KEY'], mode: 'oauth-or-env', signInLabel: 'Claude' },
   kind: 'claude',
   maintenance: { packageName: '@anthropic-ai/claude-code', scripts: true, brew: { name: 'claude-code', cask: true }, native: { roots: { darwin: ['.local/share/claude', '.claude/bin'], linux: ['.local/share/claude', '.claude/bin'] }, args: ['update'], latestUrl: 'https://registry.npmjs.org/@anthropic-ai/claude-code/latest' } },
   createDriver: (stageId, options) => new ClaudeStream(stageId, options),

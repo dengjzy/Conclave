@@ -79,7 +79,6 @@ export function parseSourceUrl(
   const hostname = parsed.hostname.toLowerCase()
   const pathname = parsed.pathname
 
-  // 1. GitLab Issue / Merge Request (`/<group>/<project>/-/(issues|merge_requests)/<iid>`)
   const gitlabMatch = /^\/([A-Za-z0-9_./-]+?)\/-\/(issues|merge_requests)\/(\d+)(?:\/.*)?$/.exec(pathname)
   if (gitlabMatch) {
     const projectPath = gitlabMatch[1]!
@@ -98,7 +97,6 @@ export function parseSourceUrl(
     }
   }
 
-  // 2. Jira Issue (`/browse/<PROJ-123>`)
   const jiraMatch = /^\/browse\/([A-Z][A-Z0-9_]*-\d+)(?:\/.*)?$/i.exec(pathname)
   if (jiraMatch) {
     const key = jiraMatch[1]!.toUpperCase()
@@ -112,7 +110,6 @@ export function parseSourceUrl(
     }
   }
 
-  // 3. GitHub Issue / Pull Request (`/<owner>/<repo>/(issues|pull)/<number>`)
   const ghHosts = new Set(['github.com', 'www.github.com', ...(options.githubHosts ?? []).map((h) => h.toLowerCase())])
   const ghMatch = /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(issues|pull)\/(\d+)(?:\/.*)?$/.exec(pathname)
   if (ghMatch && (ghHosts.has(hostname) || ghHosts.has(host) || hostname.includes('github'))) {
@@ -134,7 +131,6 @@ export function parseSourceUrl(
     }
   }
 
-  // 4. Plugin-contributed URL matchers
   for (const matcher of options.pluginMatchers ?? []) {
     if (!matcher.provider) continue
     try {

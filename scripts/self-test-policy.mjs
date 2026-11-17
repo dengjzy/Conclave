@@ -1,72 +1,373 @@
 #!/usr/bin/env node
 // What a generation did to the test suite. Tests may be edited when the change needs it, so this
-// reports rather than forbids — but a suite that silently gets smaller or skips more is how an
-// agent passes its own work, and that is a failed gate.
+// reports rather than forbids — but a suite that silently gets smaller, skips more, adds
+// assertionless tests, or adds internal relative mocks is how an agent passes its own work,
+// and that is a failed gate.
 //
 //   node scripts/self-test-policy.mjs --base <sha> [--candidate <ref>] [--json]
 //
-// Fails when a test file is deleted, a test file loses tests, or it gains skips/todos.
+// Fails when a test file is deleted, loses tests, gains skips/todos, introduces an it/test block
+// with zero expect/assert calls, or increases internal relative vi.mock count vs --base.
 import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const args = process.argv.slice(2)
-const option = (name) => {
-  const at = args.indexOf(name)
-  return at >= 0 ? args[at + 1] : undefined
-}
-const base = option('--base')
-const candidate = option('--candidate') ?? 'HEAD'
-const json = args.includes('--json')
-if (!base) {
-  console.error('self-test-policy: --base <sha> is required')
-  process.exit(2)
-}
 
-const git = (...argv) => execFileSync('git', argv, { cwd: ROOT, encoding: 'utf8' })
-const readAt = (ref, file) => {
-  try {
-    return git('show', `${ref}:${file}`)
-  } catch {
-    return null
-  }
-}
-
-const TESTS = /\b(?:it|test)(?:\.(?:each|concurrent))?\s*\(/g
 const SKIPS = /\b(?:it|test|describe)\.(?:skip|todo)\s*\(/g
-const count = (text, pattern) => (text.match(pattern) ?? []).length
+const RELATIVE_MOCKS = /\bvi\.(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?['"]\.\.?\//g
+const ASSERTIONS = /\b(?:expect|assert)(?:\s*\(|\.)/
 
-const changes = git('diff', '--name-status', `${base}..${candidate}`)
-  .split('\n')
-  .filter(Boolean)
-  .map((line) => line.split('\t'))
-  .filter(([, file]) => file && (file.endsWith('.test.ts') || file.endsWith('.test.tsx')))
+const REGEX_PREV_KEYWORDS = new Set(['return', 'throw', 'case', 'in', 'instanceof', 'typeof', 'void', 'delete', 'new', 'else', 'await', 'yield'])
 
-const report = []
-const failures = []
-for (const [status, file, renamedFrom] of changes) {
-  const before = status === 'A' ? null : readAt(base, status === 'R' ? renamedFrom : file)
-  const after = status === 'D' ? null : readAt(candidate, file)
-  const entry = { file, status, before: before ? { tests: count(before, TESTS), skips: count(before, SKIPS) } : null, after: after ? { tests: count(after, TESTS), skips: count(after, SKIPS) } : null }
-  report.push(entry)
-  if (status === 'D') { failures.push(`${file} was deleted`); continue }
-  if (entry.before && entry.after) {
-    if (entry.after.tests < entry.before.tests) failures.push(`${file}: ${entry.before.tests} → ${entry.after.tests} tests`)
-    if (entry.after.skips > entry.before.skips) failures.push(`${file}: ${entry.before.skips} → ${entry.after.skips} skipped`)
+function scanJs(source, onToken) {
+  let i = 0
+  let prevTokenKind = 'punct'
+  let prevWord = ''
+  const len = source.length
+  while (i < len) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') { i++; continue }
+    if (ch === '/' && next === '/') {
+      const end = source.indexOf('\n', i + 2)
+      i = end < 0 ? len : end + 1
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end < 0 ? len : end + 2
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      const start = i
+      i = skipString(source, i)
+      if (onToken) onToken('string', source.slice(start, i), start, i)
+      prevTokenKind = 'literal'
+      prevWord = ''
+      continue
+    }
+    if (ch === '/' && (prevTokenKind === 'punct' || REGEX_PREV_KEYWORDS.has(prevWord))) {
+      const start = i
+      i = skipRegex(source, i)
+      if (onToken) onToken('regex', source.slice(start, i), start, i)
+      prevTokenKind = 'literal'
+      prevWord = ''
+      continue
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const start = i
+      while (i < len && /[A-Za-z0-9_$]/.test(source[i])) i++
+      const word = source.slice(start, i)
+      if (onToken) onToken('word', word, start, i)
+      prevTokenKind = 'word'
+      prevWord = word
+      continue
+    }
+    if (/[0-9]/.test(ch)) {
+      const start = i
+      while (i < len && /[0-9A-Za-z_.]/.test(source[i])) i++
+      if (onToken) onToken('number', source.slice(start, i), start, i)
+      prevTokenKind = 'literal'
+      prevWord = ''
+      continue
+    }
+    if (onToken) onToken('punct', ch, i, i + 1)
+    if (ch === ')' || ch === ']') { prevTokenKind = 'close' }
+    else if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) { i++; prevTokenKind = 'close' }
+    else { prevTokenKind = 'punct' }
+    prevWord = ''
+    i++
   }
 }
 
-if (json) {
-  console.log(JSON.stringify({ base, candidate, changes: report, failures }, null, 2))
-} else {
-  console.log(`self-test-policy: ${failures.length === 0 ? 'ok' : 'failed'} · ${report.length} test file(s) changed vs ${base.slice(0, 8)}`)
-  for (const entry of report) {
-    const before = entry.before ? `${entry.before.tests} tests / ${entry.before.skips} skipped` : 'new'
-    const after = entry.after ? `${entry.after.tests} tests / ${entry.after.skips} skipped` : 'deleted'
-    console.log(`  ${entry.status} ${entry.file}: ${before} → ${after}`)
+function skipString(source, start) {
+  const quote = source[start]
+  let i = start + 1
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '\\') { i += 2; continue }
+    if (quote === '`' && ch === '$' && source[i + 1] === '{') {
+      i = skipBalanced(source, i + 1, '{', '}')
+      continue
+    }
+    if (ch === quote) return i + 1
+    i++
   }
-  for (const failure of failures) console.log(`  FAIL ${failure}`)
-  if (report.length > 0 && failures.length === 0) console.log('  edited tests are allowed when the change needs it; a person reads them before promotion')
+  return source.length
 }
-process.exit(failures.length === 0 ? 0 : 1)
+
+function skipRegex(source, start) {
+  let i = start + 1
+  let inClass = false
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '\\') { i += 2; continue }
+    if (ch === '[') { inClass = true; i++; continue }
+    if (ch === ']' && inClass) { inClass = false; i++; continue }
+    if (ch === '/' && !inClass) {
+      i++
+      while (i < source.length && /[A-Za-z]/.test(source[i])) i++
+      return i
+    }
+    if (ch === '\n') return i
+    i++
+  }
+  return source.length
+}
+
+function skipBalanced(source, start, openChar, closeChar) {
+  let i = start
+  let depth = 0
+  let prevTokenKind = 'punct'
+  let prevWord = ''
+  while (i < source.length) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') { i++; continue }
+    if (ch === '/' && next === '/') {
+      const end = source.indexOf('\n', i + 2)
+      i = end < 0 ? source.length : end + 1
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end < 0 ? source.length : end + 2
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      i = skipString(source, i)
+      prevTokenKind = 'literal'; prevWord = ''
+      continue
+    }
+    if (ch === '/' && (prevTokenKind === 'punct' || REGEX_PREV_KEYWORDS.has(prevWord))) {
+      i = skipRegex(source, i)
+      prevTokenKind = 'literal'; prevWord = ''
+      continue
+    }
+    if (ch === openChar) {
+      depth++
+      prevTokenKind = 'punct'; prevWord = ''
+      i++; continue
+    }
+    if (ch === closeChar) {
+      depth--
+      i++
+      if (depth === 0) return i
+      prevTokenKind = 'close'; prevWord = ''
+      continue
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const wStart = i
+      while (i < source.length && /[A-Za-z0-9_$]/.test(source[i])) i++
+      prevTokenKind = 'word'; prevWord = source.slice(wStart, i)
+      continue
+    }
+    if (/[0-9]/.test(ch)) {
+      while (i < source.length && /[0-9A-Za-z_.]/.test(source[i])) i++
+      prevTokenKind = 'literal'; prevWord = ''
+      continue
+    }
+    if (ch === ')' || ch === ']') prevTokenKind = 'close'
+    else prevTokenKind = 'punct'
+    prevWord = ''
+    i++
+  }
+  return source.length
+}
+
+function skipWsAndComments(source, index) {
+  let i = index
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') { i++; continue }
+    if (ch === '/' && source[i + 1] === '/') {
+      const end = source.indexOf('\n', i + 2)
+      i = end < 0 ? source.length : end + 1
+      continue
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end < 0 ? source.length : end + 2
+      continue
+    }
+    break
+  }
+  return i
+}
+
+function stripNonCode(source) {
+  let out = ''
+  scanJs(source, (kind, value) => {
+    if (kind === 'word' || kind === 'number') out += ` ${value} `
+    else if (kind === 'punct') out += value
+    else out += ' '
+  })
+  return out
+}
+
+export function extractTestBlocks(source) {
+  const blocks = []
+  let prevCharNonWs = ''
+  scanJs(source, (kind, value, start, end) => {
+    if (kind !== 'word') {
+      prevCharNonWs = value.slice(-1)
+      return
+    }
+    if ((value === 'it' || value === 'test') && prevCharNonWs !== '.') {
+      let cursor = skipWsAndComments(source, end)
+      let modifier = ''
+      if (source[cursor] === '.') {
+        cursor = skipWsAndComments(source, cursor + 1)
+        const mStart = cursor
+        while (cursor < source.length && /[A-Za-z0-9_$]/.test(source[cursor])) cursor++
+        modifier = source.slice(mStart, cursor)
+        cursor = skipWsAndComments(source, cursor)
+      }
+      if (modifier === 'skip' || modifier === 'todo') {
+        prevCharNonWs = value.slice(-1)
+        return
+      }
+      if (modifier === 'each' || modifier === 'for' || modifier === 'skipIf' || modifier === 'runIf') {
+        if (source[cursor] === '`') cursor = skipString(source, cursor)
+        else if (source[cursor] === '(') cursor = skipBalanced(source, cursor, '(', ')')
+        cursor = skipWsAndComments(source, cursor)
+      }
+      if (source[cursor] === '(') {
+        const callEnd = skipBalanced(source, cursor, '(', ')')
+        blocks.push(source.slice(start, callEnd))
+      }
+    }
+    prevCharNonWs = value.slice(-1)
+  })
+  return blocks
+}
+
+export function analyzeTestSource(source) {
+  const blocks = extractTestBlocks(source)
+  const strippedAll = stripNonCode(source)
+  const skips = (strippedAll.match(SKIPS) ?? []).length
+  const codeWithoutComments = stripCommentsOnly(source)
+  const relativeMocks = (codeWithoutComments.match(RELATIVE_MOCKS) ?? []).length
+  let assertionless = 0
+  for (const block of blocks) {
+    if (!ASSERTIONS.test(stripNonCode(block))) assertionless++
+  }
+  return { tests: blocks.length + skips, skips, assertionless, relativeMocks }
+}
+
+function stripCommentsOnly(source) {
+  let out = ''
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === '/' && next === '/') {
+      const end = source.indexOf('\n', i + 2)
+      i = end < 0 ? source.length : end
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2)
+      i = end < 0 ? source.length : end + 2
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      const end = skipString(source, i)
+      out += source.slice(i, end)
+      i = end
+      continue
+    }
+    out += ch
+    i++
+  }
+  return out
+}
+
+export function evaluateTestPolicy(entries) {
+  const report = []
+  const failures = []
+  for (const { status, file, beforeText, afterText } of entries) {
+    const before = beforeText !== null ? analyzeTestSource(beforeText) : null
+    const after = afterText !== null ? analyzeTestSource(afterText) : null
+    const entry = { file, status, before, after }
+    report.push(entry)
+    if (status === 'D') { failures.push(`${file} was deleted`); continue }
+    if (after) {
+      const prevTests = before?.tests ?? 0
+      const prevSkips = before?.skips ?? 0
+      const prevAssertionless = before?.assertionless ?? 0
+      const prevRelativeMocks = before?.relativeMocks ?? 0
+      if (before && after.tests < prevTests) failures.push(`${file}: ${prevTests} → ${after.tests} tests`)
+      if (after.skips > prevSkips) failures.push(`${file}: ${prevSkips} → ${after.skips} skipped`)
+      if (after.assertionless > prevAssertionless) {
+        failures.push(`${file}: introduced ${after.assertionless - prevAssertionless} it/test block(s) with zero expect/assert calls`)
+      }
+      if (after.relativeMocks > prevRelativeMocks) {
+        failures.push(`${file}: internal relative vi.mock count increased (${prevRelativeMocks} → ${after.relativeMocks})`)
+      }
+    }
+  }
+  return { report, failures }
+}
+
+function runCli() {
+  const args = process.argv.slice(2)
+  const option = (name) => {
+    const at = args.indexOf(name)
+    return at >= 0 ? args[at + 1] : undefined
+  }
+  const base = option('--base')
+  const candidate = option('--candidate') ?? 'HEAD'
+  const json = args.includes('--json')
+  if (!base) {
+    console.error('self-test-policy: --base <sha> is required')
+    process.exit(2)
+  }
+
+  const git = (...argv) => execFileSync('git', argv, { cwd: ROOT, encoding: 'utf8' })
+  const readAt = (ref, file) => {
+    try {
+      return git('show', `${ref}:${file}`)
+    } catch {
+      return null
+    }
+  }
+
+  const changes = git('diff', '--name-status', `${base}..${candidate}`)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split('\t'))
+    .filter(([, file]) => file && (file.endsWith('.test.ts') || file.endsWith('.test.tsx')))
+
+  const entries = changes.map(([status, file, renamedFrom]) => ({
+    status,
+    file,
+    beforeText: status === 'A' ? null : readAt(base, status === 'R' ? renamedFrom : file),
+    afterText: status === 'D' ? null : readAt(candidate, file)
+  }))
+
+  const { report, failures } = evaluateTestPolicy(entries)
+
+  if (json) {
+    console.log(JSON.stringify({ base, candidate, changes: report, failures }, null, 2))
+  } else {
+    console.log(`self-test-policy: ${failures.length === 0 ? 'ok' : 'failed'} · ${report.length} test file(s) changed vs ${base.slice(0, 8)}`)
+    for (const entry of report) {
+      const before = entry.before
+        ? `${entry.before.tests} tests / ${entry.before.skips} skipped / ${entry.before.assertionless} assertionless / ${entry.before.relativeMocks} rel-mocks`
+        : 'new'
+      const after = entry.after
+        ? `${entry.after.tests} tests / ${entry.after.skips} skipped / ${entry.after.assertionless} assertionless / ${entry.after.relativeMocks} rel-mocks`
+        : 'deleted'
+      console.log(`  ${entry.status} ${entry.file}: ${before} → ${after}`)
+    }
+    for (const failure of failures) console.log(`  FAIL ${failure}`)
+    if (report.length > 0 && failures.length === 0) console.log('  edited tests are allowed when the change needs it; a person reads them before promotion')
+  }
+  process.exit(failures.length === 0 ? 0 : 1)
+}
+
+const isMain = process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+if (isMain) runCli()

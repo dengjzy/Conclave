@@ -118,7 +118,8 @@ export interface AgentAdapter {
   // The sessions it kept of its runs outside Conclave, which an imported conversation resumes.
   readonly transcripts?: TranscriptSource
   readonly nativeSessions?: NativeSessions
-  readonly usageTranscripts?: { format: 'claude' | 'codex'; home(home?: string): string }
+  readonly usageTranscripts?: { format: 'claude' | 'codex'; folders?: readonly string[]; home(home?: string): string }
+  readonly authEnv?: { vars: readonly string[]; mode: 'env-only' | 'oauth-or-env'; signInLabel?: string }
   readonly warmup?: { probe: QuickCommand; args(printed: string): string[] }
   // Its models without a chat to read them from; without it, a probe of its chat protocol.
   catalog?(cwd: string, executor?: NativeSessionExecutor, env?: Record<string, string>): Promise<ChatCatalog | null>

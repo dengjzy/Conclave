@@ -102,7 +102,6 @@ export function launchFile(file: string, args: readonly string[], env: NodeJS.Pr
   return launch
 }
 
-// ---------------------------------------------------------------------------------------------
 // Windows command shims, in the shapes Orca's windows-cmd-shim-resolution.ts (MIT) recognises.
 // All or nothing: a file that does not match a known generator exactly, or whose target is not on
 // disk, is refused, since running the wrong program or dropping arguments is worse than not starting.
