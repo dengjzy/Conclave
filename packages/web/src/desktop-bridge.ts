@@ -39,6 +39,10 @@ export async function appVersion(): Promise<string | null> {
   return typeof version === 'string' && version ? version : '0.2.0'
 }
 
+export function hasNativeFolderPicker(): boolean {
+  return window.conclave?.pickFolder !== undefined
+}
+
 export function canPickFolder(): boolean {
   return true
 }

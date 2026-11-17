@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Task, createRpcClient, type Conversation, type RpcConnection } from '@conclave/protocol'
+import { Task, WorkbenchSpace, createRpcClient, type Conversation, type RpcConnection } from '@conclave/protocol'
 import { actionableItems } from './attention'
 import {
-  openAttentionItem, openConversationDraft, selectConversation, selectTask, openOverview, setOverviewFilter, setOverviewScroll, setOverviewView, setRoutinesOpen,
-  refreshAttentionSummaries, setInboxOpen, setTaskStarting, openChatWhileStarting, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, useCore,
+  applyWorkbenchesChanged, openAttentionItem, openConversationDraft, selectConversation, selectTask, openOverview, setOverviewFilter, setOverviewScroll, setOverviewView, setRoutinesOpen,
+  refreshAttentionSummaries, setInboxOpen, setTaskStarting, openChatWhileStarting, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, switchSpace, useCore,
   clearInspectorFile, closeConversationDraft, conversationDraftVisible, installAgentCli, openNewConversationDraft, showConversationChanges, showInspectorFile, showTaskChanges
 } from './core-store'
+import { usePreferences } from './preferences'
+import { FALLBACK_DEFAULT_SPACE } from './workbench-filter'
 import { conversationSurface } from './components/chat-surface'
 
 const task = Task.parse({ id: 'task', title: 'Review me', details: '', status: 'review', conversationId: 'chat', repos: [], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0 })
@@ -349,5 +351,37 @@ describe('opening a task\'s chat while it starts', () => {
   it('goes back to the details when the start fails', async () => {
     expect(await openChatWhileStarting('task', async () => null)).toBe(false)
     expect(useCore.getState()).toMatchObject({ selectedId: 'task', view: 'detail', startingTasks: [] })
+  })
+})
+
+describe('workbench deletion migration', () => {
+  it('reassigns tasks and conversations from a deleted space to default and falls back activeSpaceId', () => {
+    const tempSpace = WorkbenchSpace.parse({
+      id: 'temp-space', name: 'Temp Space', templateId: 'general', icon: 'layers', color: null,
+      defaultAgent: null, agentAccounts: {}, modelProvider: null, sourceBindings: null,
+      projectPaths: [], mcpServers: null, privacyBadgeOnly: false, createdAt: 0, updatedAt: 0
+    })
+    const qaSpace = WorkbenchSpace.parse({ ...tempSpace, id: 'qa-space', name: 'QA Space' })
+    const tempTask = Task.parse({ ...task, id: 'temp-task', spaceId: 'temp-space' })
+    const qaTask = Task.parse({ ...task, id: 'qa-task', spaceId: 'qa-space' })
+    const tempChat: Conversation = { ...chat, id: 'temp-chat', taskId: null, spaceId: 'temp-space' }
+    const qaChat: Conversation = { ...chat, id: 'qa-chat', taskId: null, spaceId: 'qa-space' }
+
+    useCore.setState({
+      spaces: [FALLBACK_DEFAULT_SPACE, tempSpace, qaSpace],
+      tasks: { [tempTask.id]: tempTask, [qaTask.id]: qaTask },
+      conversations: { [tempChat.id]: tempChat, [qaChat.id]: qaChat }
+    })
+    switchSpace('temp-space')
+    expect(usePreferences.getState().activeSpaceId).toBe('temp-space')
+
+    applyWorkbenchesChanged([FALLBACK_DEFAULT_SPACE, qaSpace], [])
+
+    const state = useCore.getState()
+    expect(state.tasks[tempTask.id]?.spaceId).toBe(FALLBACK_DEFAULT_SPACE.id)
+    expect(state.tasks[qaTask.id]?.spaceId).toBe('qa-space')
+    expect(state.conversations[tempChat.id]?.spaceId).toBe(FALLBACK_DEFAULT_SPACE.id)
+    expect(state.conversations[qaChat.id]?.spaceId).toBe('qa-space')
+    expect(usePreferences.getState().activeSpaceId).toBe(FALLBACK_DEFAULT_SPACE.id)
   })
 })

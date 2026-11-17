@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { perform } from '../core-store'
 import { FolderIcon, CloseIcon } from './icons'
 
@@ -30,10 +30,21 @@ export function FolderBrowserModal({
   onSelect: (path: string) => void
   onClose: () => void
 }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
   const [currentPath, setCurrentPath] = useState(initialPath)
   const [listing, setListing] = useState<DirectoryListing | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open && typeof dialog.showModal === 'function') {
+      dialog.showModal()
+    }
+    return () => {
+      if (dialog?.open) dialog.close()
+    }
+  }, [])
 
   const loadDirectory = async (targetPath: string) => {
     setLoading(true)
@@ -69,143 +80,114 @@ export function FolderBrowserModal({
   const breadcrumbs = currentPath.split('/').filter(Boolean)
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-dialog folder-browser-modal" style={{ maxWidth: 640, width: '90%' }} onClick={(e) => e.stopPropagation()}>
-        <header className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ fontSize: '1.1rem', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+    <dialog
+      ref={dialogRef}
+      className="modal folder-browser-modal"
+      aria-labelledby="folder-browser-title"
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose()
+      }}
+      onCancel={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+    >
+      <div className="modal-body folder-browser-body">
+        <header className="modal-header">
+          <h2 id="folder-browser-title" className="folder-browser-title">
             <FolderIcon />
             选择目录 / 打开项目
           </h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭">
+          <button type="button" className="icon-button modal-close" onClick={onClose} aria-label="关闭">
             <CloseIcon />
           </button>
         </header>
 
-        <div className="modal-body" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {QUICK_PATHS.map((item) => (
-              <button
-                key={item.path}
-                type="button"
-                className="button tertiary small"
-                style={{ fontSize: '0.8rem', padding: '4px 8px' }}
-                onClick={() => void loadDirectory(item.path)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--fill)', padding: '6px 12px', borderRadius: 'var(--radius-sm)', overflowX: 'auto' }}>
+        <div className="folder-browser-quick">
+          {QUICK_PATHS.map((item) => (
             <button
+              key={item.path}
               type="button"
-              className="link-button"
-              style={{ fontWeight: 600, color: 'var(--accent)' }}
-              onClick={() => void loadDirectory('/')}
+              className="button tertiary small"
+              onClick={() => void loadDirectory(item.path)}
             >
-              /
+              {item.label}
             </button>
-            {breadcrumbs.map((seg, idx) => {
-              const full = '/' + breadcrumbs.slice(0, idx + 1).join('/')
-              return (
-                <span key={full} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ color: 'var(--text-muted)' }}>/</span>
-                  <button
-                    type="button"
-                    className="link-button"
-                    style={{
-                      color: idx === breadcrumbs.length - 1 ? 'var(--text)' : 'var(--accent)',
-                      fontWeight: idx === breadcrumbs.length - 1 ? 600 : 400
-                    }}
-                    onClick={() => void loadDirectory(full)}
-                  >
-                    {seg}
-                  </button>
-                </span>
-              )
-            })}
-          </div>
-
-          <div
-            style={{
-              maxHeight: 320,
-              overflowY: 'auto',
-              border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--surface)'
-            }}
-          >
-            {loading && <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>正在加载目录...</div>}
-            {error && <div style={{ padding: 16, color: 'var(--danger)' }}>{error}</div>}
-            {!loading && listing && (
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {listing.parent && (
-                  <li>
-                    <button
-                      type="button"
-                      style={{
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '8px 14px',
-                        background: 'transparent',
-                        border: 'none',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        color: 'var(--text-muted)',
-                        borderBottom: '1px solid var(--border)'
-                      }}
-                      onClick={() => void loadDirectory(listing.parent!)}
-                    >
-                      <span style={{ fontSize: '1rem' }}>📁</span>
-                      <span>.. (返回上一级)</span>
-                    </button>
-                  </li>
-                )}
-                {listing.directories.length === 0 && (
-                  <li style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)' }}>当前目录下无子文件夹</li>
-                )}
-                {listing.directories.map((dir) => (
-                  <li key={dir.path}>
-                    <button
-                      type="button"
-                      style={{
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '8px 14px',
-                        background: 'transparent',
-                        border: 'none',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        borderBottom: '1px solid var(--border)'
-                      }}
-                      onClick={() => void loadDirectory(dir.path)}
-                    >
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        <span style={{ fontSize: '1rem' }}>📁</span>
-                        <span style={{ color: 'var(--text)' }}>{dir.name}</span>
-                      </span>
-                      {dir.isGit && (
-                        <span style={{ fontSize: '0.7rem', padding: '2px 6px', borderRadius: 'var(--radius-xs)', background: 'var(--fill-2)', color: 'var(--accent)' }}>
-                          git
-                        </span>
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          ))}
         </div>
 
-        <footer className="modal-footer" style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 20px', borderTop: '1px solid var(--border)' }}>
+        <div className="folder-browser-breadcrumbs">
+          <button
+            type="button"
+            className="link-button folder-browser-root"
+            onClick={() => void loadDirectory('/')}
+          >
+            /
+          </button>
+          {breadcrumbs.map((seg, idx) => {
+            const full = '/' + breadcrumbs.slice(0, idx + 1).join('/')
+            const current = idx === breadcrumbs.length - 1
+            return (
+              <span key={full} className="folder-browser-crumb">
+                <span className="folder-browser-sep">/</span>
+                <button
+                  type="button"
+                  className={`link-button${current ? ' is-current' : ''}`}
+                  onClick={() => void loadDirectory(full)}
+                >
+                  {seg}
+                </button>
+              </span>
+            )
+          })}
+        </div>
+
+        <div className="folder-browser-list-box">
+          {loading && <div className="folder-browser-status">正在加载目录...</div>}
+          {error && <div className="folder-browser-status is-error">{error}</div>}
+          {!loading && listing && (
+            <ul className="folder-browser-list">
+              {listing.parent && (
+                <li>
+                  <button
+                    type="button"
+                    className="folder-browser-row is-parent"
+                    onClick={() => void loadDirectory(listing.parent!)}
+                  >
+                    <span className="folder-browser-row-main">
+                      <span>📁</span>
+                      <span>.. (返回上一级)</span>
+                    </span>
+                  </button>
+                </li>
+              )}
+              {listing.directories.length === 0 && (
+                <li className="folder-browser-status">当前目录下无子文件夹</li>
+              )}
+              {listing.directories.map((dir) => (
+                <li key={dir.path}>
+                  <button
+                    type="button"
+                    className="folder-browser-row"
+                    onClick={() => void loadDirectory(dir.path)}
+                  >
+                    <span className="folder-browser-row-main">
+                      <span>📁</span>
+                      <span className="folder-browser-row-name">{dir.name}</span>
+                    </span>
+                    {dir.isGit && <span className="folder-browser-git-badge">git</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <footer className="modal-footer folder-browser-footer">
           <button type="button" className="button tertiary" onClick={() => void openNativePicker()}>
             🖥️ 系统原生窗口
           </button>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="folder-browser-actions">
             <button type="button" className="button" onClick={onClose}>
               取消
             </button>
@@ -215,6 +197,6 @@ export function FolderBrowserModal({
           </div>
         </footer>
       </div>
-    </div>
+    </dialog>
   )
 }

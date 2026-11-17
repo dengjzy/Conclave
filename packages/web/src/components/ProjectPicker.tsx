@@ -2,7 +2,7 @@ import { t, tr } from '../i18n'
 import { useCallback, useState, type FormEvent } from 'react'
 import { MAX_TASK_REPOS, type TaskRepo } from '@conclave/protocol'
 import { perform } from '../core-store'
-import { canPickFolder, pickFolder } from '../desktop-bridge'
+import { hasNativeFolderPicker, pickFolder } from '../desktop-bridge'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { Popover } from './Popover'
 import { FolderIcon } from './icons'
@@ -129,7 +129,7 @@ export function ProjectPicker({
   const [browserModalOpen, setBrowserModalOpen] = useState(false)
   const close = useCallback(() => setMenu(null), [])
   // An additional project's right-click menu, which makes it the primary one.
-  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint } | null>(null)
+  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint; trigger: HTMLElement } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const paths = projects.map((project) => project.path)
   const promotable = !locked && !primaryLocked
@@ -155,8 +155,8 @@ export function ProjectPicker({
     const recent = ((await perform((rpc) => rpc.call('projects.recent', {}))) ?? []).filter(
       (projectPath) => !paths.includes(projectPath)
     )
-    // Nothing to choose from yet: go straight to the folder dialog.
-    if (recent.length === 0 && canPickFolder()) {
+    // Only skip the web menu when a native host dialog is available; plain browsers open ProjectMenu.
+    if (recent.length === 0 && hasNativeFolderPicker()) {
       await browse(recent)
     } else {
       setMenu(recent)
@@ -185,7 +185,7 @@ export function ProjectPicker({
           ].filter(Boolean).join('\n')}
           onContextMenu={promotable && index > 0 ? (event) => {
             event.preventDefault()
-            setProjectMenu({ path: project.path, at: menuPoint(event) })
+            setProjectMenu({ path: project.path, at: menuPoint(event), trigger: event.currentTarget })
           } : undefined}
         >
           <span className="chip-main chip-static">
@@ -206,7 +206,7 @@ export function ProjectPicker({
         </span>
       ))}
       {projectMenu && (
-        <ContextMenu at={projectMenu.at} label={t('GitInspector.actionsFor', { value1: projectName(projectMenu.path) })} onClose={closeProjectMenu}>
+        <ContextMenu at={projectMenu.at} trigger={projectMenu.trigger} label={t('GitInspector.actionsFor', { value1: projectName(projectMenu.path) })} onClose={closeProjectMenu}>
           <MenuItem label={t('ProjectPicker.makePrimaryProject')} onSelect={() => promote(projectMenu.path)} />
         </ContextMenu>
       )}

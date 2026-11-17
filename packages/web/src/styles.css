@@ -3907,6 +3907,167 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font: 12px var(--mono);
 }
 
+.folder-browser-modal {
+  width: min(640px, calc(100vw - 32px));
+}
+
+.folder-browser-body {
+  gap: 12px;
+  padding: 20px 24px;
+}
+
+.folder-browser-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.folder-browser-title svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.folder-browser-modal .modal-close {
+  display: inline-grid;
+  place-items: center;
+}
+
+.folder-browser-modal .modal-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.folder-browser-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.folder-browser-quick .button {
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+.folder-browser-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  overflow-x: auto;
+}
+
+.folder-browser-root {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.folder-browser-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-browser-sep {
+  color: var(--text-muted);
+}
+
+.folder-browser-crumb .link-button {
+  color: var(--accent);
+}
+
+.folder-browser-crumb .link-button.is-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.folder-browser-list-box {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.folder-browser-status {
+  padding: 16px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.folder-browser-status.is-error {
+  text-align: left;
+  color: var(--danger);
+}
+
+.folder-browser-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.folder-browser-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.folder-browser-row.is-parent {
+  color: var(--text-muted);
+}
+
+.folder-browser-row:hover {
+  background: var(--surface-muted);
+}
+
+.folder-browser-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-browser-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-browser-git-badge {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--fill-2);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.folder-browser-footer {
+  justify-content: space-between;
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.folder-browser-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .new-task-dialog {
   width: min(840px, calc(100vw - 32px));
   height: min(520px, calc(100vh - 32px));
@@ -5070,9 +5231,18 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .inbox-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-family: var(--mono);
   color: inherit;
   text-decoration: none;
+}
+
+.inbox-key svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 
 .inbox-key:hover {

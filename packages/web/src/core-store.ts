@@ -1290,6 +1290,42 @@ export function updateTask(id: string, patch: Omit<RpcParams<'tasks.update'>, 'i
   return perform((rpc) => rpc.call('tasks.update', { id, ...patch }))
 }
 
+function migrateDeletedSpaceRecords<T extends { spaceId?: string | null }>(
+  records: Readonly<Record<string, T>>,
+  spaceIds: ReadonlySet<string>
+): Record<string, T> | null {
+  let changed = false
+  const next: Record<string, T> = {}
+  for (const [id, record] of Object.entries(records)) {
+    if (!spaceIds.has(spaceIdOf(record))) {
+      changed = true
+      next[id] = { ...record, spaceId: FALLBACK_DEFAULT_SPACE.id }
+    } else {
+      next[id] = record
+    }
+  }
+  return changed ? next : null
+}
+
+// Reassigns tasks and conversations belonging to a deleted space so live views reflect the SQLite migration immediately.
+export function applyWorkbenchesChanged(spaces: readonly WorkbenchSpace[], templates: readonly WorkbenchTemplate[]): void {
+  const spaceIds = new Set(spaces.map((space) => space.id))
+  useCore.setState((s) => {
+    const tasks = migrateDeletedSpaceRecords(s.tasks, spaceIds)
+    const conversations = migrateDeletedSpaceRecords(s.conversations, spaceIds)
+    return {
+      spaces: [...spaces],
+      templates: [...templates],
+      ...(tasks ? { tasks } : {}),
+      ...(conversations ? { conversations } : {})
+    }
+  })
+  const activeSpaceId = usePreferences.getState().activeSpaceId
+  if (!spaceIds.has(activeSpaceId)) {
+    switchSpace(FALLBACK_DEFAULT_SPACE.id)
+  }
+}
+
 const RETRY_MS = 1000
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -1384,13 +1420,7 @@ export function startCoreConnection(): void {
         rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
         rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
-        rpc.on('workbenches.changed', ({ spaces, templates }) => {
-          useCore.setState({ spaces, templates })
-          const activeSpaceId = usePreferences.getState().activeSpaceId
-          if (!spaces.some((space) => space.id === activeSpaceId)) {
-            switchSpace(FALLBACK_DEFAULT_SPACE.id)
-          }
-        })
+        rpc.on('workbenches.changed', ({ spaces, templates }) => applyWorkbenchesChanged(spaces, templates))
         rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs })
