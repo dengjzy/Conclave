@@ -29,7 +29,7 @@ Primary sources: `packages/web/src/components/WorkbenchSwitcher.tsx`, `packages/
   - Dialog: `page.locator("dialog.workbench-dialog")`
   - Space name input: `page.get_by_label("工作台名称")` (EN: `"Workbench name"`)
   - Template select: `page.get_by_label("模具")` (EN: `"Template"`)
-  - Default agent select: `page.get_by_label("默认 Agent")` (EN: `"Default agent"`)
+  - Default agent select: `page.get_by_label("默认执行 Agent")` (EN: `"Default agent"`)
   - Source bindings pills: `page.get_by_role("radiogroup", name="关联事项渠道")` -> `"跟随全局渠道"` / `"仅启用指定渠道"` / `"不接入外部研发渠道"`
   - MCP pills: `page.get_by_role("radiogroup", name="默认挂载 MCP 工具服务")` -> `"跟随全局已启用 MCP"` / `"指定本工作台专属 MCP"`
   - Privacy checkbox: `page.locator("dialog.workbench-dialog label.workbench-privacy-check input[type='checkbox']")`
@@ -46,4 +46,4 @@ Primary sources: `packages/web/src/components/WorkbenchSwitcher.tsx`, `packages/
 - **Active space is client-local**: `activeSpaceId` is stored in browser `localStorage` (`conclave.preferences`), NOT in SQLite. Clearing browser storage resets the active space back to `'default'`, while the spaces themselves persist in SQLite `workbench_spaces`.
 - **Default space protection**: `DEFAULT_SPACE_ID` (`'default'`, `"通用工作台"`) cannot be deleted; `WorkbenchDialog` hides the delete button when `existing.id === 'default'`.
 - **`evolution` channel tab is hidden outside `'default'`**: `TaskBoard.tsx` sets `showEvolutionTab = evolutionSupported && space.id === DEFAULT_SPACE_ID`. Do not look for the `"自我迭代"` tab while another space is active.
-- **Template vs built-in heading**: When a space uses a custom (non-built-in) template, `WorkbenchSwitcher` displays `.workbench-switcher-template` subtext; for `'general'` (`builtin: true`), `TaskBoard` header shows `"任务记录"` / `"Runs"` (`TaskBoard.runs`) whereas custom-template spaces show `space.name`.
+- **Template vs built-in heading**: When a space uses a custom (non-built-in) template, `WorkbenchSwitcher` displays `.workbench-switcher-template` subtext; for `'general'` (`builtin: true`), `TaskBoard` header shows `"事项"` / `"Agenda"` (`TaskBoard.runs`) whereas custom-template spaces show `space.name`.

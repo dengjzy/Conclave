@@ -29,7 +29,7 @@ Primary sources: `packages/web/src/components/TerminalPanel.tsx`, `packages/web/
   - Files Panel: `page.locator("aside.files-panel[aria-label='文件']")`
   - File Quick Open dialog: `page.locator("dialog.file-quick-open")`, input `page.locator("dialog.file-quick-open input[aria-label='转到文件']")`, listbox `page.locator("#file-quick-open-list [role='option']")`
   - StatusBar Worktree button: `page.locator("button.statusbar-worktrees")`
-  - Worktree Manager: `page.locator("section.worktrees-page[aria-label='Worktree']")`, groups `section.worktree-group`, clean button `page.locator("section.worktrees-page header button.button.primary")` (`"清理所选（N）"`), confirm modal `"删除"` / `"Delete"`
+  - Worktree Manager: `page.locator("section.worktrees-page[aria-label='Worktree']")`, groups `section.worktree-group`, clean button `page.locator("section.worktrees-page header button.button.primary")` (`"清理所选（{count} 个）"`, e.g. `"清理所选（1 个）"`), confirm modal `"删除"` / `"Delete"`
 - **Verification flow & evidence**:
   1. Press `` Ctrl+` `` (or click `button.statusbar-terminal`) -> verify `aside.terminal-panel` opens and 1 terminal tab appears; focus `.xterm-helper-textarea`, run `echo CONCLAVE_PTY_TEST`, verify output renders; click `"隐藏终端"`, then `F5` reload, re-open terminal -> verify the existing terminal tab and PTY session survived core/browser reload!
   2. Link `sampleRepo` to a task (or pick it in `FilesPanel`), open `FilesPanel`, press `Ctrl+K` (or click `"转到文件"`), type `index.js`, press `Enter` -> verify `index.js` opens in `.file-editor-content[data-file-path$='index.js']`.

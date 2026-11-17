@@ -6,7 +6,7 @@ Primary sources: `packages/web/src/components/SettingsPage.tsx`, `packages/web/s
 
 ## Sub-features
 
-1. **Settings Page (`SettingsPage`)**: Searchable category sidebar (`外观`, `额度与用量`, `通知`, `外部智能体`, `账号`, `服务商`, `运行`, `权限`, `对话`, `聊天命令`, `导入终端会话`, `技能`, `MCP`, `项目`, `插件`, `GitHub`/`GitLab`/`Jira`, `知识库`, `调试`, `支持与反馈`, `关于`). Toggles client preferences (`localStorage` `conclave.preferences`) and core settings (`chat-settings.json`, `awake.json`, `sources.json`).
+1. **Settings Page (`SettingsPage`)**: Searchable category sidebar (`外观`, `用量额度`, `通知`, `外部智能体`, `账号`, `服务商`, `运行`, `权限`, `会话`, `聊天命令`, `管理外部会话`, `技能`, `MCP`, `项目`, `插件`, `GitHub`/`GitLab`/`Jira`, `知识库`, `调试`, `支持与反馈`, `关于`). Toggles client preferences (`localStorage` `conclave.preferences`) and core settings (`chat-settings.json`, `awake.json`, `sources.json`).
 2. **Automations (`RoutinesView` → `RoutinesSection` & `SchedulesPanel`)**:
    - **Recurring Rules (`周期规则`)**: Create, edit, pause/enable, run now, expand run history, and delete `Routine` entries (`daily`, `weekdays`, `weekly`, `hourly`, `manual`), plus built-in `ROUTINE_TEMPLATES` cards.
    - **Queue & History (`队列与记录`)**: One-shot `scheduled_runs` queue (reorder up/down, reschedule, run now, cancel, clear history).
@@ -36,9 +36,9 @@ Primary sources: `packages/web/src/components/SettingsPage.tsx`, `packages/web/s
   - Plugins section: `page.locator(".settings-inner[data-section='plugins'] .plugin-settings")`
   - Source section (e.g. GitHub): `page.locator("aside.settings-nav button.settings-nav-item", has_text="GitHub")` -> `form.settings-form`
 - **Verification flow & evidence**:
-  1. Open Settings (`Ctrl+,`), search `"技能"` / `"插件"` / `"外观"`, toggle a setting (e.g., theme or chat prompt suggestions in `"对话"`), navigate across `"技能"`, `"插件"`, `"GitHub"`, `"关于"` (verify `PROTOCOL_VERSION` and `connected` status).
+  1. Open Settings (`Ctrl+,`), search `"技能"` / `"插件"` / `"外观"` (note searching `"插件"` matches both `"技能"` and `"插件"`, keeping `"技能"` selected until clicking `"插件"` in `aside.settings-nav`), toggle a setting (e.g., theme or chat prompt suggestions in `"会话"`), navigate across `"技能"`, `"插件"`, `"GitHub"`, `"关于"` (verify `PROTOCOL_VERSION` and `connected` status).
   2. Navigate to `"自动化"`, click `"新建自动化"`, create a daily routine `"Daily Sandbox Audit"` with prompt `"Summarize repo changes"`, confirm it appears in `"我的 · 1"` (`ul.routine-list`), pause/resume it via `"更多操作"`, reload (`F5`), and verify it survives reload.
-  3. Delete the routine via `"更多操作"` -> `"删除"` -> `"确认删除"` (or keep a test routine to assert in snapshot) and verify `database.tables.routines.rows` in `db-and-git-snapshot.json` and `<CONCLAVE_HOME>/chat-settings.json` changes.
+  3. Delete the routine via `"更多操作"` -> `"删除"` -> `"确认删除"` (or keep a test routine to assert in snapshot) and verify `database.tables.routines.rows` in `db-and-git-snapshot.json` and `<CONCLAVE_HOME>/chat-settings.json` / `awake.json` / `sources.json` / `plugins/active.json` changes (read JSON files under `<CONCLAVE_HOME>` before `sandbox.mjs stop` deletes `<scratchDir>`).
 
 ## Gotchas
 

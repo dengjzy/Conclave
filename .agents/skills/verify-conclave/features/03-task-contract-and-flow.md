@@ -25,9 +25,9 @@ Primary sources: `packages/web/src/components/ProjectPicker.tsx`, `packages/web/
 ## Driving it with Playwright + Sandbox
 
 - **Selectors**:
-  - `ProjectPicker` add chip: `page.locator("button.chip-add-button")`
+  - `ProjectPicker` add chip: `page.get_by_role("button", name="＋ 添加项目")` (or `"无项目"` in compact mode; note `TaskDetail` has multiple `button.chip-add-button` chips including `"＋ 添加依赖"` and `"＋ 添加图片"`, so always scope by button text)
   - `ProjectPicker` manual path form (in popover): `page.get_by_label("项目路径")` (EN: `"Project path"`), submit `page.get_by_role("button", name="添加")`
-  - `FolderBrowserModal`: `page.locator("div.folder-browser-modal")` -> `"选择当前目录"`
+  - `FolderBrowserModal`: `page.locator("dialog.folder-browser-modal")` -> `"选择当前目录"`
   - `ProjectTrustDialog`: `page.locator("dialog.project-trust-dialog")` -> `page.get_by_role("button", name="允许并继续")`
   - `TaskContractPanel`: `page.locator("section.contract-panel")`
     - Enable button: `page.get_by_role("button", name="启用自测门禁")`
@@ -44,8 +44,8 @@ Primary sources: `packages/web/src/components/ProjectPicker.tsx`, `packages/web/
     - Save & Start Flow button: `page.get_by_role("button", name="保存并启动自动开发 + 自测修复")`
   - `FlowPanel`: `page.locator("section.flow-panel")`, trajectory `page.locator("ol.flow-trajectory")`, stop button `page.get_by_role("button", name="停止")`
 - **Verification flow & evidence**:
-  1. Create a task linked to `sandbox["sampleRepo"]` (with `autoRun` off so we inspect the contract editor first).
-  2. Click `"启用自测门禁"` -> verify `.conclave/project.json`'s `check` command (`node -e "console.log('METRIC_SCORE=100')"`) auto-populates and saves, or customize goal + enable `ratchet` (`maximize`, target `100`) and click `"保存门禁"`.
+  1. Create a task linked to `sandbox["sampleRepo"]` (with `autoRun` off so we inspect the contract editor first; note `NewTaskDialog` pre-fills `.new-task-verify-row input` from `.conclave/project.json` and auto-saves a `TaskContract` unless cleared).
+  2. Click `"启用自测门禁"` (or inspect the pre-filled contract if `.conclave/project.json` auto-saved one) -> verify `.conclave/project.json`'s `check` command (`node -e "console.log('METRIC_SCORE=100')"`) auto-populates and saves, or customize goal + enable `ratchet` (`maximize`, target `100`) and click `"保存门禁"`.
   3. Reload (`F5`) on the task detail URL/state or re-open the task -> verify `TaskContractPanel` still shows the saved goal, check command, and ratchet settings.
   4. Verify `database.tables.task_contracts.rows` (and `database.tables.task_repos.rows` + `database.tables.flows.rows` if flow was started) in `db-and-git-snapshot.json`.
 
