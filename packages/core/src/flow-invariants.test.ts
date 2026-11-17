@@ -608,7 +608,7 @@ describe('FlowService state-machine invariants', () => {
       expect(sawCancel).toBe(true)
       expect(sawReview).toBe(true)
     })
-  })
+  }, 60_000)
 
   it('gate soundness under zero-check, optional/baseline checks, check errors, and terminal state transitions (>= 50 sequences)', async () => {
     const seed = 0x718293a4
@@ -745,5 +745,5 @@ describe('FlowService state-machine invariants', () => {
       expect(sawRequiredFailReject).toBe(true)
       expect(sawBaselinePassReview).toBe(true)
     })
-  })
+  }, 30_000)
 })

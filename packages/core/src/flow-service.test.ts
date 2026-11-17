@@ -46,6 +46,17 @@ describe('FlowService', () => {
     repo: '/repo', command: 'pnpm test', status: 'pass', exitCode: 0, durationMs: 1,
     tail: '', signature: 'ok', failures: [], flaky: false
   })
+  const scoreResult = (score: number): CheckResult => ({
+    repo: '/repo', command: 'pnpm bench', status: 'pass', exitCode: 0, durationMs: 5,
+    tail: `METRIC_SCORE=${score}`, signature: 'ok', failures: [], flaky: false
+  })
+  const ratchetContract = (target: number, maxAttempts: number): TaskContract => ({
+    ...TaskContractFields.parse({
+      verification: { ratchet: { direction: 'maximize', target } },
+      constraints: { maxAttempts }
+    }),
+    updatedAt: 0
+  })
   let turnClock = Date.now()
   const turn = (): ChatItem => {
     turnClock = Math.max(Date.now(), turnClock + 1)
@@ -473,24 +484,7 @@ describe('FlowService', () => {
   })
 
   it('checkpoints improvements, rolls back regressions, and stops at target under metric ratchet', async () => {
-    contract = {
-      ...TaskContractFields.parse({
-        verification: { ratchet: { direction: 'maximize', target: 90 } },
-        constraints: { maxAttempts: 4 }
-      }),
-      updatedAt: 0
-    }
-    const scoreResult = (score: number): CheckResult => ({
-      repo: '/repo',
-      command: 'pnpm bench',
-      status: 'pass',
-      exitCode: 0,
-      durationMs: 5,
-      tail: `METRIC_SCORE=${score}`,
-      signature: 'ok',
-      failures: [],
-      flaky: false
-    })
+    contract = ratchetContract(90, 4)
 
     checkResults = [scoreResult(70)]
     const first = await start()
@@ -522,6 +516,50 @@ describe('FlowService', () => {
     expect(third.bestCommit).toBe('commit-2')
     expect(third.report).toContain('最佳指标：METRIC_SCORE=92')
     expect(submitted).toBe(true)
+  })
+
+  it('persists bestScore, bestCommit, and attempt outcome when metric ratchet pauses on final attempt below target', async () => {
+    contract = ratchetContract(150, 2)
+
+    checkResults = [scoreResult(109)]
+    const first = await start()
+    expect(first.bestScore).toBe(109)
+    expect(first.bestCommit).toBe('commit-1')
+
+    items = [turn()]
+    checkResults = [scoreResult(121.25)]
+    await flows.reconcile()
+    const paused = store.get(first.id)
+    expect(paused.state).toBe('paused')
+    expect(paused.bestScore).toBe(121.25)
+    expect(paused.bestCommit).toBe('commit-2')
+    expect(paused.attempts[1]).toMatchObject({ state: 'done', result: 'pass', metricScore: 121.25 })
+    expect(paused.note).toContain('121.25')
+    expect(submitted).toBe(false)
+  })
+
+  it('persists regression failure details when metric ratchet pauses on final attempt after rollback', async () => {
+    contract = ratchetContract(150, 2)
+
+    checkResults = [scoreResult(109)]
+    const first = await start()
+
+    items = [turn()]
+    checkResults = [scoreResult(85)]
+    await flows.reconcile()
+    const paused = store.get(first.id)
+    expect(paused.state).toBe('paused')
+    expect(paused.bestScore).toBe(109)
+    expect(paused.bestCommit).toBe('commit-1')
+    expect(rollbacks).toEqual(['commit-1'])
+    expect(paused.attempts[1]).toMatchObject({
+      state: 'failed',
+      result: 'fail',
+      failureKind: 'test',
+      metricScore: 85,
+      signature: 'ratchet:85'
+    })
+    expect(submitted).toBe(false)
   })
 
   it('injects supplied environment variables into checks without leaking secret values', async () => {

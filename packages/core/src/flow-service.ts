@@ -454,6 +454,7 @@ export class FlowService {
           return
         }
         if (!targetMet && ratchet.target !== null) {
+          this.save(flow)
           this.pause(flow, node, `棘轮未达到目标 ${ratchet.target}（最佳 METRIC_SCORE=${flow.bestScore}），工作树已保留在最佳检查点`)
           return
         }
@@ -492,6 +493,7 @@ export class FlowService {
           return
         }
         if (ratchet.target !== null) {
+          this.save(flow)
           this.pause(flow, node, `棘轮未达到目标 ${ratchet.target}（最佳 METRIC_SCORE=${currentBest}），工作树已回滚至最佳检查点`)
           return
         }
@@ -505,7 +507,7 @@ export class FlowService {
     const next = flow.nodes.slice(at + 1).find((each) => each.kind === 'implement' && each.state === 'pending')
     if (next) {
       const conversation = implement?.conversationId
-      if (!conversation) { this.pause(flow, node, '计划里的下一步没有对话'); return }
+      if (!conversation) { this.save(flow); this.pause(flow, node, '计划里的下一步没有对话'); return }
       // The plan may give a step to another agent. The conversation stays the task's; handing it
       // over restarts it as that agent, with what was said so far.
       const target = next.agent ?? implement?.agent ?? null
@@ -513,6 +515,7 @@ export class FlowService {
         try {
           await this.tasks.handoff(flow.taskId, target, `计划的下一步交给 ${target}：${next.instruction || next.key}`)
         } catch (error) {
+          this.save(flow)
           this.pause(flow, node, `切换到 ${target} 失败：${failure(error)}`)
           return
         }
@@ -613,6 +616,7 @@ export class FlowService {
         await this.tasks.handoff(flow.taskId, next, `自动切换（${kind}）：上一轮验收未通过。`)
         implement.agent = next
       } catch (error) {
+        this.save(flow)
         this.pause(flow, implement, `切换到 ${next} 失败：${failure(error)}`)
         return
       }
