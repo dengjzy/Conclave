@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import {
   AgentKind,
   DEFAULT_INSTANCE,
@@ -135,8 +135,7 @@ export function WorkbenchDialog() {
     setMcpDraft('')
   }
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
+  const submit = async () => {
     if (!name.trim() || busy) return
     setBusy(true)
     const cleanedAccounts: Partial<Record<AgentKind, string>> = {}
@@ -209,7 +208,7 @@ export function WorkbenchDialog() {
       }}
       onClick={onBackdrop}
     >
-      <form className="modal-body workbench-dialog-body" onSubmit={(event) => void submit(event)}>
+      <div className="modal-body workbench-dialog-body">
         <header className="new-task-header">
           <div className="new-task-breadcrumb">
             <span>Conclave</span>
@@ -245,6 +244,12 @@ export function WorkbenchDialog() {
               disabled={busy}
               placeholder={t('Workbench.spaceNamePlaceholder')}
               onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void submit()
+                }
+              }}
             />
           </div>
 
@@ -534,11 +539,11 @@ export function WorkbenchDialog() {
           <button type="button" className="button ghost" disabled={busy} onClick={closeWorkbenchDialog}>
             {t('ConfirmDialog.cancel')}
           </button>
-          <button type="submit" className="button primary" disabled={busy || !name.trim()}>
+          <button type="button" className="button primary" disabled={busy || !name.trim()} onClick={() => void submit()}>
             {existing ? t('Workbench.save') : t('Workbench.create')}
           </button>
         </footer>
-      </form>
+      </div>
     </dialog>
   )
 }

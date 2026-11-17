@@ -135,6 +135,23 @@ describe('ProjectPicker', () => {
     const html = renderToStaticMarkup(createElement(ProjectPicker, { projects: [], onChange: () => {} }))
     expect(html).toContain('浏览文件夹目录树')
     expect(html).toContain('项目路径')
+
+    const form = captured.nodes.find((entry) => entry.type === 'form' && entry.props.className === 'menu-form')
+    expect(form).toBeDefined()
+    const pathInput = captured.nodes.find((entry) => entry.type === 'input' && entry.props.className === 'input mono')
+    if (typeof pathInput?.props.onChange !== 'function') throw new Error('expected pathInput onChange')
+    pathInput.props.onChange({ target: { value: '/tmp/sample-repo' } })
+
+    captured.nodes = []
+    captured.cursor = 0
+    renderToStaticMarkup(createElement(ProjectPicker, { projects: [], onChange: () => {} }))
+    const updatedForm = captured.nodes.find((entry) => entry.type === 'form' && entry.props.className === 'menu-form')
+    if (typeof updatedForm?.props.onSubmit !== 'function') throw new Error('expected updatedForm onSubmit')
+    const preventDefault = vi.fn()
+    const stopPropagation = vi.fn()
+    updatedForm.props.onSubmit({ preventDefault, stopPropagation })
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(stopPropagation).toHaveBeenCalledTimes(1)
   })
 
   it('passes trigger element to ContextMenu when right-clicking a secondary project chip', () => {

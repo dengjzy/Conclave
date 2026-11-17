@@ -32,6 +32,7 @@ function PathForm({ onSubmit }: { onSubmit: (projectPath: string) => void }) {
   const [draft, setDraft] = useState('')
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    event.stopPropagation()
     if (draft.trim()) {
       onSubmit(draft.trim())
     }
