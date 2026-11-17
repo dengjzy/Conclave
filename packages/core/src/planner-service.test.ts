@@ -53,4 +53,18 @@ describe('PlannerService', () => {
     const { service } = chats('I will think about it')
     expect(await new PlannerService(service as never).plan(task)).toBeNull()
   })
+
+  it('forwards task.spaceId and parentId so planner conversations stay in the task workbench space', async () => {
+    const { service, created } = chats(JSON.stringify({ steps: [{ title: 'route', instruction: 'add the route' }] }))
+    await new PlannerService(service as never).plan({
+      ...task,
+      spaceId: 'qa-space',
+      conversationId: '00000000-0000-4000-8000-000000000099'
+    })
+    expect(created[0]?.[3]).toMatchObject({
+      readOnly: true,
+      spaceId: 'qa-space',
+      parentId: '00000000-0000-4000-8000-000000000099'
+    })
+  })
 })

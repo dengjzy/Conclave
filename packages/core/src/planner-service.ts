@@ -28,6 +28,8 @@ export class PlannerService {
         permissionMode: agentDescriptor(task.agent).readOnlyMode,
         deferStart: true,
         readOnly: true,
+        spaceId: task.spaceId,
+        ...(task.conversationId ? { parentId: task.conversationId } : {}),
         mcpServers: null
       },
       null,

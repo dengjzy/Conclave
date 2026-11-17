@@ -29,11 +29,16 @@ describe('ReplannerService', () => {
 
   it('asks for a diagnosis and a different instruction', async () => {
     const { service, sent, created } = chats(JSON.stringify(plan))
-    expect(await new ReplannerService(service).propose(task, '#1 claude · fail · test', 'AssertionError')).toEqual(plan)
+    expect(await new ReplannerService(service).propose({ ...task, spaceId: 'qa-space' }, '#1 claude · fail · test', 'AssertionError')).toEqual(plan)
     expect(sent[0]).toContain('重新规划者')
     expect(sent[0]).toContain('#1 claude')
     expect(sent[0]).toContain('AssertionError')
     expect((created[0] as unknown[])[1]).toEqual(['/wt'])
+    expect((created[0] as unknown[])[3]).toMatchObject({
+      readOnly: true,
+      spaceId: 'qa-space',
+      parentId: task.conversationId
+    })
   })
 
   it('keeps the selection it was given instead of taking every MCP server', async () => {

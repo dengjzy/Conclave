@@ -23,6 +23,7 @@ export class ReplannerService {
         permissionMode: agentDescriptor(task.agent).readOnlyMode,
         deferStart: true,
         readOnly: true,
+        spaceId: task.spaceId,
         parentId: task.conversationId,
         mcpServers
       },

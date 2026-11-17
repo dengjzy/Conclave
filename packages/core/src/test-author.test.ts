@@ -29,11 +29,15 @@ describe('TestAuthorService', () => {
   it('runs a child read-only conversation and parses its plan', async () => {
     const { service, calls } = chats(JSON.stringify(plan))
     const author = new TestAuthorService(service)
-    expect(await author.author(task)).toEqual(plan)
+    expect(await author.author({ ...task, spaceId: 'qa-space' })).toEqual(plan)
     expect(calls.send[0]).toContain('测试作者')
     expect(calls.send[0]).toContain('Email and password')
     expect(calls.stopped).toEqual([conversation.id])
-    expect((calls.create[0] as unknown[])[3]).toMatchObject({ readOnly: true, parentId: task.conversationId })
+    expect((calls.create[0] as unknown[])[3]).toMatchObject({
+      readOnly: true,
+      spaceId: 'qa-space',
+      parentId: task.conversationId
+    })
   })
 
   it('keeps the selection it was given instead of taking every MCP server', async () => {
