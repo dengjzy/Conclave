@@ -35,7 +35,14 @@ Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture di
 
 ## Verify
 
-`pnpm check` (`lint:arch` + `typecheck` + `test`), plus `pnpm build` for Web or build pipeline changes, and `.agents/skills/verify-conclave/SKILL.md` for end-to-end Web/Sandbox verification.
+Run `pnpm check` (`lint:arch` + `typecheck` + `test`) and add `pnpm build` for Web or build pipeline changes.
+
+### Feature changes and bug fixes
+
+- Before editing, use the [Feature Map](.agents/skills/verify-conclave/features/README.md) to find the affected user journeys and read their cards. Identify the expected behavior and what must keep working. Reproduce a reported bug when possible.
+- For a UI-visible change, follow [verify-conclave](.agents/skills/verify-conclave/SKILL.md) on the final build. Exercise the real entry point with isolated test data. For persistence, reload and check the saved state. For space isolation, switch between two workbench spaces.
+- Update the card when the journey changes and add one to the index for a new journey. Reuse existing regression tests. Keep new tests, browser drivers and fixtures in the repository so they run from a clean checkout. Wire newly automated browser journeys into PR checks.
+- Report the cards exercised, the commands to repeat them, the observed results and the evidence location. Mark any acceptance criterion that could not be exercised as unverified.
 
 To try the app by hand, run it against the test home instead of the user's real data: `CONCLAVE_HOME=~/.conclave-demo pnpm dev` (see docs/ARCHITECTURE.md, 从源码运行).
 
