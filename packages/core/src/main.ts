@@ -12,6 +12,9 @@ import { AgentRunStore } from './agent-run-store'
 import { ChatTurnStore } from './chat-turn-store'
 import { SmallModelStore } from './small-model-store'
 import { CheckpointStore } from './checkpoint-store'
+import { openSharedDatabase } from './sqlite-transaction'
+import { OutboxStore } from './outbox-store'
+import { OutboxWorker } from './outbox-worker'
 import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
 import { CredentialStore } from './credential-store'
@@ -87,7 +90,8 @@ await mkdir(paths.sessions, { recursive: true, mode: 0o700 })
 await mkdir(paths.skills, { recursive: true, mode: 0o700 })
 
 // TaskStore first: its migrations create every table the other stores read.
-const store = new TaskStore(paths.database)
+const sharedDb = openSharedDatabase(paths.database)
+const store = new TaskStore(sharedDb)
 const workbenches = new WorkbenchStore(paths.database)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
@@ -102,7 +106,9 @@ const turns = new ChatTurnStore(paths.database, {
 })
 const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
-const checkpoints = new CheckpointStore(paths.database)
+const checkpoints = new CheckpointStore(sharedDb)
+const outbox = new OutboxStore(sharedDb)
+const outboxWorker = new OutboxWorker(outbox)
 const attachments = new AttachmentStore(paths.attachments)
 let server: RpcServer | null = null
 let flows: FlowService | null = null
@@ -325,12 +331,12 @@ const routines = new RoutineService(paths.database, {
 const terminals = new TerminalService(paths.database, daemon, (list) => server?.broadcast('terminals.changed', { terminals: list }), Date.now, new ShellPrompt(path.join(paths.home, 'shell')))
 
 const hiddenTests = new HiddenTestProvider(terminals)
-flows = new FlowService(new FlowStore(paths.database), service, conversations, {
+flows = new FlowService(new FlowStore(sharedDb), service, conversations, {
   changed: (flow) => {
     server?.broadcast('flows.changed', { flow })
     evolution?.observeFlow(flow)
   }
-}, new TestAuthorService(conversations), new RedFirstProvider(hiddenTests), new ReplannerService(conversations), new PlannerService(conversations))
+}, new TestAuthorService(conversations), new RedFirstProvider(hiddenTests), new ReplannerService(conversations), new PlannerService(conversations), { store: outbox, worker: outboxWorker })
 
 if (process.env.CONCLAVE_SELF_EVOLVE === '1') {
   evolution = new EvolutionService(paths.home, process.cwd(), service, flows, {
@@ -543,6 +549,7 @@ try {
     checkpoints.close()
     projects.close()
     gitFavorites.close()
+    sharedDb.close()
     process.exit(1)
   }
   throw error
@@ -594,6 +601,7 @@ async function shutdown(): Promise<void> {
   routines.stop()
   autoArchive.stop()
   flows?.close()
+  await outboxWorker.close()
   sources.stop()
   await plugins.close()
   await sources.pause(sources.list().map((source) => source.provider))

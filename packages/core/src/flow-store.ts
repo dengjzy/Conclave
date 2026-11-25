@@ -1,18 +1,35 @@
 import { DatabaseSync } from 'node:sqlite'
 import { Flow, type AgentKind } from '@conclave/protocol'
 import { Rejection } from './rejection'
+import { openSharedDatabase, runInTransaction } from './sqlite-transaction'
 
 export type AgentStat = { attempts: number; passes: number; failures: number }
 
 export class FlowStore {
   private readonly db: DatabaseSync
+  private readonly ownsDb: boolean
 
-  constructor(file: string) {
-    this.db = new DatabaseSync(file)
-    this.db.exec('PRAGMA journal_mode = WAL')
+  constructor(fileOrDb: string | DatabaseSync) {
+    if (typeof fileOrDb === 'string') {
+      this.db = openSharedDatabase(fileOrDb)
+      this.ownsDb = true
+    } else {
+      this.db = fileOrDb
+      this.ownsDb = false
+    }
   }
 
-  close(): void { this.db.close() }
+  database(): DatabaseSync {
+    return this.db
+  }
+
+  transaction<T>(fn: () => T): T {
+    return runInTransaction(this.db, fn)
+  }
+
+  close(): void {
+    if (this.ownsDb) this.db.close()
+  }
 
   list(taskId?: string): Flow[] {
     const rows = taskId

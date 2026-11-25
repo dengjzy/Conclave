@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { openSharedDatabase, runInTransaction } from './sqlite-transaction'
 import { z } from 'zod'
 import { DEFAULT_SPACE_ID, SourceSnapshot, Task, TaskAttempt, TaskDeliverable, TaskImage, TaskLaunchOptions, TaskPlan, TaskPublication, TaskSource, TaskStart, type TaskStatus } from '@conclave/protocol'
 
@@ -437,7 +438,30 @@ export const MIGRATIONS = [
      previous_ref TEXT,
      created_at INTEGER NOT NULL
    );
-   CREATE INDEX chat_checkpoints_conversation ON chat_checkpoints(conversation_id, created_at DESC);`
+   CREATE INDEX chat_checkpoints_conversation ON chat_checkpoints(conversation_id, created_at DESC);`,
+  `CREATE TABLE outbox_effects (
+     id TEXT PRIMARY KEY,
+     lane_key TEXT NOT NULL,
+     type TEXT NOT NULL,
+     payload TEXT NOT NULL,
+     status TEXT NOT NULL,
+     attempts INTEGER NOT NULL DEFAULT 0,
+     max_attempts INTEGER NOT NULL DEFAULT 3,
+     process_bound INTEGER NOT NULL DEFAULT 0,
+     last_error TEXT,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     finished_at INTEGER
+   );
+   CREATE INDEX outbox_effects_status ON outbox_effects(status, lane_key, created_at);
+   CREATE TABLE domain_events (
+     seq INTEGER PRIMARY KEY AUTOINCREMENT,
+     stream_id TEXT NOT NULL,
+     type TEXT NOT NULL,
+     payload TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX domain_events_stream ON domain_events(stream_id, seq);`
 ]
 
 
@@ -588,15 +612,28 @@ function groupBy<T extends { taskId: string }>(rows: T[]): Map<string, T[]> {
 
 export class TaskStore {
   private readonly db: DatabaseSync
+  private readonly ownsDb: boolean
 
   constructor(
-    file: string,
+    fileOrDb: string | DatabaseSync,
     private readonly now: () => number = Date.now
   ) {
-    this.db = new DatabaseSync(file)
-    this.db.exec('PRAGMA journal_mode = WAL')
-    this.db.exec('PRAGMA foreign_keys = ON')
+    if (typeof fileOrDb === 'string') {
+      this.db = openSharedDatabase(fileOrDb)
+      this.ownsDb = true
+    } else {
+      this.db = fileOrDb
+      this.ownsDb = false
+    }
     this.migrate()
+  }
+
+  database(): DatabaseSync {
+    return this.db
+  }
+
+  close(): void {
+    if (this.ownsDb) this.db.close()
   }
 
   private migrate(): void {
@@ -620,14 +657,7 @@ export class TaskStore {
   }
 
   private transaction(write: () => void): void {
-    this.db.exec('BEGIN')
-    try {
-      write()
-      this.db.exec('COMMIT')
-    } catch (error) {
-      this.db.exec('ROLLBACK')
-      throw error
-    }
+    runInTransaction(this.db, write)
   }
 
   private many(sql: string, ...params: SQLInputValue[]): Task[] {
@@ -831,10 +861,6 @@ export class TaskStore {
 
   delete(id: string): boolean {
     return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0
-  }
-
-  close(): void {
-    this.db.close()
   }
 
   private require(id: string): Task {

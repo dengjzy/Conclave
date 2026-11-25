@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import {
   activeFlowNode,
   newCheckFailures,
@@ -16,6 +17,8 @@ import {
 } from '@conclave/protocol'
 import type { ConversationService } from './conversation-service'
 import type { FlowStore } from './flow-store'
+import type { OutboxStore } from './outbox-store'
+import type { OutboxWorker } from './outbox-worker'
 import { defaultPlan, graphPlan } from './flow-planner'
 import { attemptHistory, classifyFailure, detectEnvironmentDemand, failureSignature, parseRatchetMetrics } from './flow-policy'
 import { Rejection } from './rejection'
@@ -53,8 +56,16 @@ export class FlowService {
     private readonly testAuthor: TestAuthor | null = null,
     private readonly redFirst: RedFirst | null = null,
     private readonly replanner: Replanner | null = null,
-    private readonly planner: Planner | null = null
-  ) {}
+    private readonly planner: Planner | null = null,
+    private readonly outbox: { store: OutboxStore; worker: OutboxWorker } | null = null
+  ) {
+    if (this.outbox) {
+      this.outbox.worker.register('flow.advance', async (effect) => {
+        const { flowId } = z.object({ flowId: z.string() }).parse(JSON.parse(effect.payload))
+        await this.serially(flowId, () => this.advance(flowId))
+      })
+    }
+  }
 
   setAvailableAgents(available: () => Promise<readonly AgentKind[]>): void { this.available = available }
 
@@ -108,7 +119,7 @@ export class FlowService {
       createdAt: now,
       updatedAt: now
     }
-    this.store.save(flow)
+    this.commitTransition(flow, 'flow.started', { taskId, agent: implement.agent })
     this.announce(flow)
     try {
       if (existingConversationId) {
@@ -160,6 +171,15 @@ export class FlowService {
     if (this.closed || !items.some((item) => item.kind === 'turn')) return
     const flow = this.store.list().find((each) => each.nodes.some((node) => node.conversationId === conversationId && node.state === 'running'))
     if (!flow) return
+    if (this.outbox) {
+      const outbox = this.outbox
+      outbox.store.transaction(() => {
+        outbox.store.recordEvent(`flow:${flow.id}`, 'flow.turn_observed', { conversationId })
+        outbox.store.enqueue({ laneKey: `flow:${flow.id}`, type: 'flow.advance', payload: { flowId: flow.id } })
+      })
+      outbox.worker.notify(`flow:${flow.id}`)
+      return
+    }
     void this.serially(flow.id, () => this.advance(flow.id)).catch(() => {})
   }
 
@@ -180,6 +200,9 @@ export class FlowService {
       if (flow.testAuthor === 'running') this.save({ ...flow, testAuthor: 'failed' })
       if (flow.redFirst === 'running') this.save({ ...flow, redFirst: 'blocked' })
       await this.serially(flow.id, () => this.advance(flow.id))
+    }
+    if (this.outbox) {
+      await this.outbox.worker.recoverAndDrain()
     }
   }
 
@@ -726,6 +749,16 @@ export class FlowService {
 
   private save(flow: Flow): Flow {
     return this.store.save({ ...flow, updatedAt: Date.now() })
+  }
+
+  private commitTransition(flow: Flow, eventType: string, payload: unknown): Flow {
+    if (!this.outbox) return this.save(flow)
+    const outbox = this.outbox
+    return this.store.transaction(() => {
+      const saved = this.save(flow)
+      outbox.store.recordEvent(`flow:${saved.id}`, eventType, payload)
+      return saved
+    })
   }
 
   private announce(flow: Flow): void {
