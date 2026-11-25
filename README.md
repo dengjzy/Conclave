@@ -23,8 +23,7 @@ Claude Code · Codex · Antigravity · Pi · OpenCode · Cursor · DeepSeek Harn
 
 Conclave 直接驱动你在本机装好、登录好的各 Agent CLI，配置与登录凭据完全沿用本机环境，无需重新配置 API Key。
 
-* **契约驱动自主闭环**：围绕验收契约（Acceptance Contract）自动完成规划、实现、隐藏盲测、重规划与环境异常挂起，无需人工逐轮盯盘。
-* **递归自我迭代（RSI）**：内生化 `EvolutionService` 从可复现问题队列出发，在影子 Worktree 中通过 5 重硬门禁完成自我演进。
+* **契约驱动自主闭环**：围绕验收契约（Acceptance Contract）自动完成规划、实现、隐藏盲测、重规划、指标棘轮与环境异常挂起，无需人工逐轮盯盘；Conclave 自身的修复与演进也直接复用同一套 Task + Contract + Flow 闭环与 `self:smoke` / `self:tests` 门禁。
 * **跨 Agent 无缝移交**：支持在单会话或任务执行中随时切换 Agent，聊天上下文与改动现场完整接续，告别手动复制粘贴。
 * **独立 Worktree 隔离**：每个任务分配独立的 Git worktree，多任务并行开发互不干扰代码库。
 * **额度用量实时把控**：底部状态栏直观展示各 Agent 的使用量、额度重置窗口、节奏预警与多账号自动切换。
@@ -41,9 +40,7 @@ Conclave 直接驱动你在本机装好、登录好的各 Agent CLI，配置与�
 - **TDD 红检与隐藏盲测（Red-First & Hidden Tests）**：独立只读 Agent 提前编写盲测用例并在起点 commit 验证先红后绿，防止实现 Agent 编写假测试。
 - **环境异常动态感知与人机补给（Environment Supply）**：当检测到缺少命令工具、环境变量或 MCP 插件时，自动挂起并在面板内提供 MCP 挂载与检查环境变量注入表单，补给后一键接续推进。
 
-### 2. 递归自我迭代（RSI, Recursive Self-Improvement）
-- **Conclave fixing Conclave**：看板顶栏内置「自我迭代」工作台（`EvolutionService` + `EvolutionDialog`），从可复现改进项出发，在隔离影子 Worktree 中自动完成修复。
-- **严苛 5 重门禁拦截**：类型检查、完整单测、构建打包、独立 Headless Core 启动冒烟（`self:smoke`）及单测防删防 skip 审查（`self:tests`），全绿灯后自动提交并快进推进 `self/evolve` 分支。
+- **Conclave fixing Conclave（Task + Contract + Flow 统一闭环）**：将 Conclave 自身仓库直接作为普通项目建单，通过 `.conclave/project.json` 触发 `pnpm check`、`pnpm build`、`self:smoke` 与 `self:tests --base <sha>` 等硬门禁，在隔离 Worktree 与 Flow 中完成自举修复与演进。
 
 ### 3. 多工作台空间（Multi-Workbench Spaces）与通用「事项」底座
 - **模具与空间分离，工作 + 副业六重隔离**：内置开箱即用的「通用事项工作台」，支持按场景创建多个独立工作台空间（如主业研发、开源维护、内容副业）。每个空间独立隔离：① 事项与会话列表、② 专属 Agent 账号绑定（`agentAccounts`，主副业独立消耗额度互不串号）、③ 模型服务商与默认 Agent、④ 关联事项渠道、⑤ 默认代码仓与 MCP 工具集、⑥ 跨空间专注角标隐私模式（`privacyBadgeOnly`）及独立月报统计。

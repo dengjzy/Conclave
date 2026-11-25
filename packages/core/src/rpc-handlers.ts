@@ -33,7 +33,6 @@ import { runAgentSmokeTest } from './agent-smoke-test'
 import type { ScheduleService } from './schedule-service'
 import type { RoutineService } from './routine-service'
 import type { FlowService } from './flow-service'
-import type { EvolutionService } from './evolution-service'
 import { AgentTerminals } from './agent-terminals'
 import { AgentCliInstaller } from './agent-cli-installation'
 import { dashboardSince, summarizeDashboard } from './dashboard-stats'
@@ -94,7 +93,6 @@ export function createRpcHandlers(
   automation?: UsageAutomation,
   projectStar?: ProjectStar,
   flows?: FlowService,
-  evolution?: EvolutionService,
   workbenches?: WorkbenchStore,
   acpRegistry?: AcpRegistryService
 ): RpcHandlers {
@@ -124,9 +122,8 @@ export function createRpcHandlers(
   const ideasUnavailable = (): never => {
     throw new Rejection('ideas-unavailable')
   }
-  const evolutionService = (): EvolutionService => {
-    if (!evolution) throw new Rejection('evolution-unavailable')
-    return evolution
+  const evolutionUnavailable = (): never => {
+    throw new Rejection('evolution-unavailable')
   }
   const maintenance = (): AgentCliMaintenance => {
     if (!cliMaintenance) throw new Rejection('agent-cli-maintenance-unavailable')
@@ -265,7 +262,7 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'evolution' || Boolean(evolution)) && (feature !== 'workbenches' || Boolean(workbenches)) && (feature !== 'acp-registry' || Boolean(acpRegistry))) }),
+    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive', 'evolution'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'workbenches' || Boolean(workbenches)) && (feature !== 'acp-registry' || Boolean(acpRegistry))) }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
@@ -455,12 +452,12 @@ export function createRpcHandlers(
     'flows.get': ({ id }) => flowService().get(id),
     'flows.control': ({ id, action }) => flowService().control(id, action),
     'flows.supplyEnvironment': ({ id, mcpServers, env, note }) => flowService().supplyEnvironment(id, { mcpServers, env, note }),
-    'evolution.status': () => evolutionService().status(),
-    'evolution.trigger': (options) => evolutionService().trigger(options),
-    'evolution.listGenerations': ({ limit }) => evolutionService().listGenerations(limit),
-    'evolution.addFriction': (item) => evolutionService().addFriction(item),
-    'evolution.updateFriction': (patch) => evolutionService().updateFriction(patch),
-    'evolution.removeFriction': async ({ id }) => { await evolutionService().removeFriction(id); return OK },
+    'evolution.status': () => evolutionUnavailable(),
+    'evolution.trigger': () => evolutionUnavailable(),
+    'evolution.listGenerations': () => evolutionUnavailable(),
+    'evolution.addFriction': () => evolutionUnavailable(),
+    'evolution.updateFriction': () => evolutionUnavailable(),
+    'evolution.removeFriction': () => evolutionUnavailable(),
     'ideas.list': () => ideasUnavailable(),
     'ideas.create': () => ideasUnavailable(),
     'ideas.update': () => ideasUnavailable(),

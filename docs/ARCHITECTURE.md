@@ -41,8 +41,8 @@
 
 | 包 | 职责 |
 |---|---|
-| `packages/protocol` | 唯一的类型来源：Task / Workbench（Space & Template） / Contract / Flow / Evolution / Conversation 模型、状态流转规则、RPC 方法与通知的 zod schema、客户端。`/node` 子入口放路径、端点发现、daemon 协议 |
-| `packages/core` | 多工作台空间（`WorkbenchStore`）、事项点子池与月度交付台账（`monthly-digest.ts` / `task-deliverables.ts`）、外部链接即拉即分析（`source-url-resolver.ts`）、契约自治流（Flow）、自演化（Evolution）、内置多渠道事项源（GitHub / GitLab / Jira）及插件宿主（支持本地目录、ZIP、GitHub Release 与私有 Git 仓库安装）；通过 daemon 启动 Agent CLI；另有给 Agent 用的极简 MCP 服务（`mcp-main.ts`） |
+| `packages/protocol` | 唯一的类型来源：Task / Workbench（Space & Template） / Contract / Flow / Checkpoint / ACP Registry / Conversation 模型、状态流转规则、RPC 方法与通知的 zod schema、客户端。`/node` 子入口放路径、端点发现、daemon 协议 |
+| `packages/core` | 多工作台空间（`WorkbenchStore`）、事项点子池与月度交付台账（`monthly-digest.ts` / `task-deliverables.ts`）、外部链接即拉即分析（`source-url-resolver.ts`）、契约自治流（Flow）、Git Turn Checkpoints、SQLite Outbox、ACP Registry、内置多渠道事项源（GitHub / GitLab / Jira）及插件宿主（支持本地目录、ZIP、GitHub Release 与私有 Git 仓库安装）；通过 daemon 启动 Agent CLI；另有给 Agent 用的极简 MCP 服务（`mcp-main.ts`） |
 | `packages/daemon` | 进程宿主，独立进程：Agent 跑在 stdio 管道上，终端面板的 shell 跑在 PTY 里；缓存最近输出，供重新连接时回放 |
 | `packages/web` | Web 前端：顶栏多工作台空间切换器与六重隔离配置、统一「事项」工作台（看板/列表、点子池、归档与月报、链接即拉即分析）、事项说明与契约编辑（含指标棘轮）、自治轨迹与环境补给、聊天界面、终端面板；纯 Vite + React SPA 直连 core |
 
@@ -110,11 +110,11 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 - **链接即拉即分析（`sources.resolveUrl` / `importUrl` / `investigateUrl`）**：`source-url-resolver.ts` 解析 GitHub Issue/PR（如 `https://github.com/vitejs/vite/issues/18000`，公开仓库支持免配置匿名 API 回退拉取）、GitLab Issue/MR、Jira `/browse/KEY-123` 以及插件声明的 `urlMatchers`，在快速录入栏一键转入只读分析会话、正式看板或点子池。
 - **点子池（`triage`）与归档月报（`archivedAt` / `deliverables` / `monthlyDigest`）**：五阶段状态流转保持不变；`triage: true` 的轻量灵感独立收拢在「点子池」，通过 `tasks.promoteTriage` 单条转正或多条合并立项。事项进入 `done` 时记录 `completedAt` 并通过 `captureTaskDeliverables` 快照关联仓库自起点以来的 Git commit 数量与摘要。`tasks.archive` / `tasks.archiveCompleted` 仅隐藏看板显示而不触碰本机 worktree，`tasks.monthlyDigest` 按空间与 `YYYY-MM` 聚合交付统计并生成结构化 Markdown 台账。
 
-### 验收契约、自治执行（Flow）与自我迭代（Evolution）
+### 验收契约、自治执行（Flow）与自举门禁
 
 - **验收契约（`TaskContract`）**：任务详情中的 `details` 负责任务说明（背景与方案上下文），契约面板统一负责完成标准（`goal`、命令级 `checks`、可选的 `METRIC_SCORE` 指标棘轮 `ratchet`、人工核对清单 `human`、基线失败 `baseline` 与尝试预算）。保存契约时，core 对命令与引用的脚本计算受信哈希，验证阶段在 worktree 中重算并拦截被篡改的测试脚本。
 - **契约自治流（`FlowService`）**：围绕任务的验收契约自动驱动 `规划（plan）→ 分步实现（implement）→ 盲测红检（Red-First）与命令校验（verify）→ 失败分类与重规划（replan）`。开启指标棘轮时，指标提升自动在任务独立 worktree 创建检查点提交、退化自动回滚。遇到缺失外部环境、密钥或 MCP 依赖时进入 `waiting_environment` 挂起态，可在前端 `FlowPanel` 直接挂载 MCP 或注入检查环境变量恢复执行。详细机制见 [AUTONOMY.md](AUTONOMY.md)。
-- **递归自我迭代（`EvolutionService` / `EvolutionDialog`）**：从任务看板顶栏「自我迭代」录入或选择可复现改进项，自动创建基于影子 worktree 的 `Task` 与 `Flow`，通过 `typecheck`、`test`、`build`、`self:smoke` 与 `self:tests` 五重硬门禁进入 `review` 后，自动提交改动并快进更新 `self/evolve` 分支；失败或暂停时自动将改进项恢复为待处理。详细机制见 [SELF-EVOLUTION.md](SELF-EVOLUTION.md)。
+- **Conclave 自举闭环**：不再维护平行的 `EvolutionService` 壳层；对 Conclave 自身的修改直接作为标准 Task + Acceptance Contract + Flow 运行，通过 `.conclave/project.json`、`self:smoke` 与 `self:tests` 门禁完成验证与合入。详细约定见 [SELF-EVOLUTION.md](SELF-EVOLUTION.md)。
 
 ### 多项目与依赖
 
@@ -571,7 +571,7 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 涉及 RPC 或跨进程数据的新功能先在 `packages/protocol` 定义 schema，再实现 core/daemon，最后由 Web 通过 RPC 接入。前端不得直接越过 core 操作服务端文件、Git 或 PTY；模型与推理选项以当前 Agent 的实时目录为准，不能拿上一阶段的旧状态覆盖。仅文档或局部展示修改不需要为此虚构协议变更。
 
-维护时按职责定位：`ConversationService` / `ChatHost` 管会话与恢复，`TaskService` / worktree 服务管任务隔离，`FlowService` 管契约自治运行，`EvolutionService` 管自我迭代，RPC server 与 daemon client 管连接。数据库变更使用增量迁移，保留旧记录可读性。进程恢复、权限、发送去重或 worktree 生命周期的修改应覆盖相应回归测试；UI 及构建改动还需构建检查。
+维护时按职责定位：`ConversationService` / `ChatHost` 管会话与恢复，`TaskService` / worktree 服务管任务隔离，`FlowService` / `OutboxWorker` 管契约自治与事务副作用，RPC server 与 daemon client 管连接。数据库变更使用增量迁移，保留旧记录可读性。进程恢复、权限、发送去重或 worktree 生命周期的修改应覆盖相应回归测试；UI 及构建改动还需构建检查。
 
 [CI](../.github/workflows/ci.yml) 在 PR 和 main 推送时运行这些检查，不发布应用或安装包。SDK 与外部来源插件的打包验证仍是独立能力，见 [插件开发指南](PLUGINS.md)。
 

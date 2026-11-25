@@ -45,5 +45,4 @@ Primary sources: `packages/web/src/components/WorkbenchSwitcher.tsx`, `packages/
 
 - **Active space is client-local**: `activeSpaceId` is stored in browser `localStorage` (`conclave.preferences`), NOT in SQLite. Clearing browser storage resets the active space back to `'default'`, while the spaces themselves persist in SQLite `workbench_spaces`.
 - **Default space protection**: `DEFAULT_SPACE_ID` (`'default'`, `"通用工作台"`) cannot be deleted; `WorkbenchDialog` hides the delete button when `existing.id === 'default'`.
-- **`evolution` channel tab is hidden outside `'default'`**: `TaskBoard.tsx` sets `showEvolutionTab = evolutionSupported && space.id === DEFAULT_SPACE_ID`. Do not look for the `"自我迭代"` tab while another space is active.
 - **Template vs built-in heading**: When a space uses a custom (non-built-in) template, `WorkbenchSwitcher` displays `.workbench-switcher-template` subtext; for `'general'` (`builtin: true`), `TaskBoard` header shows `"事项"` / `"Agenda"` (`TaskBoard.runs`) whereas custom-template spaces show `space.name`.

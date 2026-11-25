@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { PROTOCOL_VERSION } from '../packages/protocol/src/index.ts'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['flows', 'task-contracts', 'evolution']
+const REQUIRED_FEATURES = ['flows', 'task-contracts']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -71,7 +71,7 @@ async function main() {
   const output = []
   const child = spawn(process.execPath, ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(port), '--host', '127.0.0.1'], {
     cwd: repo,
-    env: { ...process.env, CONCLAVE_HOME: home, CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1', CONCLAVE_SELF_EVOLVE: '1' },
+    env: { ...process.env, CONCLAVE_HOME: home, CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1' },
     stdio: ['ignore', 'pipe', 'pipe']
   })
   child.stdout.on('data', (data) => output.push(String(data)))
@@ -99,11 +99,6 @@ async function main() {
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
 
-    const evolution = await call('evolution.status', {})
-    if (evolution.stagingBranch !== 'self/evolve' || typeof evolution.openFrictionCount !== 'number') {
-      throw new Error('evolution.status did not return status')
-    }
-
     const task = await call('tasks.create', { title: 'smoke', details: '', repos: [repo], agent: 'claude', dependsOn: [] })
     const contract = await call('tasks.setContract', {
       id: task.id,
@@ -122,7 +117,7 @@ async function main() {
     if (!Array.isArray(flows)) throw new Error('flows.list did not return a list')
     await call('tasks.delete', { id: task.id })
 
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · flows · evolution · contract`)
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · flows · contract`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)

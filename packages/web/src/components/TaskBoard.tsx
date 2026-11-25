@@ -27,10 +27,8 @@ import { AgendaTriagePanel } from './AgendaTriagePanel'
 import { ChatPicker } from './ChatPicker'
 import { startOptions } from './ConversationActions'
 import { menuPoint, type MenuPoint } from './ContextMenu'
-import { EvolutionPanel } from './EvolutionDialog'
 import { AgentIcon, ArchiveIcon, CloseIcon, LinkIcon, SparkIcon } from './icons'
 import { projectName, projectNames } from './ProjectPicker'
-import { Spinner } from './Spinner'
 import { StatusIcon } from './StatusIcon'
 import { cardAction, TaskContextMenu, useChatTurn } from './TaskActions'
 import { TaskAlerts } from './TaskAlerts'
@@ -40,7 +38,7 @@ import { TaskActivity } from './TaskActivity'
 import { TaskDependencies } from './TaskDependencies'
 import { useTaskActivity } from '../work-activity'
 
-export type AgendaChannel = 'all' | 'local' | 'triage' | 'digest' | 'evolution' | `source:${string}`
+export type AgendaChannel = 'all' | 'local' | 'triage' | 'digest' | `source:${string}`
 export type AgendaViewMode = 'board' | 'list'
 
 export function BoardCrumb() {
@@ -73,10 +71,6 @@ export function setAgendaChannel(channel: AgendaChannel): void {
   useBoardFilter.setState({ channel })
 }
 
-function isEvolutionTask(task: Task): boolean {
-  return task.title.startsWith('self:')
-}
-
 export function TaskBoard() {
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
@@ -84,11 +78,9 @@ export function TaskBoard() {
   const inboxes = useCore((s) => s.inboxes)
   const inboxOpen = useCore((s) => s.inboxOpen)
   const inboxTabWanted = useCore((s) => s.inboxTab)
-  const evolutionSupported = useCore((s) => s.rpc?.features.includes('evolution') ?? false)
   const pluginsSupported = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const urlResolveSupported = useCore((s) => s.rpc?.features.includes('source-resolve-url') ?? false)
   const archiveSupported = useCore((s) => s.rpc === null || s.rpc.features.includes('task-archive'))
-  const evolutionStatus = useCore((s) => s.evolutionStatus)
   const { space, template } = useActiveSpace()
   const filter = useBoardFilter()
   const sort = usePreferences((p) => p.taskSort)
@@ -128,10 +120,7 @@ export function TaskBoard() {
 
   const channelTasks = useMemo(() => {
     if (filter.channel === 'local') {
-      return allTasks.filter((task) => !task.source && !isEvolutionTask(task))
-    }
-    if (filter.channel === 'evolution') {
-      return allTasks.filter((task) => isEvolutionTask(task))
+      return allTasks.filter((task) => !task.source)
     }
     if (selectedSourceProvider) {
       return allTasks.filter((task) => task.source?.provider === selectedSourceProvider)
@@ -177,7 +166,7 @@ export function TaskBoard() {
   }, [filter.channel])
 
   const localCount = useMemo(
-    () => allTasks.filter((task) => !task.source && !isEvolutionTask(task) && task.status !== 'done' && task.status !== 'abandoned').length,
+    () => allTasks.filter((task) => !task.source && task.status !== 'done' && task.status !== 'abandoned').length,
     [allTasks]
   )
   const openTotalCount = useMemo(
@@ -186,7 +175,6 @@ export function TaskBoard() {
   )
   const waitingRemoteEntries = activeSourceInboxes.filter((entry) => entry.inbox.items.length > 0)
   const totalRemoteWaiting = waitingRemoteEntries.reduce((sum, entry) => sum + entry.inbox.items.length, 0)
-  const showEvolutionTab = evolutionSupported && space.id === DEFAULT_SPACE_ID
 
   const investigateHeaderUrl = async () => {
     const chosenAgent = space.defaultAgent ?? defaultAgent(tasks, conversations) ?? currentInstalledAgents()[0] ?? null
@@ -454,21 +442,6 @@ export function TaskBoard() {
           )
         })}
 
-        {showEvolutionTab && (
-          <button
-            type="button"
-            className="agenda-channel-tab"
-            aria-pressed={filter.channel === 'evolution'}
-            onClick={() => useBoardFilter.setState({ channel: 'evolution' })}
-          >
-            {evolutionStatus?.activeGeneration?.state === 'running' && <Spinner />}
-            <span>{t('EvolutionDialog.entry')}</span>
-            {(evolutionStatus?.openFrictionCount ?? 0) > 0 && (
-              <span className="agenda-channel-count">{evolutionStatus?.openFrictionCount}</span>
-            )}
-          </button>
-        )}
-
         {archiveSupported && (
           <button
             type="button"
@@ -534,16 +507,6 @@ export function TaskBoard() {
         <AgendaTriagePanel items={triageTasks} triageLabel={triageLabel} onPromoted={setFreshId} />
       ) : filter.channel === 'digest' ? (
         <AgendaDigestView />
-      ) : filter.channel === 'evolution' ? (
-        <div className="agenda-evolution-page">
-          <EvolutionPanel />
-          {channelTasks.length > 0 && (
-            <section className="agenda-tracked-section">
-              <h3 className="agenda-section-heading">{t('Agenda.importedBoard', { value1: channelTasks.length })}</h3>
-              {renderTrackedItems(false)}
-            </section>
-          )}
-        </div>
       ) : selectedSource ? (
         <AgendaSourceChannel
           source={selectedSource}

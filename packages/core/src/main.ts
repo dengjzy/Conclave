@@ -32,7 +32,6 @@ import { CheckRunner } from './check-runner'
 import { HiddenTestProvider } from './hidden-test-provider'
 import { RedFirstProvider } from './red-first'
 import { FlowService } from './flow-service'
-import { EvolutionService } from './evolution-service'
 import { TestAuthorService } from './test-author'
 import { ReplannerService } from './replanner'
 import { PlannerService } from './planner-service'
@@ -113,7 +112,6 @@ const outboxWorker = new OutboxWorker(outbox)
 const attachments = new AttachmentStore(paths.attachments)
 let server: RpcServer | null = null
 let flows: FlowService | null = null
-let evolution: EvolutionService | null = null
 let awake: ComputerAwakeService | null = null
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
@@ -335,15 +333,8 @@ const hiddenTests = new HiddenTestProvider(terminals)
 flows = new FlowService(new FlowStore(sharedDb), service, conversations, {
   changed: (flow) => {
     server?.broadcast('flows.changed', { flow })
-    evolution?.observeFlow(flow)
   }
 }, new TestAuthorService(conversations), new RedFirstProvider(hiddenTests), new ReplannerService(conversations), new PlannerService(conversations), { store: outbox, worker: outboxWorker })
-
-if (process.env.CONCLAVE_SELF_EVOLVE === '1') {
-  evolution = new EvolutionService(paths.home, process.cwd(), service, flows, {
-    changed: (status) => server?.broadcast('evolution.changed', { status })
-  })
-}
 
 
 conversations.setNativeDeletion({
@@ -535,7 +526,7 @@ try {
     handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution ?? undefined, workbenches, acpRegistry)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, workbenches, acpRegistry)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {

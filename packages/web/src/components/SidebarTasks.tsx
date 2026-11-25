@@ -7,7 +7,7 @@ import { filterInboxesForSpace, filterSourcesForSpace } from '../workbench-filte
 import { CountBadge } from './CountBadge'
 import { BoardIcon, PlusIcon } from './icons'
 
-// Single unified sidebar entry for the Agenda workbench (local items, external trackers, and self-evolution).
+// Single unified sidebar entry for the Agenda workbench (local items and external trackers).
 export function SidebarTasks() {
   const boardOpen = useTaskBoardOpen()
   const inboxOpen = useCore((s) => s.inboxOpen)

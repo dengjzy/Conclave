@@ -75,7 +75,7 @@ function connectWorkbench(): void {
   const client = createRpcClient(() => {})
   const rpc: RpcConnection = {
     ...client,
-    features: ['plugins', 'evolution', 'source-investigate', 'source-resolve-url'],
+    features: ['plugins', 'source-investigate', 'source-resolve-url'],
     close: () => {},
     closed: new Promise(() => {})
   }
@@ -129,14 +129,6 @@ function connectWorkbench(): void {
         makeIssue('platform/conclave!21', 'MR', 'Refine Agenda workbench')
       ]),
       'jira/default': makeInbox('jira', false, [])
-    },
-    evolutionStatus: {
-      stagingBranch: 'self/evolve',
-      baseCommit: 'ceb6f7901234',
-      openFrictionCount: 2,
-      activeGeneration: null,
-      items: [],
-      recentGenerations: []
     }
   })
 }
@@ -157,7 +149,7 @@ describe('unified Agenda workbench', () => {
     expect(html).toContain('>4</span>')
   })
 
-  it('renders all built-in channels, plugin slot, self-evolution tab, and remote banner on the Agenda board', () => {
+  it('renders all built-in channels, plugin slot, and remote banner on the Agenda board', () => {
     connectWorkbench()
     const html = renderToStaticMarkup(createElement(TaskBoard))
     expect(html).toContain('<h2>事项</h2>')
@@ -166,7 +158,7 @@ describe('unified Agenda workbench', () => {
     expect(html).toContain('>GitHub</span>')
     expect(html).toContain('>GitLab</span>')
     expect(html).toContain('>Jira</span>')
-    expect(html).toContain('>自我迭代</span>')
+    expect(html).not.toContain('>自我迭代</span>')
     expect(html).toContain('＋ 接入更多渠道')
     expect(html).toContain('远程渠道有 3 项待立项：')
     expect(html).toContain('GitHub · acme/conclave#10')
@@ -196,7 +188,7 @@ describe('unified Agenda workbench', () => {
     expect(html).toContain('拉取并分析')
   })
 
-  it('hides self-evolution tab inside custom workbench spaces', () => {
+  it('scopes Agenda channels cleanly inside custom workbench spaces', () => {
     connectWorkbench()
     useCore.setState({
       spaces: [
@@ -220,6 +212,7 @@ describe('unified Agenda workbench', () => {
     })
     switchSpace('alos')
     const html = renderToStaticMarkup(createElement(TaskBoard))
+    expect(html).not.toContain('Unify agenda navigation')
     expect(html).not.toContain('>自我迭代</span>')
   })
 

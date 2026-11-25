@@ -36,7 +36,7 @@ node .agents/skills/verify-conclave/scripts/sandbox.mjs doctor --sandbox /tmp/co
 1. `daemonPid` and `corePid` are alive (`kill -0`).
 2. `daemon-v3.sock` accepts connections and responds to DaemonProtocol `info`.
 3. `GET http://127.0.0.1:<port>/conclave` returns HTTP `200` containing `#root`.
-4. WebSocket `system.hello` matches `PROTOCOL_VERSION` (`packages/protocol/src/rpc.ts`) and includes required features `flows`, `task-contracts`, and `evolution`.
+4. WebSocket `system.hello` matches `PROTOCOL_VERSION` (`packages/protocol/src/rpc.ts`) and includes required features `flows` and `task-contracts`.
 
 Exit code `0` means healthy; non-zero fails fast with diagnostic JSON.
 
@@ -117,6 +117,6 @@ After inspecting evidence, remove temporary `<evidence-dir>` under `/tmp` if no 
 ## Helpers
 
 - **`--fake-agents` mode**: Pass `--fake-agents` to `sandbox.mjs start` to prepend `<scratchDir>/bin` (containing a fake `claude` CLI responding to `--version` and NDJSON `stream-json` turns) to `PATH` and isolate `CLAUDE_CONFIG_DIR` inside `<scratchDir>/claude-config`.
-- **Direct RPC checks alongside Playwright**: `sandbox.json` exposes `wsUrl` (`ws://127.0.0.1:<port>/?token=<token>`) and `sampleRepo` so test drivers can seed or cross-check state over JSON-RPC 2.0 (`system.hello`, `tasks.list`, `tasks.contract`, `flows.list`, `workbenches.list`, `worktrees.list`, `evolution.status`).
+- **Direct RPC checks alongside Playwright**: `sandbox.json` exposes `wsUrl` (`ws://127.0.0.1:<port>/?token=<token>`) and `sampleRepo` so test drivers can seed or cross-check state over JSON-RPC 2.0 (`system.hello`, `tasks.list`, `tasks.contract`, `flows.list`, `workbenches.list`, `worktrees.list`).
 - **Forcing English UI in Playwright**: Add `page.add_init_script("localStorage.setItem('conclave.preferences', JSON.stringify({ language: 'en' }))")` before `page.goto(sandbox["url"])` when verifying English copy instead of the default `zh-CN` copy.
 - **Feature Map Index**: See [features/README.md](features/README.md) for the full source-to-card mapping and exact per-feature selectors and gotchas.

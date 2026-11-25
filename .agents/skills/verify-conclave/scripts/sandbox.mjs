@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['flows', 'task-contracts', 'evolution']
+const REQUIRED_FEATURES = ['flows', 'task-contracts']
 const DAEMON_PROTOCOL_VERSION = 3
 const MAX_SOCKET_PATH_BYTES = 100
 const START_TIMEOUT_MS = 60_000
@@ -354,8 +354,7 @@ async function cmdStart(flags) {
         env: {
           ...env,
           CONCLAVE_HOST: '127.0.0.1',
-          CONCLAVE_PORT: String(port),
-          CONCLAVE_SELF_EVOLVE: '1'
+          CONCLAVE_PORT: String(port)
         },
         detached: true,
         stdio: ['ignore', coreLogFd, coreLogFd]
