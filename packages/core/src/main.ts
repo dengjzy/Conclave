@@ -15,6 +15,7 @@ import { CheckpointStore } from './checkpoint-store'
 import { openSharedDatabase } from './sqlite-transaction'
 import { OutboxStore } from './outbox-store'
 import { OutboxWorker } from './outbox-worker'
+import { AcpRegistryService } from './acp-registry'
 import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
 import { CredentialStore } from './credential-store'
@@ -523,6 +524,8 @@ if (process.env.CONCLAVE_PORT) {
 
 const sessionImports = new SessionImports(conversationsStore, conversations, paths.home)
 conversations.setSessionImports(sessionImports)
+const acpRegistry = new AcpRegistryService(path.join(paths.home, 'tools', 'acp-registry'))
+await acpRegistry.load()
 
 try {
   server = await startRpcServer({
@@ -532,7 +535,7 @@ try {
     handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution ?? undefined, workbenches)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, evolution ?? undefined, workbenches, acpRegistry)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {

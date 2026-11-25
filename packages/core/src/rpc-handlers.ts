@@ -54,6 +54,7 @@ import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { ProjectStar } from './project-star'
 import type { WorkbenchStore } from './workbench-store'
+import type { AcpRegistryService } from './acp-registry'
 
 const OK = { ok: true } as const
 
@@ -94,7 +95,8 @@ export function createRpcHandlers(
   projectStar?: ProjectStar,
   flows?: FlowService,
   evolution?: EvolutionService,
-  workbenches?: WorkbenchStore
+  workbenches?: WorkbenchStore,
+  acpRegistry?: AcpRegistryService
 ): RpcHandlers {
   const profileUnavailable = (): never => {
     throw new Rejection('profile-unavailable')
@@ -114,6 +116,10 @@ export function createRpcHandlers(
   const flowService = (): FlowService => {
     if (!flows) throw new Rejection('flow-unavailable')
     return flows
+  }
+  const acpRegistryService = (): AcpRegistryService => {
+    if (!acpRegistry) throw new Rejection('acp-registry-unavailable')
+    return acpRegistry
   }
   const ideasUnavailable = (): never => {
     throw new Rejection('ideas-unavailable')
@@ -259,7 +265,7 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'evolution' || Boolean(evolution)) && (feature !== 'workbenches' || Boolean(workbenches))) }),
+    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'evolution' || Boolean(evolution)) && (feature !== 'workbenches' || Boolean(workbenches)) && (feature !== 'acp-registry' || Boolean(acpRegistry))) }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
@@ -339,6 +345,11 @@ export function createRpcHandlers(
     'system.environment': ({ refresh }) => environment.check(refresh ?? false),
     'agent.smokeTest': ({ agent }) => runAgentSmokeTest(agent, environment),
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
+    'acpRegistry.search': ({ query, refresh }) => acpRegistryService().search({ query, refresh }),
+    'acpRegistry.list': () => acpRegistryService().list(),
+    'acpRegistry.install': ({ id }) => acpRegistryService().install(id),
+    'acpRegistry.update': ({ id }) => acpRegistryService().update(id),
+    'acpRegistry.uninstall': async ({ id }) => { await acpRegistryService().uninstall(id); return OK },
     'system.pickFolder': async ({ defaultPath, title }) => {
       const pathModule = await import('node:path')
       const targetPath = defaultPath ? pathModule.resolve(defaultPath) : (process.env.HOME || process.cwd() || '/')
