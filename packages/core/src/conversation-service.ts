@@ -1,5 +1,7 @@
-import type { ChatReference, AgentProfile, SkillRef } from '@conclave/protocol'
+import type { ChatReference, AgentProfile, SkillRef, TurnCheckpoint } from '@conclave/protocol'
 import { agentCliAccess } from './agent-cli-access'
+import type { CheckpointStore } from './checkpoint-store'
+import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { appendFile, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -287,6 +289,11 @@ export class ConversationService {
         this.emit({ type: 'chatItems', conversationId, items })
         this.settleTurnWaiters(conversationId)
         this.answerUnattended(conversationId, items)
+        for (const item of items) {
+          if (item.kind === 'turn' && item.state === 'completed') {
+            this.queueTurnCheckpoint(conversationId, item.stageId, item.id)
+          }
+        }
       },
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
@@ -331,6 +338,79 @@ export class ConversationService {
 
   setTitleNaming(mode: NonNullable<ChatSettings['titleNaming']>): void { this.titles.setMode(mode) }
   setTitleGenerator(generate: TitleGenerator): void { this.titles.setGenerator(generate) }
+
+  private checkpointsStore: CheckpointStore | null = null
+  private readonly checkpointQueues = new Map<string, Promise<void>>()
+
+  setCheckpoints(store: CheckpointStore): void {
+    this.checkpointsStore = store
+  }
+
+  checkpoints(id: string): TurnCheckpoint[] {
+    this.get(id)
+    return this.checkpointsStore?.list(id) ?? []
+  }
+
+  diffCheckpoint(id: string, fromRef: string, toRef?: string): { diff: string } {
+    const current = this.get(id)
+    if (!current.workspacePath) return { diff: '' }
+    return { diff: diffHiddenCheckpoints({ cwd: current.workspacePath, fromRef, toRef }) }
+  }
+
+  async rollbackCheckpoint(id: string, checkpointId: string): Promise<{ ok: true; checkpoint: TurnCheckpoint }> {
+    if (!this.checkpointsStore) throw new Rejection('checkpoint-unavailable')
+    const current = this.writable(id)
+    const activity = current.sessionId ? this.chats.activity(id) : null
+    if (activity === 'running' || activity === 'awaiting') {
+      throw new Rejection('conversation-running', 'cannot roll back while a turn is active')
+    }
+    const checkpoint = this.checkpointsStore.get(checkpointId)
+    if (checkpoint.conversationId !== id) throw new Rejection('checkpoint-not-found')
+    await (this.checkpointQueues.get(id) ?? Promise.resolve())
+    if (current.sessionId) await this.stop(id)
+    const restored = restoreHiddenCheckpoint({ cwd: checkpoint.repoPath, refOrCommit: checkpoint.ref })
+      || restoreHiddenCheckpoint({ cwd: checkpoint.repoPath, refOrCommit: checkpoint.commit })
+    if (!restored) throw new Rejection('checkpoint-restore-failed')
+    return { ok: true, checkpoint }
+  }
+
+  private queueTurnCheckpoint(conversationId: string, stageId: string, turnItemId: string): void {
+    if (!this.checkpointsStore) return
+    const previous = this.checkpointQueues.get(conversationId) ?? Promise.resolve()
+    const next = previous
+      .catch(() => {})
+      .then(async () => {
+        const store = this.checkpointsStore
+        const current = this.store.get(conversationId)
+        if (!store || !current || !current.workspacePath || current.workspaceReadOnly) return
+        if (store.byTurn(conversationId, stageId, turnItemId)) return
+        const latest = store.latest(conversationId)
+        const ref = checkpointRefName('chat', conversationId, turnItemId)
+        const captured = captureHiddenCheckpoint({
+          cwd: current.workspacePath,
+          ref,
+          previousRef: latest?.ref ?? null,
+          message: `conclave turn ${turnItemId}`
+        })
+        if (!captured) return
+        store.record({
+          conversationId,
+          stageId,
+          turnItemId,
+          repoPath: current.workspacePath,
+          ref: captured.ref,
+          commit: captured.commit,
+          previousRef: latest?.ref ?? null
+        })
+      })
+      .catch((error: unknown) => {
+        console.warn('[conclave-core] turn checkpoint failed:', error)
+      })
+    this.checkpointQueues.set(conversationId, next)
+    void next.finally(() => {
+      if (this.checkpointQueues.get(conversationId) === next) this.checkpointQueues.delete(conversationId)
+    })
+  }
 
   // Read at each start too.
   setKnowledgeBase(knowledgeBase: KnowledgeBase | null): void {
@@ -2224,6 +2304,12 @@ export class ConversationService {
     try {
       const current = this.get(id)
       if (current.sessionId) await this.stop(id)
+      if (this.checkpointsStore) {
+        const removed = this.checkpointsStore.removeForConversation(id)
+        for (const repoPath of new Set(removed.map((entry) => entry.repoPath))) {
+          deleteHiddenCheckpoints(repoPath, removed.filter((entry) => entry.repoPath === repoPath).map((entry) => entry.ref))
+        }
+      }
       const directory = path.join(this.sessionsRoot, id)
       await rm(path.join(directory, 'handoffs'), { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })

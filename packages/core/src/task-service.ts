@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
+import { captureHiddenCheckpoint, restoreHiddenCheckpoint } from './git-checkpoint'
 import {
   checkCancel,
   checkAutoRun,
@@ -739,19 +740,15 @@ export class TaskService {
     return this.setup.checkDetailed(conversationId, task.repos.map((repo) => ({ path: repo.path, dir: repo.worktreePath ?? repo.path })))
   }
 
-  // Commits a verified metric improvement inside the task's isolated git worktree so a subsequent
-  // regression can reset back to this commit without ever touching the user's primary checkout.
+  // Captures a verified metric improvement into a hidden git ref inside the task's isolated
+  // worktree so branch commit history stays clean and regressions roll back without moving HEAD.
   checkpointWorktree(id: string, message: string): string | null {
     const task = this.get(id)
     const repo = task.repos.find((entry) => !entry.reference && entry.worktreePath && entry.worktreePath !== entry.path)
     if (!repo?.worktreePath) return null
     try {
-      const dirty = execFileSync('git', ['-C', repo.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' }).trim()
-      if (dirty) {
-        execFileSync('git', ['-C', repo.worktreePath, 'add', '-A'], { encoding: 'utf8' })
-        execFileSync('git', ['-C', repo.worktreePath, 'commit', '-m', message], { encoding: 'utf8' })
-      }
-      return execFileSync('git', ['-C', repo.worktreePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() || null
+      const ref = `refs/conclave/checkpoints/flow/${id.replace(/[^A-Za-z0-9._-]/g, '_')}/${randomUUID().slice(0, 8)}`
+      return captureHiddenCheckpoint({ cwd: repo.worktreePath, ref, message })?.commit ?? null
     } catch {
       return null
     }
@@ -762,9 +759,7 @@ export class TaskService {
     const repo = task.repos.find((entry) => !entry.reference && entry.worktreePath && entry.worktreePath !== entry.path)
     if (!repo?.worktreePath || !/^[0-9a-f]{7,40}$/i.test(commit)) return false
     try {
-      execFileSync('git', ['-C', repo.worktreePath, 'reset', '--hard', commit], { encoding: 'utf8' })
-      execFileSync('git', ['-C', repo.worktreePath, 'clean', '-fd'], { encoding: 'utf8' })
-      return true
+      return restoreHiddenCheckpoint({ cwd: repo.worktreePath, refOrCommit: commit })
     } catch {
       return false
     }

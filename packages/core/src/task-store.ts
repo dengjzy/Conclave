@@ -425,7 +425,19 @@ export const MIGRATIONS = [
      data TEXT NOT NULL,
      created_at INTEGER NOT NULL,
      updated_at INTEGER NOT NULL
-   );`
+   );`,
+  `CREATE TABLE chat_checkpoints (
+     id TEXT PRIMARY KEY,
+     conversation_id TEXT NOT NULL,
+     stage_id TEXT NOT NULL,
+     turn_item_id TEXT NOT NULL,
+     repo_path TEXT NOT NULL,
+     ref TEXT NOT NULL,
+     commit_sha TEXT NOT NULL,
+     previous_ref TEXT,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX chat_checkpoints_conversation ON chat_checkpoints(conversation_id, created_at DESC);`
 ]
 
 

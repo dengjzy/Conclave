@@ -11,6 +11,7 @@ import { EnvironmentService } from './environment-check'
 import { AgentRunStore } from './agent-run-store'
 import { ChatTurnStore } from './chat-turn-store'
 import { SmallModelStore } from './small-model-store'
+import { CheckpointStore } from './checkpoint-store'
 import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
 import { CredentialStore } from './credential-store'
@@ -101,6 +102,7 @@ const turns = new ChatTurnStore(paths.database, {
 })
 const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
+const checkpoints = new CheckpointStore(paths.database)
 const attachments = new AttachmentStore(paths.attachments)
 let server: RpcServer | null = null
 let flows: FlowService | null = null
@@ -168,6 +170,7 @@ const conversations = new ConversationService(
   paths.worktrees,
   wire
 )
+conversations.setCheckpoints(checkpoints)
 
 const service = new TaskService(
   store,
@@ -537,6 +540,7 @@ try {
     runs.close()
     turns.close()
     smallModels.close()
+    checkpoints.close()
     projects.close()
     gitFavorites.close()
     process.exit(1)
