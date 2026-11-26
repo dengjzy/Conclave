@@ -34,6 +34,7 @@ type LintArchModule = {
   lintArch(options?: {
     rootDir?: string
     packages?: string[] | null
+    checkFeatureMap?: boolean
     maxTypeAssertions?: number
     maxWebHexColors?: number
   }): Promise<LintResult>
@@ -306,6 +307,56 @@ describe('lint-arch structural gates', () => {
     expect(full.rules['no-shell-spawn']!.violations).toEqual([])
     expect(full.rules['ratchet-type-assertions']!.violations).toEqual([])
     expect(full.rules['ratchet-hardcoded-colors']!.violations).toEqual([])
+    expect(full.rules['feature-map-sync']!.violations).toEqual([])
+  })
+
+  it('9) feature-map-sync: rejects missing active features, stale paths/cards, and retired smoke requirements', async () => {
+    const mod = await loadLintArch()
+    const dirty = await createSyntheticRepo({
+      'packages/protocol/src/rpc.ts': `export const CORE_FEATURES = ['flows', 'new-capability', 'legacy-retired'] as const\n`,
+      'packages/core/src/rpc-handlers.ts': `'system.hello': () => ({ features: CORE_FEATURES.filter((feature) => !['legacy-retired'].includes(feature)) })\n`,
+      'scripts/self-smoke.mjs': `const REQUIRED_FEATURES = ['flows', 'legacy-retired']\n`,
+      '.agents/skills/verify-conclave/features/01-flows.md': '# Flows\n',
+      '.agents/skills/verify-conclave/features/README.md': [
+        '# Feature Map',
+        '- [01-flows.md](01-flows.md)',
+        '- [missing-card.md](missing-card.md)',
+        '- Dead file: `packages/core/src/deleted-service.ts`',
+        '<!-- feature-map:active-features:start -->',
+        '- `flows`, `legacy-retired`',
+        '<!-- feature-map:active-features:end -->'
+      ].join('\n')
+    })
+    const failResult = await mod.lintArch({ rootDir: dirty, checkFeatureMap: true, packages: [] })
+    const syncViolations = failResult.rules['feature-map-sync']!.violations
+    expect(syncViolations.map((v) => v.message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('missing-card.md'),
+        expect.stringContaining('packages/core/src/deleted-service.ts'),
+        expect.stringContaining("'new-capability' is missing from Feature Map"),
+        expect.stringContaining("'legacy-retired' in Feature Map is disabled or absent"),
+        expect.stringContaining("REQUIRED_FEATURES entry 'legacy-retired' is not active")
+      ])
+    )
+
+    const clean = await createSyntheticRepo({
+      'packages/protocol/src/rpc.ts': `export const CORE_FEATURES = ['flows', 'new-capability', 'legacy-retired'] as const\n`,
+      'packages/core/src/rpc-handlers.ts': `'system.hello': () => ({ features: CORE_FEATURES.filter((feature) => !['legacy-retired'].includes(feature)) })\n`,
+      'packages/core/src/flow-service.ts': 'export const ok = true\n',
+      'scripts/self-smoke.mjs': `const REQUIRED_FEATURES = ['flows', 'new-capability']\n`,
+      '.agents/skills/verify-conclave/features/01-flows.md': '# Flows\n',
+      '.agents/skills/verify-conclave/features/README.md': [
+        '# Feature Map',
+        '- [01-flows.md](01-flows.md)',
+        '- Active file: `packages/core/src/flow-service.ts`',
+        '<!-- feature-map:active-features:start -->',
+        '- `flows`, `new-capability`',
+        '<!-- feature-map:active-features:end -->'
+      ].join('\n')
+    })
+    const passResult = await mod.lintArch({ rootDir: clean, checkFeatureMap: true, packages: [] })
+    expect(passResult.ok, mod.formatLintReport(passResult)).toBe(true)
+    expect(passResult.rules['feature-map-sync']!.violations).toEqual([])
   })
 })
 

@@ -2,7 +2,7 @@
 
 Covers linking a git project (`ProjectPicker` / `FolderBrowserModal`), `.conclave/project.json` configuration and trust gate (`ProjectTrustDialog`), `TaskContractPanel` verification checks and metric ratchet, and `FlowPanel` autonomous execution trajectory.
 
-Primary sources: `packages/web/src/components/ProjectPicker.tsx`, `packages/web/src/components/FolderBrowserModal.tsx`, `packages/web/src/components/ProjectConfigDialog.tsx`, `packages/web/src/components/ProjectTrustDialog.tsx`, `packages/web/src/components/TaskContractPanel.tsx`, `packages/web/src/components/FlowPanel.tsx`, `packages/core/src/project-config.ts`, `packages/core/src/task-contract-store.ts`, `packages/core/src/flow-store.ts`, `packages/core/src/flow-service.ts`.
+Primary sources: `packages/web/src/components/ProjectPicker.tsx`, `packages/web/src/components/FolderBrowserModal.tsx`, `packages/web/src/components/ProjectConfigDialog.tsx`, `packages/web/src/components/ProjectTrustDialog.tsx`, `packages/web/src/components/TaskContractPanel.tsx`, `packages/web/src/components/FlowPanel.tsx`, `packages/core/src/project-config.ts`, `packages/core/src/task-contract-store.ts`, `packages/core/src/flow-store.ts`, `packages/core/src/flow-service.ts`, `packages/core/src/outbox-store.ts`, `packages/core/src/outbox-worker.ts`, `packages/core/src/git-checkpoint.ts`, `packages/core/src/checkpoint-store.ts`.
 
 ## Sub-features
 

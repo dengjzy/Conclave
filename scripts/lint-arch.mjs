@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -676,6 +676,139 @@ export function checkRatchetHardcodedColors(inputFiles, max = MAX_WEB_HEX_COLORS
   return { count: matches.length, max, matches, violations }
 }
 
+async function pathExists(fullPath) {
+  try {
+    await access(fullPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function extractSingleQuoted(block) {
+  return [...block.matchAll(/'([^']+)'/g)].map((m) => m[1])
+}
+
+export async function checkFeatureMapSync(rootDir = ROOT) {
+  const readmeRel = '.agents/skills/verify-conclave/features/README.md'
+  const readmePath = path.join(rootDir, readmeRel)
+  if (!(await pathExists(readmePath))) return []
+
+  const readme = await readFile(readmePath, 'utf8')
+  const readmeLines = readme.split(/\r?\n/)
+  const findLine = (needle) => {
+    const idx = readmeLines.findIndex((line) => line.includes(needle))
+    return idx >= 0 ? idx + 1 : 1
+  }
+  const violations = []
+
+  const featuresDir = path.dirname(readmePath)
+  for (const match of readme.matchAll(/\[[^\]]+\]\(([^)#?\s]+\.md)\)/g)) {
+    const cardName = match[1]
+    if (!(await pathExists(path.join(featuresDir, cardName)))) {
+      violations.push({
+        rule: 'feature-map-sync',
+        file: readmeRel,
+        line: findLine(cardName),
+        message: `referenced feature card '${cardName}' does not exist`,
+        remediation: `Create ${path.posix.join('.agents/skills/verify-conclave/features', cardName)} or remove its stale entry from Feature Map.`
+      })
+    }
+  }
+
+  for (const match of readme.matchAll(/`((?:packages|scripts|docs|\.agents)\/[^`\s*{}<>]+)`/g)) {
+    const refPath = match[1]
+    if (!/\.[a-z0-9]+$/i.test(refPath) && !refPath.endsWith('/')) continue
+    if (!(await pathExists(path.join(rootDir, refPath)))) {
+      violations.push({
+        rule: 'feature-map-sync',
+        file: readmeRel,
+        line: findLine(refPath),
+        message: `mapped source path '${refPath}' does not exist`,
+        remediation: `Update or remove stale path '${refPath}' in ${readmeRel} when refactoring or deleting a feature.`
+      })
+    }
+  }
+
+  const rpcRel = 'packages/protocol/src/rpc.ts'
+  const handlersRel = 'packages/core/src/rpc-handlers.ts'
+  const rpcPath = path.join(rootDir, rpcRel)
+  const handlersPath = path.join(rootDir, handlersRel)
+  if ((await pathExists(rpcPath)) && (await pathExists(handlersPath))) {
+    const rpcText = await readFile(rpcPath, 'utf8')
+    const handlersText = await readFile(handlersPath, 'utf8')
+    const coreMatch = rpcText.match(/export const CORE_FEATURES = \[([^\]]+)\]/)
+    const hiddenMatch = handlersText.match(/CORE_FEATURES\.filter\(\([^)]*\)\s*=>\s*!\[([^\]]+)\]\.includes\(/)
+    if (coreMatch && hiddenMatch) {
+      const hiddenSet = new Set(extractSingleQuoted(hiddenMatch[1]))
+      const activeFeatures = extractSingleQuoted(coreMatch[1]).filter((f) => !hiddenSet.has(f))
+      const activeSet = new Set(activeFeatures)
+
+      const startMarker = '<!-- feature-map:active-features:start -->'
+      const endMarker = '<!-- feature-map:active-features:end -->'
+      const startIdx = readme.indexOf(startMarker)
+      const endIdx = readme.indexOf(endMarker)
+      if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) {
+        violations.push({
+          rule: 'feature-map-sync',
+          file: readmeRel,
+          line: 1,
+          message: `missing '${startMarker}' .. '${endMarker}' inventory block`,
+          remediation: `Keep the active CORE_FEATURES inventory fenced with ${startMarker} and ${endMarker} in ${readmeRel}.`
+        })
+      } else {
+        const block = readme.slice(startIdx + startMarker.length, endIdx)
+        const documented = [...block.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1])
+        const documentedSet = new Set(documented)
+
+        for (const feat of activeFeatures) {
+          if (!documentedSet.has(feat)) {
+            violations.push({
+              rule: 'feature-map-sync',
+              file: readmeRel,
+              line: findLine(startMarker),
+              message: `active feature '${feat}' is missing from Feature Map inventory`,
+              remediation: `Document '${feat}' in ${readmeRel} (and update/add its Feature Card and ARCHITECTURE.md before finishing).`
+            })
+          }
+        }
+        for (const feat of documented) {
+          if (!activeSet.has(feat)) {
+            violations.push({
+              rule: 'feature-map-sync',
+              file: readmeRel,
+              line: findLine(feat),
+              message: `feature '${feat}' in Feature Map is disabled or absent from active system.hello features`,
+              remediation: `Remove '${feat}' from ${readmeRel} (and its card/smoke references) when retiring the feature.`
+            })
+          }
+        }
+      }
+
+      for (const gateRel of ['scripts/self-smoke.mjs', '.agents/skills/verify-conclave/scripts/sandbox.mjs']) {
+        const gatePath = path.join(rootDir, gateRel)
+        if (!(await pathExists(gatePath))) continue
+        const gateText = await readFile(gatePath, 'utf8')
+        const reqMatch = gateText.match(/const REQUIRED_FEATURES = \[([^\]]+)\]/)
+        if (!reqMatch) continue
+        for (const req of extractSingleQuoted(reqMatch[1])) {
+          if (!activeSet.has(req)) {
+            violations.push({
+              rule: 'feature-map-sync',
+              file: gateRel,
+              line: lineNumberAt(gateText, reqMatch.index ?? 0),
+              message: `REQUIRED_FEATURES entry '${req}' is not active in system.hello`,
+              remediation: `Remove retired feature '${req}' from REQUIRED_FEATURES in ${gateRel}.`
+            })
+          }
+        }
+      }
+    }
+  }
+
+  return violations
+}
+
 export async function lintArch(options = {}) {
   const rootDir = options.rootDir ?? ROOT
   const files = options.files ?? (await collectPackageSourceFiles(rootDir, options.packages ?? null))
@@ -690,6 +823,7 @@ export async function lintArch(options = {}) {
   const bannerComments = checkNoBannerComments(files)
   const typeAssertions = checkRatchetTypeAssertions(files, maxTypeAssertions)
   const hardcodedColors = checkRatchetHardcodedColors(files, maxWebHexColors)
+  const featureMapSync = !options.packages || options.checkFeatureMap ? await checkFeatureMapSync(rootDir) : []
 
   const violations = [
     ...crossBoundary,
@@ -699,7 +833,8 @@ export async function lintArch(options = {}) {
     ...shellSpawn,
     ...bannerComments,
     ...typeAssertions.violations,
-    ...hardcodedColors.violations
+    ...hardcodedColors.violations,
+    ...featureMapSync
   ]
 
   return {
@@ -714,7 +849,8 @@ export async function lintArch(options = {}) {
       'no-shell-spawn': { max: 0, count: shellSpawn.length, violations: shellSpawn },
       'no-banner-comments': { max: 0, count: bannerComments.length, violations: bannerComments },
       'ratchet-type-assertions': { max: maxTypeAssertions, count: typeAssertions.count, violations: typeAssertions.violations },
-      'ratchet-hardcoded-colors': { max: maxWebHexColors, count: hardcodedColors.count, violations: hardcodedColors.violations }
+      'ratchet-hardcoded-colors': { max: maxWebHexColors, count: hardcodedColors.count, violations: hardcodedColors.violations },
+      'feature-map-sync': { max: 0, count: featureMapSync.length, violations: featureMapSync }
     }
   }
 }

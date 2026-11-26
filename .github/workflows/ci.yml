@@ -21,12 +21,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Lint Architecture
+            command: lint:arch
           - name: Typecheck
             command: typecheck
           - name: Tests
             command: test
           - name: Build
             command: build
+          - name: Smoke
+            command: self:smoke
           - name: Plugin SDK
             command: verify:plugin-sdk
     env:

@@ -40,9 +40,13 @@ Run `pnpm check` (`lint:arch` + `typecheck` + `test`) and add `pnpm build` for W
 ### Feature changes and bug fixes
 
 - Before editing, use the [Feature Map](.agents/skills/verify-conclave/features/README.md) to find the affected user journeys and read their cards. Identify the expected behavior and what must keep working. Reproduce a reported bug when possible.
+- **Adding a feature** is only done when all apply: (1) schema & capability flag declared in `packages/protocol` + `system.hello` (`packages/core/src/rpc-handlers.ts`), (2) persistence/migration & restart recovery verified, (3) unit + real protocol/integration tests (e.g. `wire-replay`), (4) `verify-conclave` runtime/Playwright verification for UI-visible work (or `pnpm self:smoke` / live RPC check for backend-only work), and (5) registered in [Feature Map](.agents/skills/verify-conclave/features/README.md) (`<!-- feature-map:active-features:start -->` + card/source table) and `docs/ARCHITECTURE.md`.
+- **Removing a feature** is only done when all apply: (1) feature excluded from `system.hello` and Web entrypoints/state/messages/styles removed, (2) background timers/listeners/service initialization removed from `main.ts`, (3) wire compatibility explicitly handled (keep `*-unavailable` RPC stubs or bump `PROTOCOL_VERSION`) and existing SQLite schemas stay readable, (4) `rg` across packages finds no live dangling references, and (5) `scripts/self-smoke.mjs`, `.agents/skills/verify-conclave/scripts/sandbox.mjs`, tests, Feature Map, and docs are updated together.
 - For a UI-visible change, follow [verify-conclave](.agents/skills/verify-conclave/SKILL.md) on the final build. Exercise the real entry point with isolated test data. For persistence, reload and check the saved state. For space isolation, switch between two workbench spaces.
 - Update the card when the journey changes and add one to the index for a new journey. Reuse existing regression tests. Keep new tests, browser drivers and fixtures in the repository so they run from a clean checkout. Wire newly automated browser journeys into PR checks.
 - Report the cards exercised, the commands to repeat them, the observed results and the evidence location. Mark any acceptance criterion that could not be exercised as unverified.
+
+Note: `CLAUDE.md` and `GEMINI.md` include `@AGENTS.md`, so keep this file as the single cross-agent rule source.
 
 To try the app by hand, run it against the test home instead of the user's real data: `CONCLAVE_HOME=~/.conclave-demo pnpm dev` (see docs/ARCHITECTURE.md, 从源码运行).
 
@@ -58,6 +62,7 @@ To try the app by hand, run it against the test home instead of the user's real 
 | No banner or numbered-step comments | L2 | `scripts/lint-arch.mjs` (`no-banner-comments`) |
 | Type assertion ceiling (`as T` ratchet) | L2 | `scripts/lint-arch.mjs` (`ratchet-type-assertions`) |
 | Theme tokens only (no new web hex colors outside `styles.css`) | L2 | `scripts/lint-arch.mjs` (`ratchet-hardcoded-colors`) |
+| Feature Map / `CORE_FEATURES` / `self:smoke` synchronization | L2 | `scripts/lint-arch.mjs` (`feature-map-sync`), `.githooks/pre-commit` |
 | Test integrity (no test shrink, skips, assertionless tests, or new relative `vi.mock`) | L2 | `scripts/self-test-policy.mjs`, `packages/core/src/test-author.ts` |
 | Worktree, contract-trust, and flow safety invariants | L3 | `*-invariants.test.ts`, `pnpm test` |
 | End-to-end runtime & browser verification | L3 | `scripts/self-smoke.mjs`, `.agents/skills/verify-conclave/SKILL.md` |
