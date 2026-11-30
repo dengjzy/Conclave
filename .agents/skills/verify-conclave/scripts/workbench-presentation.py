@@ -102,11 +102,31 @@ def expect_action_unavailable(page, info, task, audio):
     raise AssertionError(f"The unavailable extension accepted a recording for task {task['id']}")
 
 
+def open_plugin_settings(page):
+    page.locator("button.statusbar-settings").click()
+    page.locator("aside.settings-nav").get_by_role("button", name="插件", exact=True).click()
+    return page.locator(".plugin-settings")
+
+
 def verify(page, evidence, info, context, cleanup, errors):
-    # These plugins use public test data and the same installer as the Settings page.
     fixture = Path(__file__).resolve().parents[1] / "fixtures" / "device-operations"
-    for path in (fixture, ROOT / "templates/editorial-workbench", ROOT / "templates/transcription-extension"):
+    for path in (fixture, ROOT / "templates/editorial-workbench"):
         rpc(page, info, "plugins.install", source={"kind": "local", "path": str(path)})
+
+    settings = open_plugin_settings(page)
+    form = settings.locator("form.plugin-install")
+    form.get_by_label("安装来源").select_option("local")
+    form.get_by_label("插件路径").fill(str(ROOT / "templates/transcription-extension"))
+    install = form.get_by_role("button", name="安装插件", exact=True)
+    expect(install).to_be_disabled()
+    form.get_by_role("checkbox", name="我信任这个插件及其来源").check()
+    install.click()
+    expect(settings.get_by_role("status")).to_have_text("插件已安装")
+    plugin = settings.locator(".plugin-row").filter(has_text=EXTENSION)
+    expect(plugin.get_by_role("switch", name="录音转写")).to_be_checked()
+    expect(plugin).to_contain_text("工作台扩展 · 生成逐字稿")
+    plugin.screenshot(path=evidence / "installed-extension.png")
+    page.locator("button.settings-back").click()
 
     home(page, "general", "")
     board(page, "事项", "board")
@@ -212,9 +232,7 @@ def verify(page, evidence, info, context, cleanup, errors):
     expect(page.get_by_role("button", name="生成逐字稿", exact=True)).to_be_visible()
     rpc(page, info, "plugins.setEnabled", id="qa.device-operations", enabled=True)
     home(page, "operations", DEVICE)
-    page.locator("button.statusbar-settings").click()
-    page.locator("aside.settings-nav").get_by_role("button", name="插件", exact=True).click()
-    plugin = page.locator(".plugin-row").filter(has_text=EXTENSION)
+    plugin = open_plugin_settings(page).locator(".plugin-row").filter(has_text=EXTENSION)
     expect(plugin).to_contain_text("工作台扩展")
     expect(plugin).to_contain_text("生成逐字稿")
     plugin.get_by_role("button", name="卸载", exact=True).click()
