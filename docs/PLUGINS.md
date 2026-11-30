@@ -8,6 +8,8 @@ Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插�
 
 ## 使用
 
+工作台模具可以在 `capabilityActions` 中引用 `audio.transcribe.v1`，由 Core 派发到本机或该空间已授权的执行节点。编辑与研究空间可以复用同一节点实现。SDK 导出 `CapabilityAction`、`NodeRunInput` 和 `NodeRunResult` 供模板和节点作者验证契约。[示例模板、节点接口与操作步骤](WORKBENCH-NODES.md)
+
 「设置 → 插件」支持四种安装来源：**本地目录或 ZIP**、**Git 仓库（SSH / HTTPS，支持私有仓库）**、**GitHub Release** 以及推荐列表（GitHub、Jira、Linear、禅道）。此外，GitHub、GitLab 与 Jira 已在事项工作台中提供开箱即用的内置直连渠道。
 
 ### 从私有 Git 仓库安装专属工作台

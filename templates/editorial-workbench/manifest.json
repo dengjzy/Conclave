@@ -1,0 +1,17 @@
+{
+  "id": "conclave.editorial",
+  "version": "1.0.0",
+  "engines": { "conclave": ">=0.2.0" },
+  "contributes": {
+    "workbench": {
+      "templateId": "editorial",
+      "name": "内容编辑",
+      "nameEn": "Editorial",
+      "defaultTarget": "none",
+      "recommendedSources": [],
+      "capabilityActions": [
+        { "id": "transcribe-interview", "title": "转写采访", "capability": "audio.transcribe.v1" }
+      ]
+    }
+  }
+}

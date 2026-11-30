@@ -1,5 +1,7 @@
 # 01 · Workbench Spaces
 
+The [capability run journey](07-workbench-capabilities.md) exercises two plugin templates and checks that only the authorized space can select its remote node.
+
 Covers multi-workbench space creation, editing, switching, privacy badge focus mode, and per-space isolation of tasks, conversations, sources, and MCP servers.
 
 Primary sources: `packages/web/src/components/WorkbenchSwitcher.tsx`, `packages/web/src/components/WorkbenchDialog.tsx`, `packages/web/src/workbench-filter.ts`, `packages/core/src/workbench-store.ts`.

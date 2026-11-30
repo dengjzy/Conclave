@@ -16,6 +16,7 @@ import { BoardCrumb } from './TaskBoard'
 import { TaskAlerts } from './TaskAlerts'
 import { FlowPanel } from './FlowPanel'
 import { TaskContractPanel } from './TaskContractPanel'
+import { CapabilityRuns } from './CapabilityRuns'
 import { TaskImages, useImageAdder } from './TaskImages'
 import { reopenTask, TaskStatusMenu, TaskSteps, TaskToolbar } from './TaskActions'
 import { DependencyPicker, TaskDependents } from './DependencyPicker'
@@ -289,6 +290,7 @@ function TaskDetailBody({ task }: { task: Task }) {
 
         <div className="task-detail-main">
           <SourceSnapshotCard task={task} />
+          <CapabilityRuns key={`${task.id}:${template.templateId}`} taskId={task.id} actions={template.capabilityActions} />
           <FlowPanel task={task} inline />
 
           <MarkdownEditor

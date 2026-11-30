@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['flows', 'task-contracts']
+const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs']
 const DAEMON_PROTOCOL_VERSION = 3
 const MAX_SOCKET_PATH_BYTES = 100
 const START_TIMEOUT_MS = 60_000

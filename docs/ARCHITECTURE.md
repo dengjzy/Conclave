@@ -106,6 +106,8 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 ### 多工作台空间、点子池与归档月报
 
+工作台插件可以通过可选的 `capabilityActions` 声明有类型的事项动作。首个能力 `audio.transcribe.v1` 使用同一输入与语段产物协议在本机或独立节点执行。Web 通过 Core 的 `capabilities.*` RPC 发起、查询和复核运行。Core 将任务、执行节点、请求幂等键和待投递输入持久化到 `capability_runs`，按原节点和运行 ID 对账。节点负责本机识别工具和自己的结果记录，Agent 进程与 PTY 仍由 daemon 持有。节点地址、密钥及空间授权由管理员在 Core 机器上配置。[方案、运行方法与验收](WORKBENCH-NODES.md)
+
 - **模具（`WorkbenchTemplate`）与空间（`WorkbenchSpace`）分离**：`WorkbenchStore` 默认初始化 `default`（通用工作台）与内置 `general` 模具；启用带 `contributes.workbench` 的插件后自动注册扩展模具。用户可基于同一模具或不同插件模具创建多套独立空间（例如「研发主业」与「内容副业」），在 `tasks` 与 `conversations` 上按 `space_id` 隔离，并为每个空间独立绑定 `agentAccounts`（启动会话时向 `AgentAccountStore.launch(agent, preferredAccount)` 传入专属账号）、`modelProvider`、`sourceBindings`、`projectPaths`、`mcpServers` 与跨空间专注角标模式（`privacyBadgeOnly`）。
 - **链接即拉即分析（`sources.resolveUrl` / `importUrl` / `investigateUrl`）**：`source-url-resolver.ts` 解析 GitHub Issue/PR（如 `https://github.com/vitejs/vite/issues/18000`，公开仓库支持免配置匿名 API 回退拉取）、GitLab Issue/MR、Jira `/browse/KEY-123` 以及插件声明的 `urlMatchers`，在快速录入栏一键转入只读分析会话、正式看板或点子池。
 - **点子池（`triage`）与归档月报（`archivedAt` / `deliverables` / `monthlyDigest`）**：五阶段状态流转保持不变；`triage: true` 的轻量灵感独立收拢在「点子池」，通过 `tasks.promoteTriage` 单条转正或多条合并立项。事项进入 `done` 时记录 `completedAt` 并通过 `captureTaskDeliverables` 快照关联仓库自起点以来的 Git commit 数量与摘要。`tasks.archive` / `tasks.archiveCompleted` 仅隐藏看板显示而不触碰本机 worktree，`tasks.monthlyDigest` 按空间与 `YYYY-MM` 聚合交付统计并生成结构化 Markdown 台账。

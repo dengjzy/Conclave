@@ -1,0 +1,17 @@
+{
+  "id": "conclave.research",
+  "version": "1.0.0",
+  "engines": { "conclave": ">=0.2.0" },
+  "contributes": {
+    "workbench": {
+      "templateId": "research",
+      "name": "访谈研究",
+      "nameEn": "Interview research",
+      "defaultTarget": "none",
+      "recommendedSources": [],
+      "capabilityActions": [
+        { "id": "transcribe-observation", "title": "转写访谈记录", "capability": "audio.transcribe.v1" }
+      ]
+    }
+  }
+}

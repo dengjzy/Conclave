@@ -461,7 +461,26 @@ export const MIGRATIONS = [
      payload TEXT NOT NULL,
      created_at INTEGER NOT NULL
    );
-   CREATE INDEX domain_events_stream ON domain_events(stream_id, seq);`
+   CREATE INDEX domain_events_stream ON domain_events(stream_id, seq);`,
+  `CREATE TABLE capability_runs (
+     id TEXT PRIMARY KEY,
+     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+     request_id TEXT UNIQUE NOT NULL,
+     action_id TEXT NOT NULL,
+     node_id TEXT NOT NULL,
+     node_label TEXT NOT NULL,
+     node_url TEXT,
+     audio_hash TEXT NOT NULL,
+     audio_base64 TEXT,
+     status TEXT NOT NULL,
+     segments TEXT,
+     error TEXT,
+     created_at INTEGER NOT NULL,
+     reviewed_at INTEGER,
+     next_poll_at INTEGER
+   );
+   CREATE INDEX capability_runs_task ON capability_runs(task_id, created_at DESC);
+   CREATE INDEX capability_runs_poll ON capability_runs(next_poll_at) WHERE next_poll_at IS NOT NULL;`
 ]
 
 

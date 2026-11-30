@@ -1,5 +1,7 @@
 # 02 · Agenda, Omnibar & Triage
 
+Opening a task from an agenda with capability actions also opens its run form and history. See [workbench capabilities](07-workbench-capabilities.md) for execution, review and recovery.
+
 Covers the unified Agenda board/list views, inline `TaskQuickAdd`, Omnibar URL detection/import, Triage pool capture/merge/promote, `NewTaskDialog` (`Alt+N`), task lifecycle moves, and Archive & Monthly Digest.
 
 Primary sources: `packages/web/src/components/TaskBoard.tsx`, `packages/web/src/components/TaskQuickAdd.tsx`, `packages/web/src/components/NewTaskDialog.tsx`, `packages/web/src/components/TaskDetail.tsx`, `packages/web/src/components/TaskActions.tsx`, `packages/web/src/components/AgendaTriagePanel.tsx`, `packages/web/src/components/AgendaDigestView.tsx`, `packages/web/src/components/SidebarTasks.tsx`.

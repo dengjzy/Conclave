@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { AgentKind } from './agent'
 import { TextTranslations } from './localization'
 import { ModelProviderId } from './model-provider-id'
+import { CapabilityAction } from './capability-run'
 
 export const DEFAULT_SPACE_ID = 'default'
 export const GENERAL_TEMPLATE_ID = 'general'
@@ -81,6 +82,9 @@ export const WorkbenchContribution = z.object({
   fields: z.array(WorkbenchField).max(24).default([]),
   urlMatchers: z.array(WorkbenchUrlMatcher).max(16).default([]),
   workflows: z.array(WorkbenchWorkflowPreset).max(16).default([]),
+  capabilityActions: z.array(CapabilityAction).max(16)
+    .refine((actions) => new Set(actions.map((action) => action.id)).size === actions.length, 'Duplicate capability action id')
+    .optional(),
   publishers: z.array(WorkbenchPublisherSpec).max(12).default([]),
   skillPaths: z.array(z.string().min(1).max(240)).max(20).default([])
 })

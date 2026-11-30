@@ -13,6 +13,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  workbench-capabilities:
+    name: Workbench capability journey
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --config.registry=https://registry.npmjs.org/
+      - run: pnpm build
+      - name: Install browser and offline speech model
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg pocketsphinx-en-us
+          python3 -m venv "$RUNNER_TEMP/conclave-venv"
+          "$RUNNER_TEMP/conclave-venv/bin/pip" install playwright==1.60.0
+          "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
+      - name: Exercise two spaces and an independent node
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workbench-capabilities.py --out "$RUNNER_TEMP/workbench-evidence"'
+      - name: Save journey evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-capability-evidence
+          path: |
+            ${{ runner.temp }}/workbench-evidence/result.json
+            ${{ runner.temp }}/workbench-evidence/*.png
+
   check:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest

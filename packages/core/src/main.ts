@@ -40,6 +40,9 @@ import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
 import { WorkbenchStore } from './workbench-store'
+import { CapabilityNode } from './capability-node'
+import { CapabilityRuns } from './capability-runs'
+import { readCapabilityNodes } from './capability-runs-remote'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
 import { RoutineService } from './routine-service'
@@ -93,6 +96,11 @@ await mkdir(paths.skills, { recursive: true, mode: 0o700 })
 const sharedDb = openSharedDatabase(paths.database)
 const store = new TaskStore(sharedDb)
 const workbenches = new WorkbenchStore(paths.database)
+const capabilityNodes = await readCapabilityNodes(path.join(paths.home, 'workbench-nodes.json')).catch((error: Error) => {
+  console.error('[conclave-core]', error.message)
+  return null
+})
+const capabilityRuns = new CapabilityRuns(store, workbenches, () => new CapabilityNode(path.join(paths.home, 'capability-node')), capabilityNodes)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const daemon = new DaemonClient(paths.daemonSocket)
@@ -526,13 +534,14 @@ try {
     handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, workbenches, acpRegistry)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, workbenches, acpRegistry, capabilityRuns)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
     const existing = await readCoreEndpoint(paths.home).catch(() => null)
     const owner = existing?.pid ? ` (existing Core PID ${existing.pid} in ${paths.home})` : ''
     console.error(`[conclave-core] port ${targetPort} is already in use${owner}. Run \`pnpm stop\` first, or set CONCLAVE_PORT / CONCLAVE_HOME.`)
+    await capabilityRuns.close()
     taskContracts.close()
     workbenches.close()
     store.close()
@@ -549,6 +558,7 @@ try {
   throw error
 }
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
+capabilityRuns.recover()
 daemon.start()
 await awake.start()
 refreshAwake()
@@ -595,6 +605,7 @@ async function shutdown(): Promise<void> {
   routines.stop()
   autoArchive.stop()
   flows?.close()
+  await capabilityRuns.close()
   await outboxWorker.close()
   sources.stop()
   await plugins.close()

@@ -53,6 +53,7 @@ import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { ProjectStar } from './project-star'
 import type { WorkbenchStore } from './workbench-store'
+import type { CapabilityRuns } from './capability-runs'
 import type { AcpRegistryService } from './acp-registry'
 
 const OK = { ok: true } as const
@@ -94,7 +95,8 @@ export function createRpcHandlers(
   projectStar?: ProjectStar,
   flows?: FlowService,
   workbenches?: WorkbenchStore,
-  acpRegistry?: AcpRegistryService
+  acpRegistry?: AcpRegistryService,
+  capabilityRuns?: CapabilityRuns
 ): RpcHandlers {
   const profileUnavailable = (): never => {
     throw new Rejection('profile-unavailable')
@@ -201,6 +203,10 @@ export function createRpcHandlers(
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
     return plugins
   }
+  const capabilities = (): CapabilityRuns => {
+    if (!capabilityRuns) throw new Rejection('capabilities-unavailable')
+    return capabilityRuns
+  }
   const workbenchStore = (): WorkbenchStore => {
     if (!workbenches) throw new Rejection('workbenches-unavailable', '当前 core 不支持多工作台')
     return workbenches
@@ -220,6 +226,9 @@ export function createRpcHandlers(
     'plugins.setEnabled': ({ id, enabled }) => pluginService().setEnabled(id, enabled),
     'plugins.rollback': ({ id, version }) => pluginService().rollback(id, version),
     'plugins.uninstall': async ({ id }) => { await pluginService().uninstall(id); return OK },
+    'capabilities.list': ({ taskId }) => capabilities().list(taskId),
+    'capabilities.start': (input) => capabilities().start(input),
+    'capabilities.review': ({ taskId, runId }) => capabilities().review(taskId, runId),
     'workbenches.list': () => workbenchStore().list(),
     'workbenches.save': (input) => workbenchStore().save(input),
     'workbenches.reorder': ({ ids }) => { workbenchStore().reorder(ids); return OK },
@@ -262,7 +271,7 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive', 'evolution'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'workbenches' || Boolean(workbenches)) && (feature !== 'acp-registry' || Boolean(acpRegistry))) }),
+    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive', 'evolution'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (feature !== 'workbenches' || Boolean(workbenches)) && (feature !== 'workbench-capability-runs' || Boolean(capabilityRuns)) && (feature !== 'acp-registry' || Boolean(acpRegistry))) }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
