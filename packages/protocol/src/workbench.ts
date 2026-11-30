@@ -57,6 +57,22 @@ export const WorkbenchWorkflowPreset = z.object({
 })
 export type WorkbenchWorkflowPreset = z.infer<typeof WorkbenchWorkflowPreset>
 
+export const WorkbenchExtension = z.object({
+  name: z.string().trim().min(1).max(80),
+  nameEn: z.string().trim().min(1).max(80).optional(),
+  workflows: z.array(WorkbenchWorkflowPreset).max(16).default([]),
+  capabilityActions: z.array(CapabilityAction).max(16).default([])
+}).refine((extension) => {
+  const ids = [...extension.workflows, ...extension.capabilityActions].map((action) => action.id)
+  return ids.length > 0 && new Set(ids).size === ids.length
+}, 'A workbench extension needs actions with distinct IDs')
+
+export const InstalledWorkbenchExtension = z.object({ pluginId: z.string(), contribution: WorkbenchExtension })
+export type InstalledWorkbenchExtension = z.infer<typeof InstalledWorkbenchExtension>
+
+const extensionIds = z.array(z.string().min(1).max(120)).max(32)
+  .refine((ids) => new Set(ids).size === ids.length, 'Duplicate workbench extension')
+
 // A distribution/output channel recorded on items in a content or delivery workbench.
 export const WorkbenchPublisherSpec = z.object({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/),
@@ -65,6 +81,14 @@ export const WorkbenchPublisherSpec = z.object({
   fields: z.array(WorkbenchField).max(16).default([])
 })
 export type WorkbenchPublisherSpec = z.infer<typeof WorkbenchPublisherSpec>
+
+export const WorkbenchPresentation = z.object({
+  home: z.enum(['operations', 'editorial']).optional(),
+  itemsLabel: z.string().trim().min(1).max(40).optional(),
+  itemsLabelEn: z.string().trim().min(1).max(80).optional(),
+  itemsView: z.enum(['board', 'list']).optional()
+})
+export type WorkbenchPresentation = z.infer<typeof WorkbenchPresentation>
 
 // Contributed in a plugin's manifest.json under contributes.workbench.
 export const WorkbenchContribution = z.object({
@@ -75,6 +99,7 @@ export const WorkbenchContribution = z.object({
   descriptionEn: z.string().max(500).optional(),
   icon: z.string().max(32).optional(),
   defaultTarget: WorkbenchTargetKind.default('repo'),
+  presentation: WorkbenchPresentation.optional(),
   // Optional preset channel bindings for new spaces: null = all global channels, [] = no external tracker tabs, [...] = specific channels.
   recommendedSources: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
   // Optional preset MCP server names for new spaces (e.g. ['agent-search'] for a content research workbench).
@@ -103,6 +128,7 @@ export const WorkbenchSpace = z.object({
   icon: z.string().max(32).nullable().default(null),
   color: z.string().max(32).nullable().default(null),
   templateId: TemplateId.default(GENERAL_TEMPLATE_ID),
+  extensionIds: extensionIds.optional(),
   defaultAgent: AgentKind.nullable().default(null),
   // Per-agent account id override so different spaces can run separate accounts concurrently.
   agentAccounts: z.partialRecord(AgentKind, z.string().min(1).max(80)).default({}),
@@ -125,6 +151,7 @@ export const WorkbenchSpaceInput = z.object({
   icon: z.string().max(32).nullable().optional(),
   color: z.string().max(32).nullable().optional(),
   templateId: TemplateId.optional(),
+  extensionIds: extensionIds.optional(),
   defaultAgent: AgentKind.nullable().optional(),
   agentAccounts: z.partialRecord(AgentKind, z.string().min(1).max(80)).optional(),
   modelProvider: ModelProviderId.nullable().optional(),
@@ -137,6 +164,19 @@ export type WorkbenchSpaceInput = z.infer<typeof WorkbenchSpaceInput>
 
 export function spaceIdOf(entity: { spaceId?: string | null }): string {
   return entity.spaceId && entity.spaceId.length > 0 ? entity.spaceId : DEFAULT_SPACE_ID
+}
+
+// Local IDs remain stable for the primary template. Additional packages own a separate namespace.
+export function composeWorkbenchTemplate(template: WorkbenchTemplate, ids: readonly string[] = [], catalog: readonly InstalledWorkbenchExtension[] = []): WorkbenchTemplate {
+  const enabled = ids.flatMap((id) => catalog.filter((entry) => entry.pluginId === id))
+  if (!enabled.length) return template
+  return {
+    ...template,
+    workflows: [...template.workflows, ...enabled.flatMap(({ pluginId, contribution }) =>
+      contribution.workflows.map((workflow) => ({ ...workflow, id: `${pluginId}:${workflow.id}` })))],
+    capabilityActions: [...template.capabilityActions ?? [], ...enabled.flatMap(({ pluginId, contribution }) =>
+      contribution.capabilityActions.map((action) => ({ ...action, id: `${pluginId}:${action.id}` })))]
+  }
 }
 
 export function spaceMatchesSource(space: Pick<WorkbenchSpace, 'sourceBindings'>, provider: string, instance = 'default'): boolean {

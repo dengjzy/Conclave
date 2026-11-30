@@ -11,12 +11,14 @@ import {
   WorkbenchSpace,
   type RpcConnection
 } from '@conclave/protocol'
-import { switchSpace, useCore } from './core-store'
+import { selectTask, setRoutinesOpen, switchSpace, useCore } from './core-store'
 import { AgendaDigestView } from './components/AgendaDigestView'
 import { AgendaTriagePanel } from './components/AgendaTriagePanel'
 import { PluginSettings } from './components/PluginSettings'
 import { setAgendaChannel, TaskBoard } from './components/TaskBoard'
 import { WorkbenchSwitcher } from './components/WorkbenchSwitcher'
+import { WorkbenchHome } from './components/WorkbenchHome'
+import { RoutinesView } from './components/RoutinesView'
 import {
   activeBoardTasks,
   archivedTasksForSpace,
@@ -85,6 +87,61 @@ beforeEach(() => {
 })
 
 describe('Multi-workbench space filtering, omnibar detection, privacy badges, and views', () => {
+  it.each(['editorial', 'operations'] as const)('renders %s home with current work, template actions and no foreign or inactive items', (layout) => {
+    const template = {
+      ...FALLBACK_GENERAL_TEMPLATE, builtin: false, pluginId: 'example', templateId: 'desk',
+      workflows: [{ id: 'annotate', name: 'Annotate evidence', promptTemplate: 'Annotate {{title}}' }],
+      capabilityActions: [{ id: 'notes', title: 'Transcribe notes', capability: 'audio.transcribe.v1' as const }],
+      publishers: [{ id: 'digest', name: 'Weekly edition', fields: [] }]
+    }
+    const space = makeSpace({ id: 'desk', name: 'Evidence desk', templateId: template.templateId })
+    const tasks = [
+      makeTask({ id: 'interview', title: 'Interview brief', spaceId: space.id }),
+      makeTask({ id: 'other', title: 'Other desk item' }),
+      makeTask({ id: 'archived', title: 'Archived draft', spaceId: space.id, archivedAt: now }),
+      makeTask({ id: 'triage', title: 'Triage pitch', spaceId: space.id, triage: true })
+    ]
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['workbench-capability-runs'], close: () => {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc, templates: [template], spaces: [space], tasks: Object.fromEntries(tasks.map((task) => [task.id, task])) })
+    switchSpace(space.id)
+    const html = renderToStaticMarkup(createElement(WorkbenchHome, { space, template, layout }))
+    expect(html).toContain('Interview brief')
+    expect(html).not.toMatch(/Other desk item|Archived draft|Triage pitch/)
+    expect(html.includes('class="workbench-operations-board"')).toBe(layout === 'operations')
+    expect(html.includes('Weekly edition')).toBe(layout === 'editorial')
+    expect(html).toContain('Annotate evidence')
+    expect(html).toContain('Transcribe notes')
+    setRoutinesOpen(true, 'workflows')
+    expect(renderToStaticMarkup(createElement(RoutinesView))).toContain('Transcribe notes')
+    useCore.setState({ rpc: { ...rpc, features: [] } })
+    const olderCore = renderToStaticMarkup(createElement(RoutinesView))
+    expect(olderCore).toContain('Annotate evidence')
+    expect(olderCore).not.toContain('Transcribe notes')
+  })
+
+  it('opens a contributed action on the chosen task without starting it, and rejects stale selections', () => {
+    const send = vi.fn()
+    const rpc: RpcConnection = { ...createRpcClient(send), features: ['workbenches'], close: () => {}, closed: new Promise(() => {}) }
+    const template = {
+      ...FALLBACK_GENERAL_TEMPLATE, templateId: 'ops', builtin: false, pluginId: 'plugin',
+      workflows: [{ id: 'triage', name: 'Triage', promptTemplate: '{{details}}' }]
+    }
+    const space = makeSpace({ id: 'ops', name: 'Ops', templateId: template.templateId })
+    const here = makeTask({ id: 'here', title: 'Local', spaceId: space.id, status: 'running', conversationId: 'chat' })
+    const other = makeTask({ id: 'other', title: 'Elsewhere' })
+    useCore.setState({ rpc, spaces: [space], templates: [template], tasks: { here, other } })
+    switchSpace(space.id)
+    const preset = { kind: 'preset' as const, id: 'triage' }
+    selectTask(other.id, preset)
+    selectTask(here.id, { ...preset, id: 'removed' })
+    expect(useCore.getState().selectedId).toBeNull()
+    selectTask(here.id, preset)
+    expect(useCore.getState()).toMatchObject({ selectedId: 'here', view: 'detail', taskAction: { taskId: 'here', ...preset } })
+    expect(send).not.toHaveBeenCalled()
+    selectTask(here.id)
+    expect(useCore.getState()).toMatchObject({ view: 'chat', taskAction: null })
+  })
+
   it('isolates board tasks, triage pool, archived tasks, and conversations strictly by spaceId', () => {
     const workBoard = makeTask({ id: 't-work', title: 'Fix SPI clock divider', spaceId: 'work' })
     const workTriage = makeTask({ id: 't-triage', title: 'Investigate power rail noise', spaceId: 'work', triage: true })

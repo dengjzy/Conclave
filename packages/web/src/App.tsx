@@ -1,6 +1,6 @@
 import { t, useLocale } from './i18n'
 import { useEffect, useState } from 'react'
-import { closeMobileDetail, conversationDraftVisible, focusSplitPane, selectTask, setFileQuickOpen, setNewTaskOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
+import { closeMobileDetail, conversationDraftVisible, focusSplitPane, selectTask, setFileQuickOpen, setNewTaskOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useActiveSpace, useCore, useSplitPanes } from './core-store'
 import { ArrowLeftIcon, SidebarIcon } from './components/icons'
 import { NewTaskDialog } from './components/NewTaskDialog'
 import { SettingsPage } from './components/SettingsPage'
@@ -33,6 +33,9 @@ import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
 import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { WorkbenchSwitcher } from './components/WorkbenchSwitcher'
+import { WorkbenchHome, WorkbenchHomeEntry, workbenchHomeLabel } from './components/WorkbenchHome'
+import { hasWorkflowCatalog } from './components/WorkbenchWorkflows'
+import { workbenchPresentation } from './workbench-presentation'
 import { WorkbenchDialog } from './components/WorkbenchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
@@ -54,6 +57,8 @@ function inTerminal(event: KeyboardEvent): boolean {
 
 export function App() {
   useLocale((state) => state.locale)
+  const { space, template } = useActiveSpace()
+  const { home, itemsLabel } = workbenchPresentation(template)
   usePortPolling()
   const selectedId = useCore((s) => s.selectedId)
   const section = useCore((s) => s.section)
@@ -202,17 +207,11 @@ export function App() {
   const conversationTitle = useCore((s) => selectedConversationId ? s.conversations[selectedConversationId]?.title : undefined)
   const taskTitle = useCore((s) => selectedId ? s.tasks[selectedId]?.title : undefined)
 
-  const activeMobileTitle = selectedConversationId
-    ? conversationTitle || t('sidebar.conversations')
-    : selectedId
-      ? taskTitle || t('sidebar.tasks')
-      : overviewOpen
-        ? t('OverviewEntry.overview_1276')
-        : settingsOpen
-          ? t('StatusBar.settings')
-          : section === 'tasks'
-            ? t('sidebar.tasks')
-            : t('sidebar.conversations')
+  const activeMobileTitle = settingsOpen ? t('StatusBar.settings')
+    : overviewOpen ? (home ? workbenchHomeLabel(home) : t('OverviewEntry.overview_1276'))
+    : routinesOpen ? (hasWorkflowCatalog(space, template) ? t('Workbench.workflows') : t('RoutinesEntry.scheduled'))
+    : section === 'tasks' ? taskTitle || itemsLabel
+    : conversationTitle || t('sidebar.conversations')
 
   return (
     <div
@@ -262,14 +261,15 @@ export function App() {
               onItemSelect={onMobileSelect}
             >
               <WorkbenchSwitcher />
-              <OverviewEntry />
+              {home ? <WorkbenchHomeEntry layout={home} /> : <OverviewEntry />}
+              {home && <SidebarTasks />}
               <RoutinesEntry />
               <EnvironmentNotice />
-              <SidebarTasks />
+              {!home && <SidebarTasks />}
               <ConversationList />
             </Sidebar>
             {overviewOpen ? (
-              guideOpen ? <GuideView /> : <OverviewView />
+              guideOpen ? <GuideView /> : home ? <WorkbenchHome key={space.id} space={space} template={template} layout={home} /> : <OverviewView />
             ) : inboxOpen ? (
               <TaskBoard />
             ) : worktreesOpen ? (

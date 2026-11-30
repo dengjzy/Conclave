@@ -74,6 +74,7 @@ export class PluginService {
     return this.registry.plugins.map((record) => ({
       id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources,
       workbench: record.manifest.contributes.workbench ?? null,
+      ...(record.manifest.contributes.workbenchExtension ? { workbenchExtension: record.manifest.contributes.workbenchExtension } : {}),
       enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
       problem: this.problems.get(record.manifest.id) ?? null
     }))

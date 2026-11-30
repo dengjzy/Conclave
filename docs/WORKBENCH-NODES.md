@@ -1,4 +1,4 @@
-# 工作台能力与执行节点 · 首个 Feature
+# 工作台模板、能力插件与执行节点
 
 ## 用户旅程
 
@@ -8,7 +8,7 @@
 
 - 在现有工作台插件中增加可选的能力动作。首个有版本的契约为 `audio.transcribe.v1`，输入为不超过 2 MiB 的 WAV，产物为按时间排列的文本段。
 - Core 持有事项、运行归属和状态。默认本机执行。远端节点由管理员预配地址、独立密钥和允许的空间，新运行固定到所选节点。节点按同一运行 ID 持久保存执行记录，Core 可在连接恢复后取回结果。
-- 提供可运行的本机转写实现、独立节点启动入口、两套空间模板示例。首页视图扩展、任意工作流编排、远程 Agent 会话与 Git 工作树列为后续里程碑。
+- 提供可运行的本机转写实现、独立节点启动入口、两套空间模板示例。首页与空间插件的进度见第二阶段。
 
 ## 验收与进度
 
@@ -26,11 +26,29 @@
 
 本次证据位于工作区 `work/verification/workbench-capabilities/`。其中 `runtime/result.json`、`runtime/reviewed.png`、`runtime/db-and-git-snapshot.json` 和 `node-http.json` 分别为协议读回、界面、持久化及节点 HTTP 记录。跨物理主机网络、TLS 部署和中文识别未实测。
 
+## 第二阶段 · 空间界面与独立插件
+
+用户进入 ALOS 空间，可直接看到研发事项和模板提供的工作流。进入编辑空间后，首页变成最近更新的内容，事项以采编列表打开。两个空间可以各自启用同一个转写插件，继续通过 Core 使用本机或已授权节点。插件作者通过声明选择宿主布局和贡献动作，空间所有者通过齿轮配置组合。
+
+| 编号 | 通过条件 |
+| --- | --- |
+| B1 | 用没有 `presentation` 的旧研发模板创建空间，侧栏进入研发概览、研发事项和空间工作流。选择固件工作流只定位到该事项的对应控件。 |
+| B2 | 切换到编辑空间，看到编辑首页和列表。研发搜索不带入编辑空间。切换视图并刷新后保留个人选择。 |
+| B3 | 一个独立插件能同时被两个模板使用。只从一个空间移除时，另一个空间仍能执行，运行沿用同一节点协议。 |
+| B4 | 全局停用或卸载后动作消失，直接 RPC 拒绝新的调用。重启 Core、刷新浏览器后，原事项能读回逐字稿与插件绑定。 |
+| B5 | 通用空间可使用原总览和周期规则，场景空间也能访问共用周期规则和执行队列。 |
+
+**第二阶段验收通过。** 三个空间完成 B1–B5。研发事项从独立插件取得带时间码的真实逐字稿。同一份录音在未绑定该插件的编辑空间收到 `capability-action-unavailable`。两条 Playwright 旅程均记录零浏览器错误，原有节点旅程完成三次本机与独立进程转写。本地完整检查 2,891 项通过、4 项跳过。真实 ALOS 服务另行只读核对，现有 `alos.dev` 提供 4 个工作流。
+
+本次运行证据在 `work/verification/workbench-presentation/`。其中 `runtime/result.json` 与截图对应 B1–B5，`capabilities-regression/result.json` 对应节点回归，`current-service.json` 是原服务的页面读回。已运行的旧 Core 可直接提供构建后的 Web 页面，启用新的空间插件协议需要启动新版 Core。
+
+[运行旅程和证据格式](../.agents/skills/verify-conclave/features/08-workbench-presentation.md)。工作台模板示例已升级到 1.1.0，已安装旧示例的空间可在设置中更新模板。ALOS 的旧 manifest 可直接使用兼容布局。
+
 ### 后续里程碑
 
 | 顺序 | 待开发的能力 | 验收时实际操作 |
 | --- | --- | --- |
-| 2 | 主模板声明空间首页、事项集合与产物视图 | 切换编辑和研究空间，在「出刊日程」与「待核实问题」中打开同一种逐字稿；停用视图插件后能从通用详情读取原记录 |
+| 2b | 可插拔的产物查看器与更多页面布局 | 编辑空间按引文复核，研究空间按观察归档，两者能打开同一份逐字稿 |
 | 3 | 来源、带版本的步骤与产物连接 | 同一采访分别经来源导入和手工录入，运行转写、引文核对和人工定稿；替换识别器后继续使用原校样界面 |
 | 4 | 节点发现与远程 Agent 工作目录 | 按能力和空间授权选择真实第二台机器，在它登记的项目上运行 Agent；断网后收回同一运行的产物和输出，核对工作树归属 |
 
@@ -82,6 +100,7 @@ pnpm build
 pnpm self:smoke
 pnpm verify:plugin-sdk
 python3 .agents/skills/verify-conclave/scripts/workbench-capabilities.py
+python3 .agents/skills/verify-conclave/scripts/workbench-presentation.py
 ```
 
-最后一条需要 Python Playwright、Chromium 和含 `flite` 与 `asr` 滤镜的 FFmpeg。它创建隔离的 Core、daemon、节点目录和测试空间，合成英语计数录音，执行浏览器旅程，然后清理进程。终端会打印证据目录，内有 `result.json`、截图和数据库快照。CI 在 pull request 上执行同一条旅程。
+两条浏览器旅程需要 Python Playwright、Chromium 和含 `flite` 与 `asr` 滤镜的 FFmpeg。它们各自创建隔离的 Core、daemon、节点目录和测试空间，合成英语计数录音，执行浏览器旅程，然后清理进程。终端会打印证据目录，内有 `result.json`、截图和数据库快照。CI 在 pull request 上执行这两条旅程。

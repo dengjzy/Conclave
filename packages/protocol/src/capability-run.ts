@@ -16,6 +16,7 @@ export const CapabilityAction = z.object({
   capability: z.literal('audio.transcribe.v1')
 })
 export type CapabilityAction = z.infer<typeof CapabilityAction>
+export const CapabilityActionRef = z.union([CapabilityAction.shape.id, z.string().max(185).regex(/^[a-z][a-z0-9.-]*:[a-z][a-z0-9._-]{0,63}$/)])
 
 export const NodeRunInput = z.object({ capability: CapabilityAction.shape.capability, audioBase64: AudioWavBase64 }).strict()
 export type NodeRunInput = z.infer<typeof NodeRunInput>
@@ -40,7 +41,7 @@ export type NodeRunResult = z.infer<typeof NodeRunResult>
 export const CapabilityRun = z.object({
   id: z.string().uuid(),
   taskId: z.string().min(1),
-  actionId: CapabilityAction.shape.id,
+  actionId: CapabilityActionRef,
   nodeId: z.string().min(1),
   nodeLabel: z.string().min(1),
   status: z.enum(['queued', 'running', 'unreachable', 'succeeded', 'failed']),

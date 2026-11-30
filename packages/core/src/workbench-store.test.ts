@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_SPACE_ID, GENERAL_TEMPLATE_ID, type PluginInfo } from '@conclave/protocol'
+import { DEFAULT_SPACE_ID, GENERAL_TEMPLATE_ID, PluginInfo } from '@conclave/protocol'
 import { ConversationStore } from './conversation-store'
 import { TaskStore } from './task-store'
-import { WorkbenchStore } from './workbench-store'
+import { BUILTIN_GENERAL_TEMPLATE, WorkbenchStore } from './workbench-store'
 
 describe('WorkbenchStore', () => {
   let dir: string
@@ -27,6 +27,40 @@ describe('WorkbenchStore', () => {
     conversationStore.close()
     taskStore.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('persists per-space opt-ins and qualifies matching action IDs from separate packages', () => {
+    const plugins = ['studio.audio', 'research.audio'].map((id) => PluginInfo.parse({
+      id, version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'],
+      origin: { kind: 'bundled' }, problem: null,
+      workbenchExtension: {
+        name: 'Transcription',
+        workflows: [{ id: 'review', name: 'Review notes', promptTemplate: 'Review {{title}}' }],
+        capabilityActions: [{ id: 'record', title: 'Record', capability: 'audio.transcribe.v1' }]
+      }
+    }))
+    store.setPluginProvider(() => plugins)
+    expect(store.list().extensions).toHaveLength(2)
+    const ids = plugins.map((p) => p.id)
+    const selected = store.save({ name: 'Editorial', extensionIds: ids })
+    const other = store.save({ name: 'Research' })
+    expect(store.templateFor(other).capabilityActions ?? []).toEqual([])
+    expect(store.templateFor(other).workflows).toEqual(BUILTIN_GENERAL_TEMPLATE.workflows)
+    expect(store.templateFor(selected).workflows.map((preset) => preset.id)).toEqual([
+      ...BUILTIN_GENERAL_TEMPLATE.workflows.map((preset) => preset.id), 'studio.audio:review', 'research.audio:review'
+    ])
+    expect(store.templateFor(selected).capabilityActions?.map((a) => a.id)).toEqual(['studio.audio:record', 'research.audio:record'])
+    expect(() => store.save({ name: 'Unknown', extensionIds: ['unknown.audio'] })).toThrow('workbench-extension-unavailable')
+    store.close()
+    store = new WorkbenchStore(dbFile)
+    store.setPluginProvider(() => [])
+    const renamed = store.save({ id: selected.id, name: 'News desk' })
+    expect(renamed.extensionIds).toEqual(ids)
+    expect(store.templateFor(renamed).capabilityActions ?? []).toEqual([])
+    store.setPluginProvider(() => plugins)
+    expect(store.templateFor(renamed).capabilityActions).toHaveLength(2)
+    const detached = store.save({ id: selected.id, name: renamed.name, extensionIds: [] })
+    expect(store.templateFor(detached).capabilityActions ?? []).toEqual([])
   })
 
   it('seeds the default general space and built-in general template automatically', () => {

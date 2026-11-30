@@ -108,6 +108,7 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 工作台插件可以通过可选的 `capabilityActions` 声明有类型的事项动作。首个能力 `audio.transcribe.v1` 使用同一输入与语段产物协议在本机或独立节点执行。Web 通过 Core 的 `capabilities.*` RPC 发起、查询和复核运行。Core 将任务、执行节点、请求幂等键和待投递输入持久化到 `capability_runs`，按原节点和运行 ID 对账。节点负责本机识别工具和自己的结果记录，Agent 进程与 PTY 仍由 daemon 持有。节点地址、密钥及空间授权由管理员在 Core 机器上配置。[方案、运行方法与验收](WORKBENCH-NODES.md)
 
+- 空间有一个主模板和独立保存的 `extensionIds`。模板的 `presentation` 声明首页布局、事项集合名称及默认视图。Web 从同一模板派生侧栏、首页、事项以及工作流入口。Core 通过 `workbenches.list` 和变更通知提供可用扩展目录，在执行能力前按事项所属空间重新组合模板与已启用的扩展。工作流与能力动作通过插件 ID 限定名称，停用后保留历史和空间绑定。协议以 `workbench-presentation` 和 `workbench-extensions` 标记支持范围。[模板与扩展作者指南](PLUGINS.md#为已有空间添加一个插件)
 - **模具（`WorkbenchTemplate`）与空间（`WorkbenchSpace`）分离**：`WorkbenchStore` 默认初始化 `default`（通用工作台）与内置 `general` 模具；启用带 `contributes.workbench` 的插件后自动注册扩展模具。用户可基于同一模具或不同插件模具创建多套独立空间（例如「研发主业」与「内容副业」），在 `tasks` 与 `conversations` 上按 `space_id` 隔离，并为每个空间独立绑定 `agentAccounts`（启动会话时向 `AgentAccountStore.launch(agent, preferredAccount)` 传入专属账号）、`modelProvider`、`sourceBindings`、`projectPaths`、`mcpServers` 与跨空间专注角标模式（`privacyBadgeOnly`）。
 - **链接即拉即分析（`sources.resolveUrl` / `importUrl` / `investigateUrl`）**：`source-url-resolver.ts` 解析 GitHub Issue/PR（如 `https://github.com/vitejs/vite/issues/18000`，公开仓库支持免配置匿名 API 回退拉取）、GitLab Issue/MR、Jira `/browse/KEY-123` 以及插件声明的 `urlMatchers`，在快速录入栏一键转入只读分析会话、正式看板或点子池。
 - **点子池（`triage`）与归档月报（`archivedAt` / `deliverables` / `monthlyDigest`）**：五阶段状态流转保持不变；`triage: true` 的轻量灵感独立收拢在「点子池」，通过 `tasks.promoteTriage` 单条转正或多条合并立项。事项进入 `done` 时记录 `completedAt` 并通过 `captureTaskDeliverables` 快照关联仓库自起点以来的 Git commit 数量与摘要。`tasks.archive` / `tasks.archiveCompleted` 仅隐藏看板显示而不触碰本机 worktree，`tasks.monthlyDigest` 按空间与 `YYYY-MM` 聚合交付统计并生成结构化 Markdown 台账。
@@ -140,7 +141,7 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 ### 任务来源与收件箱
 
 
-任务除了手写，也可以从 issue 系统导入。每种系统是一个**任务来源**，GitHub、Jira、Linear 和禅道都通过独立来源插件接入，在「设置 → 插件」推荐列表选择，从独立 GitHub Release 下载后安装；新安装的 Conclave 不预装任务来源。插件只提供来源，不扩展 Agent 或界面，见 [任务来源插件](PLUGINS.md)。
+任务除了手写，也可以从 issue 系统导入。每种系统是一个**任务来源**，GitHub、Jira、Linear 和禅道都通过独立来源插件接入，在「设置 → 插件」推荐列表选择，从独立 GitHub Release 下载后安装；新安装的 Conclave 不预装任务来源。这些来源插件负责导入事项。工作台模板与能力插件可由同一个包或独立包声明，见 [任务来源插件](PLUGINS.md)。
 
 四个来源的源码分别在独立的 `conclave-plugin-*` 仓库，主仓库只维护 `plugins-recommended.json` 中的推荐名称、说明与仓库地址，不附带来源插件的 ZIP 或程序。core 在用户点击安装时从对应 GitHub 仓库的最新正式 Release 下载 ZIP，校验 ID 与协议后安装；查看列表、启动和构建都不会下载来源插件。旧版已安装的插件继续可用，旧 Jira 配置在主动安装独立插件后继续使用。SDK 在 `packages/plugin-sdk` 维护，协议唯一来源为 `packages/protocol`，来源图片通过可选字段传输。
 

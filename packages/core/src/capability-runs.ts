@@ -64,8 +64,8 @@ export class CapabilityRuns {
       }
       return summary(previous)
     }
-    const template = this.workbenches.templates().find((entry) => entry.templateId === space.templateId)
-    if (!template?.capabilityActions?.some((action) => action.id === actionId && action.capability === 'audio.transcribe.v1')) {
+    const template = this.workbenches.templateFor(space)
+    if (!template.capabilityActions?.some((action) => action.id === actionId && action.capability === 'audio.transcribe.v1')) {
       throw new Rejection('capability-action-unavailable')
     }
     const remote = this.nodes?.find((node) => node.id === nodeId && node.spaces.includes(space.id))

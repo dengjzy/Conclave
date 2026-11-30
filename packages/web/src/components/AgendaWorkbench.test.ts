@@ -2,8 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { createRpcClient, Task, type RpcConnection, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@conclave/protocol'
+import { createRpcClient, Task, WorkbenchTemplate, type RpcConnection, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@conclave/protocol'
 import { switchSpace, useCore } from '../core-store'
+import { setLocale } from '../i18n'
+import { usePreferences } from '../preferences'
+import { FALLBACK_DEFAULT_SPACE, FALLBACK_GENERAL_TEMPLATE } from '../workbench-filter'
 import { buildTurnStops, ChatTurnRail } from './ChatTurnRail'
 import { conversationSessionId } from './ConversationActions'
 import { PluginSettings } from './PluginSettings'
@@ -186,6 +189,59 @@ describe('unified Agenda workbench', () => {
     expect(html).toContain('未连接')
     expect(html).toContain('>登录</button>')
     expect(html).toContain('拉取并分析')
+  })
+
+  it('opens the template view with localized fields and isolates channel and view choices by space', () => {
+    const template = WorkbenchTemplate.parse({
+      templateId: 'publishing',
+      pluginId: 'publisher',
+      builtin: false,
+      name: '出版',
+      defaultTarget: 'none',
+      presentation: { home: 'editorial', itemsView: 'list', itemsLabel: '选题', itemsLabelEn: 'Story desk' },
+      fields: [
+        {
+          key: 'stage', label: '环节', translations: { en: { label: 'Stage' } }, type: 'select',
+          options: [{ value: 'copy_edit', label: '校对', translations: { en: { label: 'Copy editing' } } }]
+        },
+        { key: 'edition', label: 'Edition', type: 'text', default: 'Sunday' },
+        { key: 'notes', label: 'Internal notes', type: 'textarea' }
+      ]
+    })
+    const desk = { ...FALLBACK_DEFAULT_SPACE, id: 'newsroom', templateId: template.templateId }
+    const story = Task.parse({
+      id: 'story', title: 'Sunday feature', details: '', status: 'pending', spaceId: desk.id, agent: null, repos: [], dependsOn: [],
+      customFields: { stage: 'copy_edit', legacyKey: 'retired field value' }, createdAt: now, updatedAt: now
+    })
+    useCore.setState({ templates: [FALLBACK_GENERAL_TEMPLATE, template], spaces: [FALLBACK_DEFAULT_SPACE, desk], tasks: { [story.id]: story } })
+    const renderBoard = () => renderToStaticMarkup(createElement(TaskBoard))
+    switchSpace(desk.id)
+    setLocale('en')
+    try {
+      const html = renderBoard()
+      expect(html).toContain('<h2>Story desk</h2>')
+      expect(html).toContain('class="agenda-list-view"')
+      expect(html).toContain('<dt>Stage</dt><dd title="Copy editing">Copy editing</dd>')
+      expect(html).toContain('>Sunday</dd>')
+      expect(html).not.toContain('Internal notes')
+      expect(html).not.toContain('retired field value')
+      setAgendaChannel('triage')
+      switchSpace(FALLBACK_DEFAULT_SPACE.id)
+      expect(renderBoard()).toContain('class="task-board-columns"')
+      usePreferences.setState({ agendaViews: { default: { mode: 'list' }, [desk.id]: { mode: 'board', showAbandoned: true } } })
+      expect(renderBoard()).toContain('class="agenda-list-view"')
+      expect(renderBoard()).not.toContain('data-status="abandoned"')
+      switchSpace(desk.id)
+      expect(renderBoard()).toContain('class="input agenda-triage-input"')
+      setAgendaChannel('all')
+      const board = renderBoard()
+      expect(board).toContain('class="task-board-columns"')
+      expect(board).toContain('data-status="abandoned"')
+      expect(board).toContain('>Copy editing</dd>')
+    } finally {
+      setLocale('zh-CN')
+      usePreferences.setState({ agendaViews: {} })
+    }
   })
 
   it('scopes Agenda channels cleanly inside custom workbench spaces', () => {

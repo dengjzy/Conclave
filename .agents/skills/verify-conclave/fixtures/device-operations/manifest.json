@@ -1,0 +1,22 @@
+{
+  "id": "qa.device-operations",
+  "version": "1.0.0",
+  "engines": { "conclave": ">=0.2.0" },
+  "contributes": {
+    "workbench": {
+      "templateId": "device-lab",
+      "name": "设备研发",
+      "defaultTarget": "repo",
+      "fields": [
+        { "key": "board", "label": "板型", "type": "text" }
+      ],
+      "workflows": [
+        {
+          "id": "inspect-device",
+          "name": "固件排查",
+          "promptTemplate": "请整理 {{title}} 在 {{field.board}} 上的诊断记录。"
+        }
+      ]
+    }
+  }
+}

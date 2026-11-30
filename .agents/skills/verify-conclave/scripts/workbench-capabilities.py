@@ -13,7 +13,8 @@ import subprocess
 import tempfile
 import time
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -27,6 +28,26 @@ SANDBOX = Path(__file__).with_name("sandbox.mjs")
 def sandbox(command, *args):
     subprocess.run(["node", SANDBOX, command, *args], cwd=ROOT, check=True,
                    stdout=subprocess.DEVNULL)
+
+
+@contextmanager
+def verification_sandbox(evidence):
+    evidence.mkdir(exist_ok=True, parents=True)
+    descriptor = evidence / "sandbox.json"
+    if descriptor.exists():
+        raise ValueError("Use a fresh evidence directory")
+    print(f"Evidence: {evidence}", flush=True)
+    # Resolve the installed Chromium before isolating OS home and provider credentials.
+    with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix="conclave-profile-") as profile:
+        runtime = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "TMPDIR", "SystemRoot") if key in os.environ}
+        with patch.dict(os.environ, {**runtime, "HOME": profile, "USERPROFILE": profile}, clear=True):
+            sandbox("start", "--out", evidence)
+            try:
+                sandbox("doctor", "--sandbox", descriptor)
+                with pw.chromium.launch(env=dict(os.environ)) as browser, ExitStack() as cleanup:
+                    yield browser, json.loads(descriptor.read_text()), cleanup
+            finally:
+                sandbox("stop", "--sandbox", descriptor)
 
 
 def rpc(page, info, method, **params):
@@ -120,7 +141,7 @@ def stop_process(process):
         process.wait(timeout=15)
 
 
-def exercise(evidence, info, cleanup):
+def exercise(evidence, info, cleanup, browser):
     scratch = Path(info["scratchDir"])
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -132,9 +153,7 @@ def exercise(evidence, info, cleanup):
                     "-af", "aresample=16000,adelay=500,apad=pad_dur=1", audio], check=True)
 
     errors = []
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch()
-        context = browser.new_context(viewport={"width": 1440, "height": 900})
+    with browser.new_context(viewport={"width": 1440, "height": 900}) as context:
         def new_page():
             page = context.new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
@@ -233,7 +252,6 @@ def exercise(evidence, info, cleanup):
         (evidence / "result.json").write_text(json.dumps({"history": history, "browserErrors": errors,
             "coreRestarted": True, "reviewAfterRestart": True, "historyAfterPluginDisabled": True,
             "sqliteRuns": 3, "retainedQueueAudio": 0, "remoteRun": remote_id}, indent=2, ensure_ascii=False))
-        browser.close()
 
 
 def main():
@@ -242,18 +260,9 @@ def main():
     args = parser.parse_args()
     evidence = args.out or Path(tempfile.mkdtemp(prefix="conclave-capabilities-"))
     evidence = evidence.resolve()
-    evidence.mkdir(exist_ok=True, parents=True)
-    if (evidence / "sandbox.json").exists():
-        raise ValueError("Use a fresh evidence directory")
-    print(f"Evidence: {evidence}", flush=True)
-    sandbox("start", "--out", evidence)
-    descriptor = evidence / "sandbox.json"
-    try:
-        sandbox("doctor", "--sandbox", descriptor)
-        with ExitStack() as cleanup:
-            exercise(evidence, json.loads(descriptor.read_text()), cleanup)
-    finally:
-        sandbox("stop", "--sandbox", descriptor)
+    with verification_sandbox(evidence) as (browser, info, cleanup):
+        exercise(evidence, info, cleanup, browser)
+
 
 
 if __name__ == "__main__":

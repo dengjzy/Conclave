@@ -1,5 +1,7 @@
 # 01 · Workbench Spaces
 
+空间的主模板与能力插件可独立配置。`extensionIds` 随空间保存，切换空间时重新组合可用动作。[场景界面验收](08-workbench-presentation.md)
+
 The [capability run journey](07-workbench-capabilities.md) exercises two plugin templates and checks that only the authorized space can select its remote node.
 
 Covers multi-workbench space creation, editing, switching, privacy badge focus mode, and per-space isolation of tasks, conversations, sources, and MCP servers.

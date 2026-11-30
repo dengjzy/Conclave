@@ -2,6 +2,8 @@ import {
   DEFAULT_INSTANCE,
   DEFAULT_SPACE_ID,
   GENERAL_TEMPLATE_ID,
+  composeWorkbenchTemplate,
+  type InstalledWorkbenchExtension,
   spaceIdOf,
   spaceMatchesSource,
   type Conversation,
@@ -57,12 +59,15 @@ export function resolveActiveSpace(spaces: readonly WorkbenchSpace[], activeSpac
 
 export function resolveSpaceTemplate(
   space: WorkbenchSpace,
-  templates: readonly WorkbenchTemplate[]
+  templates: readonly WorkbenchTemplate[],
+  extensions: readonly InstalledWorkbenchExtension[] = []
 ): WorkbenchTemplate {
-  return (
+  return composeWorkbenchTemplate(
     templates.find((template) => template.templateId === space.templateId) ??
     templates.find((template) => template.templateId === GENERAL_TEMPLATE_ID) ??
-    FALLBACK_GENERAL_TEMPLATE
+    FALLBACK_GENERAL_TEMPLATE,
+    space.extensionIds,
+    extensions
   )
 }
 

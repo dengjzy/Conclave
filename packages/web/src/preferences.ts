@@ -1,4 +1,4 @@
-import { AgentKind, LanguagePreference } from '@conclave/protocol'
+import { AgentKind, LanguagePreference, SpaceId } from '@conclave/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { PALETTES } from './palettes'
@@ -85,6 +85,11 @@ const Preferences = z.object({
   splitRatio: z.number().min(0.25).max(0.75).catch(0.5),
   // On, the task board has a column for cancelled tasks.
   showAbandonedTasks: z.boolean().catch(false),
+  agendaViews: z.record(SpaceId, z.object({
+    mode: z.enum(['board', 'list']).optional(),
+    showAbandoned: z.boolean().optional(),
+    sort: z.enum(TASK_SORTS).optional()
+  })).catch({}),
   // Creation order preserves the task list's original behavior.
   taskSort: z.enum(TASK_SORTS).catch('created'),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.

@@ -9,8 +9,8 @@ import { EvolutionGeneration, EvolutionStatus, FrictionItem, FrictionStatus } fr
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, ResolvedSourceUrl, SourceDescriptor, SourceId, SourceInbox, SourceProblem } from './source'
 import { PluginId, PluginInfo, PluginInstallSource, PluginVersion, RecommendedPlugin } from './plugin'
-import { SpaceId, WorkbenchSpace, WorkbenchSpaceInput, WorkbenchTemplate } from './workbench'
-import { AudioWavBase64, CapabilityAction, CapabilityRun } from './capability-run'
+import { InstalledWorkbenchExtension, SpaceId, WorkbenchSpace, WorkbenchSpaceInput, WorkbenchTemplate } from './workbench'
+import { AudioWavBase64, CapabilityActionRef, CapabilityRun } from './capability-run'
 import { TurnCheckpoint } from './checkpoint'
 import { AcpInstalledAgent, AcpRegistryEntry } from './acp-registry'
 import { AgentUsage, ResetCreditOutcome } from './usage'
@@ -120,7 +120,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // durable-initial-message: core saves the first message before starting its agent (conversations.submit).
 // task-contracts: a task keeps what "done" means (tasks.contract, tasks.setContract) and can run
 // flows: core runs a task autonomously, one implement turn and one check at a time (flows.*).
-export const CORE_FEATURES = ['conversation-session-cleanup', 'chat-references', 'conversation-references', 'plugins', 'plugin-recommendations', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'browser', 'keep-awake', 'terminal-commands', 'bookmarks', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'durable-initial-message', 'task-contracts', 'flows', 'evolution', 'ideas', 'workbenches', 'task-archive', 'source-resolve-url', 'git-plugins', 'turn-checkpoints', 'acp-registry', 'workbench-capability-runs'] as const
+export const CORE_FEATURES = ['conversation-session-cleanup', 'chat-references', 'conversation-references', 'plugins', 'plugin-recommendations', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'browser', 'keep-awake', 'terminal-commands', 'bookmarks', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'durable-initial-message', 'task-contracts', 'flows', 'evolution', 'ideas', 'workbenches', 'task-archive', 'source-resolve-url', 'git-plugins', 'turn-checkpoints', 'acp-registry', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions'] as const
 // session-import: core lists the sessions agents ran outside Conclave and imports them as conversations (sessionImports.*).
 // agent-accounts: Claude and Codex sign in to several accounts, one active each, and a usage limit
 // moves the agent to the next with quota (accounts.*); usage readings name their account.
@@ -162,7 +162,7 @@ export const rpcMethods = {
     nodes: z.array(z.object({ id: z.string(), label: z.string() })), runs: z.array(CapabilityRun)
   }) },
   'capabilities.start': { params: z.object({
-    taskId: z.string().min(1), actionId: CapabilityAction.shape.id, nodeId: z.string().min(1).max(80),
+    taskId: z.string().min(1), actionId: CapabilityActionRef, nodeId: z.string().min(1).max(80),
     audioBase64: AudioWavBase64, requestId: z.string().uuid()
   }), result: CapabilityRun },
   'capabilities.review': { params: z.object({ taskId: z.string().min(1), runId: z.string().uuid() }), result: CapabilityRun },
@@ -175,7 +175,7 @@ export const rpcMethods = {
   'plugins.setEnabled': { params: z.object({ id: PluginId, enabled: z.boolean() }), result: PluginInfo },
   'plugins.rollback': { params: z.object({ id: PluginId, version: PluginVersion }), result: PluginInfo },
   'plugins.uninstall': { params: z.object({ id: PluginId }), result: Ok },
-  'workbenches.list': { params: z.object({}), result: z.object({ spaces: z.array(WorkbenchSpace), templates: z.array(WorkbenchTemplate) }) },
+  'workbenches.list': { params: z.object({}), result: z.object({ spaces: z.array(WorkbenchSpace), templates: z.array(WorkbenchTemplate), extensions: z.array(InstalledWorkbenchExtension).optional() }) },
   'workbenches.save': { params: WorkbenchSpaceInput, result: WorkbenchSpace },
   'workbenches.reorder': { params: z.object({ ids: z.array(SpaceId).min(1).max(50) }), result: Ok },
   'workbenches.delete': { params: z.object({ id: SpaceId }), result: Ok },
@@ -1007,7 +1007,7 @@ export const rpcNotifications = {
   // Worktrees were cleaned, or their sizes counted: list them again.
   'worktrees.changed': z.object({}),
   'plugins.changed': z.object({ plugins: z.array(PluginInfo) }),
-  'workbenches.changed': z.object({ spaces: z.array(WorkbenchSpace), templates: z.array(WorkbenchTemplate) }),
+  'workbenches.changed': z.object({ spaces: z.array(WorkbenchSpace), templates: z.array(WorkbenchTemplate), extensions: z.array(InstalledWorkbenchExtension).optional() }),
   'sources.listChanged': z.object({ sources: z.array(SourceDescriptor) }),
   'sources.inboxChanged': z.object({ inbox: SourceInbox }),
   // Sent only to the connection that started the flow.

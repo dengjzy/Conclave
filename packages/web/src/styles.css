@@ -9465,6 +9465,10 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .task-card[data-abandoned] .task-card-title { color: var(--text-muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent); }
 .task-card .title-editor { margin: -2px -8px; font-weight: 500; }
 .task-card-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.task-card-fields { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); min-width: 0; margin: 0; color: var(--text-muted); font-size: var(--chat-font-small, 12px); }
+.task-card-fields > div { display: flex; align-items: baseline; gap: var(--space-1); max-width: 100%; min-width: 0; }
+.task-card-fields dt { color: var(--text-3); }
+.task-card-fields dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-tags .task-tag:not(.task-tag-refining) { background: var(--fill-2); color: var(--text-muted); }
 .task-card-tags .mono { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) { .task-card[data-fresh] { animation: none; } }
@@ -10726,6 +10730,10 @@ button.squad-member-main { cursor: pointer; }
 .agenda-list-items { display: grid; gap: var(--space-2); }
 .agenda-list-items .task-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); }
 .agenda-list-items .task-card-action { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+.agenda-list-view[data-workbench] .agenda-list-items { gap: 0; }
+.agenda-list-view[data-workbench] .task-card { padding: var(--space-3) var(--space-2); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+.agenda-list-view[data-workbench] .task-card > :not(.task-card-action) { grid-column: 1; }
+.agenda-list-view[data-workbench] .task-card-action { grid-row: 1 / span 2; }
 
 .agenda-channel-dialog { width: min(640px, 92vw); }
 .agenda-channel-modal-body { display: flex; flex-direction: column; max-height: 82vh; }
@@ -10800,6 +10808,8 @@ button.squad-member-main { cursor: pointer; }
 .workbench-check-pill { display: inline-flex; align-items: center; gap: var(--space-2); padding: 5px var(--space-3); border: 1px solid var(--border-2); border-radius: var(--radius-full); background: var(--fill); font-size: 12px; color: var(--text); cursor: pointer; }
 .workbench-check-pill[data-checked] { border-color: var(--accent); background: var(--accent-bg); }
 .workbench-privacy-check { padding-top: var(--space-1); }
+.workbench-extensions { margin: 0; padding: 0; border: 0; }
+.workbench-extensions label { display: flex; align-items: center; gap: var(--space-2); }
 .danger-text { color: var(--danger); }
 
 /* Omnibar link pull-and-analyze & custom fields */

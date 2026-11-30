@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AudioWavBase64, MAX_WORKBENCH_AUDIO_BYTES, NodeRunResult } from './capability-run'
 import { WorkbenchContribution } from './workbench'
+import { PluginManifest } from './plugin'
 
 function recording(bytes: number): string {
   const data = Buffer.alloc(bytes)
@@ -17,6 +18,20 @@ describe('workbench capability contracts', () => {
     const action = { id: 'notes', title: 'Transcribe', capability: 'audio.transcribe.v1' }
     expect(WorkbenchContribution.parse({ ...template, capabilityActions: [action] }).capabilityActions).toEqual([action])
     expect(WorkbenchContribution.safeParse({ ...template, capabilityActions: [action, action] }).success).toBe(false)
+  })
+
+  it('validates independent extensions and hybrids through the public manifest contract', () => {
+    const manifest = { id: 'studio.transcription', version: '1.0.0', engines: { conclave: '*' } }
+    const workflow = { id: 'notes', name: 'Prepare notes', promptTemplate: '{{title}}' }
+    const action = { id: 'recording', title: 'Transcribe', capability: 'audio.transcribe.v1' }
+    const extension = { name: 'Notes', workflows: [workflow], capabilityActions: [action] }
+    const parse = (contributes: unknown) => PluginManifest.safeParse({ ...manifest, contributes }).success
+    expect(parse({ workbenchExtension: extension })).toBe(true)
+    const workbench = { templateId: 'studio', name: 'Studio', presentation: { home: 'editorial', itemsView: 'list' } }
+    expect(parse({ workbench, workbenchExtension: extension })).toBe(true)
+    expect(parse({ workbench: { ...workbench, presentation: { itemsView: 'unknown' } } })).toBe(false)
+    expect(parse({ workbenchExtension: { name: 'Empty' } })).toBe(false)
+    expect(parse({ workbenchExtension: { ...extension, capabilityActions: [{ ...action, id: workflow.id }] } })).toBe(false)
   })
 
   it('checks the WAV signature and decoded byte limit before dispatch', () => {

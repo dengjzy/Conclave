@@ -1,8 +1,10 @@
-# 来源与专属工作台插件
+# 事项来源、工作台模板与能力插件
 
-Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插件若不声明 `entry` 则无需常驻子进程），支持扩展两类能力：
+Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插件若不声明 `entry` 则无需常驻子进程），可在同一份 manifest 声明多类贡献。
 1. **事项来源（`contributes.sources`）**：同步外部 Issue / 链接平台，登录和同步会把对应来源的凭据交给插件进程。
 2. **专属工作台模具（`contributes.workbench`）**：声明自定义事项字段（`fields`）、外部链接匹配规则（`urlMatchers`）、一键工作流动作（`workflows`）、内容分发渠道记录（`publishers`）与配套技能文档（`skillPaths`），供用户在新建工作台空间时选用。
+
+3. **空间能力插件（`contributes.workbenchExtension`）** 可独立提供工作流预设和有类型的事项动作。安装一次后，在每个空间的配置中选择启用。
 
 [安装与使用](#使用) · [私有 Git 仓库安装](#从私有-git-仓库安装专属工作台) · [开发来源插件](#开发一个任务来源插件) · [Manifest](#manifest) · [通信协议](#协议-v1)
 
@@ -16,7 +18,7 @@ Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插�
 
 个人或团队独有的工作流插件无需放入 Conclave 主仓库，可保存在独立的私有 Git 仓库中，在「设置 → 插件 → 从其他位置安装」选择 **Git 仓库**，填写 SSH 或 HTTPS 地址（如 `git@github.com:owner/my-workbench-plugin.git`），可选填写分支/Tag（`ref`）与 Monorepo 子目录（`subdir`）。core 调用本机 `git clone --depth 1` 拉取（自动复用本机 SSH Key 或 Git 凭据助手），若仓库存在预构建产物 `dist/plugin/manifest.json` 则优先读取，否则读取仓库根目录并自动剔除 `.git`、`node_modules`、`src`、`*.ts` 等开发期文件。私有仓库推新提交后，可在已安装列表中点击 **重新加载** 原地拉取生效。
 
-在 `manifest.json` 中声明 `contributes.workbench` 即可注册工作台模具（也可配合 `@conclave/plugin-sdk` 的 `defineWorkbenchTemplate` 做类型校验）：
+在 `manifest.json` 中声明 `contributes.workbench` 即可注册工作台模具（SDK 的 `definePluginManifest` 可以校验整份声明）：
 
 ```json
 {
@@ -32,6 +34,7 @@ Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插�
       "name": "自媒体创作工作台",
       "nameEn": "Creator Studio",
       "defaultTarget": "directory",
+      "presentation": { "home": "editorial", "itemsLabel": "采编台", "itemsLabelEn": "Editorial desk", "itemsView": "list" },
       "fields": [
         { "key": "hook", "label": "开场钩子", "type": "text" }
       ],
@@ -65,6 +68,14 @@ Conclave 插件运行在独立的本机 Node 进程中（纯工作台模具插�
 安装和更新先检查包、Conclave 版本、协议握手和已有设置。切换前暂停该来源，取消登录与请求、等待正在提交的数据完成，再校验设置和原子替换指针；失败继续使用旧版。首版不支持数据迁移，更新必须兼容已有配置及凭据格式，不允许增删来源 ID。
 
 登录和筛选条件仍在「集成」的对应来源页面设置。停用会移除来源入口并停止同步；卸载删除插件程序，但保留来源设置、凭据和导入任务。来源 ID 的归属也保留，防止其他插件接管凭据。
+
+## 为已有空间添加一个插件
+
+在「设置 → 插件」从本地目录安装 `templates/transcription-extension`，打开已有空间切换器旁的齿轮，在「空间插件」勾选「录音转写」并保存。「空间工作流」就会出现「生成逐字稿」，选择事项即可进入该事项的转写控件。另一个空间可独立选择是否启用。可直接使用[独立插件示例](../templates/transcription-extension/manifest.json)。
+
+插件作者可以通过 `contributes.workbenchExtension.workflows` 提供带提示词的工作流预设，也可以通过 `capabilityActions` 引用宿主支持的执行契约。扩展的动作 ID 在运行时带有插件 ID 前缀，两个包可以各自声明同名动作。Core 按事项所属空间检查可用的能力和执行节点。全局停用或卸载插件后，入口随目录更新，已完成的运行仍可在原事项读回。重新启用同一插件可恢复原空间绑定。
+
+主模板的 `presentation.home` 可选 `operations`（按状态展示事项）或 `editorial`（按最近更新展示内容）。`itemsLabel`、`itemsLabelEn` 定义集合名称，`itemsView` 提供 `board` / `list` 初始视图。用户的空间视图偏好优先。已有仓库模板自动使用研发概览，有发布渠道的非仓库旧模板自动使用编辑概览。第三方页面渲染器、任意 JavaScript 面板和自定义节点能力类型仍属于后续接口设计。
 
 ## 独立维护的推荐插件
 

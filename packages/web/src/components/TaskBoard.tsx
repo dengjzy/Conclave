@@ -1,16 +1,17 @@
 import { getLocale, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { AGENT_KINDS, DEFAULT_INSTANCE, DEFAULT_SPACE_ID, type AgentKind, type SourceDescriptor, type SourceInbox, type Task } from '@conclave/protocol'
+import { AGENT_KINDS, DEFAULT_INSTANCE, translatedText, type AgentKind, type SourceDescriptor, type SourceInbox, type Task, type WorkbenchField, type WorkbenchTemplate } from '@conclave/protocol'
 import { timeAgo } from '../conversation-state'
-import { selectConversation, selectTask, setInboxOpen, setNewTaskOpen, setSettingsOpen, perform, useActiveSpace, useCore } from '../core-store'
+import { activeSpaceSnapshot, selectConversation, selectTask, setInboxOpen, setNewTaskOpen, setSettingsOpen, perform, useActiveSpace, useCore } from '../core-store'
 import { defaultAgent } from '../default-agent'
 import { currentInstalledAgents } from '../installed-agents'
 import { agentLabel, STATUS_LABEL } from '../labels'
-import { setPreference, TASK_SORTS, usePreferences } from '../preferences'
+import { TASK_SORTS, usePreferences, type Preferences } from '../preferences'
 import { TASK_SHORTCUT_LABEL } from '../shortcut-keys'
 import { activeInboxes, inboxKey } from '../source-inboxes'
 import { boardColumns, boardProjects, type BoardColumn, type BoardFilter, type TaskSort } from '../task-board'
+import { workbenchPresentation } from '../workbench-presentation'
 import { waitingOn } from '../task-waiting'
 import { saveTaskText } from '../unsaved-edits'
 import {
@@ -42,10 +43,11 @@ export type AgendaChannel = 'all' | 'local' | 'triage' | 'digest' | `source:${st
 export type AgendaViewMode = 'board' | 'list'
 
 export function BoardCrumb() {
+  const { template } = useActiveSpace()
   return (
     <span className="board-crumb">
       <button type="button" className="board-crumb-link" data-tooltip={t('TaskBoard.backToTaskBoardEsc')} onClick={() => selectTask(null)}>
-        {t('GitInspector.task')}
+        {template.builtin ? t('GitInspector.task') : workbenchPresentation(template).itemsLabel}
       </button>
       <span className="board-crumb-sep" aria-hidden="true">/</span>
     </span>
@@ -58,20 +60,31 @@ const SORT_LABEL: Record<TaskSort, string> = localized(() => ({
   title: t('TaskBoard.byTitle')
 }))
 
-const useBoardFilter = create<BoardFilter & { allDone: boolean; channel: AgendaChannel; viewMode: AgendaViewMode }>()(() => ({
+type AgendaFilter = BoardFilter & { allDone: boolean; channel: AgendaChannel }
+const initialFilter: AgendaFilter = {
   query: '',
   project: null,
   agent: null,
   allDone: false,
-  channel: 'all',
-  viewMode: 'board'
-}))
+  channel: 'all'
+}
+
+const useBoardFilters = create<ReadonlyMap<string, AgendaFilter>>()(() => new Map())
+
+function updateFilter(spaceId: string, patch: Partial<AgendaFilter>): void {
+  useBoardFilters.setState((filters) => new Map(filters).set(spaceId, { ...initialFilter, ...filters.get(spaceId), ...patch }), true)
+}
 
 export function setAgendaChannel(channel: AgendaChannel): void {
-  useBoardFilter.setState({ channel })
+  updateFilter(activeSpaceSnapshot().space.id, { channel })
 }
 
 export function TaskBoard() {
+  const active = useActiveSpace()
+  return <SpaceTaskBoard key={active.space.id} {...active} />
+}
+
+function SpaceTaskBoard({ space, template }: ReturnType<typeof useActiveSpace>) {
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
   const sources = useCore((s) => s.sources)
@@ -81,10 +94,16 @@ export function TaskBoard() {
   const pluginsSupported = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const urlResolveSupported = useCore((s) => s.rpc?.features.includes('source-resolve-url') ?? false)
   const archiveSupported = useCore((s) => s.rpc === null || s.rpc.features.includes('task-archive'))
-  const { space, template } = useActiveSpace()
-  const filter = useBoardFilter()
-  const sort = usePreferences((p) => p.taskSort)
-  const abandoned = usePreferences((p) => p.showAbandonedTasks)
+  const presentation = workbenchPresentation(template)
+  const view = usePreferences((p) => Object.hasOwn(p.agendaViews, space.id) ? p.agendaViews[space.id] : undefined)
+  const viewMode = view?.mode ?? presentation.itemsView
+  const sort = usePreferences((p) => view?.sort ?? p.taskSort)
+  const abandoned = usePreferences((p) => view?.showAbandoned ?? p.showAbandonedTasks)
+  const filter = useBoardFilters((filters) => filters.get(space.id) ?? initialFilter)
+  const setFilter = useCallback((patch: Partial<AgendaFilter>) => updateFilter(space.id, patch), [space.id])
+  const setView = (patch: Preferences['agendaViews'][string]) => usePreferences.setState((p) => ({
+    agendaViews: { ...p.agendaViews, [space.id]: { ...p.agendaViews[space.id], ...patch } }
+  }))
 
   const rawTasks = useMemo(() => Object.values(tasks), [tasks, getLocale()])
   const allTasks = useMemo(() => activeBoardTasks(rawTasks, space.id), [rawTasks, space.id])
@@ -95,17 +114,16 @@ export function TaskBoard() {
   const sourceList = scopedSources ?? []
   const activeSourceInboxes = useMemo(() => activeInboxes(scopedSources, scopedInboxes), [scopedSources, scopedInboxes])
   const triageLabel = t('Triage.tab')
-  const boardHeading = template.builtin ? t('TaskBoard.runs') : space.name
 
   // If opened via legacy setInboxOpen(true), focus the matching active source channel automatically.
   useEffect(() => {
     if (!inboxOpen) return
     const targetProvider = inboxTabWanted?.split('/')[0] ?? activeSourceInboxes[0]?.inbox.provider ?? sourceList[0]?.provider
     if (targetProvider) {
-      useBoardFilter.setState({ channel: `source:${targetProvider}` })
+      setFilter({ channel: `source:${targetProvider}` })
     }
     setInboxOpen(false)
-  }, [inboxOpen, inboxTabWanted, activeSourceInboxes, sourceList])
+  }, [inboxOpen, inboxTabWanted, activeSourceInboxes, sourceList, setFilter])
 
   const selectedSourceProvider = filter.channel.startsWith('source:') ? filter.channel.slice('source:'.length) : null
   const selectedSource = selectedSourceProvider
@@ -114,9 +132,9 @@ export function TaskBoard() {
 
   useEffect(() => {
     if (selectedSourceProvider && sources !== null && !selectedSource) {
-      useBoardFilter.setState({ channel: 'all' })
+      setFilter({ channel: 'all' })
     }
-  }, [selectedSourceProvider, sources, selectedSource])
+  }, [selectedSourceProvider, sources, selectedSource, setFilter])
 
   const channelTasks = useMemo(() => {
     if (filter.channel === 'local') {
@@ -192,7 +210,7 @@ export function TaskBoard() {
         })
       )
       if (opened) {
-        useBoardFilter.setState({ query: '' })
+        setFilter({ query: '' })
         useCore.setState((s) => ({ conversations: { ...s.conversations, [opened.id]: opened } }))
         selectConversation(opened.id)
       }
@@ -215,7 +233,7 @@ export function TaskBoard() {
         })
       )
       if (created) {
-        useBoardFilter.setState({ query: '', ...(asTriage ? { channel: 'triage' } : {}) })
+        setFilter({ query: '', ...(asTriage ? { channel: 'triage' } : {}) })
         setFreshId(created.id)
         if (!asTriage) selectTask(created.id)
       }
@@ -224,29 +242,33 @@ export function TaskBoard() {
     }
   }
 
+  const renderCard = (task: Task) => (
+    <TaskCard
+      key={task.id}
+      task={task}
+      template={template}
+      tasks={tasks}
+      now={now}
+      fresh={freshId === task.id}
+      renaming={renamingId === task.id}
+      menuOpen={menu?.id === task.id}
+      onRenamed={() => setRenamingId(null)}
+      onMenu={(at) => setMenu({ id: task.id, at })}
+    />
+  )
+  const showEarlier = () => setFilter({ allDone: true })
+
   const renderTrackedItems = (allowQuickAdd: boolean) =>
-    filter.viewMode === 'list' ? (
-      <div className="agenda-list-view">
+    viewMode === 'list' ? (
+      <div className="agenda-list-view" data-workbench={presentation.home ?? undefined}>
         {allowQuickAdd && (
           <div className="agenda-list-quick-add">
             <TaskQuickAdd onCreated={setFreshId} />
           </div>
         )}
         {columns.map((column) => (
-          <ListGroup key={column.status} column={column} narrowed={narrowed}>
-            {column.tasks.map((task) => (
-              <TaskCard
-                key={task.id}
-                task={task}
-                tasks={tasks}
-                now={now}
-                fresh={freshId === task.id}
-                renaming={renamingId === task.id}
-                menuOpen={menu?.id === task.id}
-                onRenamed={() => setRenamingId(null)}
-                onMenu={(at) => setMenu({ id: task.id, at })}
-              />
-            ))}
+          <ListGroup key={column.status} column={column} narrowed={narrowed} onShowEarlier={showEarlier}>
+            {column.tasks.map(renderCard)}
           </ListGroup>
         ))}
       </div>
@@ -258,6 +280,7 @@ export function TaskBoard() {
               key={column.status}
               column={column}
               narrowed={narrowed}
+              onShowEarlier={showEarlier}
               top={allowQuickAdd && column.status === 'pending' && <TaskQuickAdd onCreated={setFreshId} />}
               action={
                 archiveSupported && column.status === 'done' && column.total > 0 ? (
@@ -273,19 +296,7 @@ export function TaskBoard() {
                 ) : null
               }
             >
-              {column.tasks.map((task) => (
-                <TaskCard
-                  key={task.id}
-                  task={task}
-                  tasks={tasks}
-                  now={now}
-                  fresh={freshId === task.id}
-                  renaming={renamingId === task.id}
-                  menuOpen={menu?.id === task.id}
-                  onRenamed={() => setRenamingId(null)}
-                  onMenu={(at) => setMenu({ id: task.id, at })}
-                />
-              ))}
+              {column.tasks.map(renderCard)}
             </Column>
           ))}
         </div>
@@ -293,16 +304,16 @@ export function TaskBoard() {
     )
 
   return (
-    <section className="task-board" aria-label={t('GitInspector.task')}>
+    <section className="task-board" aria-label={template.builtin ? t('GitInspector.task') : presentation.itemsLabel}>
       <header className="task-board-header">
-        <h2>{boardHeading}</h2>
+        <h2>{presentation.itemsLabel}</h2>
         <input
           className="input task-board-search"
           type="search"
           aria-label={t('DependencyPicker.searchTasks')}
           placeholder={urlResolveSupported ? t('TaskBoard.searchOrPasteUrl') : t('TaskBoard.titleSourceKeyOrTaskId')}
           value={filter.query}
-          onChange={(event) => useBoardFilter.setState({ query: event.target.value })}
+          onChange={(event) => setFilter({ query: event.target.value })}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && headerUrl && !event.nativeEvent.isComposing) {
               event.preventDefault()
@@ -310,23 +321,23 @@ export function TaskBoard() {
             }
           }}
         />
-        <ProjectFilter tasks={channelTasks} value={filter.project} />
-        <AgentFilter tasks={channelTasks} value={filter.agent} />
+        <ProjectFilter tasks={channelTasks} value={filter.project} onChange={(project) => setFilter({ project })} />
+        <AgentFilter tasks={channelTasks} value={filter.agent} onChange={(agent) => setFilter({ agent })} />
         <span className="task-board-spacer" />
         <div className="agenda-view-switch" role="group" aria-label={t('Agenda.viewMode')}>
           <button
             type="button"
             className="agenda-view-btn"
-            aria-pressed={filter.viewMode === 'board'}
-            onClick={() => useBoardFilter.setState({ viewMode: 'board' })}
+            aria-pressed={viewMode === 'board'}
+            onClick={() => setView({ mode: 'board' })}
           >
             {t('Agenda.viewBoard')}
           </button>
           <button
             type="button"
             className="agenda-view-btn"
-            aria-pressed={filter.viewMode === 'list'}
-            onClick={() => useBoardFilter.setState({ viewMode: 'list' })}
+            aria-pressed={viewMode === 'list'}
+            onClick={() => setView({ mode: 'list' })}
           >
             {t('Agenda.viewList')}
           </button>
@@ -335,11 +346,11 @@ export function TaskBoard() {
           type="button"
           className="task-board-chip"
           aria-pressed={abandoned}
-          onClick={() => setPreference('showAbandonedTasks', !abandoned)}
+          onClick={() => setView({ showAbandoned: !abandoned })}
         >
           {t('ChatRequestCards.cancelled')}
         </button>
-        <SortButton value={sort} />
+        <SortButton value={sort} onChange={(sort) => setView({ sort })} />
         <button type="button" className="button primary task-board-new" onClick={() => setNewTaskOpen(true)}>
           {tr('TaskBoard.newTask', { value1: <span className="task-board-key">{TASK_SHORTCUT_LABEL}</span> })}
         </button>
@@ -386,7 +397,7 @@ export function TaskBoard() {
           type="button"
           className="agenda-channel-tab"
           aria-pressed={filter.channel === 'all'}
-          onClick={() => useBoardFilter.setState({ channel: 'all' })}
+          onClick={() => setFilter({ channel: 'all' })}
         >
           <span>{t('Agenda.all')}</span>
           {openTotalCount > 0 && <span className="agenda-channel-count">{openTotalCount}</span>}
@@ -396,7 +407,7 @@ export function TaskBoard() {
           type="button"
           className="agenda-channel-tab"
           aria-pressed={filter.channel === 'local'}
-          onClick={() => useBoardFilter.setState({ channel: 'local' })}
+          onClick={() => setFilter({ channel: 'local' })}
         >
           <span>{t('Agenda.local')}</span>
           {localCount > 0 && <span className="agenda-channel-count">{localCount}</span>}
@@ -406,7 +417,7 @@ export function TaskBoard() {
           type="button"
           className="agenda-channel-tab"
           aria-pressed={filter.channel === 'triage'}
-          onClick={() => useBoardFilter.setState({ channel: 'triage' })}
+          onClick={() => setFilter({ channel: 'triage' })}
         >
           <span>{triageLabel}</span>
           {triageTasks.length > 0 && <span className="agenda-channel-count">{triageTasks.length}</span>}
@@ -428,7 +439,7 @@ export function TaskBoard() {
               type="button"
               className="agenda-channel-tab"
               aria-pressed={filter.channel === tabKey}
-              onClick={() => useBoardFilter.setState({ channel: tabKey })}
+              onClick={() => setFilter({ channel: tabKey })}
             >
               <span
                 className="agenda-channel-dot"
@@ -447,7 +458,7 @@ export function TaskBoard() {
             type="button"
             className="agenda-channel-tab"
             aria-pressed={filter.channel === 'digest'}
-            onClick={() => useBoardFilter.setState({ channel: 'digest' })}
+            onClick={() => setFilter({ channel: 'digest' })}
           >
             <span>{t('Archive.tab')}</span>
             {archivedTasks.length > 0 && <span className="agenda-channel-count">{archivedTasks.length}</span>}
@@ -475,7 +486,7 @@ export function TaskBoard() {
                 key={entry.key}
                 type="button"
                 className="task-board-chip"
-                onClick={() => useBoardFilter.setState({ channel: `source:${entry.inbox.provider}` })}
+                onClick={() => setFilter({ channel: `source:${entry.inbox.provider}` })}
               >
                 <span>{entry.name}</span>
                 <span className="agenda-channel-count">{entry.inbox.items.length}</span>
@@ -494,7 +505,7 @@ export function TaskBoard() {
                 key={source.provider}
                 type="button"
                 className="task-board-chip"
-                onClick={() => useBoardFilter.setState({ channel: `source:${source.provider}` })}
+                onClick={() => setFilter({ channel: `source:${source.provider}` })}
               >
                 {t('Agenda.quickConnectAction', { value1: source.name })}
               </button>
@@ -530,7 +541,7 @@ export function TaskBoard() {
           pluginsSupported={pluginsSupported}
           onSelectChannel={(provider) => {
             setChannelHubOpen(false)
-            useBoardFilter.setState({ channel: `source:${provider}` })
+            setFilter({ channel: `source:${provider}` })
           }}
           onClose={() => setChannelHubOpen(false)}
         />
@@ -660,7 +671,7 @@ function AgendaChannelModal({
   )
 }
 
-function Column({ column, narrowed, top, action, children }: { column: BoardColumn; narrowed: boolean; top?: ReactNode; action?: ReactNode; children: ReactNode }) {
+function Column({ column, narrowed, onShowEarlier, top, action, children }: { column: BoardColumn; narrowed: boolean; onShowEarlier: () => void; top?: ReactNode; action?: ReactNode; children: ReactNode }) {
   const hidden = column.total - column.tasks.length
   return (
     <section className="task-board-column" aria-label={STATUS_LABEL[column.status]} data-status={column.status}>
@@ -673,7 +684,7 @@ function Column({ column, narrowed, top, action, children }: { column: BoardColu
       {top}
       {column.total === 0 ? !top && <p className="task-board-column-empty">{narrowed ? t('DependencyPicker.noMatchingTasks') : t('TaskBoard.empty')}</p> : children}
       {hidden > 0 && (
-        <button type="button" className="task-board-more" onClick={() => useBoardFilter.setState({ allDone: true })}>
+        <button type="button" className="task-board-more" onClick={onShowEarlier}>
           {tr('TaskBoard.showEarlier', { hidden })}
         </button>
       )}
@@ -681,7 +692,7 @@ function Column({ column, narrowed, top, action, children }: { column: BoardColu
   )
 }
 
-function ListGroup({ column, narrowed, children }: { column: BoardColumn; narrowed: boolean; children: ReactNode }) {
+function ListGroup({ column, narrowed, onShowEarlier, children }: { column: BoardColumn; narrowed: boolean; onShowEarlier: () => void; children: ReactNode }) {
   if (column.total === 0 && narrowed) return null
   const hidden = column.total - column.tasks.length
   return (
@@ -697,7 +708,7 @@ function ListGroup({ column, narrowed, children }: { column: BoardColumn; narrow
         <div className="agenda-list-items">{children}</div>
       )}
       {hidden > 0 && (
-        <button type="button" className="task-board-more" onClick={() => useBoardFilter.setState({ allDone: true })}>
+        <button type="button" className="task-board-more" onClick={onShowEarlier}>
           {tr('TaskBoard.showEarlier', { hidden })}
         </button>
       )}
@@ -705,8 +716,9 @@ function ListGroup({ column, narrowed, children }: { column: BoardColumn; narrow
   )
 }
 
-function TaskCard({ task, tasks, now, fresh, renaming, menuOpen, onRenamed, onMenu }: {
+function TaskCard({ task, template, tasks, now, fresh, renaming, menuOpen, onRenamed, onMenu }: {
   task: Task
+  template: WorkbenchTemplate
   tasks: Readonly<Record<string, Task>>
   now: number
   fresh: boolean
@@ -720,6 +732,7 @@ function TaskCard({ task, tasks, now, fresh, renaming, menuOpen, onRenamed, onMe
   const dependencies = task.dependsOn.map((id) => tasks[id]).filter((dependency) => dependency !== undefined)
   const action = cardAction(task, dependencies, turn)
   const planning = task.status === 'pending' && task.conversationId !== null
+  const needsProject = template.defaultTarget === 'repo' && task.status === 'pending' && task.repos.length === 0
   const agent = task.agent ? agentLabel(task.agent) : 'Agent'
   return (
     <article
@@ -748,10 +761,11 @@ function TaskCard({ task, tasks, now, fresh, renaming, menuOpen, onRenamed, onMe
           )}
         </button>
       )}
-      {(planning || task.source || waitingOn(task, tasks) > 0 || (task.status === 'pending' && task.repos.length === 0)) && (
+      <TaskCardFields fields={template.fields} task={task} />
+      {(planning || task.source || waitingOn(task, tasks) > 0 || needsProject) && (
         <span className="task-card-tags">
           {task.source && <span className="task-tag mono">{`${task.source.name} · ${task.source.key}`}</span>}
-          {task.status === 'pending' && task.repos.length === 0 && <span className="task-tag">{t('TaskBoard.needsProject')}</span>}
+          {needsProject && <span className="task-tag">{t('TaskBoard.needsProject')}</span>}
           {planning && <span className="task-tag task-tag-refining">{task.plan && !task.plan.approved ? t('TaskBoard.planSaved') : t('TaskBoard.planning')}</span>}
           {waitingOn(task, tasks) > 0 && <span className="task-tag">{t('TaskBoard.waitingForDependencies')}</span>}
         </span>
@@ -760,7 +774,7 @@ function TaskCard({ task, tasks, now, fresh, renaming, menuOpen, onRenamed, onMe
       {activity && <TaskActivity activity={activity} />}
       <span className="task-card-meta">
         <span className="task-card-agent" title={agent}><AgentIcon agent={task.agent} /></span>
-        <span className="task-card-project">{projectNames(task.repos.map((repo) => repo.path))}</span>
+        {(task.repos.length > 0 || template.defaultTarget === 'repo') && <span className="task-card-project">{projectNames(task.repos.map((repo) => repo.path))}</span>}
         <span className="task-card-time">{timeAgo(task.updatedAt, now)}</span>
       </span>
       {action && (
@@ -782,7 +796,19 @@ function TaskCard({ task, tasks, now, fresh, renaming, menuOpen, onRenamed, onMe
   )
 }
 
-function ProjectFilter({ tasks, value }: { tasks: readonly Task[]; value: string | null }) {
+function TaskCardFields({ fields, task }: { fields: readonly WorkbenchField[]; task: Task }) {
+  const entries = fields.flatMap((field) => {
+    const value = task.customFields && Object.hasOwn(task.customFields, field.key) ? task.customFields[field.key] : field.default
+    if (!value?.trim()) return []
+    const choice = field.type === 'select' ? field.options?.find((option) => option.value === value) : undefined
+    const label = translatedText(field, getLocale()).label
+    const display = choice ? translatedText(choice, getLocale()).label : value
+    return [<div key={field.key}><dt>{label}</dt><dd title={display}>{display}</dd></div>]
+  })
+  return entries.length > 0 ? <dl className="task-card-fields">{entries}</dl> : null
+}
+
+function ProjectFilter({ tasks, value, onChange }: { tasks: readonly Task[]; value: string | null; onChange: (project: string | null) => void }) {
   const projects = useMemo(() => boardProjects(tasks), [tasks, getLocale()])
   if (projects.length < 2 && value === null) return null
   return (
@@ -793,12 +819,12 @@ function ProjectFilter({ tasks, value }: { tasks: readonly Task[]; value: string
       options={[{ value: '', label: t('TaskBoard.allProjects') }, ...projects.map((project) => ({ value: project, label: projectName(project), description: project }))]}
       size="large"
       placement="below"
-      onChange={(project) => useBoardFilter.setState({ project: project || null })}
+      onChange={(project) => onChange(project || null)}
     />
   )
 }
 
-function AgentFilter({ tasks, value }: { tasks: readonly Task[]; value: AgentKind | null }) {
+function AgentFilter({ tasks, value, onChange }: { tasks: readonly Task[]; value: AgentKind | null; onChange: (agent: AgentKind | null) => void }) {
   const used = AGENT_KINDS.filter((agent) => tasks.some((task) => task.agent === agent))
   if (used.length < 2 && value === null) return null
   return (
@@ -809,12 +835,12 @@ function AgentFilter({ tasks, value }: { tasks: readonly Task[]; value: AgentKin
       options={[{ value: '', label: t('TaskBoard.allAgents') }, ...used.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))]}
       size="large"
       placement="below"
-      onChange={(picked) => useBoardFilter.setState({ agent: AGENT_KINDS.find((agent) => agent === picked) ?? null })}
+      onChange={(picked) => onChange(AGENT_KINDS.find((agent) => agent === picked) ?? null)}
     />
   )
 }
 
-function SortButton({ value }: { value: TaskSort }) {
+function SortButton({ value, onChange }: { value: TaskSort; onChange: (sort: TaskSort) => void }) {
   return (
     <ChatPicker
       label={t('ConversationList.sortBy')}
@@ -826,7 +852,7 @@ function SortButton({ value }: { value: TaskSort }) {
       align="end"
       onChange={(picked) => {
         const sort = TASK_SORTS.find((each) => each === picked)
-        if (sort) setPreference('taskSort', sort)
+        if (sort) onChange(sort)
       }}
     />
   )

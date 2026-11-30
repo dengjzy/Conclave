@@ -1,5 +1,7 @@
 # 02 · Agenda, Omnibar & Triage
 
+主模板决定事项名称、默认列表或看板和领域字段。用户可按空间保存视图、排序和取消事项的可见性。[场景界面验收](08-workbench-presentation.md)
+
 Opening a task from an agenda with capability actions also opens its run form and history. See [workbench capabilities](07-workbench-capabilities.md) for execution, review and recovery.
 
 Covers the unified Agenda board/list views, inline `TaskQuickAdd`, Omnibar URL detection/import, Triage pool capture/merge/promote, `NewTaskDialog` (`Alt+N`), task lifecycle moves, and Archive & Monthly Digest.

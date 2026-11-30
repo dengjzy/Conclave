@@ -30,6 +30,8 @@ export function WorkbenchDialog() {
   const editingSpaceId = useCore((s) => s.editingSpaceId)
   const spaces = useCore((s) => s.spaces)
   const templates = useCore((s) => s.templates)
+  const extensions = useCore((s) => s.extensions)
+  const extensionsSupported = useCore((s) => s.rpc?.features.includes('workbench-extensions') ?? false)
   const accounts = useCore((s) => s.accounts)
   const modelProviders = useCore((s) => s.modelProviders)
   const sources = useCore((s) => s.sources) ?? []
@@ -40,6 +42,8 @@ export function WorkbenchDialog() {
   const existing = editingSpaceId ? spaces.find((s) => s.id === editingSpaceId) ?? null : null
   const [name, setName] = useState(existing?.name ?? '')
   const [templateId, setTemplateId] = useState(existing?.templateId ?? GENERAL_TEMPLATE_ID)
+  const [extensionIds, setExtensionIds] = useState<string[]>(() => existing?.extensionIds ?? [])
+  const missingExtensions = extensionIds.filter((id) => !extensions.some((entry) => entry.pluginId === id))
   const [defaultAgent, setDefaultAgent] = useState<AgentKind | null>(existing?.defaultAgent ?? null)
   const [agentAccounts, setAgentAccounts] = useState<Partial<Record<AgentKind, string>>>(
     () => ({ ...(existing?.agentAccounts ?? {}) })
@@ -153,6 +157,7 @@ export function WorkbenchDialog() {
         ...(existing ? { id: existing.id } : {}),
         name: name.trim(),
         templateId,
+        ...(extensionsSupported ? { extensionIds } : {}),
         defaultAgent,
         agentAccounts: cleanedAccounts,
         modelProvider,
@@ -275,6 +280,26 @@ export function WorkbenchDialog() {
             </select>
             <p className="settings-note">{t('Workbench.templateHint')}</p>
           </div>
+
+          {extensionsSupported && (
+            <fieldset className="settings-field workbench-extensions">
+              <legend className="settings-field-label">{t('Workbench.extensions')}</legend>
+              {!extensions.length && !extensionIds.length && <p className="settings-note">{t('Workbench.extensionsEmpty')}</p>}
+              {extensions.map(({ pluginId, contribution }) => (
+                <label className="workbench-privacy-check" key={pluginId}>
+                  <input type="checkbox" disabled={busy} checked={extensionIds.includes(pluginId)}
+                    onChange={(e) => setExtensionIds(e.target.checked ? [...extensionIds, pluginId] : extensionIds.filter((id) => id !== pluginId))} />
+                  {getLocale() === 'en' ? contribution.nameEn ?? contribution.name : contribution.name}
+                </label>
+              ))}
+              {missingExtensions.map((id) => (
+                <label className="workbench-privacy-check" key={id}>
+                  <input type="checkbox" checked disabled={busy} onChange={() => setExtensionIds(extensionIds.filter((value) => value !== id))} />
+                  {id} · {t('Workbench.extensionUnavailable')}
+                </label>
+              ))}
+            </fieldset>
+          )}
 
           <div className="workbench-dialog-grid">
             <div className="settings-field">

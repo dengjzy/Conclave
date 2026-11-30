@@ -36,6 +36,7 @@ import {
   type ScheduledRun,
   type WorkbenchSpace,
   type WorkbenchTemplate,
+  type InstalledWorkbenchExtension,
   spaceIdOf
 } from '@conclave/protocol'
 import {
@@ -64,7 +65,8 @@ import { attentionSummaryMode, fetchAttentionSummaries, replaySummaryChanges, ty
 
 export type OverviewFilter = null | 'mine' | 'running' | 'next' | 'unread'
 export type OverviewPane = 'now' | 'stats'
-export type RoutinesTab = 'routines' | 'schedules'
+export type RoutinesTab = 'workflows' | 'routines' | 'schedules'
+export type WorkbenchActionTarget = { kind: 'preset' | 'capability'; id: string }
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
 
@@ -107,6 +109,7 @@ export type CoreState = {
   // A fresh settings snapshot; its key also keeps this composer's input separate from other drafts.
   conversationDraftFrom: { key: string; title: string; configuration: ConversationConfiguration } | null
   selectedId: string | null
+  taskAction: (WorkbenchActionTarget & { taskId: string }) | null
   view: TaskView
   // The inspector beside a task's terminal or chat, kept open from one task to the next, on the
   // tab last shown; a chat task's plan tab shows taskInspectorPlan (an item key; null: the newest).
@@ -202,6 +205,7 @@ export type CoreState = {
   modelProviders: ModelProvider[]
   login: LoginState | null
   spaces: WorkbenchSpace[]
+  extensions: InstalledWorkbenchExtension[]
   templates: WorkbenchTemplate[]
   workbenchDialogOpen: boolean
   editingSpaceId: string | null
@@ -222,6 +226,7 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftFrom: null,
   flowsRevision: 0,
   selectedId: null,
+  taskAction: null,
   view: 'detail',
   inspectorOpen: false,
   taskInspectorTab: 'changes',
@@ -283,6 +288,7 @@ export const useCore = create<CoreState>()(() => ({
   login: null,
   spaces: [FALLBACK_DEFAULT_SPACE],
   templates: [FALLBACK_GENERAL_TEMPLATE],
+  extensions: [],
   workbenchDialogOpen: false,
   editingSpaceId: null
 }))
@@ -295,13 +301,21 @@ useCore.subscribe((next, previous) => {
 
 // A started task opens on its chat until it is closed: that is where the work happens. One under
 // review opens with the inspector showing what the agent changed.
-export function selectTask(id: string | null): void {
+export function selectTask(id: string | null, action?: WorkbenchActionTarget): void {
   useCore.setState((s) => {
     const task = id ? s.tasks[id] : undefined
+    if (action) {
+      const { space, template } = activeSpaceSnapshot(s)
+      if (!task || spaceIdOf(task) !== space.id || task.triage || task.archivedAt != null || task.status === 'abandoned') return s
+      const offered = action.kind === 'preset' ? template.workflows
+        : s.rpc?.features.includes('workbench-capability-runs') ? template.capabilityActions : undefined
+      if (!offered?.some((entry) => entry.id === action.id)) return s
+    }
     const review = task?.status === 'review'
     const chat = task?.conversationId && task.status !== 'done' && task.status !== 'abandoned'
     return {
       selectedId: id,
+      taskAction: action && id ? { ...action, taskId: id } : null,
       inspectorFile: s.section === 'tasks' && s.selectedId === id ? s.inspectorFile : null,
       section: 'tasks',
       inboxOpen: false,
@@ -309,7 +323,7 @@ export function selectTask(id: string | null): void {
       routinesOpen: false,
       overviewOpen: false,
       settingsOpen: false,
-      view: chat ? 'chat' : 'detail',
+      view: chat && !action ? 'chat' : 'detail',
       inspectorOpen: review || s.inspectorOpen
     }
   })
@@ -683,20 +697,22 @@ export function activeSpaceSnapshot(state = useCore.getState()): {
 } {
   const activeSpaceId = usePreferences.getState().activeSpaceId
   const space = resolveActiveSpace(state.spaces, activeSpaceId)
-  return { space, template: resolveSpaceTemplate(space, state.templates) }
+  return { space, template: resolveSpaceTemplate(space, state.templates, state.extensions) }
 }
 
 export function useActiveSpace(): { space: WorkbenchSpace; template: WorkbenchTemplate } {
   const activeSpaceId = usePreferences((p) => p.activeSpaceId)
   const spaces = useCore((s) => s.spaces)
   const templates = useCore((s) => s.templates)
+  const extensions = useCore((s) => s.extensions)
   return useMemo(() => {
     const space = resolveActiveSpace(spaces, activeSpaceId)
-    return { space, template: resolveSpaceTemplate(space, templates) }
-  }, [spaces, templates, activeSpaceId])
+    return { space, template: resolveSpaceTemplate(space, templates, extensions) }
+  }, [spaces, templates, extensions, activeSpaceId])
 }
 
 export function switchSpace(spaceId: string): void {
+  const changed = usePreferences.getState().activeSpaceId !== spaceId
   usePreferences.setState({ activeSpaceId: spaceId, splitPanes: [], splitLast: [] })
   useCore.setState((s) => {
     const selectedTask = s.selectedId ? s.tasks[s.selectedId] : undefined
@@ -704,6 +720,13 @@ export function switchSpace(spaceId: string): void {
     const taskMismatch = selectedTask !== undefined && spaceIdOf(selectedTask) !== spaceId
     const convMismatch = selectedConversation !== undefined && spaceIdOf(selectedConversation) !== spaceId
     return {
+      ...(changed ? {
+        taskAction: null,
+        overviewView: 'now' as const,
+        overviewScroll: 0,
+        overviewFilter: null,
+        routinesTab: 'workflows' as const
+      } : {}),
       ...(taskMismatch ? { selectedId: null, view: 'detail' as const } : {}),
       ...(convMismatch ? { selectedConversationId: null } : {}),
       ...(s.conversationDraft
@@ -1298,7 +1321,7 @@ function migrateDeletedSpaceRecords<T extends { spaceId?: string | null }>(
 }
 
 // Reassigns tasks and conversations belonging to a deleted space so live views reflect the SQLite migration immediately.
-export function applyWorkbenchesChanged(spaces: readonly WorkbenchSpace[], templates: readonly WorkbenchTemplate[]): void {
+export function applyWorkbenchesChanged(spaces: readonly WorkbenchSpace[], templates: readonly WorkbenchTemplate[], extensions: readonly InstalledWorkbenchExtension[] = []): void {
   const spaceIds = new Set(spaces.map((space) => space.id))
   useCore.setState((s) => {
     const tasks = migrateDeletedSpaceRecords(s.tasks, spaceIds)
@@ -1306,6 +1329,7 @@ export function applyWorkbenchesChanged(spaces: readonly WorkbenchSpace[], templ
     return {
       spaces: [...spaces],
       templates: [...templates],
+      extensions: [...extensions],
       ...(tasks ? { tasks } : {}),
       ...(conversations ? { conversations } : {})
     }
@@ -1407,7 +1431,7 @@ export function startCoreConnection(): void {
         rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
         rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
-        rpc.on('workbenches.changed', ({ spaces, templates }) => applyWorkbenchesChanged(spaces, templates))
+        rpc.on('workbenches.changed', ({ spaces, templates, extensions }) => applyWorkbenchesChanged(spaces, templates, extensions))
         rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs })
@@ -1459,7 +1483,7 @@ export function startCoreConnection(): void {
           attentionSummaryLoading: false,
           attentionSummaryError: summaryError,
           accounts,
-          ...(workbenches ? { spaces: workbenches.spaces, templates: workbenches.templates } : {}),
+          ...(workbenches ? { spaces: workbenches.spaces, templates: workbenches.templates, extensions: workbenches.extensions ?? [] } : {}),
           ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
           sources,
           modelProviders,

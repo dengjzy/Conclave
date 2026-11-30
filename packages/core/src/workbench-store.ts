@@ -6,6 +6,7 @@ import {
   GENERAL_TEMPLATE_ID,
   WorkbenchSpace,
   WorkbenchTemplate,
+  composeWorkbenchTemplate,
   type AgentKind,
   type PluginInfo,
   type WorkbenchSpaceInput
@@ -220,10 +221,21 @@ export class WorkbenchStore {
     return list
   }
 
-  list(): { spaces: WorkbenchSpace[]; templates: WorkbenchTemplate[] } {
+  private extensions() {
+    return this.pluginList().flatMap((plugin) => plugin.enabled && plugin.workbenchExtension && !plugin.problem
+      ? [{ pluginId: plugin.id, contribution: plugin.workbenchExtension }] : [])
+  }
+
+  templateFor(space: WorkbenchSpace): WorkbenchTemplate {
+    const template = this.templates().find((entry) => entry.templateId === space.templateId) ?? BUILTIN_GENERAL_TEMPLATE
+    return composeWorkbenchTemplate(template, space.extensionIds, this.extensions())
+  }
+
+  list() {
     return {
       spaces: this.listSpaces(),
-      templates: this.templates()
+      templates: this.templates(),
+      extensions: this.extensions()
     }
   }
 
@@ -251,12 +263,19 @@ export class WorkbenchStore {
     }
     const at = this.now()
     const id = existing ? existing.id : makeSpaceId(input.name, new Set(spaces.map((item) => item.id)))
+    if (input.extensionIds?.length) {
+      const available = new Set(this.extensions().map((entry) => entry.pluginId))
+      if (input.extensionIds.some((key) => !available.has(key) && !existing?.extensionIds?.includes(key))) {
+        throw new Rejection('workbench-extension-unavailable')
+      }
+    }
     const next: WorkbenchSpace = WorkbenchSpace.parse({
       id,
       name: input.name.trim(),
       icon: input.icon !== undefined ? input.icon : (existing?.icon ?? null),
       color: input.color !== undefined ? input.color : (existing?.color ?? null),
       templateId: input.templateId ?? existing?.templateId ?? GENERAL_TEMPLATE_ID,
+      extensionIds: input.extensionIds ?? existing?.extensionIds,
       defaultAgent: input.defaultAgent !== undefined ? input.defaultAgent : (existing?.defaultAgent ?? null),
       agentAccounts: input.agentAccounts !== undefined ? input.agentAccounts : (existing?.agentAccounts ?? {}),
       modelProvider: input.modelProvider !== undefined ? input.modelProvider : (existing?.modelProvider ?? null),

@@ -1,7 +1,8 @@
 import { t } from '../i18n'
-import { setRoutinesOpen, useCore, useRoutinesSupported } from '../core-store'
+import { setRoutinesOpen, useActiveSpace, useCore, useRoutinesSupported } from '../core-store'
 import { CountBadge } from './CountBadge'
-import { ClockIcon } from './icons'
+import { ClockIcon, SparkIcon } from './icons'
+import { hasWorkflowCatalog } from './WorkbenchWorkflows'
 
 // The way to what runs later, at the top of the sidebar beside the overview: the routines, whose
 // conversations are kept out of the list below, with how many runs are unread; and the reservations,
@@ -12,13 +13,15 @@ export function RoutinesEntry() {
   // A routine's runs are the routine's, counted above.
   const failed = useCore((s) => s.schedules.filter((run) => run.status === 'failed' && run.target.kind !== 'routine').length)
   const supported = useRoutinesSupported()
-  if (!supported) return null
+  const { space, template } = useActiveSpace()
+  const catalog = hasWorkflowCatalog(space, template)
+  if (!supported && !catalog) return null
   return (
-    <button type="button" className="inbox-entry sidebar-routines" aria-current={open} onClick={() => setRoutinesOpen(true)}>
-      <ClockIcon />
-      <span>{t('RoutinesEntry.scheduled')}</span>
-      <CountBadge count={unread} aria-label={t('RoutinesEntry.unreadRuns', { unread: unread })} />
-      {failed > 0 && <span className="inbox-entry-alert" role="img" aria-label={t('RoutinesEntry.schedulesFailedToStart', { failed: failed })} title={t('RoutinesEntry.schedulesFailedToStart', { failed: failed })}>!</span>}
+    <button type="button" className="inbox-entry sidebar-routines" aria-current={open} onClick={() => setRoutinesOpen(true, catalog ? 'workflows' : undefined)}>
+      {catalog ? <SparkIcon /> : <ClockIcon />}
+      <span>{catalog ? t('Workbench.workflows') : t('RoutinesEntry.scheduled')}</span>
+      {!catalog && <CountBadge count={unread} aria-label={t('RoutinesEntry.unreadRuns', { unread: unread })} />}
+      {!catalog && failed > 0 && <span className="inbox-entry-alert" role="img" aria-label={t('RoutinesEntry.schedulesFailedToStart', { failed: failed })} title={t('RoutinesEntry.schedulesFailedToStart', { failed: failed })}>!</span>}
     </button>
   )
 }

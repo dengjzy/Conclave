@@ -47,7 +47,7 @@ function RunHistory({ run, title, busy, onReview }: {
   </article>
 }
 
-export function CapabilityRuns({ taskId, actions }: { taskId: string; actions?: CapabilityAction[] }) {
+export function CapabilityRuns({ taskId, actions, focusedActionId }: { taskId: string; actions?: CapabilityAction[]; focusedActionId?: string }) {
   const rpc = useCore((state) => state.rpc)
   const supported = rpc?.features.includes('workbench-capability-runs')
   const [data, setData] = useState<RpcResult<'capabilities.list'> | null>(null)
@@ -56,9 +56,10 @@ export function CapabilityRuns({ taskId, actions }: { taskId: string; actions?: 
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [file, setFile] = useState<File | null>(null)
-  const [actionId, setActionId] = useState('')
+  const [actionId, setActionId] = useState(focusedActionId ?? '')
   const [nodeId, setNodeId] = useState('local')
   const input = useRef<HTMLInputElement>(null)
+  const pendingFocus = useRef(focusedActionId)
   const attachInput = useCallback((element: HTMLInputElement | null) => {
     input.current = element
     if (element) setFile(element.files?.[0] ?? null)
@@ -67,6 +68,13 @@ export function CapabilityRuns({ taskId, actions }: { taskId: string; actions?: 
   const request = useRef<{ file: File; actionId: string; nodeId: string; id: string } | null>(null)
   const action = actions?.find((each) => each.id === actionId) ?? actions?.[0]
   const node = data?.nodes.find((each) => each.id === nodeId)
+
+  useEffect(() => {
+    if (data && action && pendingFocus.current === action.id) {
+      input.current?.focus()
+      pendingFocus.current = undefined
+    }
+  }, [data, action])
 
   useLayoutEffect(() => {
     alive.current = true

@@ -12,6 +12,10 @@ runSourcePlugin({ manifest, sources: [source] })
 
 插件只依赖公开的 SDK，不引用 `@conclave/protocol` 或 core 源码。`manifest.json` 是名称、设置字段和入口的唯一来源；`sources` 必须与其中声明的来源 ID 一一对应。
 
+## 工作台模板与空间插件
+
+`definePluginManifest` 同时支持 `contributes.sources`、`contributes.workbench` 和 `contributes.workbenchExtension`。SDK 导出 `WorkbenchPresentation` 和 `WorkbenchExtension` 校验声明。主模板选择首页布局、事项名称与初始视图。独立扩展为多个空间提供可选工作流和能力动作。纯声明式插件只需 manifest 即可安装。可参考[独立转写插件](../../templates/transcription-extension/manifest.json)与[作者指南](../../docs/PLUGINS.md#为已有空间添加一个插件)。
+
 ## 来源接口
 
 `SourcePlugin` 必须实现 `id`、`normalizeSettings`、`login`、`list` 和 `fetch`。

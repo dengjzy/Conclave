@@ -99,13 +99,15 @@ function interpolateWorkflowPrompt(prompt: string, task: Task): string {
 }
 
 function TaskDetailBody({ task }: { task: Task }) {
+  const target = useCore((s) => s.taskAction?.taskId === task.id ? s.taskAction : null)
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
   const spaces = useCore((s) => s.spaces)
   const templates = useCore((s) => s.templates)
   const archiveSupported = useCore((s) => s.rpc?.features.includes('task-archive') ?? false)
   const space = resolveActiveSpace(spaces, spaceIdOf(task))
-  const template = resolveSpaceTemplate(space, templates)
+  const extensions = useCore((s) => s.extensions)
+  const template = resolveSpaceTemplate(space, templates, extensions)
   // Text core has not confirmed yet wins over core's copy, so a failed save stays on screen.
   const title = useDraft(unsavedTaskText(task.id, 'title') ?? task.title, (next) => {
     if (next.trim()) {
@@ -190,6 +192,8 @@ function TaskDetailBody({ task }: { task: Task }) {
                   type="button"
                   className="button"
                   title={preset.description}
+                  data-workflow-id={preset.id}
+                  autoFocus={target?.kind === 'preset' && target.id === preset.id}
                   onClick={() => void runWorkflowPreset(preset)}
                 >
                   <SparkIcon />
@@ -290,7 +294,8 @@ function TaskDetailBody({ task }: { task: Task }) {
 
         <div className="task-detail-main">
           <SourceSnapshotCard task={task} />
-          <CapabilityRuns key={`${task.id}:${template.templateId}`} taskId={task.id} actions={template.capabilityActions} />
+          <CapabilityRuns key={`${task.id}:${template.templateId}`} taskId={task.id} actions={template.capabilityActions}
+            focusedActionId={target?.kind === 'capability' ? target.id : undefined} />
           <FlowPanel task={task} inline />
 
           <MarkdownEditor

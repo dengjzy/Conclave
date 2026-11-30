@@ -12,6 +12,9 @@ function RepositoryLink({ repository }: { repository: string }) {
 
 function pluginDisplayTitle(plugin: PluginInfo): string {
   const sourceNames = plugin.sources.map((source) => source.name)
+  if (plugin.workbenchExtension) {
+    sourceNames.unshift((getLocale() === 'en' && plugin.workbenchExtension.nameEn) || plugin.workbenchExtension.name)
+  }
   if (plugin.workbench) {
     const tmplName = getLocale() === 'en' && plugin.workbench.nameEn ? plugin.workbench.nameEn : plugin.workbench.name
     if (sourceNames.length === 0) return tmplName
@@ -136,6 +139,12 @@ export function PluginSettings() {
             <div className="settings-row">
               <div className="settings-row-text">
                 <span id={`${ids}-${plugin.id}`} className="settings-row-label">{pluginDisplayTitle(plugin)}</span>
+                {plugin.workbenchExtension && (
+                  <p className="settings-row-description">
+                    {t('Workbench.extensionType')} · {[...plugin.workbenchExtension.workflows.map((workflow) => workflow.name),
+                      ...plugin.workbenchExtension.capabilityActions.map((action) => action.title)].join(' · ')}
+                  </p>
+                )}
                 {plugin.workbench && (
                   <p className="settings-row-description">
                     <span className="task-tag">

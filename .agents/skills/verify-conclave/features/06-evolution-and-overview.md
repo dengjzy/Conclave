@@ -1,5 +1,7 @@
 # 06 · Overview, Setup & Self-Bootstrap Verification
 
+切换到插件模板后，从侧栏打开按状态组织的研发首页或按最近更新组织的编辑首页。共用统计视图可从首页切换。[场景界面验收](08-workbench-presentation.md)
+
 Covers `OverviewView` KPIs & Statistics pane, `SetupGuide` / `GuideView`, and verifying that the legacy `evolution` UI/service stays removed while standard Task + Contract + Flow self-checks remain intact.
 
 Primary sources: `packages/web/src/components/OverviewView.tsx`, `packages/web/src/components/OverviewEntry.tsx`, `packages/web/src/components/GuideView.tsx`, `packages/web/src/components/SetupGuide.tsx`, `packages/web/src/components/StatusBar.tsx`, `packages/web/src/setup-controller.ts`, `packages/web/src/components/TaskBoard.tsx`.

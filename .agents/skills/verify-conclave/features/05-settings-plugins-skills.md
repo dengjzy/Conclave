@@ -1,5 +1,7 @@
 # 05 · Settings, Routines, Plugins & Skills
 
+「设置 → 插件」可安装、停用或卸载空间能力插件。每个空间的齿轮决定是否使用它的工作流与事项动作。[场景界面验收](08-workbench-presentation.md)
+
 Covers `SettingsPage` navigation/search/settings persistence, `RoutinesView` recurring rules & queued schedule CRUD, `SkillsSettingsSection`, `PluginSettings`, and `SourceSettingsSection`.
 
 Primary sources: `packages/web/src/components/SettingsPage.tsx`, `packages/web/src/components/RoutinesView.tsx`, `packages/web/src/components/RoutinesSection.tsx`, `packages/web/src/components/RoutineEditor.tsx`, `packages/web/src/components/SchedulesPanel.tsx`, `packages/web/src/components/PluginSettings.tsx`, `packages/web/src/components/SkillsSettingsSection.tsx`, `packages/web/src/components/SourceSettingsSection.tsx`, `packages/core/src/routine-service.ts`, `packages/core/src/schedule-service.ts`.

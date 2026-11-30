@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   workbench-capabilities:
-    name: Workbench capability journey
+    name: Workbench layouts, plugins and nodes
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,6 +37,8 @@ jobs:
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
       - name: Exercise two spaces and an independent node
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workbench-capabilities.py --out "$RUNNER_TEMP/workbench-evidence"'
+      - name: Exercise template layouts and per-space plugins
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workbench-presentation.py --out "$RUNNER_TEMP/presentation-evidence"'
       - name: Save journey evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -45,6 +47,8 @@ jobs:
           path: |
             ${{ runner.temp }}/workbench-evidence/result.json
             ${{ runner.temp }}/workbench-evidence/*.png
+            ${{ runner.temp }}/presentation-evidence/result.json
+            ${{ runner.temp }}/presentation-evidence/*.png
 
   check:
     name: ${{ matrix.name }}

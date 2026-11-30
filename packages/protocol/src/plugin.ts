@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { MAX_ATTACHMENT_BYTES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourceProblem } from './source'
-import { WorkbenchContribution } from './workbench'
+import { WorkbenchContribution, WorkbenchExtension } from './workbench'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
@@ -19,9 +19,10 @@ export const PluginManifest = z.object({
   engines: z.object({ conclave: z.string().min(1).max(100) }),
   contributes: z.object({
     sources: z.array(PluginSource).max(16).default([]),
-    workbench: WorkbenchContribution.optional()
-  }).refine((contributes) => contributes.sources.length > 0 || contributes.workbench !== undefined, {
-    message: 'Plugin must contribute at least one source or workbench template'
+    workbench: WorkbenchContribution.optional(),
+    workbenchExtension: WorkbenchExtension.optional()
+  }).refine((contributes) => contributes.sources.length > 0 || contributes.workbench !== undefined || contributes.workbenchExtension !== undefined, {
+    message: 'Plugin must contribute a source, workbench template or workbench extension'
   }),
   entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
@@ -46,6 +47,7 @@ export const PluginInfo = z.object({
   id: PluginId, version: PluginVersion, enabled: z.boolean(),
   sources: z.array(PluginSource), versions: z.array(PluginVersion),
   workbench: WorkbenchContribution.nullable().optional(),
+  workbenchExtension: WorkbenchExtension.optional(),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable()
 })

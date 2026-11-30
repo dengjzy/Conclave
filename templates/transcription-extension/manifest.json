@@ -1,0 +1,14 @@
+{
+  "id": "conclave.transcription",
+  "version": "1.0.0",
+  "engines": { "conclave": ">=0.2.0" },
+  "contributes": {
+    "workbenchExtension": {
+      "name": "录音转写",
+      "nameEn": "Audio transcription",
+      "capabilityActions": [
+        { "id": "transcribe", "title": "生成逐字稿", "capability": "audio.transcribe.v1" }
+      ]
+    }
+  }
+}
