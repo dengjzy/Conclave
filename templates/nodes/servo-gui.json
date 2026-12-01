@@ -1,0 +1,47 @@
+{
+  "id": "servo-rig-01",
+  "label": "实验室 Servo 台架 01",
+  "transport": { "kind": "ssh", "host": "lab-rig.tailnet.ts.net" },
+  "leaseMode": "exclusive",
+  "maxConcurrency": 1,
+  "idleProbe": {
+    "httpPath": "/api/conclave/idle-probe",
+    "requiredEquals": { "idle": true, "dutBusy": false, "spiHeld": false }
+  },
+  "mcpServices": [
+    {
+      "id": "servo-gui",
+      "title": "Servo 硬件台架 MCP",
+      "stdioCommand": ["node", "/home/swrd/workspace/servo-gui/bin/al-env.js", "mcp"],
+      "readOnlyRules": [
+        { "tool": "env_status" },
+        { "tool": "adb_ui_inspect" },
+        {
+          "tool": "adb_devices",
+          "args": { "action": { "allowOmitted": true, "allowedValues": ["list"] } }
+        },
+        {
+          "tool": "uart_read",
+          "args": { "enableLogging": { "allowOmitted": true, "allowedValues": [] } }
+        },
+        {
+          "tool": "collect_logs",
+          "args": { "mode": { "allowOmitted": false, "allowedValues": ["quick", "google_info", "bugreport_status", "record_status"] } }
+        },
+        {
+          "tool": "servo_power",
+          "args": { "state": { "allowOmitted": false, "allowedValues": ["query"] } }
+        },
+        {
+          "tool": "servo_gbb",
+          "args": { "mode": { "allowOmitted": false, "allowedValues": ["get_hw", "flags_info"] } }
+        },
+        {
+          "tool": "servo_flash_fw",
+          "args": { "action": { "allowOmitted": false, "allowedValues": ["list", "inspect", "status"] } }
+        }
+      ],
+      "writeTools": ["servo_flash_fw", "os_flash", "servo_gbb", "servo_power", "uart_command", "collect_logs"]
+    }
+  ]
+}

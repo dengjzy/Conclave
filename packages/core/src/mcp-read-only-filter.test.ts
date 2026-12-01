@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { McpToolFilterRule } from '@conclave/protocol'
 import { userMcpServer } from './conclave-mcp-server'
 import { ReadOnlyToolFilter } from './mcp-read-only-filter'
 
@@ -18,6 +19,18 @@ describe('the read-only filter of a user\'s MCP server', () => {
     expect(filter.fromAgent(call(3, 'read'))).toEqual({ forward: call(3, 'read') })
     for (const name of ['write', 'unmarked']) {
       expect(filter.fromAgent(call(4, name))).toEqual({ reply: { jsonrpc: '2.0', id: 4, error: expect.objectContaining({ code: -32602 }) } })
+    }
+  })
+
+  it('checks omitted, forbidden and unrecognized arguments even for an unnumbered call', () => {
+    const filter = new ReadOnlyToolFilter([McpToolFilterRule.parse({tool:'read',strictArgs:true,
+      args:{mode:{forbiddenValues:['mutate']}}})])
+    filter.fromAgent(list(1))
+    filter.fromServer(tools(1))
+    const send = (args:unknown) => filter.fromAgent({method:'tools/call',params:{name:'read',arguments:args}})
+    expect(send({mode:'inspect'})).toHaveProperty('forward')
+    for (const invalid of [{},{mode:'mutate'},{mode:'inspect',unknown:true},null,[]]) {
+      expect(send(invalid)).toHaveProperty('reply')
     }
   })
 
