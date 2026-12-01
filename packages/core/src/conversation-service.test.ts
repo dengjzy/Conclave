@@ -5,15 +5,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationService, type ConversationEvent } from './conversation-service'
-import { ConversationStore } from './conversation-store'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
 import { ProjectRegistry } from './project-registry'
-import { TaskStore } from './task-store'
+import { NodeRegistry } from './node-registry'
+import { CoreDatabase } from './core-database'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import type { ModelProviderInput } from '@conclave/protocol'
+import { WorkflowCatalog } from './workflow-catalog'
+import { WorkflowSpaceInput, type ModelProviderInput } from '@conclave/protocol'
 import { adapterOf } from './agents'
 
 // The store an image a message names is looked up in; made on the way in.
@@ -25,7 +27,7 @@ function attachmentsAt(root: string): AttachmentStore {
 
 describe('ConversationService', () => {
   let root: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   let projects: ProjectRegistry
   let daemon: ReturnType<typeof fakeChatDaemon>
@@ -67,7 +69,8 @@ describe('ConversationService', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-conversation-'))
     const database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
+    new NodeRegistry(tasks.database())
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     daemon = fakeChatDaemon()
@@ -84,17 +87,14 @@ describe('ConversationService', () => {
   it.each(['gemini'] as const)('refuses unsupported read-only %s starts before persisting or spawning', async (agent) => {
     await expect(service.create(agent, [], true, { readOnly: true, deferStart: true }))
       .rejects.toMatchObject({ reason: 'read-only-unsupported' })
-    await expect(service.create(agent, [], true, { deferStart: true }, null, undefined, { id: 'discussion-1', title: 'Read' }))
-      .rejects.toMatchObject({ reason: 'discussion-member-read-only' })
-    await expect(service.startForTask({ id: 'task-1', title: 'Read', agent }, {
-      cwd: root, extraDirs: [], planOnly: false, workspaceReadOnly: true, session: 'new', allowBypass: true
-    })).rejects.toMatchObject({ reason: 'read-only-unsupported' })
+    expect(store.list()).toEqual([])
+    await expect(service.create(agent, [root], true, { readOnly: true })).rejects.toMatchObject({ reason: 'read-only-unsupported' })
     expect(service.listAll()).toEqual([])
     expect(daemon.spawns).toEqual([])
   })
 
   it('allows antigravity read-only starts with deferStart', async () => {
-    const conversation = await service.create('antigravity', [], true, { permissionMode: 'ask', readOnly: true, deferStart: true }, null, undefined, { id: randomUUID(), title: 'Discussion' })
+    const conversation = await service.create('antigravity', [], true, { permissionMode: 'ask', readOnly: true, deferStart: true })
     expect(conversation.agent).toBe('antigravity')
     expect(conversation.workspaceReadOnly).toBe(true)
     expect(store.chatOptions(conversation.id).permissionMode).toBe('ask')
@@ -259,15 +259,14 @@ describe('ConversationService', () => {
     expect(await creating).toMatchObject({ workspacePath: worktree, projectPaths: [worktree] })
   })
 
-  it('inherits a task conversation worktree and projects, then deletes its helper with the task', async () => {
-    const owner = tasks.create('Task')
+  it('inherits a conversation worktree and projects, then deletes its helper with the parent', async () => {
     const workspace = path.join(root, 'task-worktree')
     mkdirSync(workspace)
-    const parent = store.create('claude', workspace, [workspace, root], undefined, {}, { id: owner.id, title: owner.title })
+    const parent = store.create('claude', workspace, [workspace, root])
     const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
     expect(helper.workspacePath).toBe(parent.workspacePath)
     expect(helper.projectPaths).toEqual(parent.projectPaths)
-    await service.deleteForTask(owner.id)
+    await service.delete(parent.id)
     expect(store.get(helper.id)).toBeNull()
     expect(store.get(parent.id)).toBeNull()
     expect(existsSync(workspace)).toBe(true)
@@ -492,37 +491,30 @@ describe('ConversationService', () => {
     await expect(service.create('codex', [first, first])).rejects.toThrow('duplicate-project')
   })
 
-  it.each(['markdown', 'obsidian'] as const)('hands every start the %s knowledge base, writable only where the stage may write', async (kind) => {
-    const vault = path.join(root, 'vault')
-    mkdirSync(vault)
-    service.setKnowledgeBase({ path: vault, write: true, kind })
-    const format = kind === 'markdown' ? '普通 Markdown' : 'Obsidian Markdown'
-    const created = await service.create('claude', [root])
-    expect(created.projectPaths).toEqual([realpathSync(root)])
-    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--add-dir', vault, '--append-system-prompt', expect.stringContaining(vault)]))
-    expect(daemon.spawns.at(-1)?.args).toContainEqual(expect.stringContaining(format))
-    // A plan-only task stage may read it, as it may its projects, but not write it.
-    await service.startForTask({ id: 'task-1', title: 'Plan', agent: 'claude' }, { cwd: root, extraDirs: [], planOnly: true, session: 'new' })
-    const planning = daemon.spawns.at(-1)!.args
-    expect(planning).not.toContain('--add-dir')
-    expect(planning[planning.indexOf('--allowedTools') + 1]).toContain(`Read(/${vault}/**)`)
-    expect(planning).toContainEqual(expect.stringContaining(format))
-    await service.startForTask({ id: 'task-read-only', title: 'Read', agent: 'claude' }, { cwd: root, extraDirs: [], planOnly: false, workspaceReadOnly: true, session: 'new' })
-    const reading = daemon.spawns.at(-1)!.args
-    expect(reading).not.toContain('--add-dir')
-    expect(reading[reading.indexOf('--allowedTools') + 1]).toContain(`Read(/${vault}/**)`)
-    expect(reading).toContainEqual(expect.stringContaining(format))
-    service.setKnowledgeBase({ path: vault, write: false, kind })
-    await service.create('claude', [root])
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--add-dir')
-    expect(daemon.spawns.at(-1)?.args).toContainEqual(expect.stringContaining(format))
-    // The vault the user made a project is given as one, and not again.
-    await service.create('claude', [vault])
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--append-system-prompt')
-    // One whose folder is gone is left out rather than failing the start.
-    service.setKnowledgeBase({ path: path.join(root, 'gone'), write: true })
-    await service.create('claude', [root])
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--append-system-prompt')
+  it.each([true, false])('preserves explicit roots and MCP scope on workflow launch (readOnly=%s)', async (readOnly) => {
+    const ref = path.join(root, 'reference')
+    mkdirSync(ref)
+    const scopes: boolean[] = []
+    service.setUserMcpProvider((_agent, restricted) => { scopes.push(restricted); return [] })
+    const started = await service.create('claude', [root], true, { readOnly, referencePaths: [ref], mcpServers: [] })
+    const saved = service.get(started.id)
+    expect(saved.projectPaths).toEqual([realpathSync(root)])
+    expect(saved.workspacePath).toBe(realpathSync(root))
+    expect(Boolean(saved.workspaceReadOnly)).toBe(readOnly)
+    expect(saved.referencePaths).toEqual([ref])
+    expect(saved.mcpServers).toEqual([])
+    expect(saved.sessionId).toBeTruthy()
+    expect(scopes).toEqual([readOnly])
+    const args = daemon.spawns.at(-1)!.args
+    expect(args).not.toContain('--add-dir')
+    expect(args).not.toContain('--append-system-prompt')
+    expect(args[args.indexOf('--allowedTools') + 1]).toContain(`Read(/${ref}/**)`)
+    expect(args[args.indexOf('--disallowedTools') + 1]).toContain(`Edit(/${ref}/**)`)
+    expect(args.includes('--allow-dangerously-skip-permissions')).toBe(!readOnly)
+    const other = await service.create('claude', [root])
+    expect(other.id).not.toBe(started.id)
+    expect(other.referencePaths ?? []).toEqual([])
+    expect(daemon.spawns.at(-1)?.args).not.toContainEqual(expect.stringContaining(ref))
   })
 
   it('works in a worktree of each project on a branch of its own, leaving the projects as they were', async () => {
@@ -718,7 +710,7 @@ describe('ConversationService', () => {
 
   it('keeps a task\'s conversation out of the free list and their search', async () => {
     const free = await service.create('claude', [root])
-    const owner = tasks.create('Chat me')
+    const owner = { id: randomUUID(), title: 'Chat me' }
     const own = store.create('claude', root, [root], undefined, {}, { id: owner.id, title: owner.title })
     store.startStage(own.id, 'claude', null, 0)
     say(free.id, 'user', 'Fix the login page')
@@ -823,16 +815,16 @@ describe('ConversationService', () => {
     expect(service.get(created.id).title).not.toContain('Conclave')
   })
 
-  it('opens a conversation on an issue: named after it, reading the brief first, the note alone as said', async () => {
-    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/issues/D-1' }
-    const opened = await service.investigate('claude', [], undefined, { permissionMode: 'plan' },
-      { source, title: 'Login fails', brief: '# 待排查的问题\nthe brief', readable: [] }, '排查 Demo D-1：Login fails')
-    expect(opened).toMatchObject({ title: 'Login fails', titleLocked: true, source, chatOptions: { permissionMode: 'plan' } })
-    expect(handoffFile(opened.sessionId!)).toBe('# 待排查的问题\nthe brief')
-    await settle()
-    expect(service.messages(opened.id).filter((message) => message.role === 'user').map((message) => message.text)).toEqual(['排查 Demo D-1：Login fails'])
-    expect(service.investigations('demo', 'default')).toEqual(new Map([['D-1', opened.id]]))
-    expect(service.investigations('demo', 'other').size).toBe(0)
+  it('retains space attribution while a conversation is renamed and archived', async () => {
+    const catalog = new WorkflowCatalog(tasks.database())
+    catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio' }))
+    service.setWorkbenches(catalog)
+    const draft = await service.create('claude', [], false, { spaceId: 'studio', deferStart: true })
+    expect(draft.spaceId).toBe('studio')
+    expect(service.rename(draft.id, 'Draft').spaceId).toBe('studio')
+    expect((await service.setArchived(draft.id, true)).spaceId).toBe('studio')
+    expect(store.get(draft.id)?.archivedAt).toEqual(expect.any(Number))
+    expect(serve().get(draft.id)).toMatchObject({ title: 'Draft', spaceId: 'studio' })
   })
 
   it('keeps nothing as said for a handoff without a note', async () => {
@@ -1169,130 +1161,98 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(spawned)
   })
 
-  const task = { id: 'task-1', title: 'Chat me', agent: 'claude' as const }
-  const exitPlanMode = (requestId: string) => ({
-    type: 'control_request', request_id: requestId,
-    request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# Plan' }, tool_use_id: `toolu_${requestId}` }
-  })
+  function workspace(extra: object = {}) {
+    const catalog = new WorkflowCatalog(tasks.database())
+    const space = catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio', ...extra }))
+    service.setWorkbenches(catalog)
+    return { catalog, space }
+  }
 
-  const planRequest = { requestId: 'attention-plan', kind: 'approval', tool: 'ExitPlanMode', title: expect.any(String), decisions: expect.any(Array), open: 1 }
-
-  it('lists task attention summaries before opening their chat and after a core restart', async () => {
-    const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: true, session: 'new' })
-    daemon.reply = () => {}
-    await service.send(started.id, 'plan this')
-    daemon.emit(started.sessionId!, exitPlanMode('attention-plan'))
-    expect(service.list(true)).toEqual([expect.objectContaining({ id: started.id, taskId: task.id, chat: { turn: 'awaiting', request: planRequest } })])
+  it('resumes a historical task chat for a scheduled quota continuation', async () => {
+    const chat = store.create('claude', root, [root], undefined, {}, { id: 'old', title: 'History' })
     expect(service.list()).toEqual([])
-    service = serve()
-    await service.reconcile((await daemon.request('list', {})).sessions)
-    expect(service.list(true)).toEqual([expect.objectContaining({ id: started.id, chat: { turn: 'awaiting', request: planRequest } })])
-    daemon.exit(started.sessionId!, 1)
-    expect(service.list(true)).toEqual([expect.objectContaining({ id: started.id, sessionId: null, lastExit: { code: 1, at: expect.any(Number) } })])
-    service = serve()
-    await service.reconcile((await daemon.request('list', {})).sessions)
-    expect(service.list(true)[0]?.lastExit?.code).toBe(1)
+    const ready = await service.continue(chat.id)
+    expect(ready.sessionId).toBeTruthy()
+    await service.send(chat.id, 'continue', [], false, false, 'schedule:old')
+    await settle()
+    expect(service.sentRef(chat.id, 'schedule:old', 0)).toBe(true)
+    expect(service.list(true)[0]?.taskId).toBe('old')
+    expect(service.messages(chat.id)[0]?.text).toBe('continue')
   })
 
-  it('starts a task\'s chat afresh in plan mode, then goes on with the same session in the same folder', async () => {
-    const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
-    expect(started).toMatchObject({ taskId: 'task-1', title: 'Chat me', titleLocked: true, workspacePath: realpathSync(root) })
-    const first = daemon.spawns.at(-1)!.args
-    expect(first).toEqual(expect.arrayContaining(['--permission-mode', 'plan', '--session-id']))
-    await service.send(started.id, 'go')
+  it('opens an independent chat for each space even when they share the project', async () => {
+    workspace()
+    const first = await service.create('claude', [root], false, { spaceId: 'default', deferStart: true })
+    const second = await service.create('claude', [root], false, { spaceId: 'studio', deferStart: true })
+    expect(first.id).not.toBe(second.id)
+    expect(first.spaceId).toBe('default')
+    expect(second.spaceId).toBe('studio')
+    expect(first.projectPaths).toEqual(second.projectPaths)
+    expect(service.list()).toHaveLength(2)
+    expect(serve().get(first.id).spaceId).toBe('default')
+    expect(serve().get(second.id).spaceId).toBe('studio')
+    expect(daemon.spawns).toHaveLength(0)
+  })
+
+  it('applies an explicit empty space MCP selection on a free chat', async () => {
+    workspace({ mcpServers: [] })
+    const chat = await service.create('claude', [], false, { spaceId: 'studio', deferStart: true })
+    expect(chat.mcpServers).toEqual([])
+    expect(serve().get(chat.id).mcpServers).toEqual([])
+    expect(daemon.spawns).toEqual([])
+  })
+
+  it('allows a chat to override the space MCP selection', async () => {
+    workspace({ mcpServers: ['stage'] })
+    const chat = await service.create('claude', [], false, { spaceId: 'studio', mcpServers: ['reports'], deferStart: true })
+    expect(chat.mcpServers).toEqual(['reports'])
+    expect(store.get(chat.id)?.mcpServers).toEqual(['reports'])
+    expect(chat.spaceId).toBe('studio')
+  })
+
+  it('keeps a custom workspace through restart and message dispatch', async () => {
+    workspace()
+    const chat = await service.create('claude', [root], false, { spaceId: 'studio', deferStart: true })
+    service = serve()
+    await service.continue(chat.id)
+    await service.send(chat.id, 'proofread')
     await settle()
-    // Going on with the live agent leaves it as it is.
-    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'resume' })
-    expect(daemon.spawns).toHaveLength(1)
-    await service.stop(started.id)
-    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'resume' })
-    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--resume', sessionArg(first)]))
+    expect(service.get(chat.id).spaceId).toBe('studio')
+    expect(store.get(chat.id)?.spaceId).toBe('studio')
+    expect(service.messages(chat.id)[0]?.text).toBe('proofread')
+    expect(service.stages(chat.id)).toHaveLength(1)
+    expect(service.list().map(item => item.id)).toEqual([chat.id])
+  })
+
+  it('rejects a missing space without opening a chat or process', async () => {
+    workspace()
+    await expect(service.create('claude', [root], false, { spaceId: 'missing', deferStart: true }))
+      .rejects.toMatchObject({ reason: 'space-not-found' })
+    expect(store.list()).toEqual([])
     expect(service.list()).toEqual([])
-    await expect(service.continue(started.id)).rejects.toMatchObject({ reason: 'task-conversation' })
-    await expect(service.handoff(started.id, 'codex', '', true)).rejects.toMatchObject({ reason: 'task-conversation' })
-    await expect(service.delete(started.id)).rejects.toMatchObject({ reason: 'task-conversation' })
+    expect(daemon.spawns).toEqual([])
+    expect(projects.recent()).toEqual([])
   })
 
-  it('drops a previous reasoning override when the next task stage selects another model', async () => {
-    const first = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: 'sonnet', effort: 'high' })
-    await service.stop(first.id)
-    const next = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: 'haiku' })
-    expect(next.chatOptions).toMatchObject({ model: 'haiku', effort: null })
-    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'haiku']))
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--effort')
+  it('inherits a parent space for a helper', async () => {
+    workspace()
+    const parent = await service.create('claude', [root], false, { spaceId: 'studio', deferStart: true })
+    const child = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
+    expect(child.spaceId).toBe(parent.spaceId)
+    expect(service.helper(parent.id)?.id).toBe(child.id)
+    expect(child.projectPaths).toEqual(parent.projectPaths)
+    expect(store.get(child.id)?.spaceId).toBe('studio')
   })
 
-  it('can explicitly return a task stage to the agent and model defaults', async () => {
-    const first = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: 'sonnet', effort: 'high' })
-    await service.stop(first.id)
-    const next = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: null, effort: null })
-    expect(next.chatOptions).toMatchObject({ model: null, effort: null })
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--model')
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--effort')
-  })
-
-  it('keeps a plan-only stage read-only across a core restart, and keeps its plan when asked', async () => {
-    const web = mkdtempSync(path.join(root, 'web-'))
-    const planning = await service.startForTask(task, { cwd: root, extraDirs: [web], planOnly: true, session: 'new', allowBypass: true })
-    const args = daemon.spawns.at(-1)!.args
-    expect(args).toEqual(expect.arrayContaining(['--permission-mode', 'plan', '--disallowedTools', `Edit(/${realpathSync(root)}/**),Edit(/${realpathSync(web)}/**)`]))
-    expect(args).not.toContain('--allow-dangerously-skip-permissions')
-    const [stage] = service.stages(planning.id)
-    expect(stage?.planOnly).toBe(true)
-
-    service = serve()
-    await service.reconcile((await daemon.request('list', {})).sessions)
-    daemon.emit(planning.sessionId!, exitPlanMode('plan-1'))
-    await settle()
-    await expect(service.respond(planning.id, 'plan-1', { decision: 'allow' })).rejects.toMatchObject({ reason: 'plan-only' })
-    expect(await service.savePlan(planning.id, stage!.id, 'plan-1')).toEqual({ markdown: '# Plan', agent: 'claude' })
-    expect(daemon.written(planning.sessionId!).at(-1)).toMatchObject({ response: { request_id: 'plan-1', response: { behavior: 'deny' } } })
-  })
-
-  it('starts a Claude stage moved to another folder from a handoff rather than resuming it', async () => {
-    const worktree = mkdtempSync(path.join(root, 'wt-'))
-    const planning = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: true, session: 'new' })
-    await service.send(planning.id, 'hello')
-    await settle()
-    await service.stop(planning.id)
-    const moved = await service.startForTask(task, { cwd: worktree, extraDirs: [], planOnly: false, session: 'resume' })
-    expect(moved.workspacePath).toBe(realpathSync(worktree))
-    const args = daemon.spawns.at(-1)!.args
-    expect(args).not.toContain('--resume')
-    expect(args).toEqual(expect.arrayContaining(['--allowedTools', expect.stringContaining('handoffs')]))
-    const sessionId = service.get(moved.id).sessionId!
-    expect(JSON.stringify(daemon.written(sessionId))).toContain('请先阅读 Conclave 移交文件')
-    expect(service.stages(moved.id).map((each) => each.planOnly)).toEqual([true, false])
-  })
-
-  it('hands the chat to another agent the task goes on with, with a word from the user', async () => {
-    const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
-    await service.send(started.id, 'Build an API')
-    await settle()
-    const codex = await codexOpens(service.startForTask({ ...task, agent: 'codex' }, {
-      cwd: root, extraDirs: [], planOnly: false, session: 'resume', handoffNote: 'Check the tests'
-    }))
-    expect(codex.agent).toBe('codex')
-    const handed = handoffFile(codex.sessionId!)
-    expect(handed).toContain('Build an API')
-    expect(handed).toContain('Check the tests')
-    // A stage of its own starts afresh, with nothing handed on.
-    await service.stop(started.id)
-    const fresh = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
-    expect(JSON.stringify(daemon.written(fresh.sessionId!))).not.toContain('移交文件')
-  })
-
-  it('goes on with the same Claude session when only another directory is added', async () => {
-    const web = mkdtempSync(path.join(root, 'web-'))
-    const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
-    const first = daemon.spawns.at(-1)!.args
-    await service.send(started.id, 'hello')
-    await settle()
-    const regrouped = await service.startForTask(task, { cwd: root, extraDirs: [web], planOnly: false, session: 'resume' })
-    expect(regrouped.projectPaths).toEqual([realpathSync(root), realpathSync(web)])
-    expect(daemon.spawns).toHaveLength(2)
-    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--resume', sessionArg(first), '--add-dir', realpathSync(web)]))
-    expect(JSON.stringify(daemon.written(service.get(started.id).sessionId!))).not.toContain('请先阅读 Conclave 移交文件')
+  it('keeps a space until its conversation has been removed', async () => {
+    const { catalog, space } = workspace()
+    const chat = await service.create('claude', [root], false, { spaceId: space.id, deferStart: true })
+    expect(() => catalog.remove('workbench_spaces_v2', space.id)).toThrow('space-in-use')
+    expect(catalog.spaces().map(s => s.id)).toContain(space.id)
+    await service.delete(chat.id)
+    catalog.remove('workbench_spaces_v2', space.id)
+    expect(catalog.spaces().map(s => s.id)).toEqual(['default'])
+    expect(store.get(chat.id)).toBeNull()
   })
 
   it('restarts an idle chat agent on its session to give it the additional projects, the primary kept', async () => {
@@ -1328,16 +1288,17 @@ describe('ConversationService', () => {
     await expect(service.setAdditionalProjects(working.id, [web])).rejects.toMatchObject({ reason: 'chat-busy' })
     const scratch = await service.create('claude', [])
     await expect(service.setAdditionalProjects(scratch.id, [web])).rejects.toMatchObject({ reason: 'managed-workspace' })
-    const started = await service.startForTask(task, { cwd: web, extraDirs: [], planOnly: false, session: 'new' })
+    const started = store.create('claude', web, [web], undefined, {}, { id: 'old', title: 'History' })
     await expect(service.setAdditionalProjects(started.id, [root])).rejects.toMatchObject({ reason: 'task-conversation' })
   })
 
-  it('deletes a task\'s chat with its task, logs and all', async () => {
-    const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
-    await service.deleteForTask(task.id)
-    expect(() => service.get(started.id)).toThrow(expect.objectContaining({ reason: 'conversation-not-found' }))
-    expect(existsSync(path.join(root, 'sessions', started.id))).toBe(false)
-    await service.deleteForTask('no-such-task')
+  it('deletes an empty space chat without touching its project', async () => {
+    workspace()
+    const draft = await service.create('claude', [root], false, { spaceId: 'studio', deferStart: true })
+    await service.delete(draft.id)
+    expect(store.get(draft.id)).toBeNull()
+    expect(existsSync(root)).toBe(true)
+    expect(service.list()).toEqual([])
   })
 
   it('takes a running chat stage back after core restarts', async () => {

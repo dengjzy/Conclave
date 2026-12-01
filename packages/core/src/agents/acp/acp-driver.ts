@@ -8,7 +8,6 @@ import { markKeptImages, keepImageBlocks, stripImageBytes } from '../../image-fr
 import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage, type TurnSignal } from '../../chat-driver'
 import { Rejection } from '../../rejection'
 import { referencePathIn } from '../../reference-paths'
-import { startNote } from '../../agent-prompt'
 import { withoutCost } from '../../model-metering'
 import type { AcpDialect } from './acp-dialect'
 import { AcpConfig, valuesOf, type AcpOptionValue } from './acp-schema'
@@ -240,7 +239,7 @@ export class AcpDriver implements ChatDriver {
         ...(this.options.resume ? { sessionId: this.options.resume } : {}),
         // Only where the agent says it takes them; one that does not is given them otherwise, as
         // Cursor is on its command line, and reads them by their paths either way.
-        ...(this.roots().length && this.directories ? { additionalDirectories: this.roots() } : {}),
+        ...(this.options.extraDirs.length && this.directories ? { additionalDirectories: this.options.extraDirs } : {}),
         mcpServers: [
           ...(mcp && !this.dialect.ownMcpOnCommand ? [{ name: RESERVED_MCP_SERVER_NAME, command: mcp.command, args: mcp.args, env: acpEnv(mcp.env) }] : []),
           ...(this.options.userMcp ?? []).map((server) => server.type === 'stdio'
@@ -289,16 +288,10 @@ export class AcpDriver implements ChatDriver {
     const logged = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', base)
     // ACP has no system prompt, so the start note goes ahead of the process's first prompt, and
     // only on the wire: the chat, its search and its handoffs show the message alone.
-    const start = this.turns === 0 ? [startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase }), this.dialect.startNote?.(this.options, { directories: this.directories })].filter(Boolean).join('\n\n') : null
+    const start = this.turns === 0 ? [this.options.instructions, this.dialect.startNote?.(this.options, { directories: this.directories })].filter(Boolean).join('\n\n') : null
     const note = start ? `${start}\n\n` : ''
     const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', { ...base, prompt: [{ type: 'text', text: `${note}${text}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))] })
     return { wire, logged }
-  }
-
-  // The folders the session works in besides its own: the conversation's other projects, and the
-  // user's vault where the stage may write it.
-  private roots(): string[] {
-    return [...this.options.extraDirs, ...(this.options.knowledgeBase?.write ? [this.options.knowledgeBase.path] : [])]
   }
 
   setOption(option: ChatOption, value: string): unknown[] {

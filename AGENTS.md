@@ -1,20 +1,20 @@
 # Conclave
 
-Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture diagram and implementation details.
+Matter and workflow manager for multi-agent work. See docs/ARCHITECTURE.md for the architecture diagram and implementation details.
 
 ## Process boundaries
 
-- **daemon** owns every agent process and PTY. **core** owns tasks, git and persistence, and serves the built Web client over HTTP. **web** is a browser client only, and so is core's MCP server (`mcp-main.ts`), a process of its own that agents start.
+- **daemon** owns every agent process and PTY. **core** owns workflows, git and persistence, and serves the built Web client over HTTP. **web** is a browser client only, and so is core's MCP server (`mcp-main.ts`), a process of its own that agents start.
 - **web** uses React, Vite, xterm.js and CodeMirror. It calls core over WebSocket; task logic, git and PTY ownership stay out of the client. Closing a browser tab must not stop an agent.
 - Native modules (node-pty) load only in the daemon, which runs on plain Node. core and web must stay free of Electron imports.
-- Conclave does not host or proxy an embedded browser. Running the Web client does not create embedded browser tabs; agents use their own native browser capabilities or user-configured MCP servers directly (`packages/protocol` retains legacy wire constants only for compatibility).
+- Conclave does not host or proxy an embedded browser. Running the Web client does not create embedded browser tabs; agents use their own native browser capabilities or user-configured MCP servers directly.
 
 ## Protocol
 
 - `packages/protocol` is the single source of truth. Define a new RPC method or notification there as a zod schema, then implement it in `core/src/rpc-handlers.ts`.
 - Clients and core can be on different versions. Adding an optional field is safe. A breaking change bumps `PROTOCOL_VERSION`, or `DAEMON_PROTOCOL_VERSION` for the daemon wire.
 - Index `rpcSchemas` / `daemonSchemas` with a generic method name. Indexing the raw `rpcMethods` widens to a union of every schema.
-- Status rules live in `checkMove` / `checkStart` / `manualMoves`. The UI calls them; it never re-encodes the rules.
+- Run and step transitions live in core. Web submits commands through the typed protocol and renders the resulting state.
 - What an agent is and can do lives in its descriptor (`protocol/src/agents`) and adapter (`core/src/agents`); code elsewhere asks those, never `agent === '<id>'`. See docs/ARCHITECTURE.md, 新增 Agent.
 
 ## Safety
@@ -63,8 +63,8 @@ To try the app by hand, run it against the test home instead of the user's real 
 | Type assertion ceiling (`as T` ratchet) | L2 | `scripts/lint-arch.mjs` (`ratchet-type-assertions`) |
 | Theme tokens only (no new web hex colors outside `styles.css`) | L2 | `scripts/lint-arch.mjs` (`ratchet-hardcoded-colors`) |
 | Feature Map / `CORE_FEATURES` / `self:smoke` synchronization | L2 | `scripts/lint-arch.mjs` (`feature-map-sync`), `.githooks/pre-commit` |
-| Test integrity (no test shrink, skips, assertionless tests, or new relative `vi.mock`) | L2 | `scripts/self-test-policy.mjs`, `packages/core/src/test-author.ts` |
-| Worktree, contract-trust, and flow safety invariants | L3 | `*-invariants.test.ts`, `pnpm test` |
+| Test integrity (no test shrink, skips, assertionless tests, or new relative `vi.mock`) | L2 | `scripts/self-test-policy.mjs` |
+| Worktree, lease, Gate, and run safety invariants | L3 | `*-invariants.test.ts`, `pnpm test` |
 | End-to-end runtime & browser verification | L3 | `scripts/self-smoke.mjs`, `.agents/skills/verify-conclave/SKILL.md` |
 
 ## Release

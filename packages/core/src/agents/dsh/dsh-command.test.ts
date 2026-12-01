@@ -66,8 +66,8 @@ describe('DSH launch configuration', () => {
   it('locks planning and read-only stages and gives the knowledge base only its configured access', () => {
     expect(dshRuntimeConfig({ ...launch, planOnly: { dirs: ['/project', '/extra'] }, allowBypass: true, preferred: { permissionMode: 'bypass' } })).toMatchObject({ mode: 'plan', lock: 'plan', allowBypass: false, noEdit: ['/project', '/extra'] })
     expect(dshRuntimeConfig({ ...launch, readOnly: { dirs: ['/project'] }, preferred: { permissionMode: 'acceptEdits' } })).toMatchObject({ mode: 'readOnly', lock: 'readOnly' })
-    expect(dshRuntimeConfig({ ...launch, knowledgeBase: { path: '/vault', write: false } })).toMatchObject({ workDirs: ['/extra'], noEdit: ['/vault'] })
-    expect(dshRuntimeConfig({ ...launch, knowledgeBase: { path: '/vault', write: true } })).toMatchObject({ workDirs: ['/extra', '/vault'], noEdit: [] })
+    expect(dshRuntimeConfig({ ...launch, references: ['/vault'] })).toMatchObject({ workDirs: ['/extra'], noEdit: ['/vault'] })
+    expect(dshRuntimeConfig({ ...launch, extraProjects: ['/extra', '/vault'] })).toMatchObject({ workDirs: ['/extra', '/vault'], noEdit: [] })
   })
 
   it('accepts the minimum version and above, and offers the matching installation on each host platform', () => {

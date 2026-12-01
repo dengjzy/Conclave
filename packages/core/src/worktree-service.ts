@@ -1,9 +1,9 @@
 import { readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { checkCleanWorktree, shortTaskId, type Conversation, type ManagedWorktree, type Task, type WorktreeCleanResult } from '@conclave/protocol'
+import { checkCleanWorktree, worktreeOwnerPrefix, type Conversation, type ManagedWorktree, type TaskStatus, type WorktreeCleanResult } from '@conclave/protocol'
 import { gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
-import { originDefault } from './task-start'
+import { originDefault } from './worktree-start'
 import { execFileAsync } from './hidden-exec'
 
 
@@ -12,14 +12,14 @@ const SIZE_TTL_MS = 10 * 60 * 1000
 const PLANNING = '.planning'
 
 // What cleaning needs of the tasks: who owns a worktree, and letting go of it.
+type CheckoutOwner = {
+  id: string
+  status: TaskStatus
+  repos: { worktreePath: string | null }[]
+}
+
 export type WorktreeTasks = {
-  list(): Task[]
-  // Tasks whose agent is open in their worktrees: a terminal still running, or a chat mid-turn.
-  inUse(): Promise<ReadonlySet<string>>
-  // Stops the task's idle chat agent, whose folder is about to go; refuses one at work.
-  releaseAgent(taskId: string): Promise<void>
-  // The task no longer has the worktree; running it again lays it out anew from its branch.
-  forgetWorktree(taskId: string, worktreePath: string): void
+  list(): CheckoutOwner[]
 }
 
 // The conversations outside any task, whose projects may be worktrees Conclave laid out for them.
@@ -146,7 +146,7 @@ export class WorktreeService {
         continue
       }
       try {
-        results.push(this.gitRemoval ? await this.gitRemoval([worktree.path], () => this.remove(worktree, task)) : await this.remove(worktree, task))
+        results.push(this.gitRemoval ? await this.gitRemoval([worktree.path], () => this.remove(worktree)) : await this.remove(worktree))
       } catch (error) {
         results.push({ path: worktree.path, removed: false, reason: error instanceof Rejection ? error.reason : 'worktree-failed' })
       }
@@ -155,17 +155,15 @@ export class WorktreeService {
     return results
   }
 
-  private async remove(worktree: ManagedWorktree, task: Task | null): Promise<WorktreeCleanResult> {
+  private async remove(worktree: ManagedWorktree): Promise<WorktreeCleanResult> {
     try {
       if (this.runUses(worktree.path)) throw new Rejection('worktree-in-use')
-      if (task) await this.tasks.releaseAgent(task.id)
       // Without force: git refuses, again, a worktree that holds changes after all.
       await execFileAsync('git', ['-C', worktree.path, 'worktree', 'remove', worktree.path])
     } catch (error) {
       const reason = error instanceof Rejection ? error.reason : 'worktree-failed'
       return { path: worktree.path, removed: false, reason }
     }
-    if (task) this.tasks.forgetWorktree(task.id, worktree.path)
     this.sizes.delete(worktree.path)
     // Folders Conclave made for it go when nothing else is left in them.
     for (let dir = path.dirname(worktree.path); dir.startsWith(this.root + path.sep); dir = path.dirname(dir)) {
@@ -177,15 +175,15 @@ export class WorktreeService {
   private async inspectAll(): Promise<ManagedWorktree[]> {
     const tasks = this.tasks.list()
     const listing = new Map(tasks.flatMap((task) => task.repos.flatMap((repo) => (repo.worktreePath ? [[repo.worktreePath, task.id] as const] : []))))
-    const byShortId = new Map(tasks.map((task) => [shortTaskId(task.id), task.id]))
+    const byShortId = new Map(tasks.map((task) => [worktreeOwnerPrefix(task.id), task.id]))
     // Conversations keep their projects by real path.
     const conversations = this.conversations.list()
-    const [found, busy] = await Promise.all([folders(this.root), this.tasks.inUse()])
+    const found = await folders(this.root)
     return Promise.all(found.map(async (folder) => {
       const taskId = listing.get(folder.dir) ?? byShortId.get(folder.shortId) ?? null
-      const real = taskId ? folder.dir : await realpath(folder.dir).catch(() => folder.dir)
-      const conversation = taskId ? undefined : conversations.find((each) => each.projectPaths.includes(real))
-      const inUse = this.runUses(folder.dir) || (taskId !== null ? busy.has(taskId) : conversation?.chat?.turn === 'running')
+      const real = await realpath(folder.dir).catch(() => folder.dir)
+      const conversation = conversations.find((each) => each.projectPaths.includes(real))
+      const inUse = this.runUses(folder.dir) || conversation?.chat?.turn === 'running'
       return { ...(await this.inspect(folder, taskId)), conversationId: conversation?.id ?? null, inUse }
     }))
   }

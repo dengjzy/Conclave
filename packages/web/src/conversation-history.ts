@@ -1,4 +1,4 @@
-import { AGENT_KINDS, isHelper, type AgentKind, type Conversation } from '@conclave/protocol'
+import { AGENT_KINDS, canReuseConversation, type AgentKind, type Conversation } from '@conclave/protocol'
 import { getLocale, t } from './i18n'
 import { agentLabel } from './labels'
 import type { Preferences } from './preferences'
@@ -15,7 +15,7 @@ export const historyKey = (entry: ConversationHistoryEntry): string => `${entry.
 
 export function conversationHistory(conversations: Record<string, Conversation>): ConversationHistoryEntry[] {
   return Object.values(conversations)
-    .filter((conversation) => !isHelper(conversation) && !conversation.taskId && !conversation.routineId && !conversation.discussionId && !conversation.squadRunId && !conversation.parentConversationId && conversation.deletion?.state !== 'running')
+    .filter((conversation) => canReuseConversation(conversation) && conversation.deletion?.state !== 'running')
     .map((value) => ({ kind: 'single', value }))
 }
 

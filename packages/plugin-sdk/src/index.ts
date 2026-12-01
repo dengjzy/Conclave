@@ -18,3 +18,6 @@ export {
   WorkbenchPublisherSpec,
   WorkbenchTargetKind
 } from '../../protocol/src/workbench.js'
+export { Resource, ResourceConnector } from '../../protocol/src/resource.js'
+export { WorkflowDefinition } from '../../protocol/src/workflow.js'
+export { WorkbenchSpaceV2 } from '../../protocol/src/workflow-space.js'

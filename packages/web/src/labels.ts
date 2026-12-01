@@ -1,44 +1,8 @@
 import { getLocale, localized, t } from './i18n'
-import { agentDescriptor, type AgentKind, type SourceFailure, type SourceProblem, type TaskStatus } from '@conclave/protocol'
-
-export const STATUS_LABEL: Record<TaskStatus, string> = localized(() => ({
-  pending: t('labels.pending'),
-  running: t('TaskActivity.running'),
-  review: t('SquadWorkPanel.awaitingReview'),
-  done: t('ChatTodos.completed'),
-  abandoned: t('ChatRequestCards.cancelled')
-}))
-
-export const STATUS_HINT: Record<TaskStatus, string> = localized(() => ({
-  pending: t('labels.notAssignedToAgentYet'),
-  running: t('labels.agentIsExecuting'),
-  review: t('labels.agentFinishedReviewTheResultThenAcceptRequest'),
-  done: t('labels.resultAcceptedDependentTasksCanNowRun'),
-  abandoned: t('labels.cancelledCanBeReopened')
-}))
+import { agentDescriptor, type AgentKind } from '@conclave/protocol'
 
 export function agentLabel(kind: AgentKind): string {
   return agentDescriptor(kind).label
-}
-
-const SOURCE_FAILURE_TEXT: Record<SourceFailure, string> = localized(() => ({
-  'not-configured': t('labels.notConfiguredOrNotSignedIn'),
-  'invalid-settings': t('labels.invalidSettings'),
-  'auth-failed': t('labels.authenticationFailedAccountOrTokenIsInvalidOr'),
-  forbidden: t('labels.noPermissionToAccessTheseIssues'),
-  'bad-query': t('labels.invalidFilterQuery'),
-  'not-found': t('labels.issueNotFoundItMayBeDeletedOr'),
-  'request-failed': t('labels.cannotConnect'),
-  'response-too-large': t('labels.responseIsTooLargeAndWasRejected'),
-  'login-cancelled': t('labels.signInCancelled'),
-  'login-timeout': t('labels.signInEndedAfterWaitingTooLong')
-}))
-
-// The tracker's own words say which part is wrong, or what the network did.
-export function sourceProblemText(problem: SourceProblem): string {
-  const text = SOURCE_FAILURE_TEXT[problem.code]
-  const specific = ['invalid-settings', 'bad-query', 'request-failed'].includes(problem.code)
-  return specific ? `${text}（${problem.message}）` : text
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
@@ -55,7 +19,6 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'squad-schedule-unsupported': t('labels.schedulingSquadTasksIsNotSupportedYet'),
   'read-only-workspace': t('labels.thisMemberCanOnlyReadTheWorkspaceAssign'),
 
-  ...Object.fromEntries(Object.entries(SOURCE_FAILURE_TEXT).map(([code, text]) => [`source-${code}`, text])),
   'source-already-imported': t('labels.thisIssueHasAlreadyBeenImportedAsA'),
   'attachment-not-image': t('labels.onlyPngJpegGifAndWebpImagesAre'),
   'attachment-too-many-pixels': t('labels.imageDimensionsExceed40MillionPixelsOr16384'),

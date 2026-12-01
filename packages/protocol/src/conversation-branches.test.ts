@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkEditAdditionalProjects, checkSwitchBranch } from './conversation'
+import { canHaveHelper, canReuseConversation, checkEditAdditionalProjects, checkSwitchBranch, Conversation } from './conversation'
 
 describe('checkSwitchBranch', () => {
   const conversation = { taskId: null, sessionId: null, chat: null }
@@ -29,4 +29,17 @@ describe('checkEditAdditionalProjects', () => {
     expect(checkEditAdditionalProjects({ ...conversation, taskId: 't' })).toBe('task-conversation')
     expect(checkEditAdditionalProjects({ ...conversation, managedWorkspace: true })).toBe('managed-workspace')
   })
+})
+
+it('keeps workflow-owned conversations out of free chat configuration and helpers', () => {
+  const chat = Conversation.parse({
+    id: '3669cc8c-a010-4804-ba6a-40d29557fe13', title: 'Review', titleLocked: true,
+    agent: 'claude', workspacePath: '/lab', projectPaths: [], managedWorkspace: true,
+    sessionId: null, createdAt: 1, updatedAt: 1
+  })
+  expect(canReuseConversation(chat)).toBe(true)
+  expect(canHaveHelper(chat)).toBe(true)
+  const step = Conversation.parse({ ...chat, workflowManaged: true })
+  expect(canReuseConversation(step)).toBe(false)
+  expect(canHaveHelper(step)).toBe(false)
 })

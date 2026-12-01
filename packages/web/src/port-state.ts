@@ -1,7 +1,7 @@
+import type { Conversation, ListeningPort, PortList, RpcConnection, Terminal } from '@conclave/protocol'
 import { t } from './i18n'
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import type { Conversation, ListeningPort, PortList, RpcConnection, Task, Terminal } from '@conclave/protocol'
 import { perform, useCore } from './core-store'
 
 export const usePorts = create<{ list: PortList; loading: boolean }>()(() => ({ list: { ports: [], problem: null }, loading: true }))
@@ -43,14 +43,13 @@ export function portUrl(port: Pick<ListeningPort, 'address' | 'port'>): string {
   return `http://${host}:${port.port}/`
 }
 
-export function portGroups(ports: readonly ListeningPort[], tasks: Record<string, Task>, conversations: Record<string, Conversation>, terminals: readonly Terminal[]): Array<{ id: string; title: string; conversation: Conversation | undefined; ports: ListeningPort[] }> {
+export function portGroups(ports: readonly ListeningPort[], conversations: Record<string, Conversation>, terminals: readonly Terminal[]): Array<{ id: string; title: string; conversation: Conversation | undefined; ports: ListeningPort[] }> {
   const groups = new Map<string, { id: string; title: string; conversation: Conversation | undefined; ports: ListeningPort[] }>()
   for (const port of ports) {
-    const task = port.taskId ? tasks[port.taskId] : undefined
     const conversation = port.conversationId ? conversations[port.conversationId] : undefined
     const terminal = terminals.find((each) => each.id === port.terminalId)
-    const id = port.taskId ?? port.conversationId ?? port.terminalId ?? port.sessionId
-    const group = groups.get(id) ?? { id, title: task?.title ?? conversation?.title ?? terminal?.title ?? t('SettingsPage.terminal'), conversation, ports: [] }
+    const id = port.conversationId ?? port.terminalId ?? port.sessionId
+    const group = groups.get(id) ?? { id, title: conversation?.title ?? terminal?.title ?? t('SettingsPage.terminal'), conversation, ports: [] }
     group.ports.push(port)
     groups.set(id, group)
   }

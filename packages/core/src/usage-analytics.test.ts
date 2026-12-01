@@ -3,7 +3,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AgentAccounts, ConversationStage } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { UsageAnalytics } from './usage-analytics'
 import { usageEvent } from './usage-events'
 
@@ -15,7 +15,7 @@ const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanups.splice(0)) await close() })
 async function setup(stages: ConversationStage[] = []) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'conclave-usage-ledger-')), file = path.join(root, 'conclave.db')
-  const tasks = new TaskStore(file)
+  const tasks = new CoreDatabase(file)
   const ledger = new UsageAnalytics(file, { roots: () => [{ agent: 'claude', home: root }], opencode: () => [], accounts: () => accounts,
     stages: () => stages, changed: () => {} }, () => now)
   cleanups.push(async () => { await ledger.close(); tasks.close(); await rm(root, { recursive: true, force: true }) })

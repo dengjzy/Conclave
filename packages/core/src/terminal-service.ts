@@ -55,7 +55,7 @@ type TerminalPurpose = NonNullable<Terminal['purpose']>
 // A command Conclave runs for a project rather than for the agent: its own tab title and environment.
 export type RunOptions = { title?: string; env?: Record<string, string>; purpose?: TerminalPurpose }
 
-// Rows live in `terminals`, which TaskStore's migrations create. They outlive a core restart
+// Rows live in `terminals`, which the core database migrations create. They outlive a core restart
 // because the daemon keeps the shells running; reconcile drops the ones it no longer has.
 export class TerminalService {
   private readonly db: DatabaseSync

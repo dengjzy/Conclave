@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AGENT_KINDS, ChatSettings, knowledgeBaseKind } from '@conclave/protocol'
+import { AGENT_KINDS, ChatSettings } from '@conclave/protocol'
 import { ChatSettingsStore } from './chat-settings'
 
 const defaultConcurrency = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, 6]))
@@ -22,24 +22,24 @@ describe('ChatSettingsStore', () => {
 
   it('suggests the next message and lets scheduled runs edit, unless the user changed that, and keeps it', async () => {
     const store = new ChatSettingsStore(file, (settings) => changes.push(settings))
-    expect(await store.load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await store.load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
 
     await store.update({ promptSuggestions: false })
     await store.update({ unattendedMode: 'bypass' })
     expect(changes).toEqual([
-      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true },
-      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true }
+      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true },
+      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true }
     ])
 
     const reopened = new ChatSettingsStore(file, () => {})
-    expect(await reopened.load()).toEqual({ promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await reopened.load()).toEqual({ promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
   })
 
   it('falls back to the default for a file it cannot read', async () => {
     writeFileSync(file, '{"promptSuggestions": "nope", "unattendedMode": "yolo"}')
-    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
     writeFileSync(file, 'not json')
-    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
   })
 
   it('keeps per-agent limits when another agent changes, and rejects invalid limits', async () => {
@@ -93,34 +93,30 @@ describe('ChatSettingsStore', () => {
     expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ titleNaming: 'first', promptSuggestions: false })
   })
 
-  it('loads the existing knowledge base as Obsidian', async () => {
-    writeFileSync(file, JSON.stringify({ knowledgeBase: { path: '/notes/vault', write: true } }))
+  it('reads v18 settings with retired fields', async () => {
+    writeFileSync(file, JSON.stringify({ knowledgeBase: { path: '/notes', write: true }, readHistory: false }))
     const settings = await new ChatSettingsStore(file, () => {}).load()
-    expect(settings.knowledgeBase).toEqual({ path: '/notes/vault', write: true })
-    expect(knowledgeBaseKind(settings.knowledgeBase!)).toBe('obsidian')
+    expect(settings).not.toHaveProperty('knowledgeBase')
+    expect(settings.readHistory).toBe(false)
   })
 
-  it.each(['markdown', 'obsidian'] as const)('persists %s mode and keeps it for an older client changing write access', async (kind) => {
-    const store = new ChatSettingsStore(file, () => {})
-    await store.load()
-    await store.update({ knowledgeBase: { path: '/notes', write: true, kind } })
-    expect((await new ChatSettingsStore(file, () => {}).load()).knowledgeBase).toEqual({ path: '/notes', write: true, kind })
-    await store.update({ knowledgeBase: { path: '/notes', write: false } })
-    expect(store.current().knowledgeBase).toEqual({ path: '/notes', write: false, kind })
-    expect((await new ChatSettingsStore(file, () => {}).load()).knowledgeBase).toEqual({ path: '/notes', write: false, kind })
-    await store.update({ knowledgeBase: { path: '/other', write: true } })
-    expect(knowledgeBaseKind(store.current().knowledgeBase!)).toBe('obsidian')
-    await store.update({ knowledgeBase: null, autoArchiveDays: null, resetAnnouncements: true })
-    expect((await new ChatSettingsStore(file, () => {}).load()).knowledgeBase).toBeNull()
+  it.each(['markdown', 'obsidian'])('removes stale %s settings on the next save', async (kind) => {
+    writeFileSync(file, JSON.stringify({ knowledgeBase: { path: '/notes', write: true, kind }, resetAnnouncements: false }))
+    const store = new ChatSettingsStore(file, (settings) => changes.push(settings))
+    expect((await store.load()).resetAnnouncements).toBe(false)
+    await store.update({ wireLog: true })
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).not.toHaveProperty('knowledgeBase')
+    expect(JSON.parse(readFileSync(file, 'utf8'))).not.toHaveProperty('knowledgeBase')
+    expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ resetAnnouncements: false, wireLog: true })
   })
 
-  it('switches formats without losing the folder or read-only choice', async () => {
+  it('updates reset announcements and history independently', async () => {
     const store = new ChatSettingsStore(file, () => {})
     await store.load()
-    await store.update({ knowledgeBase: { path: '/notes', write: false, kind: 'obsidian' } })
-    await store.update({ knowledgeBase: { ...store.current().knowledgeBase!, kind: 'markdown' } })
-    expect(store.current().knowledgeBase).toEqual({ path: '/notes', write: false, kind: 'markdown' })
+    await store.update({ resetAnnouncements: false })
+    expect(store.current().readHistory).toBe(true)
     await store.update({ readHistory: false })
-    expect((await new ChatSettingsStore(file, () => {}).load()).knowledgeBase).toEqual({ path: '/notes', write: false, kind: 'markdown' })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ readHistory: false, resetAnnouncements: false })
   })
 })

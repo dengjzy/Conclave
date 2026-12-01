@@ -13,7 +13,7 @@ export const omp: AgentAdapter = {
   // global omp config says; a yolo config would otherwise skip edits Conclave expects to approve.
   command: (launch) => ({
     command: 'omp',
-    args: ['acp', '--approval-mode', 'write', ...[...launch.extraProjects, ...(launch.knowledgeBase?.write ? [launch.knowledgeBase.path] : [])].flatMap((dir) => ['--add-dir', dir])]
+    args: ['acp', '--approval-mode', 'write', ...launch.extraProjects.flatMap((dir) => ['--add-dir', dir])]
   }),
   permissionModes: Object.keys(ompDialect.modes),
   fallbackMode: 'acceptEdits',

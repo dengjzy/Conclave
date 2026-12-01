@@ -4,7 +4,6 @@ import { z } from 'zod'
 import { CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, todoToolKind, type ApprovalChoice, type ChatDecision, type ChatImage, type ChatModel, type ChatOption, type ChatTodo, type ChatTurnActivity, type ChatTurnState } from '@conclave/protocol'
 import { conclaveReadTools } from '../../agent-command'
 import { offeredCommand } from '../../agent-commands'
-import { startNote } from '../../agent-prompt'
 import { ConclaveRequests } from '../../conclave-requests'
 import { claudeGrants } from '../../approval-choices'
 import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
@@ -192,7 +191,7 @@ export class ZCodeAppServer implements ChatDriver {
     if (!this.ready() || !this.sessionId) throw new Rejection('chat-starting', 'ZCode 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'ZCode 正在处理上一条消息')
     if (this.changing()) throw new Rejection('chat-option-changing', '请等待 ZCode 确认配置变更')
-    const note = this.turns === 0 ? startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase }) : null
+    const note = this.turns === 0 ? this.options.instructions : null
     const wired = note ? `${note}\n\n${text}` : text
     if (images.length) {
       if (!this.currentModel()?.images) throw new Rejection('chat-images-unsupported', '当前 ZCode 模型不支持图片输入')
@@ -338,10 +337,8 @@ export class ZCodeAppServer implements ChatDriver {
     return { workspaceKey: this.options.cwd, workspacePath: this.options.cwd }
   }
 
-  // The folders the session works in besides its own: the conversation's other projects, the
-  // reference projects it reads (edits there are refused), and the user's vault.
   private directories(): string[] {
-    return [...new Set([...this.options.extraDirs, ...(this.options.references ?? []), ...(this.options.knowledgeBase ? [this.options.knowledgeBase.path] : [])])]
+    return [...new Set([...this.options.extraDirs, ...(this.options.references ?? [])])]
   }
 
   private mcpServers(): unknown[] {
@@ -627,7 +624,7 @@ export class ZCodeAppServer implements ChatDriver {
     // Conclave's own tools that ask nothing of the user (including retired user_todo_* in saved logs) go through without a card.
     const conclaveTool = request.toolName.startsWith(`mcp__${RESERVED_MCP_SERVER_NAME}__`) ? request.toolName.slice(`mcp__${RESERVED_MCP_SERVER_NAME}__`.length) : null
     const readTool = (conclaveTool !== null && conclaveReadTools().includes(conclaveTool)) || todoToolKind(request.toolName) !== null
-    const fenced = referencePathIn([...(this.options.references ?? []), ...(this.options.knowledgeBase && !this.options.knowledgeBase.write ? [this.options.knowledgeBase.path] : [])], [str(input.file_path), str(input.path)].filter((each): each is string => each !== null))
+    const fenced = referencePathIn(this.options.references ?? [], [str(input.file_path), str(input.path)].filter((each): each is string => each !== null))
     const readOnly = (this.options.planOnly || this.readOnlyChosen) && EDIT_TOOLS.has(request.toolName)
     const title = describeClaudeTool(request.toolName, input) || request.toolName
     if (readTool && allow?.response) { this.owed.set(String(rawId), { id: rawId, result: allow.response }); return }

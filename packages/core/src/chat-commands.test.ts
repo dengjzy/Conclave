@@ -4,12 +4,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MAX_CHAT_COMMANDS, type SavedChatCommand } from '@conclave/protocol'
 import { ChatCommandStore } from './chat-commands'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 describe('ChatCommandStore', () => {
   let root: string
   let database: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let emitted: SavedChatCommand[][]
   let clock: number
   let store: ChatCommandStore
@@ -18,7 +18,7 @@ describe('ChatCommandStore', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-chat-commands-'))
     database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     emitted = []
     clock = 1000
     store = new ChatCommandStore(database, (list) => emitted.push(list), () => clock++)

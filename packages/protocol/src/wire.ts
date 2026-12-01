@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentKind } from './task'
+import { AgentKind } from './agent'
 
 // What passed between Conclave and a chat agent's process, as it went, for the user to debug with:
 // spawn, the command it started with · stdin, a line Conclave wrote · stdout, a line the agent wrote,

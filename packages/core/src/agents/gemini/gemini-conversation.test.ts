@@ -9,13 +9,13 @@ import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
 import { ProjectRegistry } from '../../project-registry'
-import { TaskStore } from '../../task-store'
+import { CoreDatabase } from '../../core-database'
 
 vi.mock('./gemini-cli', () => ({ requireGemini: async () => '/fake/gemini', geminiCatalog: async () => null, geminiSignedIn: async () => true, geminiHome: () => '/unused', geminiAuthType: async () => 'gemini-api-key', detectGemini: async () => null, geminiInstallation: () => null }))
 const Frame = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional() })
 const modes = { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'autoEdit', name: 'Auto Edit' }, { id: 'plan', name: 'Plan' }, { id: 'yolo', name: 'YOLO' }] }
 let root: string
-let tasks: TaskStore
+let tasks: CoreDatabase
 let store: ConversationStore
 let projects: ProjectRegistry
 let daemon: ReturnType<typeof fakeChatDaemon>
@@ -35,7 +35,7 @@ function serve() {
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'conclave-gemini-conversation-'))
   const database = path.join(root, 'conclave.db')
-  tasks = new TaskStore(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
+  tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   mkdirSync(path.join(root, 'attachments'))
   daemon = fakeChatDaemon(); sessions = 0; failNext = false
   service = serve()

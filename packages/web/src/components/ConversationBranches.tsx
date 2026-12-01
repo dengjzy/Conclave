@@ -1,9 +1,12 @@
 import { localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { checkSwitchBranch, type CommitPushResult, type CommitResult, type Conversation, type GitTarget, type ProjectBranches, type ProjectHead } from '@conclave/protocol'
+import {
+  checkSwitchBranch, type Conversation, type GitTarget, type ProjectHead, type CommitPushResult,
+  type CommitResult, type ProjectBranches
+} from '@conclave/protocol'
 import { perform, useCore } from '../core-store'
 import { reasonText } from '../labels'
-import { shortRef } from '../task-starts'
+import { shortRef } from '../git-refs'
 import { BranchStatusDetails } from './BranchStatus'
 import { folderName, HeldBranchNote, holderLabel } from './BranchHolder'
 import { CommitMessageButton } from './CommitMessageButton'

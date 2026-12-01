@@ -4,7 +4,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentDescriptor, modelPrice, type ChatItem, type CostBaseline, type ModelMetering } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { SmallModelStore, EMPTY_BASELINE, estimateSmallModel, smallModelTotals } from './small-model-store'
 import { summarizeDashboard } from './dashboard-stats'
 import { QuickRequests } from './quick-request'
@@ -49,13 +49,13 @@ describe('small-model estimates', () => {
 describe('small-model accounting', () => {
   let root: string
   let database: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: SmallModelStore
 
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-small-models-'))
     database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     store = new SmallModelStore(database, () => NOW)
   })
   afterEach(() => { store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })

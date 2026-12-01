@@ -9,7 +9,7 @@ import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { ProjectRegistry } from './project-registry'
 import { SessionImports } from './session-imports'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 const SESSION = '0b6c1f9e-6a7d-4d0e-9f43-2a51c3e1b001'
 
@@ -29,7 +29,7 @@ const joined = (...parts: Transcript[]): Transcript => ({ entries: parts.flatMap
 describe('SessionImports', () => {
   let root: string
   let project: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   let projects: ProjectRegistry
   let daemon: ReturnType<typeof fakeChatDaemon>
@@ -47,7 +47,7 @@ describe('SessionImports', () => {
     mkdirSync(project)
     mkdirSync(path.join(root, 'attachments'))
     const database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     daemon = fakeChatDaemon()

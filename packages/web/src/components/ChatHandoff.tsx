@@ -1,11 +1,14 @@
 import { t } from '../i18n'
-import { checkTaskHandoff, ChatPermissionMode, type ChatReference, type AgentKind, type ChatModel, type Conversation, type TaskLaunchOptions } from '@conclave/protocol'
+import {
+  ChatPermissionMode, canReuseConversation, type ChatReference, type AgentKind, type ChatModel, type Conversation,
+  type RpcParams
+} from '@conclave/protocol'
 import { resolveModel, useAgentCatalog } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { cancelHandoff, chooseHandoffMode, chooseHandoffModel, proposeHandoff, useHandoffs } from '../chat-handoff'
-import { perform, useCore, useTaskHandoffSupported } from '../core-store'
+import { perform, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
-import { agentLabel, reasonText } from '../labels'
+import { agentLabel } from '../labels'
 import { confirmQuota, modelText } from './AgentQuota'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
 import { AgentIcon } from './icons'
@@ -14,20 +17,16 @@ import { startOptions } from './ConversationActions'
 import { askConfirm } from '../confirm-dialog'
 
 export type ComposerHandoff = {
-  // The agent at work now: a task's, for a task's chat.
   from: AgentKind
   // Others installed here, to hand to; none, and the composer offers no switch.
   targets: readonly AgentKind[]
-  // The agent the next send hands the chat to, with the mode, model and effort it starts in. modes
-  // is empty where the mode is not the user's to pick: an older core, or a task still planned.
   target: {
     agent: AgentKind
     model: ChatModel | undefined
     modes: readonly ChatPermissionMode[]
     mode: ChatPermissionMode | null
-    options: Pick<TaskLaunchOptions, 'permissionMode' | 'model' | 'effort'>
+    options: Pick<RpcParams<'conversations.handoff'>, 'permissionMode' | 'model' | 'effort'>
   } | null
-  // Why it cannot go now (a task's chat waits for its turn to end), or null.
   blocker: string | null
   // A free conversation's agent mid-turn is stopped for it, once the user agrees.
   stopsRunning: boolean
@@ -45,16 +44,12 @@ export function handoffMode(agent: AgentKind, offered: readonly ChatPermissionMo
 // carries out; picking the agent at work again calls it off.
 export function useComposerHandoff(conversation: Conversation): ComposerHandoff {
   const { id } = conversation
-  const task = useCore((s) => (conversation.taskId ? s.tasks[conversation.taskId] : undefined))
-  const tasks = useCore((s) => s.tasks)
-  const taskSupported = useTaskHandoffSupported()
   const modelsSupported = useCore((s) => s.rpc?.features.includes('handoff-model') ?? false)
   const modesSupported = useCore((s) => s.rpc?.features.includes('handoff-mode') ?? false)
   const installed = useInstalledAgents()
   const pending = useHandoffs((s) => s[id])
-  const from = task?.agent ?? conversation.agent
-  // A group chat's member keeps the agent it was added as.
-  const targets = (!task || taskSupported) && !conversation.discussionId && !conversation.helperOf ? installed.filter((agent) => agent !== from) : []
+  const from = conversation.agent
+  const targets = canReuseConversation(conversation) ? installed.filter((agent) => agent !== from) : []
   const picked = pending && targets.includes(pending.agent) ? pending : null
   // An agent the conversation's provider serves goes on on it; another, on its own account.
   const providers = useCore((s) => s.modelProviders)
@@ -62,11 +57,8 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
   const catalog = useAgentCatalog(picked?.agent ?? null, modelsSupported, targetProvider)
   const { model, modelId, effort } = resolveModel(catalog, picked ?? {})
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
-  const dependencies = task ? task.dependsOn.map((other) => tasks[other]).filter((dependency) => dependency !== undefined) : []
-  const found = task ? checkTaskHandoff(task, dependencies, turn) : null
-  const stopsRunning = !task && conversation.sessionId !== null && turn !== 'idle'
-  // A task still planned goes on planning, whoever takes it.
-  const modes = picked && modesSupported && task?.status !== 'pending' ? startModes(picked.agent, model) : []
+  const stopsRunning = conversation.sessionId !== null && turn !== 'idle'
+  const modes = picked && modesSupported ? startModes(picked.agent, model) : []
   const mode = picked && modes.length > 0 ? handoffMode(picked.agent, modes, picked.permissionMode, conversation.chatOptions?.permissionMode) : null
   const target = picked && {
     agent: picked.agent,
@@ -76,7 +68,7 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
     options: { ...(mode ? { permissionMode: mode } : {}), ...(modelsSupported ? { model: modelId ?? null, effort: effort ?? null } : {}) }
   }
   const send = async (note: string, references?: ChatReference[]) => {
-    if (!target || found) return false
+    if (!target) return false
     if (stopsRunning) {
       const confirmed = await askConfirm({
         title: t('ConfirmDialog.warning'),
@@ -88,13 +80,11 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
       if (!confirmed) return false
     }
     if (!targetProvider && !confirmQuota(target.agent, modelText(target.model))) return false
-    const result = task
-      ? await perform((rpc) => rpc.call('tasks.handoff', { id: task.id, agent: target.agent, note, ...(rpc.features.includes('chat-references') ? { references } : {}), ...startOptions(), ...target.options }))
-      : await perform((rpc) => rpc.call('conversations.handoff', { id, agent: target.agent, note, ...(rpc.features.includes('chat-references') ? { references } : {}), stopRunning: stopsRunning, ...startOptions(), ...target.options }))
+    const result = await perform((rpc) => rpc.call('conversations.handoff', { id, agent: target.agent, note, ...(rpc.features.includes('chat-references') ? { references } : {}), stopRunning: stopsRunning, ...startOptions(), ...target.options }))
     if (result) cancelHandoff(id)
     return result !== null
   }
-  return { from, targets, target, blocker: found && reasonText(found, found), stopsRunning, send }
+  return { from, targets, target, blocker: null, stopsRunning, send }
 }
 
 // Who the chat is with, and the switch to another agent; the picked one stands out until it is sent.

@@ -1,10 +1,10 @@
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { parseProcessOwner, PortLabels, type Conversation, type HostedPort, type ListeningPort, type PortList, type PortRef, type Task, type Terminal } from '@conclave/protocol'
+import { parseProcessOwner, PortLabels, type Conversation, type HostedPort, type ListeningPort, type PortList, type PortRef, type Terminal } from '@conclave/protocol'
 import type { SessionHost } from './daemon-client'
 import { Rejection } from './rejection'
 
-type PortContext = { terminals: Terminal[]; conversations: Conversation[]; tasks: Task[] }
+type PortContext = { terminals: Terminal[]; conversations: Conversation[] }
 
 function inside(folder: string, root: string): boolean {
   const relative = path.relative(root, folder)
@@ -23,19 +23,11 @@ export function ownedPorts(ports: readonly HostedPort[], context: PortContext): 
     if (!terminal && !port.canStop) return []
     const cwd = port.cwd ?? terminal?.cwd ?? direct?.workspacePath ?? ''
     let conversation = terminal?.conversationId ? context.conversations.find((each) => each.id === terminal.conversationId) : direct
-    const directTaskId = conversation?.taskId
-    let task = directTaskId ? context.tasks.find((each) => each.id === directTaskId) : undefined
     if (!conversation && !terminal?.conversationId && port.cwd) {
-      const worktrees = context.tasks.filter((each) => each.repos.some((repo) => repo.worktreePath && inside(cwd, repo.worktreePath)))
-      if (worktrees.length === 1) {
-        task = worktrees[0]
-        conversation = context.conversations.find((each) => each.id === task?.conversationId)
-      } else {
-        const shared = context.conversations.filter((each) => !each.taskId && inside(cwd, each.workspacePath))
-        if (shared.length === 1) conversation = shared[0]
-      }
+      const candidates = context.conversations.filter(chat => [chat.workspacePath, ...chat.projectPaths].some(dir => inside(cwd, dir)))
+      if (candidates.length === 1) conversation = candidates[0]
     }
-    return [{ ...port, terminalId: terminal?.id ?? null, conversationId: conversation?.id ?? terminal?.conversationId ?? null, taskId: task?.id ?? conversation?.taskId ?? null, cwd, label: null }]
+    return [{ ...port, terminalId: terminal?.id ?? null, conversationId: conversation?.id ?? terminal?.conversationId ?? null, taskId: conversation?.taskId ?? null, cwd, label: null }]
   })
 }
 
@@ -67,9 +59,8 @@ export class PortService {
       const context = this.context()
       const ports = ownedPorts(await this.daemon.request('portsList', {}), context)
       const folderOf = (port: ListeningPort) => {
-        const task = context.tasks.find((each) => each.id === port.taskId)
         const conversation = context.conversations.find((each) => each.id === port.conversationId)
-        const roots = [...(task?.repos.flatMap((repo) => repo.worktreePath ? [repo.worktreePath] : []) ?? []), ...(conversation?.projectPaths ?? [])]
+        const roots = (conversation?.projectPaths ?? [])
           .filter((root) => inside(port.cwd, root)).sort((a, b) => b.length - a.length)
         return roots[0] ?? port.cwd
       }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { activatedSkillNames, type SkillRef, type SkillRepo, type SkillUpdateCheck } from '@conclave/protocol'
+import { activatedSkillNames, type SkillRepo, type SkillUpdateCheck } from '@conclave/protocol'
 import { perform } from '../core-store'
 import { t, tr } from '../i18n'
 import { Toggle } from './SettingsControls'
@@ -8,13 +8,13 @@ import { askConfirm } from '../confirm-dialog'
 
 const short = (commit: string) => commit.slice(0, 7)
 
-export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { repo: SkillRepo; managed: boolean; fallback: readonly SkillRef[]; onConfigure: () => void }) {
+export function SkillRepoSettings({ repo, managed, onConfigure }: { repo: SkillRepo; managed: boolean; onConfigure: () => void }) {
   const [busy, setBusy] = useState(false)
   const [readme, setReadme] = useState<string | null>(null)
   const [check, setCheck] = useState<SkillUpdateCheck | null>(null)
   const [acknowledged, setAcknowledged] = useState(false)
   const id = useId()
-  const selected = activatedSkillNames(repo, fallback)
+  const selected = activatedSkillNames(repo)
   const unavailable = check ? selected.filter((name) => !check.skills.some((skill) => skill.name === name && skill.problem === null)) : []
   useEffect(() => { setCheck(null); setAcknowledged(false) }, [repo.commit, repo.activation])
   const run = async (action: () => Promise<unknown>) => {
@@ -32,7 +32,7 @@ export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { re
       <div className="settings-row-text">
         <div className="settings-entry-title"><strong>{repo.plugin?.name ?? repo.id}</strong>{managed && <span className="settings-state-pill">{t('SkillsSettingsSection.enabledCount', { count: selected.length, total: repo.skills.length })}</span>}</div>
         <p className="skill-library-url mono" title={repo.url}>{repo.url}</p>
-        {managed && <p className="settings-row-description">{repo.activation ? repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : repo.activation.agents.length ? t('McpSettingsSection.sharedWith', { value1: repo.activation.agents.map(agentLabel).join('、') }) : t('McpSettingsSection.notSharedWithAnyAgent') : t('SkillsSettingsSection.legacyActivation')}</p>}
+        {managed && <p className="settings-row-description">{repo.activation ? repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : repo.activation.agents.length ? t('McpSettingsSection.sharedWith', { value1: repo.activation.agents.map(agentLabel).join('、') }) : t('McpSettingsSection.notSharedWithAnyAgent') : t('McpSettingsSection.notSharedWithAnyAgent')}</p>}
       </div>
       {managed && <button type="button" className="button" disabled={busy} onClick={onConfigure}>{t('SkillsSettingsSection.configure')}</button>}
     </div>
@@ -54,7 +54,7 @@ export function SkillRepoSettings({ repo, managed, fallback, onConfigure }: { re
         })}>{t('ChatQuoteCards.remove')}</button>
       </div>
       {managed ? <>
-        <p className="settings-note">{repo.activation ? `${repo.activation.mode === 'all' ? t('SkillsSettingsSection.enableAll') : t('SkillsSettingsSection.selectSkills')} · ${repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : t('SkillsSettingsSection.specificAgentCount', { count: repo.activation.agents.length })}` : t('SkillsSettingsSection.legacyActivation')}</p>
+        <p className="settings-note">{repo.activation ? `${repo.activation.mode === 'all' ? t('SkillsSettingsSection.enableAll') : t('SkillsSettingsSection.selectSkills')} · ${repo.activation.agents === null ? t('SkillsSettingsSection.allCompatibleAgents') : t('SkillsSettingsSection.specificAgentCount', { count: repo.activation.agents.length })}` : t('McpSettingsSection.notSharedWithAnyAgent')}</p>
         <div className="skill-repo-skills">{repo.skills.map((skill, index) => <div className="skill-selection-row" key={skill.dir}>
           <Toggle labelId={`${id}-${index}`} checked={selected.includes(skill.name)} disabled={busy || skill.problem !== null || repo.activation?.mode === 'all'} onChange={(enabled) => void toggle(skill.name, enabled)} />
           <div><div id={`${id}-${index}`} className="skill-selection-name">{skill.name}</div><div className="skill-selection-description">{skill.problem ?? skill.description}</div></div>

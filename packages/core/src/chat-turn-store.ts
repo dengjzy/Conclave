@@ -29,7 +29,7 @@ type Row = z.infer<typeof Row>
 export const TurnRow = Row.extend({ endedAt: z.number() })
 export type TurnRow = z.infer<typeof TurnRow>
 
-// Rows live in chat_turns and chat_turn_stages, which TaskStore's migrations create. A turn is taken
+// Rows live in chat_turns and chat_turn_stages, which the core database migrations create. A turn is taken
 // as its item comes out of a live stage; a replayed stage puts the same items out again, which
 // changes nothing.
 export class ChatTurnStore {

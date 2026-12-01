@@ -1,15 +1,15 @@
 import { z } from 'zod'
-import { AGENT_KINDS, ChatSettings, KnowledgeBase, TitleNaming, UnattendedMode } from '@conclave/protocol'
+import { AGENT_KINDS, ChatSettings, TitleNaming, UnattendedMode } from '@conclave/protocol'
 import { readJsonIfExists, writePrivateJson } from '@conclave/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
 // message is rarely a good one; scheduled runs let edits through but still ask for
 // anything else; an agent that can drives the user's own browser; agents may read the user's
-// history in Conclave; no knowledge base until the user picks one; nothing archived on its own; the
+// history in Conclave; nothing archived on its own; the
 // resets services announce for everyone shown with the usage. Each field falls back on its own,
 // so one bad value resets nothing else.
 export const DEFAULT_AGENT_CONCURRENCY = 6
-export type ResolvedChatSettings = Omit<Required<ChatSettings>, 'userBrowser' | 'userTodos'>
+export type ResolvedChatSettings = Required<ChatSettings>
 const DEFAULTS = {
   promptSuggestions: true,
   titleNaming: 'first',
@@ -19,7 +19,6 @@ const DEFAULTS = {
   agentConcurrency: Object.fromEntries(AGENT_KINDS.map((kind) => [kind, DEFAULT_AGENT_CONCURRENCY])),
   wireLog: false,
   readHistory: true,
-  knowledgeBase: null,
   autoArchiveDays: null,
   resetAnnouncements: true
 } satisfies ResolvedChatSettings
@@ -32,7 +31,6 @@ const Saved = z.object({
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
   wireLog: z.boolean().catch(DEFAULTS.wireLog),
   readHistory: z.boolean().catch(DEFAULTS.readHistory),
-  knowledgeBase: KnowledgeBase.nullable().catch(DEFAULTS.knowledgeBase),
   autoArchiveDays: ChatSettings.shape.autoArchiveDays.unwrap().catch(DEFAULTS.autoArchiveDays),
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements)
 }).catch(DEFAULTS)
@@ -64,11 +62,6 @@ export class ChatSettingsStore {
   }
 
   async update(patch: Partial<ChatSettings>): Promise<ResolvedChatSettings> {
-    let knowledgeBase = patch.knowledgeBase === undefined ? this.settings.knowledgeBase : patch.knowledgeBase
-    // Older clients send only path and write when changing the write toggle.
-    if (knowledgeBase && knowledgeBase.kind === undefined && knowledgeBase.path === this.settings.knowledgeBase?.path && this.settings.knowledgeBase.kind !== undefined) {
-      knowledgeBase = { ...knowledgeBase, kind: this.settings.knowledgeBase.kind }
-    }
     const next: ResolvedChatSettings = {
       promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
       titleNaming: patch.titleNaming ?? this.settings.titleNaming,
@@ -78,7 +71,6 @@ export class ChatSettingsStore {
       agentConcurrency: { ...this.settings.agentConcurrency, ...patch.agentConcurrency },
       wireLog: patch.wireLog ?? this.settings.wireLog,
       readHistory: patch.readHistory ?? this.settings.readHistory,
-      knowledgeBase,
       autoArchiveDays: patch.autoArchiveDays === undefined ? this.settings.autoArchiveDays : patch.autoArchiveDays,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements
     }

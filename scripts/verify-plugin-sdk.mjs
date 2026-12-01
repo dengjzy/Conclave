@@ -28,7 +28,18 @@ try {
   const configFile = path.join(consumer, 'tsconfig.json')
   const config = JSON.parse(await readFile(configFile, 'utf8'))
   config.compilerOptions.skipLibCheck = false
-  config.include = ['src/main.ts']
+  await writeFile(path.join(consumer, 'src/workflow-contracts.ts'), `import { Resource, ResourceConnector, WorkflowDefinition, WorkbenchSpaceV2 } from '@conclave/plugin-sdk'
+export const space = WorkbenchSpaceV2.parse({ id: 'lab', name: 'Lab', createdAt: 1, updatedAt: 1 })
+export const database: Resource = Resource.parse({
+  id: 'b0fce492-717a-4dc1-8d96-90c7bdccbe27', kind: 'database', label: 'Reports', spaceId: space.id,
+  uriOrPath: 'reports.sqlite', defaultAccess: 'read_only', createdAt: 1, updatedAt: 1,
+  connector: ResourceConnector.parse({ mcpServerName: 'reporting-db' })
+})
+export const review = WorkflowDefinition.parse({
+  id: 'review', name: 'Review', spaceId: space.id, steps: [{ kind: 'gate', key: 'check', title: 'Check', gate: { prompt: 'Publish?' } }]
+})
+`)
+  config.include = ['src/main.ts', 'src/workflow-contracts.ts']
   await writeFile(configFile, JSON.stringify(config, null, 2))
   command(['install', '--ignore-scripts'], consumer)
   command(['run', 'typecheck'], consumer)

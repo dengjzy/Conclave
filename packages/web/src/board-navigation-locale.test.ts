@@ -1,31 +1,53 @@
-import { describe, expect, it } from 'vitest'
-import { guideFor, guideImage, guidePage, guideSettingsSection } from './guide-page'
+import { space, seedSpace, render } from '../test/workbench-fixture'
+import { expect, it } from 'vitest'
+import { setLocale } from './i18n'
+import { MatterBoard } from './components/MatterBoard'
+import { runStatusText } from './matter-board'
 
-describe('guidePage', () => {
-  it("takes the guide's heading for the page's title and leaves the rest as its body", () => {
-    expect(guidePage('# Welcome\n\nFirst steps.\n')).toEqual({ title: 'Welcome', body: 'First steps.\n' })
-    expect(guidePage('First steps.\n')).toEqual({ title: '使用指南', body: 'First steps.\n' })
-  })
+it("localizes board entry actions in English", () => {
+  seedSpace()
+  setLocale('en')
+  const board = render(MatterBoard, {})
+  expect(board).toContain('New matter')
+  expect(board).toContain('New conversation')
+})
 
-  it('finds a heading in both bundled guides', () => {
-    expect(guideFor('zh-CN').title).toBe('Conclave 使用指南')
-    expect(guideFor('en').title).toBe('Conclave user guide')
-  })
+it("localizes board entry actions in Chinese", () => {
+  seedSpace()
+  setLocale('zh-CN')
+  const board = render(MatterBoard, {})
+  expect(board).toContain('新建事项')
+  expect(board).toContain('新会话')
+})
 
-  it('bundles every screenshot the guides show', () => {
-    for (const locale of ['zh-CN', 'en'] as const) {
-      const sources = [...guideFor(locale).body.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((match) => match[1] ?? '')
-      expect(sources.length).toBeGreaterThan(0)
-      for (const src of sources) expect(guideImage(src), src).toBeTruthy()
-    }
-  })
+it("preserves user-defined titles across locale changes", () => {
+  seedSpace()
+  setLocale('zh-CN')
+  const board = render(MatterBoard, {})
+  expect(board).toContain(space.name)
+  expect(board).toContain('Draft')
+  expect(board).toContain('Prepare release')
+})
 
-  it('links configuration topics to its place in Settings, and only to sections that exist', () => {
-    expect(guideSettingsSection('conclave:settings/model-providers')).toBe('model-providers')
-    expect(guideSettingsSection('https://example.com')).toBeNull()
-    for (const locale of ['zh-CN', 'en'] as const) {
-      const sections = [...guideFor(locale).body.matchAll(/\]\((conclave:[^)]+)\)/g)].map((match) => guideSettingsSection(match[1] ?? ''))
-      expect(sections).toEqual(['agents', 'model-providers', 'accounts', 'plugins', 'permissions', 'conversation'])
-    }
-  })
+it("localizes workflow wait conditions distinctly", () => {
+  setLocale('en')
+  expect(runStatusText('waiting_human')).toBe('Waiting for approval')
+  expect(runStatusText('waiting_verification')).toBe('Needs verification')
+})
+
+it.each([
+  ['queued', 'Queued', '排队中'],
+  ['running', 'Running', '执行中'],
+  ['waiting_peer', 'Waiting for peer', '等待协作者'],
+  ['waiting_node', 'Waiting for node', '等待节点'],
+  ['waiting_verification', 'Needs verification', '待核实'],
+  ['waiting_human', 'Waiting for approval', '等待人工确认'],
+  ['succeeded', 'Succeeded', '已完成'],
+  ['failed', 'Failed', '失败'],
+  ['cancelled', 'Cancelled', '已取消']
+] as const)('switches the %s label without changing the persisted status', (status, en, zh) => {
+  setLocale('zh-CN')
+  expect(runStatusText(status)).toBe(zh)
+  setLocale('en')
+  expect(runStatusText(status)).toBe(en)
 })

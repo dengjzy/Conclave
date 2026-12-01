@@ -3,16 +3,14 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'no
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Task, type TaskStatus } from '@conclave/protocol'
+import { type TaskStatus } from '@conclave/protocol'
 import { WorktreeService, type WorktreeTasks } from './worktree-service'
 
 describe('WorktreeService', () => {
   let dir: string
   let root: string
   let app: string
-  let tasks: Task[]
-  let released: string[]
-  let forgotten: string[]
+  let tasks: ReturnType<WorktreeTasks['list']>
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
   const id = (prefix: string) => `${prefix.padEnd(8, '0')}-0000-4000-8000-000000000000`
@@ -24,28 +22,20 @@ describe('WorktreeService', () => {
     return at
   }
   const task = (prefix: string, status: TaskStatus, worktreePath: string | null) => {
-    const made = Task.parse({
-      id: id(prefix), title: prefix, details: '', status, dependsOn: [], agent: 'claude', sessionId: null, createdAt: 0, updatedAt: 0,
-      repos: [{ path: app, worktreePath, branch: worktreePath ? `conclave/${prefix}` : null }]
-    })
+    const made = { id: id(prefix), status, repos: [{ worktreePath }] }
     tasks.push(made)
     return made
   }
   let busy: Set<string>
   const hooks: WorktreeTasks = {
-    list: () => tasks,
-    inUse: async () => busy,
-    releaseAgent: async (taskId) => {
-      released.push(taskId)
-    },
-    forgetWorktree: (_taskId, worktreePath) => {
-      forgotten.push(worktreePath)
-    }
+    list: () => tasks
   }
   // Each counts its own notices: a count a finished test left running must not land in the next.
   const counted = () => {
     let changes = 0
-    return { worktrees: new WorktreeService(root, hooks, () => changes++), changes: () => changes }
+    const worktrees = new WorktreeService(root, hooks, () => changes++)
+    worktrees.setRunWorktreeUsage(dir => busy.has(dir))
+    return { worktrees, changes: () => changes }
   }
   const service = () => counted().worktrees
 
@@ -61,8 +51,6 @@ describe('WorktreeService', () => {
     app = path.join(dir, 'app')
     git(dir, 'clone', '-q', origin, app)
     tasks = []
-    released = []
-    forgotten = []
     busy = new Set()
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
@@ -82,7 +70,7 @@ describe('WorktreeService', () => {
     const locked = worktree('l')
     git(app, 'worktree', 'lock', locked)
     task('l', 'done', locked)
-    busy.add(id('l'))
+    busy.add(locked)
 
     const listed = new Map((await service().list()).map((each) => [each.path, each]))
     expect([...listed.keys()].sort()).toEqual([done, review, orphan, planning, alone, locked].sort())
@@ -142,15 +130,16 @@ describe('WorktreeService', () => {
     // The task's folder went with its only worktree; the branch and its commit stay.
     expect(existsSync(path.dirname(done))).toBe(false)
     expect(git(app, 'log', '-1', '--format=%s', 'conclave/d')).toBe('work')
-    expect(released).toEqual([id('d')])
-    expect(forgotten).toEqual([done])
+    expect(tasks.find(owner => owner.id === id('d'))?.repos).toEqual([{ worktreePath: done }])
+    expect(git(app, 'worktree', 'list', '--porcelain')).not.toContain(done)
     expect(changes()).toBe(1)
   })
 
-  it('keeps a worktree whose task\'s agent is at work', async () => {
+  it('keeps a worktree acquired by a run while removal waits for the repository lock', async () => {
     const done = worktree('d')
     task('d', 'done', done)
-    const refusing = new WorktreeService(root, { ...hooks, releaseAgent: async () => Promise.reject(new (await import('./rejection')).Rejection('worktree-in-use')) }, () => {})
+    const refusing = service()
+    refusing.setGitRemoval(async (_dirs, remove) => { busy.add(done); return remove() })
     expect(await refusing.clean([done])).toEqual([{ path: done, removed: false, reason: 'worktree-in-use' }])
     expect(existsSync(done)).toBe(true)
   })

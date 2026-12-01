@@ -1,23 +1,27 @@
-import { describe, expect, it } from 'vitest'
-import { parseFlowPlan } from './plan'
+import { expect, it } from 'vitest'
+import { WORKBENCH_PRESETS, DATABASE_CONNECTOR_EXAMPLE } from './workbench-presets'
+import { WorkflowSpaceInput, ResourceInput } from './workflow-rpc'
 
-describe('parseFlowPlan', () => {
-  it('reads a fenced JSON plan', () => {
-    const plan = parseFlowPlan('Here:\n```json\n{"steps":[{"title":"one","instruction":"do one"}]}\n```')
-    expect(plan?.steps).toEqual([{ title: 'one', instruction: 'do one', agent: null }])
-  })
+it('creates independent spaces from the generic preset', () => {
+  const [preset] = WORKBENCH_PRESETS
+  expect(WorkflowSpaceInput.parse({ ...preset, id: 'other' })).toMatchObject({ id: 'other', stages: preset?.stages, resourceIds: [] })
+  expect(preset?.id).toBe('general')
+})
 
-  it('keeps the agent a step names, and drops one it does not know', () => {
-    const plan = parseFlowPlan('{"steps":[{"title":"one","instruction":"do one","agent":"codex"},{"title":"two","instruction":"do two","agent":"nobody"}]}')
-    expect(plan?.steps.map((step) => step.agent)).toEqual(['codex', null])
-  })
+it('exposes editable firmware and publishing fields on separate presets', () => {
+  expect(WORKBENCH_PRESETS.find(p => p.id === 'alos-fw')?.fields.map(f => f.key)).toEqual(['board','firmware'])
+  expect(WORKBENCH_PRESETS.find(p => p.id === 'content-studio')?.fields.map(f => f.key)).toEqual(['channel','url'])
+})
 
-  it('reads the last balanced object when the model shows an example first', () => {
-    const plan = parseFlowPlan('Example: {"steps":[{"title":"x","instruction":"y"}]}\nAnswer: {"steps":[{"title":"a","instruction":"b"},{"title":"c","instruction":"d"}]}')
-    expect(plan?.steps.map((step) => step.title)).toEqual(['a', 'c'])
-  })
+it('starts each preset with unique stages usable by a new matter', () => {
+  for (const preset of WORKBENCH_PRESETS) {
+    expect(preset.stages.length).toBeGreaterThan(0)
+    expect(new Set(preset.stages.map(s => s.key)).size).toBe(preset.stages.length)
+  }
+})
 
-  it('rejects an empty plan', () => {
-    expect(parseFlowPlan('{"steps":[]}')).toBeNull()
-  })
+it('supplies a read-only database connector on a local resource', () => {
+  const resource = ResourceInput.parse({ label: 'Catalog', kind: 'database', uriOrPath: 'catalog.sqlite', defaultAccess: 'read_only', connector: DATABASE_CONNECTOR_EXAMPLE })
+  expect(resource.nodeId).toBe('local')
+  expect(resource.connector?.readOnlyRules).toEqual([{ tool: 'list_tables', strictArgs: true, args: {} }])
 })

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { ProjectRegistry } from './project-registry'
 import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon } from './fake-chat-agent'
@@ -13,7 +13,7 @@ import { AgentAccountStore } from './agent-accounts'
 import { agentCliAccess } from './agent-cli-access'
 
 let root: string
-let tasks: TaskStore
+let tasks: CoreDatabase
 let store: ConversationStore
 let projects: ProjectRegistry
 let service: ConversationService
@@ -21,7 +21,7 @@ let daemon: ReturnType<typeof fakeChatDaemon>
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'conclave-account-catalog-'))
   const database = path.join(root, 'conclave.db')
-  tasks = new TaskStore(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
+  tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   daemon = fakeChatDaemon()
   service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')), null, path.join(root, 'worktrees'))
 })

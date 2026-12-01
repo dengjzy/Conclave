@@ -12,10 +12,11 @@ import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workspaceTestExclude, workspaceTestInclude } from './test-discovery.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
-const SKIPS = /\b(?:it|test|describe)\.(?:skip|todo)\s*\(/g
+const SKIPS = /\b(?:it|test|describe)\s*\.\s*(?:skip|todo)\s*(?:\.\s*(?:each|for)\s*)?\(/g
 const RELATIVE_MOCKS = /\bvi\.(?:mock|doMock)\s*\(\s*(?:import\s*\(\s*)?['"]\.\.?\//g
 const ASSERTIONS = /\b(?:expect|assert)(?:\s*\(|\.)/
 
@@ -330,10 +331,13 @@ export function testChanges(base, candidate, root = ROOT) {
     }
   }
   const added = new Set(changes.filter(([status]) => status === 'A').map(([, file]) => file))
-  const origins = new Set([...original].filter(([file]) => added.has(file)).map(([, old]) => old))
+  const collected = (file) => workspaceTestInclude.some(glob => path.posix.matchesGlob(file, glob))
+    && !workspaceTestExclude.some(glob => path.posix.matchesGlob(file, glob))
+  const renames = new Map([...original].filter(([file, old]) => added.has(file) && (!collected(old) || collected(file))))
+  const origins = new Set(renames.values())
   return changes.flatMap(([status, file]) => {
     if (status === 'D' && origins.has(file)) return []
-    const from = status === 'A' ? original.get(file) : undefined
+    const from = status === 'A' ? renames.get(file) : undefined
     return [{
       status: from ? 'R' : status,
       file,
@@ -377,7 +381,7 @@ function runCli() {
     for (const failure of failures) console.log(`  FAIL ${failure}`)
     if (report.length > 0 && failures.length === 0) console.log('  edited tests are allowed when the change needs it; a person reads them before promotion')
   }
-  process.exit(failures.length === 0 ? 0 : 1)
+  process.exitCode = failures.length === 0 ? 0 : 1
 }
 
 const isMain = process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))

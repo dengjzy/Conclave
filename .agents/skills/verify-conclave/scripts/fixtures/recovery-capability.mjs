@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { access, appendFile, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const [operation, folder] = process.argv.slice(2)
+const [operation, folder, barrier] = process.argv.slice(2)
 let body = ''
 for await (const chunk of process.stdin) body += chunk
 const params = JSON.parse(body)
@@ -13,6 +13,13 @@ if (operation === 'report') {
   const firmware = operation === 'build'
   const outputName = firmware ? 'fw_image' : 'test_log'
   let text = 'firmware'
+  if (firmware && barrier === 'wait-for-release') {
+    const deadline = Date.now() + 90_000
+    while (!await access(path.join(folder, 'build-release')).then(() => true, () => false)) {
+      if (Date.now() >= deadline) throw new Error('Timed out waiting for the simulated node release')
+      await delay(50)
+    }
+  }
   if (!firmware) {
     await appendFile(path.join(folder, 'flashes'), params.image + '\n')
     while (

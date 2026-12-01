@@ -50,6 +50,7 @@ export const PeerReceipt = z.object({
   status: PeerMessageStatus
 })
 export const peerRpcMethods = {
+  'peer.messages': { params: z.object({ runId: PeerBinding.shape.runId }), result: z.array(PeerMessage) },
   'peer.list': { params: PeerBinding, result: z.array(PeerMember) },
   'peer.send': { params: PeerBinding.extend(PeerSend.shape), result: PeerReceipt },
   'peer.done': { params: PeerBinding.extend(PeerDone.shape), result: z.object({ ok: z.literal(true) }) }

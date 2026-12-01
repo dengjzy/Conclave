@@ -1,13 +1,13 @@
+import type { ProjectHead } from '@conclave/protocol'
 import { t, tr } from '../i18n'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { ProjectHead } from '@conclave/protocol'
 import { useCore } from '../core-store'
 import { ConversationBranches } from './ConversationBranches'
 import { Popover } from './Popover'
 import { ArrowDownIcon, ArrowUpIcon, BranchIcon, CheckIcon, CopyIcon, FolderIcon } from './icons'
 import { projectName } from './ProjectPicker'
 
-export type BranchTarget = { kind: 'task' | 'conversation'; id: string }
+export type BranchTarget = { kind: 'conversation'; id: string }
 
 // Asked again on open, when the window regains focus, whenever the task or conversation changes
 // (every agent turn and exit) and when the panel opens. An older core without the method shows nothing.
@@ -26,7 +26,7 @@ export function useProjectHeads(target: BranchTarget, updatedAt: number, opened:
     if (!rpc) return
     let current = true
     const { kind, id } = target
-    const request = kind === 'task' ? rpc.call('tasks.branches', { id }) : rpc.call('conversations.branches', { id })
+    const request = rpc.call('conversations.branches', { id })
     void request
       .catch(() => [])
       .then((found) => {

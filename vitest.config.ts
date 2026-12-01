@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config'
+import { workspaceTestExclude, workspaceTestInclude } from './scripts/test-discovery.mjs'
 
 export default defineConfig({
   esbuild: { jsx: 'automatic' },
   test: {
-    include: ['packages/*/src/**/*.test.ts'],
+    include: workspaceTestInclude,
+    exclude: workspaceTestExclude,
     environment: 'node'
   }
 })

@@ -172,9 +172,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const long = (item.detail ?? '').split('\n').length > PREVIEW_LINES
   // The inspector beside the chat already shows this plan in full: no second copy here.
   const key = itemKey(item)
-  const inView = useCore((s) => surface.inspector === 'task'
-    ? s.inspectorOpen && s.taskInspectorTab === 'plan' && (s.taskInspectorPlan === null || s.taskInspectorPlan === key)
-    : s.conversationInspectorOpen && s.conversationInspectorTab === 'plan' && (s.conversationPlan === null || s.conversationPlan === key))
+  const inView = useCore(s => s.conversationInspectorOpen && s.conversationInspectorTab === 'plan' && (s.conversationPlan === null || s.conversationPlan === key))
   // Comments made on the plan, and passages quoted from the chat, go back with it to keep planning.
   const quotes = useQuotes(conversationId)
   const commented = quotes.length > 0

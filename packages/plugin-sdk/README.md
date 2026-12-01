@@ -14,7 +14,7 @@ runSourcePlugin({ manifest, sources: [source] })
 
 ## 工作台模板与空间插件
 
-`definePluginManifest` 同时支持 `contributes.sources`、`contributes.workbench` 和 `contributes.workbenchExtension`。SDK 导出 `WorkbenchPresentation` 和 `WorkbenchExtension` 校验声明。主模板选择首页布局、事项名称与初始视图。独立扩展为多个空间提供可选工作流和能力动作。纯声明式插件只需 manifest 即可安装。可参考[独立转写插件](../../templates/transcription-extension/manifest.json)与[作者指南](../../docs/PLUGINS.md#为已有空间添加一个插件)。
+协议 19 的工作台配置使用 `WorkbenchSpaceV2`、`Resource` 和 `WorkflowDefinition`。SDK 保留 v1 插件清单与来源协议解析，方便已发布的插件继续构建。旧清单中声明的首页布局、转写和任务来源入口随 v18 Web 退役。
 
 ## 来源接口
 

@@ -2,9 +2,9 @@ import { UsageSettings } from './UsageSettings'
 import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { WireUsage } from '@conclave/protocol'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { AGENT_KINDS, agentDescriptor, agentModeText, PROTOCOL_VERSION, quickModel, UNATTENDED_MODES, type AgentKind, type SourceDescriptor } from '@conclave/protocol'
+import { AGENT_KINDS, agentDescriptor, agentModeText, PROTOCOL_VERSION, quickModel, UNATTENDED_MODES, type AgentKind } from '@conclave/protocol'
 import packageJson from '../../package.json'
-import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useChatCommandsSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useAccountsSupported, useProjectConfigEditSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
+import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useChatCommandsSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useAccountsSupported, useProjectConfigEditSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
 import { setPreference, usePreferences } from '../preferences'
 import { UNATTENDED_LABEL } from '../schedules'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
@@ -12,8 +12,6 @@ import { useAgentCatalog } from '../agent-models'
 import { ChatPicker } from './ChatPicker'
 import { PluginSettings } from './PluginSettings'
 import { InstalledAgentsSettings } from './InstalledAgentsSettings'
-import { TitleNamingSettings } from './TitleNamingSettings'
-import { AutoArchiveSettings } from './AutoArchiveSettings'
 import { agentLabel } from '../labels'
 import { appVersion, canNotify } from '../desktop-bridge'
 import { formatBytes } from '../wire-entries'
@@ -21,7 +19,6 @@ import {
   AgentIcon,
   ArrowLeftIcon,
   BellIcon,
-  BookIcon,
   BugIcon,
   ChatIcon,
   ContrastIcon,
@@ -34,7 +31,6 @@ import {
   PersonIcon,
   DownloadIcon,
   PuzzleIcon,
-  SourceIcon,
   SearchIcon,
   SparkIcon,
   LockIcon,
@@ -44,7 +40,6 @@ import {
   TerminalIcon
 } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
-import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
 import { SessionImportSettings } from './SessionImportSettings'
@@ -52,13 +47,14 @@ import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
 import { CopyButton } from './CopyButton'
 import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
-import { settingsSectionOf } from './SourceInboxView'
-import { SourceSettingsSection } from './SourceSettingsSection'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { SupportSettings } from './SupportSettings'
 import { ProjectConfigDialog, projectConfigSummary } from './ProjectConfigDialog'
 import { AppearanceSettings } from './AppearanceSettings'
+import { NodeSettings, ResourceSettings, WorkflowSettings } from './WorkflowSettings'
+import { SchedulesPanel } from './SchedulesPanel'
+import { DashboardPanel } from './DashboardPanel'
 import './settings-page.css'
 
 function NotificationSettings() {
@@ -218,7 +214,7 @@ function PermissionSettings() {
           <Segmented
             labelId={labelId}
             value={globalDefault}
-            onChange={(mode) => setPreference('globalDefaultPermission', mode as any)}
+            onChange={(mode: typeof globalDefault) => setPreference('globalDefaultPermission', mode)}
             options={[
               { value: 'auto', label: t('SettingsPage.permissionAuto') },
               { value: 'acceptEdits', label: t('SettingsPage.permissionAcceptEdits') },
@@ -233,7 +229,7 @@ function PermissionSettings() {
         const desc = agentDescriptor(agent)
         const currentMode = agentDefaults[agent] ?? globalDefault
         const availableModes = [...desc.startModes, ...(desc.capabilities.autoMode ? ['auto' as const] : []), ...(desc.capabilities.bypass ? ['bypass' as const] : [])]
-        const modeDesc = agentModeText(agent, currentMode, getLocale())?.description ?? desc.modes[currentMode as keyof typeof desc.modes]?.description ?? ''
+        const modeDesc = agentModeText(agent, currentMode, getLocale())?.description ?? ''
         return (
           <SettingsRow
             key={agent}
@@ -248,7 +244,7 @@ function PermissionSettings() {
               >
                 {availableModes.map((mode) => (
                   <option key={mode} value={mode}>
-                    {agentModeText(agent, mode, getLocale())?.label ?? desc.modes[mode as keyof typeof desc.modes]?.label ?? mode}
+                    {agentModeText(agent, mode, getLocale())?.label ?? mode}
                   </option>
                 ))}
               </select>
@@ -297,8 +293,6 @@ function ConversationSettings() {
           )}
         />
       )}
-      <TitleNamingSettings />
-      <AutoArchiveSettings />
       <SettingsRow
         label={t('SettingsPage.modelForQuickTasks_1609')}
         description={t('SettingsPage.useThisAgentSModelForTranslationCommit')}
@@ -517,6 +511,13 @@ const SECTIONS: readonly Section[] = localized(() => ([
     Body: AgentSettings,
     grouped: true
   },
+  ...[
+    { id: 'nodes', title: t('WorkflowSettings.nodes'), Body: NodeSettings, Icon: PulseIcon },
+    { id: 'resources', title: t('WorkflowSettings.resources'), Body: ResourceSettings, Icon: FolderIcon },
+    { id: 'workflows', title: t('WorkflowSettings.workflows'), Body: WorkflowSettings, Icon: BoltIcon },
+    { id: 'schedules', title: t('WorkflowSettings.schedules'), Body: SchedulesPanel, Icon: BellIcon },
+    { id: 'history', title: t('WorkflowSettings.history'), Body: DashboardPanel, Icon: GaugeIcon }
+  ].map((section) => ({ ...section, group: t('WorkflowSettings.workspace'), description: '', keywords: [], grouped: true as const })),
   {
     id: 'projects',
     group: t('ChatMentionMenu.project'),
@@ -531,7 +532,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('ChatFontPicker.other'),
     title: t('SupportSettings.title'),
     description: t('SupportSettings.description'),
-    keywords: [t('ProjectStar.title'), t('SupportSettings.share'), t('SupportSettings.copyShare'), t('SettingsPage.projectWebsite'), t('SupportSettings.feedback'), 'star', 'GitHub', 'share', 'feedback', 'support', 'issues'],
+    keywords: [t('SupportSettings.share'), t('SupportSettings.copyShare'), t('SettingsPage.projectWebsite'), t('SupportSettings.feedback'), 'GitHub', 'share', 'feedback', 'support', 'issues'],
     Icon: ChatIcon,
     Body: SupportSettings
   },
@@ -661,17 +662,6 @@ const DEBUG_SECTION: Section = localized(() => ({
   Body: DebugSettings
 }))
 
-// The user's local notes, on a core that hands them to agents; it sits before the browser.
-const KNOWLEDGE_SECTION: Section = localized(() => ({
-  id: 'knowledge',
-  group: t('SettingsPage.integrations'),
-  title: t('SettingsPage.knowledgeBase'),
-  description: t('SettingsPage.connectAMarkdownFolderOrObsidianVaultSo'),
-  keywords: [t('SettingsPage.knowledgeBase'), 'obsidian', 'vault', t('SettingsPage.notes'), t('DiscussionView.summary'), t('SettingsPage.records'), 'markdown', t('SettingsPage.wikilinks'), t('SettingsPage.integrations')],
-  Icon: BookIcon,
-  Body: KnowledgeBaseSettings
-}))
-
 const PLUGINS_SECTION: Section = localized(() => ({
   id: 'plugins',
   group: t('SettingsPage.integrations'),
@@ -683,29 +673,6 @@ const PLUGINS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-// One section per task source, from what its provider declares; they sit before 关于.
-const SOURCE_BODIES = new WeakMap<SourceDescriptor, () => ReactElement>()
-
-function sourceBody(source: SourceDescriptor): () => ReactElement {
-  const known = SOURCE_BODIES.get(source)
-  if (known) return known
-  const Body = () => <SourceSettingsSection source={source} />
-  SOURCE_BODIES.set(source, Body)
-  return Body
-}
-
-function sourceSections(sources: readonly SourceDescriptor[]): Section[] {
-  return sources.map((source) => ({
-    id: settingsSectionOf(source.provider),
-    group: t('SettingsPage.integrations'),
-    title: source.name,
-    description: t('SettingsPage.syncIssuesAssignedToYouInToThe', { value1: source.name }),
-    keywords: [source.name, source.provider, 'token', t('SettingsPage.signIn'), t('InboxEntry.inbox_1125'), 'issue', 'bug', t('SettingsPage.integrations'), ...source.settings.map((field) => field.label)],
-    Icon: () => <SourceIcon provider={source.provider} />,
-    Body: sourceBody(source)
-  }))
-}
-
 function matches(section: Section, needle: string): boolean {
   return [section.title, section.description, ...section.keywords].some((text) => messageSearchText(text).toLowerCase().includes(needle))
 }
@@ -713,9 +680,7 @@ function matches(section: Section, needle: string): boolean {
 export function SettingsPage() {
   const locale = useLocale((state) => state.locale)
   const content = useRef<HTMLElement>(null)
-  const sources = useCore((s) => s.sources)
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
-  const knowledge = useKnowledgeBaseSupported()
   const skills = useSkillsSupported()
   const mcp = useMcpServersSupported()
   const sessionImport = useSessionImportSupported()
@@ -733,8 +698,8 @@ export function SettingsPage() {
         CONVERSATION_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : []),
         ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : [])
       ] : [section]))
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
-  }, [sources, knowledge, skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, permissions, locale])
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
+  }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, permissions, locale])
   const activeId = useCore((state) => state.settingsSection) ?? SECTIONS[0]?.id ?? ''
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [activeId])
@@ -772,6 +737,7 @@ export function SettingsPage() {
                 .map((section) => (
                   <button
                     key={section.id}
+                    data-testid={`settings-${section.id}`}
                     type="button"
                     className="settings-nav-item"
                     aria-current={section.id === active?.id ? 'page' : undefined}

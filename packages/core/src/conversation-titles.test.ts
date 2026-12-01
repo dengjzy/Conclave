@@ -5,14 +5,14 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem, Conversation, TitleNaming } from '@conclave/protocol'
-import { ConversationStore } from './conversation-store'
-import { MIGRATIONS, TaskStore } from './task-store'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
+import { MIGRATIONS, CoreDatabase } from './core-database'
 import { applyLegacyMigrations } from './legacy-database'
 import { cleanConversationTitle, conversationTitlePrompt, ConversationTitles, type TitleGenerator } from './conversation-titles'
 
 describe('conversation titles', () => {
   let root: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   let titles: ConversationTitles
   let conversation: Conversation
@@ -23,7 +23,7 @@ describe('conversation titles', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-titles-'))
     const db = path.join(root, 'conclave.db')
-    tasks = new TaskStore(db)
+    tasks = new CoreDatabase(db)
     store = new ConversationStore(db)
     conversation = store.create('claude', root, [])
     changed = vi.fn()
@@ -203,7 +203,7 @@ describe('conversation titles', () => {
     const answer = add('assistant', 'old answer')
     add('user', 'pending question')
     db.close()
-    const upgradedTasks = new TaskStore(file)
+    const upgradedTasks = new CoreDatabase(file)
     const upgraded = new ConversationStore(file)
     try {
       expect(upgraded.titleProgress(chat.id)).toEqual({ sequence: answer?.sequence, rounds: 1 })

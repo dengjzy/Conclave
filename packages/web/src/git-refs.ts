@@ -19,3 +19,7 @@ export function commitRefs(decorations: readonly string[], remotes: readonly str
     .sort((a, b) => Number(b.ref.current) - Number(a.ref.current) || ORDER[a.ref.kind] - ORDER[b.ref.kind] || a.index - b.index)
     .map(({ ref }) => ref)
 }
+
+export function shortRef(ref: string): string {
+  return ref.replace(/^refs\/(heads|remotes)\//, '')
+}

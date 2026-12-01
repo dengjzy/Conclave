@@ -10,7 +10,6 @@ import { packagePath, readManifest, stagePlugin } from './plugin-package'
 import { PluginProcess } from './plugin-process'
 import { Rejection } from './rejection'
 import type { SourceProvider } from './source-provider'
-import type { SourceService } from './source-service'
 import type { SourceConfigStore } from './source-config'
 import recommended from './plugins-recommended.json' with { type: 'json' }
 
@@ -31,9 +30,7 @@ export class PluginService {
   constructor(
     private readonly root: string,
     private readonly conclaveVersion: string,
-    private readonly sources: SourceService,
     private readonly config: SourceConfigStore,
-    private readonly builtins: readonly SourceProvider[],
     private readonly changed: (plugins: PluginInfo[]) => void = () => {}
   ) {}
 
@@ -49,7 +46,7 @@ export class PluginService {
         this.loaded.set(record.manifest.id, candidate)
       } catch (error) { this.problems.set(record.manifest.id, this.message(error)) }
     }
-    this.publish([])
+    this.changed(this.list())
   }
 
   recommended(): RecommendedPlugin[] {
@@ -132,9 +129,7 @@ export class PluginService {
 
   uninstall(id: string): Promise<void> {
     return this.serialize(async () => {
-      const record = this.record(id)
-      const ids = record.manifest.contributes.sources.map((source) => source.id)
-      await this.sources.pause(ids)
+      this.record(id)
       try {
         const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id) }
         await writePrivateJson(this.pointer, next)
@@ -142,8 +137,8 @@ export class PluginService {
         this.loaded.get(id)?.process?.stop()
         this.loaded.delete(id)
         this.problems.delete(id)
-      } finally { this.publish(ids) }
-      // Source settings, credentials and imported tasks intentionally survive uninstall.
+      } finally { this.changed(this.list()) }
+      // Settings and credentials survive uninstall so reinstallation can use them again.
       await rm(path.join(this.root, id), { recursive: true, force: true })
     })
   }
@@ -258,13 +253,7 @@ export class PluginService {
     for (const source of manifest.contributes.sources) {
       const owner = this.registry.owners[source.id]
       const migratingJira = source.id === 'jira' && owner === 'builtin' && manifest.id === 'conclave.jira'
-      const designatedBuiltin =
-        this.builtins.some((provider) => provider.id === source.id) &&
-        (manifest.id === `conclave.${source.id}` || owner === manifest.id)
-      if (
-        (owner && owner !== manifest.id && !migratingJira) ||
-        (this.builtins.some((provider) => provider.id === source.id) && !designatedBuiltin)
-      ) {
+      if (owner && owner !== manifest.id && !migratingJira) {
         throw new Error(`来源 ${source.id} 已被占用`)
       }
     }
@@ -287,7 +276,6 @@ export class PluginService {
   private async activate(record: Installed, candidate?: Loaded, checked: Loaded | undefined = candidate): Promise<void> {
     const id = record.manifest.id
     const ids = record.manifest.contributes.sources.map((source) => source.id)
-    await this.sources.pause(ids)
     try {
       if (checked) await this.validateSettings(checked)
       const next: Registry = {
@@ -301,17 +289,7 @@ export class PluginService {
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
       this.problems.delete(id)
-    } finally { this.publish(ids) }
-  }
-
-  private publish(ids: readonly string[]): void {
-    const loadedProviders = [...this.loaded.values()].flatMap((plugin) => plugin.providers)
-    const loadedIds = new Set(loadedProviders.map((provider) => provider.id))
-    this.sources.replaceProviders(
-      [...this.builtins.filter((provider) => !loadedIds.has(provider.id)), ...loadedProviders],
-      ids
-    )
-    this.changed(this.list())
+    } finally { this.changed(this.list()) }
   }
 
   private record(id: string): Installed {

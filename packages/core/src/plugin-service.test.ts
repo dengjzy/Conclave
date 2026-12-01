@@ -3,11 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as privateFiles from '@conclave/protocol/node'
-import { AttachmentStore } from './attachment-store'
 import { CredentialStore } from './credential-store'
-import { LoginFlows } from './source-login-flow'
 import { SourceConfigStore } from './source-config'
-import { SourceService } from './source-service'
 import { PluginService } from './plugin-service'
 import app from '../../../package.json' with { type: 'json' }
 import { pluginFixture, pluginZip } from './plugin-fixtures'
@@ -16,9 +13,8 @@ describe('plugin installation and activation', () => {
   let root: string
   let config: SourceConfigStore
   let credentials: CredentialStore
-  let sources: SourceService
   let plugins: PluginService
-  const createService = (version = '0.15.11') => new PluginService(path.join(root, 'plugins'), version, sources, config, [])
+  const createService = (version = '0.15.11') => new PluginService(path.join(root, 'plugins'), version, config)
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'conclave-plugin-service-'))
@@ -26,13 +22,10 @@ describe('plugin installation and activation', () => {
     await config.load()
     credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()
-    sources = new SourceService([], config, credentials, new LoginFlows(), {
-      importedKeys: () => new Set(), importTask: () => { throw new Error('unused') }, get: () => { throw new Error('unused') }, setSnapshot: () => { throw new Error('unused') }
-    }, { dismissedIssues: () => new Set(), dismissIssue: () => {}, restoreIssue: () => {} }, new AttachmentStore(root), { inboxChanged: () => {}, listChanged: () => {} })
     plugins = createService()
     await plugins.load()
   })
-  afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sources.stop(); await plugins.close(); await rm(root, { recursive: true, force: true }) })
+  afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); await plugins.close(); await rm(root, { recursive: true, force: true }) })
 
   const install = async (version: string, behavior: Record<string, unknown> = {}) => {
     const from = path.join(root, `input-${version}`)
@@ -47,7 +40,7 @@ describe('plugin installation and activation', () => {
     plugins = createService('0.19.6-beta.2')
     await plugins.load()
     expect(plugins.list()[0]).toMatchObject({ id: 'demo.source', enabled: true, problem: null })
-    expect(sources.list()[0]?.instances[0]?.settings.query).toBe('mine')
+    expect(config.get('demo', 'default')?.settings.query).toBe('mine')
     await plugins.setEnabled('demo.source', true)
     expect(plugins.list()[0]?.problem).toBeNull()
   })
@@ -135,7 +128,7 @@ describe('plugin installation and activation', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(await readFile(path.join(root, 'plugins/active.json'), 'utf8')).toBe(pointer)
     await plugins.installRecommended('conclave.jira')
-    expect(sources.list().find((entry) => entry.provider === 'jira')?.instances).toHaveLength(2)
+    expect(config.list().filter(entry => entry.provider === 'jira')).toHaveLength(2)
     await plugins.setEnabled('conclave.jira', false)
     await plugins.close()
     plugins = createService(app.version)
@@ -167,7 +160,7 @@ describe('plugin installation and activation', () => {
   it('copies local artifacts, switches versions, rolls back and persists disabled state', async () => {
     const first = await install('1.0.0')
     expect(first.enabled).toBe(true)
-    expect(sources.list().map((source) => source.provider)).toEqual(['demo'])
+    expect(plugins.list().filter(plugin => plugin.enabled).flatMap(plugin => plugin.sources.map(source => source.id))).toEqual(['demo'])
     await writeFile(path.join(root, 'input-1.0.0/main.mjs'), 'throw new Error("edited development directory")')
     await plugins.setEnabled('demo.source', true)
     await install('1.1.0')
@@ -175,12 +168,12 @@ describe('plugin installation and activation', () => {
     await plugins.rollback('demo.source', '1.0.0')
     expect(plugins.list()[0]?.version).toBe('1.0.0')
     await plugins.setEnabled('demo.source', false)
-    expect(sources.list()).toEqual([])
+    expect(plugins.list().filter(plugin => plugin.enabled)).toEqual([])
     await plugins.close()
     plugins = createService()
     await plugins.load()
     expect(plugins.list()[0]?.enabled).toBe(false)
-    expect(sources.list()).toEqual([])
+    expect(plugins.list().filter(plugin => plugin.enabled)).toEqual([])
   })
 
   it('keeps the previous active pointer on failed handshake or incompatible settings', async () => {
@@ -191,7 +184,7 @@ describe('plugin installation and activation', () => {
     await expect(install('1.2.0', { changeSettings: true })).rejects.toThrow('已有设置')
     expect(await readFile(path.join(root, 'plugins/active.json'), 'utf8')).toBe(pointer)
     expect(plugins.list()[0]?.version).toBe('1.0.0')
-    expect(sources.list()[0]?.instances[0]?.settings.query).toBe('mine')
+    expect(config.get('demo', 'default')?.settings.query).toBe('mine')
   })
 
   it('preserves source settings on uninstall and retains ownership against another package', async () => {
@@ -223,7 +216,7 @@ describe('plugin installation and activation', () => {
     write.mockRestore()
     expect(await readFile(path.join(root, 'plugins/active.json'), 'utf8')).toBe(pointer)
     expect(plugins.list()[0]?.version).toBe('1.0.0')
-    expect(sources.list()[0]?.provider).toBe('demo')
+    expect(plugins.list().find(plugin => plugin.enabled)?.sources[0]?.id).toBe('demo')
     await install('1.1.0')
     expect(plugins.list()[0]?.version).toBe('1.1.0')
   })
@@ -243,6 +236,6 @@ describe('plugin installation and activation', () => {
     const zip = path.join(root, 'plugin.zip')
     await writeFile(zip, pluginZip(files))
     await plugins.install({ kind: 'local', path: zip })
-    expect(sources.list()[0]?.provider).toBe('demo')
+    expect(plugins.list().find(plugin => plugin.enabled)?.sources[0]?.id).toBe('demo')
   })
 })

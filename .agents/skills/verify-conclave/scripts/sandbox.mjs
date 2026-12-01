@@ -8,9 +8,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions', 'workflow-runs-v2']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'usage-analytics', 'schedules', 'conversation-archive']
 const DAEMON_PROTOCOL_VERSION = 3
 const MAX_SOCKET_PATH_BYTES = 100
 const START_TIMEOUT_MS = 60_000
@@ -340,7 +342,7 @@ async function cmdStart(flags) {
   }
 
   await mkdir(outDir, { recursive: true })
-  const scratchDir = `/tmp/conclave-sandbox-${randomUUID()}`
+  const scratchDir = path.join(os.tmpdir(), 'conclave-sandbox-' + randomUUID())
   const home = path.join(scratchDir, 'home')
   const sampleRepo = path.join(scratchDir, 'sample-repo')
   await mkdir(home, { recursive: true, mode: 0o700 })
@@ -349,7 +351,8 @@ async function cmdStart(flags) {
   }
   await initSampleRepo(sampleRepo)
 
-  const env = { ...process.env, CONCLAVE_HOME: home }
+  const env = sandboxEnvironment(home)
+  await mkdir(env.HOME, { recursive: true, mode: 0o700 })
   if (fakeAgents) {
     const { binDir, configDir } = await writeFakeClaudeShim(scratchDir)
     env.PATH = `${binDir}${path.delimiter}${process.env.PATH ?? ''}`
@@ -381,7 +384,8 @@ async function cmdStart(flags) {
 
     coreProc = spawn(
       process.execPath,
-      ['--import', 'tsx', 'packages/core/src/main.ts', '--host', '127.0.0.1', '--port', String(port)],
+      ['--import', 'tsx', ...(flags['fixture-quota'] ? ['--import', new URL('./fixtures/quota-responses.mjs', import.meta.url).href] : []),
+        'packages/core/src/main.ts', '--host', '127.0.0.1', '--port', String(port)],
       {
         cwd: repoRoot,
         env: {
@@ -502,7 +506,7 @@ async function snapshotSqlite(dbPath) {
       const rows = db.prepare(`SELECT * FROM ${quoted}`).all()
       tables[name] = { count: rows.length, rows }
     }
-    return { exists: true, tables }
+    return { exists: true, version: db.prepare('PRAGMA user_version').get().user_version, tables }
   } finally {
     db.close()
   }

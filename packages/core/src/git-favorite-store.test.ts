@@ -3,17 +3,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { GitFavoriteStore } from './git-favorite-store'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 describe('Git favorites', () => {
   let dir: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let favorites: GitFavoriteStore
   let file: string
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-git-favorites-'))
     file = path.join(dir, 'conclave.db')
-    tasks = new TaskStore(file)
+    tasks = new CoreDatabase(file)
     favorites = new GitFavoriteStore(file)
   })
   afterEach(() => { favorites.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })

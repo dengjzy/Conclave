@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { PeerBinding, PeerMember, PeerReceipt, type RpcParsedParams } from '@conclave/protocol'
+import { PeerBinding, PeerMember, PeerMessage, PeerReceipt, type RpcParsedParams } from '@conclave/protocol'
 import { readAuthorizedFile } from './artifact-file'
 import { ChatLog } from './chat-log'
 import type { ChatStage, PeerWriteGate } from './chat-host'
@@ -113,6 +113,16 @@ export class PeerBus {
       .get(binding.stepRunId, binding.runId, binding.peerId, binding.conversationId)
     if (!row) throw new Rejection('peer-binding-invalid')
     return { spaceId: String(row.space_id), matterId: typeof row.matter_id === 'string' ? row.matter_id : null }
+  }
+
+  messages(runId: string) {
+    return this.db.prepare(`SELECT id,run_id AS runId,space_id AS spaceId,from_step_run_id AS fromStepRunId,
+      to_step_run_id AS toStepRunId,from_peer AS fromPeer,to_peer AS toPeer,hop_number AS hopNumber,
+      idempotency_key AS idempotencyKey,request_fingerprint AS requestFingerprint,body,status,error,
+      delivered_stage_id AS deliveredStageId,published_artifact_ids_json,created_at AS createdAt,delivered_at AS deliveredAt
+      FROM peer_messages WHERE run_id=? ORDER BY created_at,rowid`).all(runId)
+      .map(row => PeerMessage.parse({ ...row, artifactIds: this.artifactIds(String(row.id)),
+        publishedArtifactIds: JSON.parse(String(row.published_artifact_ids_json)) }))
   }
 
   list(binding: PeerBinding) {

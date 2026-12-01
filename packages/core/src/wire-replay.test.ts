@@ -1,25 +1,17 @@
-import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { MatterInput, WorkflowDefinition } from '@conclave/protocol'
+import { WorkflowCatalog } from './workflow-catalog'
+import { RunEngine } from './run-engine'
+import { NodeMesh } from './node-mesh'
+import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AttachmentStore } from './attachment-store'
-import { CommandCheckProvider } from './command-check'
-import { CheckRunner } from './check-runner'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
-import { FlowService } from './flow-service'
-import { FlowStore } from './flow-store'
-import { HiddenTestProvider } from './hidden-test-provider'
-import { OutboxStore } from './outbox-store'
-import { OutboxWorker } from './outbox-worker'
 import { ProjectRegistry } from './project-registry'
-import { openSharedDatabase } from './sqlite-transaction'
-import { TaskContractStore } from './task-contract-store'
-import { TaskService } from './task-service'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { parseWireReplayFixture, wireReplayDaemon } from './wire-replay'
 
 const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'wire')
@@ -29,7 +21,7 @@ function makeHarness(fixtureFile: string) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'conclave-wire-replay-'))
   tempDirs.push(root)
   const dbFile = path.join(root, 'conclave.db')
-  const tasks = new TaskStore(dbFile)
+  const tasks = new CoreDatabase(dbFile)
   const convStore = new ConversationStore(dbFile)
   const projects = new ProjectRegistry(dbFile)
   const attachmentsDir = path.join(root, 'attachments')
@@ -111,107 +103,28 @@ describe('Provider Wire Replay', () => {
     tasks.close()
   })
 
-  it('drives a full FlowService + TaskService + Outbox orchestrator run using replayed Antigravity ACP wire frames', async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'conclave-wire-flow-'))
-    tempDirs.push(root)
-    const repo = path.join(root, 'repo')
-    mkdirSync(repo, { recursive: true })
-    execFileSync('git', ['-C', repo, 'init', '-b', 'main'], { encoding: 'utf8' })
-    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Test User'], { encoding: 'utf8' })
-    execFileSync('git', ['-C', repo, 'config', 'user.email', 'test@example.com'], { encoding: 'utf8' })
-    writeFileSync(path.join(repo, 'README.md'), '# test\n')
-    execFileSync('git', ['-C', repo, 'add', 'README.md'], { encoding: 'utf8' })
-    execFileSync('git', ['-C', repo, 'commit', '-m', 'init'], { encoding: 'utf8' })
-
-    const dbFile = path.join(root, 'conclave.db')
-    const db = openSharedDatabase(dbFile)
-    const taskStore = new TaskStore(db)
-    const convStore = new ConversationStore(dbFile)
-    const projects = new ProjectRegistry(dbFile)
-    const flowStore = new FlowStore(db)
-    const outboxStore = new OutboxStore(db)
-    const outboxWorker = new OutboxWorker(outboxStore)
-    const contracts = new TaskContractStore(dbFile)
-    const attachmentsDir = path.join(root, 'attachments')
-    mkdirSync(attachmentsDir, { recursive: true })
-    const attachments = new AttachmentStore(attachmentsDir)
-    const daemon = wireReplayDaemon([parseWireReplayFixture(path.join(FIXTURE_DIR, 'antigravity-acp-turn.jsonl'))])
-
-    let flowService: FlowService | null = null
-    const conversations = new ConversationService(
-      convStore,
-      daemon,
-      path.join(root, 'sessions'),
-      (event) => {
-        if (event.type === 'chatItems') flowService?.observe(event.conversationId, event.items)
-      },
-      projects,
-      attachments,
-      (id) => ({ command: 'node', args: ['mcp', '--conversation', id] }),
-      path.join(root, 'worktrees')
-    )
-    daemon.deliver = (event) => {
-      if (event.event === 'data') conversations.handleData(event)
-      else if (event.event === 'exit') conversations.handleExit(event.sessionId, event.exitCode)
-      else conversations.handleStderr(event.sessionId, event.data)
-    }
-
-    const taskService = new TaskService(taskStore, projects, path.join(root, 'worktrees'), () => {}, attachments, conversations)
-    taskService.setTaskContracts(contracts)
-    const terminalStub = {
-      run: async (conversationId: string, cwd: string, command: string) => ({
-        id: randomUUID(),
-        sessionId: 'term-1',
-        cwd,
-        title: 'check',
-        createdAt: Date.now(),
-        conversationId,
-        command,
-        exited: true,
-        exitCode: 0
-      }),
-      waitForExit: async () => 0,
-      read: async (_conversationId: string, id: string) => ({ id, command: 'true', output: 'check ok\n', truncated: false, running: false, exitCode: 0 }),
-      kill: async () => {}
-    }
-    taskService.setCheckRunner(new CheckRunner(new CommandCheckProvider(terminalStub), { checkDetailed: async () => null }, new HiddenTestProvider(terminalStub)))
-
-    flowService = new FlowService(flowStore, taskService, conversations, { changed: () => {} }, null, null, null, null, {
-      store: outboxStore,
-      worker: outboxWorker
-    })
-
-    const task = taskService.create({ title: 'Wire replay flow task', details: '', repos: [repo], agent: 'antigravity', dependsOn: [] })
-    taskService.setContract(task.id, {
-      goal: 'Pass check after replayed Antigravity turn',
-      verification: {
-        checks: [{ repo, command: 'node -e "process.exit(0)"', timeoutMs: 5000, required: true }],
-        baseline: [],
-        criteria: [],
-        human: [],
-        unknowns: []
-      },
-      constraints: { maxAttempts: 1, maxWallClockMs: 60_000 },
-      risk: 'low',
-      autonomy: 'auto'
-    })
-
-    const flow = await flowService.start(task.id, true, ['antigravity'])
-    await outboxWorker.drain(`flow:${flow.id}`)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    await outboxWorker.drain(`flow:${flow.id}`)
-
-    const finished = flowService.get(flow.id)
-    expect(finished.state).toBe('review')
-    expect(taskService.get(task.id).status).toBe('review')
-    expect(outboxStore.listEvents(`flow:${flow.id}`).some((ev) => ev.type === 'flow.started')).toBe(true)
-
-    await outboxWorker.close()
-    flowService.close()
-    contracts.close()
-    projects.close()
-    convStore.close()
-    taskStore.close()
-    db.close()
+  it('attaches a recorded Pi turn to its matter and preserves the report after a restart', async () => {
+    const { root, tasks, convStore, projects, conversations } = makeHarness('pi-rpc-turn.jsonl')
+    try {
+      const db = tasks.database()
+      const catalog = new WorkflowCatalog(db)
+      const matter = catalog.saveMatter(MatterInput.parse({ spaceId: 'default', title: 'Read file', stage: 'new' }))
+      catalog.saveWorkflow(WorkflowDefinition.parse({ id: 'report', name: 'Report',
+        steps: [{ key: 'read', kind: 'agent', title: 'Read', agent: { agent: 'pi' }, outputs: [{ name: 'answer', kind: 'report' }] }] }))
+      const engine = new RunEngine(db, new NodeMesh(db, root), conversations, root)
+      const run = engine.start({ spaceId: 'default', matterId: matter.id, workflowId: 'report', requestId: 'replay' })
+      await vi.waitFor(async () => {
+        await engine.tick()
+        expect(catalog.runs({ spaceId: 'default', matterId: matter.id })[0]?.status).toBe('succeeded')
+      }, { timeout: 5000 })
+      const reopened = new CoreDatabase(path.join(root, 'conclave.db'))
+      try {
+        const history = new WorkflowCatalog(reopened.database())
+        const [artifact] = history.artifacts({ spaceId: 'default', matterId: matter.id, runId: run.id })
+        expect(artifact?.kind).toBe('report')
+        expect(artifact?.stepRunId).toBe(history.steps(run.id)[0]?.id)
+        expect(readFileSync(artifact!.uriOrPath, 'utf8')).toContain('PI_WIRE_OK')
+      } finally { reopened.close() }
+    } finally { projects.close(); convStore.close(); tasks.close() }
   })
 })

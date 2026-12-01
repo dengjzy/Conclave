@@ -1,6 +1,5 @@
 import { RESERVED_MCP_SERVER_NAME } from '@conclave/protocol'
 import { conclaveReadTools, type AgentCommand } from '../../agent-command'
-import { startNote } from '../../agent-prompt'
 import type { AgentLaunch } from '../agent-adapter'
 import { claudeModelId, claudeProviderEnv } from './claude-provider'
 import { CLAUDE_MODE_NAMES } from './claude-stream'
@@ -35,7 +34,7 @@ export const GIT_READ_TOOLS = ['Bash(git log:*)', 'Bash(git diff:*)', 'Bash(git 
 
 // Claude Code in print mode, speaking stream-json both ways.
 export function claudeCommand(launch: AgentLaunch): AgentCommand {
-  const { providerSessionId, resume, handoffPath, extraProjects, preferred = {}, planOnly, readOnly, readable = [], references = [], mcp, userMcp = [], forkAt, knowledgeBase, skills, provider } = launch
+  const { providerSessionId, resume, handoffPath, extraProjects, preferred = {}, planOnly, readOnly, readable = [], references = [], mcp, userMcp = [], forkAt, skills, provider } = launch
   // Folders it may read but never edit: a plan-only stage's, or a read-only worker's.
   const fenced = planOnly ?? readOnly
   const allowBypass = (launch.allowBypass ?? false) && !fenced
@@ -49,10 +48,7 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     ...claudeReadRules(readable),
     // Planning around what dependencies left on their branches means reading git history.
     ...(fenced ? GIT_READ_TOOLS : []),
-    // The vault it may not write is readable without asking, and without being a working
-    // folder: as one, Claude would load the vault's own skills too.
-    ...(knowledgeBase && !knowledgeBase.write ? claudeReadRules([`${knowledgeBase.path}/**`]) : []),
-    // Reference projects likewise: read without asking, never a working folder.
+    // Reference projects: read without asking, never a working folder.
     ...claudeReadRules(references.map((dir) => `${dir}/**`)),
     // Conclave's tools that only read ask nothing; opening and acting on a page go through Claude's
     // own confirmation, and running a terminal command is the agent's to ask about, under the mode
@@ -61,7 +57,7 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     ...(mcp ? conclaveReadTools().map((tool) => `mcp__${RESERVED_MCP_SERVER_NAME}__${tool}`) : [])
   ]
   const denials = claudeEditDenials([...(fenced?.dirs ?? []), ...references])
-  const note = startNote({ knowledgeBase, instructions: launch.instructions })
+  const note = launch.instructions
   const servers = {
     ...(mcp ? { [RESERVED_MCP_SERVER_NAME]: { type: 'stdio', command: mcp.command, args: mcp.args, ...(mcp.env ? { env: mcp.env } : {}) } } : {}),
     ...Object.fromEntries(userMcp.map((server) => [server.name, server.type === 'stdio' ? { type: 'stdio', command: server.command, args: server.args, ...(server.env ? { env: server.env } : {}) } : { type: 'http', url: server.url }]))
@@ -81,8 +77,6 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     ...(preferred.effort ? ['--effort', preferred.effort] : []),
     ...(resume && providerSessionId ? ['--resume', providerSessionId, ...(forkAt ? ['--resume-session-at', forkAt, '--fork-session'] : [])] : providerSessionId ? ['--session-id', providerSessionId] : []),
     ...extraProjects.flatMap((project) => ['--add-dir', project]),
-    // A vault it may write is a working folder, edits in it going by the mode as a project's do.
-    ...(knowledgeBase?.write ? ['--add-dir', knowledgeBase.path] : []),
     ...(note ? ['--append-system-prompt', note] : []),
     // Conclave's skills as a plugin: read, not a working folder.
     ...(skills ? ['--plugin-dir', skills.dir] : []),

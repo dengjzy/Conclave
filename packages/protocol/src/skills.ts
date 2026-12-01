@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { AgentKind } from './agent'
-import { knowledgeBaseKind, type KnowledgeBase } from './knowledge'
 
 // Agent Skills: folders of SKILL.md that Conclave installs once, from git repositories pinned to a
 // commit, and hands to whichever agent it starts. Names follow the Agent Skills spec: lowercase,
@@ -77,10 +76,6 @@ export function activatedSkillNames(repo: SkillRepo, fallback: readonly SkillRef
   return repo.skills.filter((skill) => skill.problem === null && (activation
     ? activation.mode === 'all' || activation.skills.includes(skill.name)
     : fallback.some((ref) => ref.repo === repo.id && ref.skill === skill.name))).map((skill) => skill.name)
-}
-
-export function knowledgeBaseSkillRefs(base: KnowledgeBase | null): SkillRef[] {
-  return base?.write && knowledgeBaseKind(base) === 'obsidian' ? [{ repo: 'kepano-obsidian-skills', skill: 'obsidian-markdown' }] : []
 }
 
 // A duplicate name is ambiguous only when both sources are given to the same agent.

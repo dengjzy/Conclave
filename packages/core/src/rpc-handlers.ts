@@ -3,6 +3,7 @@ import { readArtifact, readWorkRun } from './run-records'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
+import { boundBranches } from './worktree-bindings'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
 import { CORE_FEATURES, PROTOCOL_VERSION, type ChatItem } from '@conclave/protocol'
@@ -17,9 +18,7 @@ import { ConversationFiles, fileScope } from './conversation-files'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { PluginService } from './plugin-service'
-import type { SourceService } from './source-service'
 import type { RpcHandlers } from './rpc-server'
-import type { TaskService } from './task-service'
 import type { UsageLimitResumes } from './usage-limit-resume'
 import { readableUsage, type UsageService } from './usage-service'
 import type { ConversationService } from './conversation-service'
@@ -33,18 +32,14 @@ import type { ChatSettingsStore } from './chat-settings'
 import type { EnvironmentService } from './environment-check'
 import { runAgentSmokeTest } from './agent-smoke-test'
 import type { ScheduleService } from './schedule-service'
-import type { RoutineService } from './routine-service'
-import type { FlowService } from './flow-service'
 import { AgentTerminals } from './agent-terminals'
 import { AgentCliInstaller } from './agent-cli-installation'
 import { dashboardSince, summarizeDashboard } from './dashboard-stats'
 import { PortService } from './port-service'
 import type { WireLog } from './wire-log'
-import { cleanSlug, slugPrompt } from './branch-slug'
 import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit-message'
 import { QuickRequests } from './quick-request'
 import { TranslationService } from './translation-service'
-import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
 import type { McpServerStore } from './mcp-servers'
@@ -53,21 +48,16 @@ import type { AgentAccountStore } from './agent-accounts'
 import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
-import type { ProjectStar } from './project-star'
-import type { WorkbenchStore } from './workbench-store'
-import type { CapabilityRuns } from './capability-runs'
 import type { AcpRegistryService } from './acp-registry'
 
 const OK = { ok: true } as const
 
 export function createRpcHandlers(
-  service: TaskService,
   conversations: ConversationService,
   projects: ProjectRegistry,
   gitFavorites: GitFavoriteStore,
   sessions: SessionHost,
   usage: UsageService,
-  sources: SourceService,
   attachments: { store: AttachmentStore; uploads: AttachmentUploads },
   terminals: TerminalService,
   worktrees: WorktreeService,
@@ -80,7 +70,6 @@ export function createRpcHandlers(
   environment: EnvironmentService,
   schedules: ScheduleService,
   chatCommands: ChatCommandStore,
-  routines: RoutineService,
   wire: WireLog,
   gitChanged: () => void = () => {},
   plugins?: PluginService,
@@ -94,57 +83,27 @@ export function createRpcHandlers(
   cliMaintenance?: AgentCliMaintenance,
   analytics?: UsageAnalytics,
   automation?: UsageAutomation,
-  projectStar?: ProjectStar,
-  flows?: FlowService,
-  workbenches?: WorkbenchStore,
   acpRegistry?: AcpRegistryService,
-  capabilityRuns?: CapabilityRuns,
   workflowServices?: WorkflowServices
 ): RpcHandlers {
   const v2 = (): WorkflowServices => {
     if (!workflowServices) throw new Rejection('workflow-runs-unavailable')
     return workflowServices
   }
-  const profileUnavailable = (): never => {
-    throw new Rejection('profile-unavailable')
-  }
-  const squadUnavailable = (): never => {
-    throw new Rejection('squad-unavailable')
-  }
-  const discussionsUnavailable = (): never => {
-    throw new Rejection('discussions-unavailable')
-  }
-  const browserUnavailable = (): never => {
-    throw new Rejection('browser-unavailable')
-  }
-  const bookmarksUnavailable = (): never => {
-    throw new Rejection('bookmarks-unavailable')
-  }
-  const flowService = (): FlowService => {
-    if (!flows) throw new Rejection('flow-unavailable')
-    return flows
-  }
   const acpRegistryService = (): AcpRegistryService => {
     if (!acpRegistry) throw new Rejection('acp-registry-unavailable')
     return acpRegistry
-  }
-  const ideasUnavailable = (): never => {
-    throw new Rejection('ideas-unavailable')
-  }
-  const evolutionUnavailable = (): never => {
-    throw new Rejection('evolution-unavailable')
   }
   const maintenance = (): AgentCliMaintenance => {
     if (!cliMaintenance) throw new Rejection('agent-cli-maintenance-unavailable')
     return cliMaintenance
   }
-  const git = new GitService(service, conversations, gitFavorites, gitChanged)
+  const git = new GitService({ branches: () => boundBranches(v2().catalog.db), inUse: dir => v2().engine.usesWorktree(dir) }, conversations, gitFavorites, gitChanged)
   const requireProjectConfigs = (): ProjectConfigStore => {
     if (!projectConfigs) throw new Rejection('project-config-unavailable')
     return projectConfigs
   }
   conversations.setGitGuard((dirs) => git.guardAgent(dirs))
-  service.setGitGuard((dirs) => git.guardAgent(dirs))
   conversations.setGitPreparation((dirs, run) => git.withRepositories(dirs, run))
   worktrees.setGitRemoval((dirs, run) => git.withRepositoryLock(dirs, run))
   const files = new ConversationFiles((id) => conversations.get(id))
@@ -162,10 +121,8 @@ export function createRpcHandlers(
     chatSettings.current().titleModels[conversation.agent], {
       kind: 'title', conversationId: conversation.id, baseline: () => conversations.costBaseline(conversation.id)
     }, conversations.quickProvider(conversation.id))).text)
-  service.setBranchNamer(async (agent, title, modelProvider) => cleanSlug((await quick.ask(agent, slugPrompt(title), undefined, undefined,
-    modelProvider ? conversations.quickProviderFor(modelProvider, agent) : undefined)).text))
   const cliInstaller = new AgentCliInstaller(environment, terminals)
-  const ports = new PortService(sessions, () => ({ terminals: terminals.list(), conversations: conversations.listAll(), tasks: service.list() }))
+  const ports = new PortService(sessions, () => ({ terminals: terminals.list(), conversations: conversations.listAll() }))
   // An agent's own terminals: run in the conversation's folder unless it names another, and
   // asked about in the chat where the agent asks nothing for Conclave's MCP tools.
   const agentTerminals = new AgentTerminals(
@@ -210,16 +167,19 @@ export function createRpcHandlers(
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
     return plugins
   }
-  const capabilities = (): CapabilityRuns => {
-    if (!capabilityRuns) throw new Rejection('capabilities-unavailable')
-    return capabilityRuns
-  }
-  const workbenchStore = (): WorkbenchStore => {
-    if (!workbenches) throw new Rejection('workbenches-unavailable', '当前 core 不支持多工作台')
-    return workbenches
-  }
-  const todosUnavailable = (): never => {
-    throw new Rejection('todos-unavailable')
+  const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
+    'workflow-runs-v2': Boolean(workflowServices),
+    plugins: Boolean(plugins),
+    'plugin-recommendations': Boolean(plugins),
+    'git-plugins': Boolean(plugins),
+    'skills-library': Boolean(skills),
+    'skills-search': Boolean(skills),
+    'skills-activation': Boolean(skills),
+    'mcp-servers': Boolean(mcpServers),
+    'small-model-stats': Boolean(smallModels),
+    'model-providers': Boolean(modelProviders),
+    'agent-accounts': Boolean(accounts),
+    'acp-registry': Boolean(acpRegistry)
   }
   return {
     'nodes.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveNodeMcp(id, binding),
@@ -291,11 +251,10 @@ export function createRpcHandlers(
     'runs.cancel': ({ id }) => v2().engine.cancel(id),
     'artifacts.get': ({ id }) => readArtifact(v2().catalog.db, id),
     'artifacts.list': input => v2().catalog.artifacts(input),
+    'peer.messages': ({ runId }) => v2().peers.messages(runId),
     'peer.list': input => v2().peers.list(input),
     'peer.send': input => v2().peers.send(input),
     'peer.done': input => v2().peers.done(input),
-    'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
-    'support.star': ({ identity }) => projectStar?.star(identity) ?? { ok: false, problem: 'unavailable' },
     'plugins.recommended': () => pluginService().recommended(),
     'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
     'plugins.list': () => pluginService().list(),
@@ -305,32 +264,6 @@ export function createRpcHandlers(
     'plugins.setEnabled': ({ id, enabled }) => pluginService().setEnabled(id, enabled),
     'plugins.rollback': ({ id, version }) => pluginService().rollback(id, version),
     'plugins.uninstall': async ({ id }) => { await pluginService().uninstall(id); return OK },
-    'capabilities.list': ({ taskId }) => capabilities().list(taskId),
-    'capabilities.start': (input) => capabilities().start(input),
-    'capabilities.review': ({ taskId, runId }) => capabilities().review(taskId, runId),
-    'workbenches.list': () => workbenchStore().list(),
-    'workbenches.save': (input) => workbenchStore().save(input),
-    'workbenches.reorder': ({ ids }) => { workbenchStore().reorder(ids); return OK },
-    'workbenches.delete': ({ id }) => { workbenchStore().delete(id); return OK },
-    'agentProfiles.list': () => profileUnavailable(),
-    'agentProfiles.save': () => profileUnavailable(),
-    'agentProfiles.archive': () => profileUnavailable(),
-    'agentProfiles.available': () => profileUnavailable(),
-    'agentCalls.list': () => profileUnavailable(),
-    'agentCalls.dispatch': () => profileUnavailable(),
-    'agentCalls.cancel': () => profileUnavailable(),
-    'squads.list': () => squadUnavailable(),
-    'squads.create': () => squadUnavailable(),
-    'squads.update': () => squadUnavailable(),
-    'squads.archive': () => squadUnavailable(),
-    'squads.activeRuns': () => squadUnavailable(),
-    'squads.runs': () => squadUnavailable(),
-    'squads.start': () => squadUnavailable(),
-    'squads.control': () => squadUnavailable(),
-    'squads.retry': () => squadUnavailable(),
-    'squads.roster': () => squadUnavailable(),
-    'squads.dispatch': () => squadUnavailable(),
-    'squads.finish': () => squadUnavailable(),
     'git.status': (target) => git.status(target),
     'git.favorite': async ({ ref, favorite, ...target }) => { await git.favorite(target, ref, favorite); return OK },
     'git.history': ({ ref, offset, query, tips, ...target }) => git.history(target, ref, offset, query, tips),
@@ -343,14 +276,14 @@ export function createRpcHandlers(
     'git.commitMessage': async ({ model, ...target }) => {
       const { agent, dir } = git.writer(target)
       const context = await commitContext(dir)
-      const conversationId = target.kind === 'conversation' ? target.id : service.get(target.id).conversationId
+      const conversationId = target.kind === 'conversation' ? target.id : null
       const answer = await quick.ask(agent, commitMessagePrompt(context), model, {
         kind: 'commitMessage', conversationId,
         baseline: () => conversationId ? conversations.costBaseline(conversationId) : EMPTY_BASELINE
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive', 'evolution'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (!['workbenches', 'workbench-presentation'].includes(feature) || Boolean(workbenches)) && (feature !== 'workbench-extensions' || Boolean(workbenches && plugins)) && (feature !== 'workbench-capability-runs' || Boolean(capabilityRuns)) && (feature !== 'acp-registry' || Boolean(acpRegistry)) && (feature !== 'workflow-runs-v2' || Boolean(workflowServices))) }),
+    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter(feature => optionalFeatures[feature] !== false) }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
@@ -359,8 +292,6 @@ export function createRpcHandlers(
     'system.setAwakeMode': ({ mode }) => awake.setMode(mode),
     'system.chatSettings': () => chatSettings.current(),
     'system.setChatSettings': (patch) => chatSettings.update(patch),
-    'knowledge.vaults': () => readObsidianVaults(),
-    'knowledge.inspect': ({ path }) => inspectKnowledgeFolder(path),
     'skills.list': () => [...skillsLibrary().list()],
     'skills.recommended': () => [...skillsLibrary().recommended()],
     'skills.search': ({ query }) => { skillsLibrary(); return searchSkills(query) },
@@ -512,80 +443,17 @@ export function createRpcHandlers(
         return { valid: false, exists: false, isDirectory: false, isGit: false }
       }
     },
-    'tasks.list': ({ status }) => service.list(status),
-    'tasks.get': ({ id }) => service.get(id),
-    'tasks.create': (params) => service.createTask(params),
-    'tasks.update': (params) => service.update(params),
-    'tasks.startOptions': ({ id }) => service.startOptions(id),
-    'tasks.move': async ({ id, status }) => {
-      if (service.isLaunching(id)) throw new Rejection('run-in-progress')
-      return service.move(id, status)
-    },
-    'tasks.redo': ({ id, reason }) => service.redo(id, reason),
-    'tasks.cancel': ({ id, reason }) => service.cancel(id, reason),
-    'tasks.reopen': ({ id }) => service.reopen(id),
-    'tasks.start': ({ id, allowBypass, ...options }) => service.start(id, allowBypass, undefined, options),
-    // Going on by hand in a task's chat is the user acting there, as in a free conversation.
-    'tasks.resumeChat': ({ id, allowBypass }) => {
-      const { conversationId } = service.get(id)
-      return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass)) : service.resumeChat(id, allowBypass)
-    },
-    'tasks.submit': ({ id }) => service.submitChecked(id),
-    'tasks.contract': ({ id }) => service.contract(id),
-    'tasks.setContract': ({ id, contract }) => service.setContract(id, contract),
-    'tasks.check': ({ id }) => service.check(id),
-    'flows.start': ({ id, allowBypass, agents }) => flowService().start(id, allowBypass, agents),
-    'flows.startConversation': ({ conversationId, allowBypass }) => flowService().startFromConversation(conversationId, allowBypass),
-    'flows.list': ({ taskId }) => flowService().list(taskId),
-    'flows.get': ({ id }) => flowService().get(id),
-    'flows.control': ({ id, action }) => flowService().control(id, action),
-    'flows.supplyEnvironment': ({ id, mcpServers, env, note }) => flowService().supplyEnvironment(id, { mcpServers, env, note }),
-    'evolution.status': () => evolutionUnavailable(),
-    'evolution.trigger': () => evolutionUnavailable(),
-    'evolution.listGenerations': () => evolutionUnavailable(),
-    'evolution.addFriction': () => evolutionUnavailable(),
-    'evolution.updateFriction': () => evolutionUnavailable(),
-    'evolution.removeFriction': () => evolutionUnavailable(),
-    'ideas.list': () => ideasUnavailable(),
-    'ideas.create': () => ideasUnavailable(),
-    'ideas.update': () => ideasUnavailable(),
-    'ideas.remove': () => ideasUnavailable(),
-
-    'tasks.handoff': ({ id, agent, note, allowBypass, permissionMode, model, effort, references }) => service.handoff(id, agent, note, allowBypass, { permissionMode, model, effort, references }),
-    'tasks.savePlan': ({ id, stageId, requestId }) => service.savePlan(id, stageId, requestId),
-    'tasks.delete': async ({ id }) => {
-      await service.delete(id)
-      return OK
-    },
-    'tasks.archive': ({ ids, archived }) => service.archive(ids, archived),
-    'tasks.archiveCompleted': ({ spaceId }) => service.archiveCompleted(spaceId),
-    'tasks.promoteTriage': ({ ids, mergeTitle }) => service.promoteTriage(ids, mergeTitle),
-    'tasks.monthlyDigest': ({ spaceId, month }) => service.monthlyDigest(spaceId, month),
-    'tasks.addImages': ({ id, images }) => service.addImages(id, images),
-    'tasks.updateImage': ({ id, attachmentId, name }) => service.updateImage(id, attachmentId, name),
-    'tasks.removeImage': ({ id, attachmentId }) => service.removeImage(id, attachmentId),
-    'tasks.branches': ({ id }) => service.branches(id),
-    'tasks.changes': ({ id }) => service.changes(id),
-    'tasks.diff': ({ id, repo, file }) => service.diff(id, repo, file),
     'conversations.list': ({ includeTasks, includeSquads, includeDelegates }) => conversations.list(includeTasks, includeSquads, includeDelegates),
     'conversations.get': ({ id }) => conversations.get(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),
     'conversations.helper': ({ id }) => conversations.helper(id),
-    'conversations.create': ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, agentPreset, deferStart, helperOf, modelProvider, spaceId, profileId }) => {
-      if (profileId) profileUnavailable()
-      return conversations.create(agent, projectPaths, allowBypass, { permissionMode, model, effort, agentPreset, worktree, branch, deferStart, helperOf, modelProvider, spaceId })
-    },
+    'conversations.create': ({ agent, projectPaths, allowBypass, ...options }) =>
+      conversations.create(agent, projectPaths, allowBypass, options),
     'conversations.chatCatalog': ({ agent, modelProvider }) => conversations.chatCatalog(agent, modelProvider),
     'conversations.translate': ({ id, text, to, model }) => translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id)),
     'conversations.setAdditionalProjects': ({ id, projectPaths }) => conversations.setAdditionalProjects(id, projectPaths),
     'conversations.rename': ({ id, title }) => conversations.rename(id, title),
     'conversations.setPinned': ({ id, pinned }) => conversations.setPinned(id, pinned),
-    'todos.list': () => todosUnavailable(),
-    'todos.open': () => todosUnavailable(),
-    'todos.add': () => todosUnavailable(),
-    'todos.check': () => todosUnavailable(),
-    'todos.edit': () => todosUnavailable(),
-    'todos.remove': () => todosUnavailable(),
     'conversations.setArchived': ({ id, archived }) => conversations.setArchived(id, archived),
     'conversations.continue': ({ id, allowBypass }) => userActed(id, () => conversations.continue(id, allowBypass)),
     'conversations.handoff': ({ id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references }) => conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references }),
@@ -635,32 +503,6 @@ export function createRpcHandlers(
     'conversations.checkpoints': ({ id }) => conversations.checkpoints(id),
     'conversations.diffCheckpoint': ({ id, fromRef, toRef }) => conversations.diffCheckpoint(id, fromRef, toRef),
     'conversations.rollbackCheckpoint': ({ id, checkpointId }) => conversations.rollbackCheckpoint(id, checkpointId),
-    'browser.tabs': () => browserUnavailable(),
-    'browser.open': () => browserUnavailable(),
-    'browser.navigate': () => browserUnavailable(),
-    'browser.setViewport': () => browserUnavailable(),
-    'browser.snapshot': () => browserUnavailable(),
-    'browser.screenshot': () => browserUnavailable(),
-    'browser.click': () => browserUnavailable(),
-    'browser.type': () => browserUnavailable(),
-    'browser.press': () => browserUnavailable(),
-    'browser.hover': () => browserUnavailable(),
-    'browser.scroll': () => browserUnavailable(),
-    'browser.select': () => browserUnavailable(),
-    'browser.wait': () => browserUnavailable(),
-    'browser.console': () => browserUnavailable(),
-    'browser.close': () => browserUnavailable(),
-    'browser.status': () => ({ state: 'app-closed' as const, running: false }),
-    'browser.watch': () => browserUnavailable(),
-    'browser.unwatch': () => OK,
-    'browser.watchAll': () => browserUnavailable(),
-    'browser.unwatchAll': () => OK,
-    'browser.userNavigate': () => browserUnavailable(),
-    'browser.userViewport': () => browserUnavailable(),
-    'browser.newTab': () => browserUnavailable(),
-    'browser.closeTab': () => browserUnavailable(),
-    'browser.handBack': () => browserUnavailable(),
-    'browser.userScreenshot': () => browserUnavailable(),
     'attachments.begin': ({ size }, connection) => ({ uploadId: attachments.uploads.begin(connection, size) }),
     'attachments.append': ({ uploadId, offset, data }, connection) => {
       attachments.uploads.append(connection, uploadId, offset, data)
@@ -700,10 +542,6 @@ export function createRpcHandlers(
       terminalCommands.delete(id)
       return OK
     },
-    'bookmarks.list': () => bookmarksUnavailable(),
-    'bookmarks.add': () => bookmarksUnavailable(),
-    'bookmarks.delete': () => bookmarksUnavailable(),
-    'bookmarks.import': () => bookmarksUnavailable(),
     'chatCommands.list': () => chatCommands.list(),
     'chatCommands.save': (params) => chatCommands.save(params),
     'chatCommands.delete': ({ id }) => {
@@ -784,54 +622,5 @@ export function createRpcHandlers(
     'schedules.cancel': ({ id }) => schedules.cancel(id),
     'schedules.runNow': ({ id }) => schedules.runNow(id),
     'schedules.clear': () => { schedules.clear(); return OK },
-    'routines.list': () => routines.list(),
-    'routines.create': (fields) => routines.create(fields),
-    'routines.update': ({ id, ...patch }) => routines.update(id, patch),
-    'routines.delete': ({ id }) => { routines.delete(id); return OK },
-    'routines.runNow': ({ id }) => routines.runNow(id),
-    'routines.runs': ({ routineId, before, limit }) => routines.runs(routineId, before ?? null, limit),
-    'routines.markSeen': ({ runId }) => { routines.markSeen(runId); return OK },
-    'routines.markAllSeen': ({ routineId }) => { routines.markAllSeen(routineId); return OK },
-    'discussions.list': () => discussionsUnavailable(),
-    'discussions.get': () => discussionsUnavailable(),
-    'discussions.create': () => discussionsUnavailable(),
-    'discussions.posts': () => discussionsUnavailable(),
-    'discussions.post': () => discussionsUnavailable(),
-    'discussions.newTopic': () => discussionsUnavailable(),
-    'discussions.control': () => discussionsUnavailable(),
-    'discussions.rename': () => discussionsUnavailable(),
-    'discussions.addMember': () => discussionsUnavailable(),
-    'discussions.removeMember': () => discussionsUnavailable(),
-    'discussions.setProjects': () => discussionsUnavailable(),
-    'discussions.setPinned': () => discussionsUnavailable(),
-    'discussions.setArchived': () => discussionsUnavailable(),
-    'discussions.delete': () => discussionsUnavailable(),
-    'sources.list': () => sources.list(),
-    'sources.saveSettings': (params) => sources.saveSettings(params),
-    'sources.login': ({ provider, instance, flowId }, connection) => ({
-      flowId: sources.login(connection, provider, instance, flowId)
-    }),
-    'sources.answer': ({ flowId, promptId, value }, connection) => {
-      sources.answer(connection, flowId, promptId, value)
-      return OK
-    },
-    'sources.cancelLogin': ({ flowId }, connection) => {
-      sources.cancelLogin(connection, flowId)
-      return OK
-    },
-    'sources.disconnect': async ({ provider, instance }) => {
-      await sources.disconnect(provider, instance)
-      return OK
-    },
-    'sources.inbox': () => sources.inboxes(),
-    'sources.refresh': ({ provider, instance }) => sources.refresh(provider, instance),
-    'sources.import': ({ provider, instance, key, agent, spaceId, triage }) => sources.import(provider, instance, key, agent ?? null, { spaceId, triage }),
-    'sources.investigate': ({ provider, instance, key, ...options }) => sources.investigate(provider, instance, key, options),
-    'sources.resolveUrl': ({ url, spaceId }) => sources.resolveUrl(url, spaceId),
-    'sources.importUrl': (params) => sources.importUrl(params),
-    'sources.investigateUrl': (params) => sources.investigateUrl(params),
-    'sources.dismiss': ({ provider, instance, key }) => sources.dismiss(provider, instance, key),
-    'sources.restore': ({ provider, instance, key }) => sources.restore(provider, instance, key),
-    'sources.resync': ({ taskId }) => sources.resync(taskId)
   }
 }

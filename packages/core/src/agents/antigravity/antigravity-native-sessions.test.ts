@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationDeletion } from '../../conversation-deletion'
 import { ConversationStore } from '../../conversation-store'
-import { TaskStore } from '../../task-store'
+import { CoreDatabase } from '../../core-database'
 import { nativeSessionKey, type NativeSessionExecutor, type NativeSessions } from '../../native-session'
 import { antigravityAccounts } from './antigravity-account'
 import { antigravityNativeSessions } from './antigravity-native-sessions'
@@ -124,7 +124,7 @@ describe('Antigravity native storage', () => {
     const storage = path.join(own, 'antigravity-cli')
     history(storage, MAIN); history(storage, OTHER)
     const database = path.join(root, 'conclave.db')
-    const tasks = new TaskStore(database), store = new ConversationStore(database)
+    const tasks = new CoreDatabase(database), store = new ConversationStore(database)
     try {
       const first = store.create('antigravity', '/project', ['/project'])
       const second = store.create('antigravity', '/project', ['/project'])
@@ -156,7 +156,7 @@ describe('Antigravity native storage', () => {
       write(path.join(home, 'antigravity-cli', 'brain', `.restore-${OTHER}-unrelated`, 'partial.txt'))
     }
     const database = path.join(root, 'conclave.db')
-    const tasks = new TaskStore(database), store = new ConversationStore(database)
+    const tasks = new CoreDatabase(database), store = new ConversationStore(database)
     try {
       const conversation = store.create('antigravity', '/project', ['/project'])
       for (const home of [a, b]) {

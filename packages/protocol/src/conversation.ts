@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { AgentProfile } from './agent-profile'
+import { AgentProfile } from './conversation-profile'
 import { ChatDecision, ChatImage, ChatTurnActivity } from './chat'
 import { ChatReference } from './chat-reference'
 import { ConversationRoute, ModelProviderId, ProviderRoute } from './model-provider'
 import { TaskSource } from './source'
-import { AgentKind } from './task'
+import { AgentKind } from './agent'
 
 export const ConversationRequest = z.object({
   requestId: z.string(),
@@ -35,6 +35,8 @@ export const ConversationInitialMessage = z.object({
   error: z.string().nullable()
 })
 export type ConversationInitialMessage = z.infer<typeof ConversationInitialMessage>
+
+export const MAX_CONVERSATION_PROJECTS = 10
 
 export const Conversation = z.object({
   id: z.string().uuid(),
@@ -86,6 +88,8 @@ export const Conversation = z.object({
   }).optional(),
   // The task this conversation runs, which keeps it out of the free conversations. Older cores leave it out.
   taskId: z.string().nullable().optional(),
+  // Workflow steps own their chats. The matter timeline opens them by conversation id.
+  workflowManaged: z.boolean().optional(),
   // Whether its latest stage may only plan: read-only, the plan kept rather than carried out.
   planOnly: z.boolean().optional(),
   // When the user pinned it to the top of the list; null when it is not pinned. Older cores leave it out.
@@ -136,7 +140,7 @@ export const ConversationConfiguration = Conversation.pick({ agent: true, projec
 export type ConversationConfiguration = z.infer<typeof ConversationConfiguration>
 
 export function canReuseConversation(conversation: Conversation): boolean {
-  return !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !conversation.parentConversationId && !isHelper(conversation)
+  return !conversation.workflowManaged && !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !conversation.parentConversationId && !isHelper(conversation)
 }
 
 export const ConversationStage = z.object({
@@ -265,5 +269,5 @@ export function helperAllowsMode(mode: string): boolean {
 }
 
 export function canHaveHelper(conversation: Conversation): boolean {
-  return !isHelper(conversation) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && conversation.archivedAt == null
+  return !conversation.workflowManaged && !isHelper(conversation) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && conversation.archivedAt == null
 }

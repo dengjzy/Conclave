@@ -5,13 +5,14 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ConversationInitialMessage } from '@conclave/protocol'
-import { MIGRATIONS, TaskStore } from './task-store'
+import { CoreDatabase, MIGRATIONS, migrateCoreDatabase } from './core-database'
+import { WorkflowCatalog } from './workflow-catalog'
 import { applyLegacyMigrations } from './legacy-database'
 import { ProjectRegistry } from './project-registry'
-import { ConversationStore } from './conversation-store'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { AgentRunStore } from './agent-run-store'
 
-describe('TaskStore migrations', () => {
+describe('historical database migrations', () => {
   let dir: string
   let file: string
 
@@ -20,7 +21,23 @@ describe('TaskStore migrations', () => {
     file = path.join(dir, 'conclave.db')
   })
 
+  function oldTasks(...titles: string[]) {
+    const db = new DatabaseSync(file)
+    migrateCoreDatabase(db, 72)
+    const insert = db.prepare("INSERT INTO tasks(id,title,details,status,created_at,updated_at) VALUES (?,?,'','pending',1,2)")
+    for (const title of titles) insert.run(title, title)
+    return db
+  }
+
   afterEach(() => {
+    const upgraded = new CoreDatabase(file)
+    try {
+      const db = upgraded.database()
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(73)
+      expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+      expect(db.prepare('SELECT COUNT(*) AS n FROM _legacy_tasks').get()?.n)
+        .toBe(db.prepare('SELECT COUNT(*) AS n FROM matters').get()?.n)
+    } finally { upgraded.close() }
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -36,7 +53,7 @@ describe('TaskStore migrations', () => {
     raw.prepare('INSERT INTO conversation_native_sessions (conversation_id,agent,provider_session_id,cwd,native) VALUES (?,?,?,?,?)')
       .run(id, 'antigravity', 'old', '/project', JSON.stringify(native))
     raw.close()
-    const migrated = new TaskStore(file)
+    const migrated = new CoreDatabase(file)
     const kept = new ConversationStore(file)
     try {
       expect(kept.nativeSessions([id])).toEqual([{ agent: 'antigravity', providerSessionId: 'old', session: native }])
@@ -55,7 +72,7 @@ describe('TaskStore migrations', () => {
       VALUES (?, 'Existing chat', 0, 'claude', '/code/app', 0, 1, 1)`).run(id)
     raw.close()
 
-    new TaskStore(file).close()
+    new CoreDatabase(file).close()
     const message: ConversationInitialMessage = {
       ref: '25cbe507-eb46-49d3-8a6b-a07f7d7f452c',
       text: 'Inspect app.ts',
@@ -70,7 +87,7 @@ describe('TaskStore migrations', () => {
     expect(conversations.setInitialMessage(id, message)).toMatchObject({ updatedAt: 20, initialMessage: message })
     conversations.close()
 
-    new TaskStore(file).close()
+    new CoreDatabase(file).close()
     const accepted = new ConversationStore(file, () => 30)
     expect(accepted.list()).toEqual([expect.objectContaining({ id, initialMessage: message })])
     accepted.setInitialMessage(id, { ...message, phase: 'sending' })
@@ -94,17 +111,17 @@ describe('TaskStore migrations', () => {
     applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
     raw.exec("INSERT INTO discussions (id,title,topic,chair_id,max_rounds,state,created_at,updated_at) VALUES ('group','Kept group','Topic','chair',1,'done',1,1)")
     raw.close()
-    const store = new TaskStore(file)
+    const store = new CoreDatabase(file)
     store.close()
     const migrated = new DatabaseSync(file)
     try {
-      expect(migrated.prepare('SELECT title, summarize FROM discussions').get()).toMatchObject({ title: 'Kept group', summarize: 1 })
-      migrated.exec("UPDATE discussions SET summarize = 0 WHERE id = 'group'")
+      expect(migrated.prepare('SELECT title, summarize FROM _legacy_discussions').get()).toMatchObject({ title: 'Kept group', summarize: 1 })
+      expect(migrated.prepare('SELECT state FROM _legacy_discussions').get()?.state).toBe('done')
     } finally { migrated.close() }
-    const reopened = new TaskStore(file)
+    const reopened = new CoreDatabase(file)
     reopened.close()
     const kept = new DatabaseSync(file)
-    try { expect(kept.prepare('SELECT summarize FROM discussions').get()?.summarize).toBe(0) } finally { kept.close() }
+    try { expect(kept.prepare('SELECT summarize FROM _legacy_discussions').get()?.summarize).toBe(1) } finally { kept.close() }
   })
 
   it('upgrades a version-1 database: the repo moves to its own table', () => {
@@ -119,41 +136,48 @@ describe('TaskStore migrations', () => {
     insert.run('t3', 'done', 'done', '/code/app', '/wt/app/t3', 'conclave/t3')
     raw.close()
 
-    const store = new TaskStore(file)
+    const store = new CoreDatabase(file)
     const projects = new ProjectRegistry(file)
     expect(projects.recent()).toEqual(['/code/app'])
     projects.close()
-    expect(store.list().map((task) => [task.id, task.status, task.repos])).toEqual(
-      expect.arrayContaining([
-        ['t1', 'pending', []],
-        ['t2', 'pending', [{ path: '/code/app', worktreePath: null, branch: null, startRef: null, start: null }]],
-        ['t3', 'done', [{ path: '/code/app', worktreePath: '/wt/app/t3', branch: 'conclave/t3', startRef: null, start: null }]]
-      ])
-    )
+    const catalog = new WorkflowCatalog(store.database())
+    expect(catalog.matters('default').map(row => row.stage).sort()).toEqual(['done', 'pending', 'pending'])
+    expect(catalog.resources('default').map(row => row.uriOrPath)).toEqual(['/code/app'])
+    expect(store.database().prepare('SELECT task_id, path, worktree_path, branch FROM _legacy_task_repos ORDER BY task_id').all()).toEqual([
+      { task_id: 't2', path: '/code/app', worktree_path: null, branch: null },
+      { task_id: 't3', path: '/code/app', worktree_path: '/wt/app/t3', branch: 'conclave/t3' }
+    ])
     store.close()
   })
 
   it('stores repos in order and dependencies alongside', () => {
-    const store = new TaskStore(file)
-    const a = store.create('A')
-    const b = store.create('B')
-    const repos = ['/z', '/a'].map((repoPath) => ({ path: repoPath, worktreePath: null, branch: null, startRef: null, start: null }))
-    store.update(b.id, { repos, dependsOn: [a.id] })
-    expect(store.get(b.id)).toMatchObject({ repos, dependsOn: [a.id] })
-    expect(store.dependents(a.id).map((task) => task.id)).toEqual([b.id])
-    store.close()
+    const old = oldTasks('A', 'B')
+    old.exec("INSERT INTO task_repos(task_id,position,path) VALUES ('B',0,'/z'),('B',1,'/a')")
+    old.exec("INSERT INTO task_dependencies(task_id,depends_on) VALUES ('B','A')")
+    old.close()
+    const upgraded = new CoreDatabase(file)
+    const db = upgraded.database()
+    expect(db.prepare("SELECT path FROM _legacy_task_repos WHERE task_id='B' ORDER BY position").all()).toEqual([{ path: '/z' }, { path: '/a' }])
+    expect(db.prepare("SELECT task_id FROM _legacy_task_dependencies WHERE depends_on='A'").all()).toEqual([{ task_id: 'B' }])
+    const catalog = new WorkflowCatalog(db)
+    const matter = catalog.matters('default').find(row => row.title === 'B')!
+    expect(matter.resourceIds.map(id => catalog.resource(id).uriOrPath)).toEqual(['/z', '/a'])
+    upgraded.close()
   })
 
-  it('defaults auto-run off and persists the flag across restarts', () => {
-    const store = new TaskStore(file)
-    const task = store.create('Later')
-    expect(task.autoRun).toBe(false)
-    store.update(task.id, { autoRun: true })
-    store.close()
-    const reopened = new TaskStore(file)
-    expect(reopened.get(task.id)?.autoRun).toBe(true)
-    expect(reopened.update(task.id, { autoRun: false }).autoRun).toBe(false)
-    reopened.close()
+  it('preserves both enabled and disabled legacy auto-run flags on restart', () => {
+    const old = oldTasks('manual', 'automatic')
+    expect(old.prepare("SELECT auto_run FROM tasks WHERE id='automatic'").get()?.auto_run).toBe(0)
+    old.exec("UPDATE tasks SET auto_run=1 WHERE id='automatic'")
+    old.close()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const db = new CoreDatabase(file)
+      expect(db.database().prepare('SELECT id, auto_run FROM _legacy_tasks ORDER BY id').all()).toEqual([
+        { id: 'automatic', auto_run: 1 }, { id: 'manual', auto_run: 0 }
+      ])
+      expect(new WorkflowCatalog(db.database()).matters('default')).toHaveLength(2)
+      db.close()
+    }
   })
 
   it.each(['auto-run', 'session-imports'])('upgrades the development version 50 with %s without losing records', (feature) => {
@@ -167,36 +191,37 @@ describe('TaskStore migrations', () => {
     }
     raw.close()
 
-    const store = new TaskStore(file)
-    expect(store.get('task')).toMatchObject({ title: 'Kept task', autoRun: feature === 'auto-run' })
+    const store = new CoreDatabase(file)
+    expect(store.database().prepare("SELECT title, auto_run FROM _legacy_tasks WHERE id='task'").get())
+      .toEqual({ title: 'Kept task', auto_run: Number(feature === 'auto-run') })
     store.close()
 
     const schema = new DatabaseSync(file)
-    expect(schema.prepare('PRAGMA user_version').get()?.user_version).toBe(MIGRATIONS.length)
+    expect(schema.prepare('PRAGMA user_version').get()?.user_version).toBe(73)
     expect(schema.prepare('SELECT title FROM conversations').get()?.title).toBe('Imported conversation')
     expect(schema.prepare('SELECT * FROM session_imports').all()).toEqual(feature === 'session-imports' ? [{
       agent: 'claude', provider_session_id: 'external-session', conversation_id: 'conversation', imported_through: 10, source_modified_at: 20
     }] : [])
     schema.close()
 
-    const reopened = new TaskStore(file)
-    expect(reopened.get('task')?.autoRun).toBe(feature === 'auto-run')
+    const reopened = new CoreDatabase(file)
+    expect(reopened.database().prepare("SELECT auto_run FROM _legacy_tasks WHERE id='task'").get()?.auto_run).toBe(Number(feature === 'auto-run'))
     reopened.close()
   })
 
-  it('round-trips a source and treats an unreadable one as absent', () => {
-    const store = new TaskStore(file)
-    const task = store.create('A')
-    const source = { provider: 'jira', instance: 'default', name: 'Jira', key: 'PROJ-1', url: 'https://acme.atlassian.net/browse/PROJ-1' }
-    expect(store.update(task.id, { source }).source).toEqual(source)
-    store.close()
-
-    const raw = new DatabaseSync(file)
-    raw.prepare('UPDATE tasks SET source = ? WHERE id = ?').run('{not json', task.id)
-    raw.close()
-    const reopened = new TaskStore(file)
-    expect(reopened.get(task.id)?.source).toBeNull()
-    reopened.close()
+  it('imports external issue references and archives malformed source data verbatim', () => {
+    const old = oldTasks('valid', 'malformed')
+    const source = { provider: 'jira', instance: 'team', name: 'Jira', key: 'PROJ-1', url: 'https://example.org/PROJ-1' }
+    const update = old.prepare('UPDATE tasks SET source=? WHERE id=?')
+    update.run(JSON.stringify(source), 'valid')
+    update.run('{not json', 'malformed')
+    old.close()
+    const upgraded = new CoreDatabase(file)
+    const matters = new WorkflowCatalog(upgraded.database()).matters('default')
+    expect(matters.find(row => row.title === 'valid')?.externalRef).toMatchObject({ connectorId: 'jira/team', externalKey: 'PROJ-1', url: source.url })
+    expect(matters.find(row => row.title === 'malformed')?.externalRef).toBeNull()
+    expect(upgraded.database().prepare("SELECT source FROM _legacy_tasks WHERE id='malformed'").get()?.source).toBe('{not json')
+    upgraded.close()
   })
 
   it('drops what the terminal view left: tasks run there with their runs, terminal stages, and conversations with no other', () => {
@@ -227,18 +252,18 @@ describe('TaskStore migrations', () => {
     raw.prepare("INSERT INTO conversation_messages (conversation_id, stage_id, role, agent, text, event_key, complete, created_at) VALUES ('22222222-2222-4222-8222-222222222222', 'aaaaaaaa-0000-4000-8000-000000000003', 'user', 'claude', 'hi', 'u1', 1, 0)").run()
     raw.close()
 
-    const store = new TaskStore(file)
+    const store = new CoreDatabase(file)
     const conversations = new ConversationStore(file)
     const runs = new AgentRunStore(file)
-    expect(store.list().map((each) => each.id).sort()).toEqual(['chat-task', 'refined', 'waits'])
-    expect(store.get('waits')?.dependsOn).toEqual([])
+    expect(store.database().prepare('SELECT id FROM _legacy_tasks ORDER BY id').all().map(row => row.id)).toEqual(['chat-task', 'refined', 'waits'])
+    expect(store.database().prepare("SELECT depends_on FROM _legacy_task_dependencies WHERE task_id='waits'").all()).toEqual([])
     expect(runs.list().map((each) => each.id)).toEqual(['chat-run'])
     expect(conversations.list().map((each) => [each.title, each.sessionId]).sort()).toEqual([['Terminal, then chat', null], ['The task chat', null]])
     expect(conversations.stages('22222222-2222-4222-8222-222222222222').map((each) => each.id)).toEqual(['aaaaaaaa-0000-4000-8000-000000000002'])
     expect(conversations.messages('22222222-2222-4222-8222-222222222222')).toEqual([])
     const schema = new DatabaseSync(file)
     const columns = (table: string) => schema.prepare(`SELECT name FROM pragma_table_info('${table}')`).all().map((row) => String(row.name))
-    expect(columns('tasks').filter((name) => ['session_id', 'refine_session_id', 'proposal', 'previous_details', 'last_exit'].includes(name))).toEqual([])
+    expect(columns('_legacy_tasks').filter((name) => ['session_id', 'refine_session_id', 'proposal', 'previous_details', 'last_exit'].includes(name))).toEqual([])
     expect(columns('conversations')).not.toContain('output_offset')
     expect(columns('conversation_stages')).not.toContain('mode')
     expect(columns('agent_runs').filter((name) => name === 'view' || name === 'exit_code')).toEqual([])
@@ -265,7 +290,7 @@ describe('TaskStore migrations', () => {
     limit.run('bbbbbbbb-0000-4000-8000-000000000004', 'stage-4', 'limit:4', 4000, null, 1, 'continued', 0, null, 40, 40)
     raw.close()
 
-    new TaskStore(file).close()
+    new CoreDatabase(file).close()
     const schema = new DatabaseSync(file)
     const runs = schema.prepare('SELECT id, target, title, agent, not_before AS notBefore, check_at AS checkAt, resets_at AS resetsAt, position, status, attempts, error FROM scheduled_runs ORDER BY position').all()
     expect(runs).toEqual([
@@ -280,25 +305,31 @@ describe('TaskStore migrations', () => {
     schema.close()
   })
 
-  it('keeps a task\'s plan, and finds the conversation that runs it through that conversation', () => {
-    const store = new TaskStore(file)
-    const conversations = new ConversationStore(file)
-    const task = store.create('Chat me')
-    expect(task).toMatchObject({ plan: null, conversationId: null })
-    const plan = { markdown: '1. Do it', agent: 'claude' as const, approved: false, stageId: 's', requestId: 'r', createdAt: 5 }
-    expect(store.update(task.id, { plan }).plan).toEqual(plan)
-    const conversation = conversations.create('claude', '/code/app', ['/code/app'], undefined, {}, { id: task.id, title: task.title })
-    expect(conversation).toMatchObject({ taskId: task.id, title: 'Chat me', titleLocked: true, planOnly: false })
-    expect(store.get(task.id)?.conversationId).toBe(conversation.id)
-    expect(conversations.byTask(task.id)?.id).toBe(conversation.id)
-    const stage = conversations.startStage(conversation.id, 'claude', null, 0, undefined, true)
+  it('keeps a task plan in its archive and exposes the linked conversation through its work run', () => {
+    const old = oldTasks('Chat me')
+    const plan = { markdown: '1. Do it', agent: 'claude', approved: false, stageId: 's', requestId: 'r', createdAt: 5 }
+    old.prepare('UPDATE tasks SET plan=?').run(JSON.stringify(plan))
+    old.close()
+    const chats = new ConversationStore(file)
+    const chat = chats.create('claude', '/code/app', ['/code/app'], undefined, {}, { id: 'Chat me', title: 'Chat me' })
+    expect(chat).toMatchObject({ taskId: 'Chat me', titleLocked: true, planOnly: false })
+    const stage = chats.startStage(chat.id, 'claude', null, 0, undefined, true)
     expect(stage.planOnly).toBe(true)
-    expect(conversations.get(conversation.id)?.planOnly).toBe(true)
-    const moved = conversations.moveWorkspace(conversation.id, '/wt/app', ['/wt/app', '/wt/web'])
-    expect(moved).toMatchObject({ workspacePath: '/wt/app', projectPaths: ['/wt/app', '/wt/web'], managedWorkspace: false })
-    expect(store.update(task.id, { plan: null }).plan).toBeNull()
-    conversations.close()
-    store.close()
+    chats.close()
+    const upgraded = new CoreDatabase(file)
+    const db = upgraded.database()
+    expect(JSON.parse(String(db.prepare('SELECT plan FROM _legacy_tasks').get()?.plan))).toEqual(plan)
+    const catalog = new WorkflowCatalog(db)
+    const matter = catalog.matters('default')[0]!
+    expect(matter.title).toBe('Chat me')
+    const run = catalog.runs({ spaceId: matter.spaceId, matterId: matter.id })[0]!
+    expect(run.status).toBe('succeeded')
+    expect(db.prepare('SELECT conversation_id FROM step_runs WHERE run_id=?').get(run.id)?.conversation_id).toBe(chat.id)
+    const kept = new ConversationStore(file)
+    expect(kept.get(chat.id)).toMatchObject({ taskId: 'Chat me', workflowManaged: true, planOnly: true })
+    expect(kept.stages(chat.id).map(row => row.id)).toEqual([stage.id])
+    kept.close()
+    upgraded.close()
   })
 
   it('upgrades a version-7 database: Jira sources gain provider and instance, dismissals follow', () => {
@@ -310,14 +341,13 @@ describe('TaskStore migrations', () => {
     raw.prepare('INSERT INTO dismissed_issues (kind, key, dismissed_at) VALUES (?, ?, ?)').run('jira', 'PROJ-2', 9)
     raw.close()
 
-    const store = new TaskStore(file)
-    expect(store.get('t1')).toMatchObject({
-      details: '旧的导入内容',
-      source: { provider: 'jira', instance: 'default', name: 'Jira', key: 'PROJ-1', url: 'https://acme.atlassian.net/browse/PROJ-1' },
-      sourceSnapshot: null
+    const store = new CoreDatabase(file)
+    const db = store.database()
+    expect(new WorkflowCatalog(db).matters('default')[0]).toMatchObject({
+      body: '旧的导入内容', externalRef: { connectorId: 'jira/default', externalKey: 'PROJ-1' }
     })
-    expect(store.dismissedIssues('jira', 'default')).toEqual(new Set(['PROJ-2']))
-    expect(store.dismissedIssues('jira', 'other')).toEqual(new Set())
+    expect(db.prepare("SELECT key FROM dismissed_issues WHERE provider='jira' AND instance='default'").all()).toEqual([{ key: 'PROJ-2' }])
+    expect(db.prepare("SELECT key FROM dismissed_issues WHERE instance='other'").all()).toEqual([])
     store.close()
   })
 
@@ -335,7 +365,7 @@ describe('TaskStore migrations', () => {
       VALUES (?, '无项目', 0, 'codex', ?, 1, 2, 2)`)
       .run('00000000-0000-4000-8000-000000000002', '/conclave/sessions/session/workspace')
     raw.close()
-    const tasks = new TaskStore(file)
+    const tasks = new CoreDatabase(file)
     const conversations = new ConversationStore(file)
     expect(conversations.get('00000000-0000-4000-8000-000000000001')?.projectPaths).toEqual(['/code/project'])
     expect(conversations.get('00000000-0000-4000-8000-000000000002')?.projectPaths).toEqual([])
@@ -349,9 +379,9 @@ describe('TaskStore migrations', () => {
     applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
     raw.prepare("INSERT INTO tasks (id, title, details, status, agent, created_at, updated_at) VALUES ('t1', 'old', '', 'done', 'codex', 1, 1)").run()
     raw.close()
-    const tasks = new TaskStore(file)
+    const tasks = new CoreDatabase(file)
     const runs = new AgentRunStore(file)
-    expect(tasks.get('t1')?.status).toBe('done')
+    expect(new WorkflowCatalog(tasks.database()).matters('default')[0]?.stage).toBe('done')
     // Nothing is made up for work done before: which done tasks were accepted cannot be told apart.
     expect(runs.list()).toEqual([])
     runs.close()
@@ -368,9 +398,9 @@ describe('TaskStore migrations', () => {
       VALUES ('11111111-1111-4111-8111-111111111111', 'Payments', 0, 'claude', '/code/app', 0, 0, 0)`).run()
     raw.close()
 
-    new TaskStore(file).close()
+    new CoreDatabase(file).close()
     const schema = new DatabaseSync(file)
-    expect(Number(schema.prepare('PRAGMA user_version').get()?.user_version)).toBe(MIGRATIONS.length)
+    expect(Number(schema.prepare('PRAGMA user_version').get()?.user_version)).toBe(73)
     expect(schema.prepare('SELECT routine_id AS routineId, due_at AS dueAt, finished_at AS finishedAt, outcome, seen_at AS seenAt FROM scheduled_runs').get())
       .toEqual({ routineId: null, dueAt: null, finishedAt: null, outcome: null, seenAt: null })
     const occurrence = schema.prepare(`INSERT OR IGNORE INTO scheduled_runs (id, target, title, agent, position, status, routine_id, due_at, created_at, updated_at)
@@ -383,13 +413,13 @@ describe('TaskStore migrations', () => {
     expect(conversations.get('11111111-1111-4111-8111-111111111111')?.routineId).toBeNull()
     const opened = conversations.create('codex', '/code/app', ['/code/app'], '22222222-2222-4222-8222-222222222222', {}, null, { id: 'bbbbbbbb-0000-4000-8000-000000000001', title: '日报 · 10月4日 09:00' })
     expect(opened).toMatchObject({ routineId: 'bbbbbbbb-0000-4000-8000-000000000001', title: '日报 · 10月4日 09:00', titleLocked: true })
-    expect(conversations.clearRoutine('bbbbbbbb-0000-4000-8000-000000000001').map((each) => each.id)).toEqual(['22222222-2222-4222-8222-222222222222'])
-    expect(conversations.get('22222222-2222-4222-8222-222222222222')?.routineId).toBeNull()
+    expect(conversations.list().filter(row => row.routineId === opened.routineId).map(row => row.id)).toEqual([opened.id])
+    expect(conversations.get(opened.id)?.routineId).toBe('bbbbbbbb-0000-4000-8000-000000000001')
     conversations.close()
   })
 
   it('keeps the issue a conversation looks into, and reads an unreadable one as none', () => {
-    new TaskStore(file).close()
+    new CoreDatabase(file).close()
     const conversations = new ConversationStore(file)
     const id = '33333333-3333-4333-8333-333333333333'
     expect(conversations.create('claude', '/code/app', ['/code/app'], id).source).toBeNull()
@@ -406,7 +436,7 @@ describe('TaskStore migrations', () => {
   })
 
   it('exposes the latest non-null providerSessionId on Conversation when recorded on a stage', () => {
-    new TaskStore(file).close()
+    new CoreDatabase(file).close()
     const conversations = new ConversationStore(file)
     const id = '44444444-4444-4444-8444-444444444444'
     const created = conversations.create('antigravity', '/code/app', ['/code/app'], id)

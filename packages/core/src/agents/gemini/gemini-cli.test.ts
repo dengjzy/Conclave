@@ -53,7 +53,7 @@ describe('Gemini CLI', () => {
   })
 
   it('uses argv for directories with shell characters, supports installation and continues by handoff', () => {
-    const command = gemini.command({ providerSessionId: 'old', resume: true, handoffPath: '/handoff.md', extraProjects: ['/other project;$(echo nope)'], references: ['/ref'], knowledgeBase: { path: '/vault', write: false } })
+    const command = gemini.command({ providerSessionId: 'old', resume: true, handoffPath: '/handoff.md', extraProjects: ['/other project;$(echo nope)'], references: ['/ref', '/vault'] })
     expect(command).toEqual({ command: 'gemini', args: ['--acp', '--skip-trust', '--include-directories', '/other project;$(echo nope)', '--include-directories', '/ref', '--include-directories', '/vault'] })
     expect(gemini.session).toMatchObject({ nativeResume: false, nativeFork: 'none' })
     expect(geminiInstallation('win32').shell).toBe('powershell')

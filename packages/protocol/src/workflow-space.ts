@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { WorkbenchField, WorkbenchSpace } from './workbench'
-import { RoutineSchedule } from './routine'
+import { CalendarSchedule } from './calendar-schedule'
 import { WorkflowDefinition } from './workflow'
 
 export const WorkbenchSpaceV2 = WorkbenchSpace.extend({
@@ -22,7 +22,7 @@ export const TriggerRule = z.object({
   matterId: z.string().uuid().nullable().default(null),
   source: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('manual') }),
-    z.object({ kind: z.literal('schedule'), schedule: RoutineSchedule }),
+    z.object({ kind: z.literal('schedule'), schedule: CalendarSchedule }),
     z.object({ kind: z.literal('watcher'), resourceId: z.string().uuid() })
   ]),
   lastTriggeredAt: z.number().nullable().default(null),

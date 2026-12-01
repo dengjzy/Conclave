@@ -111,6 +111,14 @@ export class NodeRegistry {
     runInTransaction(this.db, () => {
       if (this.held(id)) throw new Rejection('node-has-lease')
       if (id === 'local') throw new Rejection('cannot-delete-local-node')
+      this.get(id)
+      const used = this.db.prepare(`SELECT 1 FROM resources WHERE node_id=?
+        UNION ALL SELECT 1 FROM workbench_spaces_v2 WHERE json_extract(data_json,'$.defaultNodeId')=?
+        UNION ALL SELECT 1 FROM workbench_spaces_v2 s,json_each(s.data_json,'$.mcpNodeIds') n WHERE n.value=?
+        UNION ALL SELECT 1 FROM workflows w,json_tree(w.definition_json,'$.steps') n WHERE n.value=?
+          AND (n.key IN ('nodeId','hostNodeId') OR n.path GLOB '*.leaseNodeIds' OR n.path GLOB '*.mcpNodeIds')
+        LIMIT 1`).get(id, id, id, id)
+      if (used) throw new Rejection('node-in-use')
       this.db.prepare("DELETE FROM node_leases WHERE node_id=? AND status='released'").run(id)
       this.db.prepare('DELETE FROM nodes WHERE id=?').run(id)
     })

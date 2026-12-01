@@ -1,4 +1,4 @@
-import type { AgentCliInstallation, AgentKind, ChatCatalog, ChatItem, ChatModel, ChatPermissionMode, EnvironmentCheck, KnowledgeBase } from '@conclave/protocol'
+import type { AgentCliInstallation, AgentKind, ChatCatalog, ChatItem, ChatModel, ChatPermissionMode, EnvironmentCheck } from '@conclave/protocol'
 import type { AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
@@ -23,8 +23,7 @@ export type AgentLaunch = {
   readOnly?: { dirs: readonly string[] }
   // Files the agent may read without asking, such as a task's images.
   readable?: readonly string[]
-  // Folders it may read but never edit, whatever its mode: a task's reference projects. Not
-  // working folders, as a read-only vault is not.
+  // Reference folders stay read-only in every permission mode.
   references?: readonly string[]
   // Resume only through this message (its uuid), as a new session: a fork of the one resumed.
   forkAt?: string | null
@@ -32,9 +31,6 @@ export type AgentLaunch = {
   mcp?: McpServer
   // The user's MCP servers picked for this agent, beside Conclave's: never named conclave.
   userMcp?: readonly AgentMcpServer[]
-  // The user's Obsidian vault: its own folder, never a project, so never fenced or given a
-  // worktree. write is already false where the stage may not edit.
-  knowledgeBase?: KnowledgeBase
   // A folder of Agent Skills built for this start (the skills library): its adapter hands it over
   // the way its CLI takes one, and one that cannot ignores it. Not a project: never fenced.
   skills?: { dir: string }

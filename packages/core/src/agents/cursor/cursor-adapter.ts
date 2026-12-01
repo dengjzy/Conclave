@@ -14,12 +14,8 @@ export const cursor: AgentAdapter = {
   nativeSessions: cursorSessions(),
   maintenance: { native: { roots: { darwin: ['.local/share/cursor-agent'], linux: ['.local/share/cursor-agent'], win32: ['AppData/Local/cursor-agent'] }, args: ['update'] } },
   createDriver: (stageId, options) => new CursorAcp(stageId, options),
-  // Its ACP session takes no extra folders, but the CLI does, as workspace roots whose rules and
-  // skills it loads: every release Conclave runs (2026.10.01 on) has --add-dir. The user's vault is
-  // one where the stage may write it; the note on it rides on the first prompt (AcpDriver). So is
-  // Conclave's skills bundle, whose .agents/skills it reads; that it could write there is harmless,
-  // as Conclave builds bundles afresh.
-  command: (launch) => ({ command: 'cursor-agent', args: [...[...launch.extraProjects, ...(launch.knowledgeBase?.write ? [launch.knowledgeBase.path] : []), ...(launch.skills ? [launch.skills.dir] : [])].flatMap((dir) => ['--add-dir', dir]), 'acp'] }),
+  // Cursor loads project roots and bundled skills from the CLI rather than ACP.
+  command: (launch) => ({ command: 'cursor-agent', args: [...[...launch.extraProjects, ...(launch.skills ? [launch.skills.dir] : [])].flatMap((dir) => ['--add-dir', dir]), 'acp'] }),
   permissionModes: Object.keys(CURSOR_MODES),
   // Conclave sets the mode over ACP, so a stage always starts in one Cursor has.
   fallbackMode: 'ask',

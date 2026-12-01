@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import { useRef, useState } from 'react'
-import { checkEditAdditionalProjects, MAX_TASK_REPOS, type Conversation } from '@conclave/protocol'
+import { checkEditAdditionalProjects, MAX_CONVERSATION_PROJECTS, type Conversation } from '@conclave/protocol'
 import { perform, useCore } from '../core-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { reasonText } from '../labels'
@@ -35,7 +35,7 @@ export function ChatProjects({ conversation }: { conversation: Conversation }) {
   const [primary, ...extras] = conversation.projectPaths
   if (!primary) return null
   const note = blockerNote(conversation, supported)
-  const full = 1 + ticked.length >= MAX_TASK_REPOS
+  const full = 1 + ticked.length >= MAX_CONVERSATION_PROJECTS
   const choices = note ? extras : [...extras, ...recent.filter((each) => !conversation.projectPaths.includes(each))]
   const apply = async (next: readonly string[]) => {
     if (sameProjects(next, extras)) return

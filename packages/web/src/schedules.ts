@@ -1,5 +1,5 @@
 import { localized, t } from './i18n'
-import { isScheduleOpen, type RequestedTarget, type ScheduledRun, type Task, type UnattendedMode } from '@conclave/protocol'
+import { isScheduleOpen, type RequestedTarget, type ScheduledRun, type UnattendedMode } from '@conclave/protocol'
 import type { Notice } from './attention'
 import { perform } from './core-store'
 import { dayAndTime, reasonText } from './labels'
@@ -67,10 +67,9 @@ export function scheduleTime(ms: number, now: number): string {
 }
 
 // Where a run stands, in a few words.
-export function scheduleState(run: ScheduledRun, now: number, tasks?: Readonly<Record<string, Task>>): string {
+export function scheduleState(run: ScheduledRun, now: number): string {
   switch (run.status) {
     case 'waiting':
-      if (waitingForRunDependencies(run, tasks)) return t('TaskBoard.waitingForDependencies')
       if (run.notBefore !== null && run.notBefore > now) return t('schedules.startAfter', { value1: scheduleTime(run.notBefore, now) })
       if (run.resetsAt !== null && run.resetsAt > now) return t('schedules.waitingForQuotaReset', { value1: scheduleTime(run.resetsAt, now) })
       if (run.attempts > 0) return t('schedules.couldNotStartRetryingLater', { value1: reasonText(run.error ?? '', run.error ?? '') })
@@ -87,25 +86,8 @@ export function scheduleState(run: ScheduledRun, now: number, tasks?: Readonly<R
   }
 }
 
-export function waitingForRunDependencies(run: Pick<ScheduledRun, 'target'>, tasks?: Readonly<Record<string, Task>>): boolean {
-  const { target } = run
-  if (target.kind !== 'task' || !target.afterDependencies) return false
-  const task = tasks?.[target.taskId]
-  return !task || task.dependsOn.some((id) => tasks?.[id]?.status !== 'done')
-}
-
 export function openRuns(runs: readonly ScheduledRun[]): ScheduledRun[] {
   return runs.filter(isScheduleOpen)
-}
-
-// The open runs the user scheduled themselves, as the queue shows them; a routine's open run
-// shows under its routine.
-export function openQueueRuns(runs: readonly ScheduledRun[]): ScheduledRun[] {
-  return openRuns(runs).filter((run) => run.target.kind !== 'routine')
-}
-
-export function openRunForTask(runs: readonly ScheduledRun[], taskId: string): ScheduledRun | undefined {
-  return openRuns(runs).find((run) => run.target.kind === 'task' && run.target.taskId === taskId)
 }
 
 // The runs the user scheduled in a conversation; a resume core scheduled shows on its limit's card.
@@ -133,11 +115,8 @@ export function scheduleNoticesBetween(prev: readonly ScheduledRun[], next: read
   return next.flatMap((run) => {
     const was = before.get(run.id)
     if (run.status !== 'failed' || was === undefined || was === 'failed') return []
-    // A routine's runs are told of through the routine (routineNoticesBetween).
-    if (run.target.kind === 'routine') return []
-    const target = run.target.kind === 'task'
-      ? { kind: 'task' as const, id: run.target.taskId }
-      : { kind: 'conversation' as const, id: run.target.conversationId }
+    if (run.target.kind !== 'conversation' && run.target.kind !== 'resume') return []
+    const target = { kind: 'conversation' as const, id: run.target.conversationId }
     const what = run.target.kind === 'resume' ? t('schedules.couldNotResumeAfterQuotaReset') : t('schedules.scheduleFailedToStart')
     return [{ title: run.title, body: `${what}：${reasonText(run.error ?? '', run.error ?? t('DiscussionView.unknownReason'))}`, target }]
   })

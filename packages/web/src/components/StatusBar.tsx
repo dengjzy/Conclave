@@ -1,16 +1,12 @@
 import { localized, t, tr } from '../i18n'
-import { useRef, useState } from 'react'
-import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, type ConnectionState } from '../core-store'
-import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
-import { useWorktrees } from '../worktree-store'
+import { useState } from 'react'
+import { setAwakeMode, setSchedulesOpen, setSettingsOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, type ConnectionState } from '../core-store'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
-import { BookIcon, BranchIcon, ChatIcon, CheckIcon, ClockIcon, CoffeeIcon, FolderIcon, GearIcon, HelpIcon, PortsIcon, PulseIcon, TerminalIcon } from './icons'
+import { CheckIcon, ClockIcon, CoffeeIcon, FolderIcon, GearIcon, PortsIcon, PulseIcon, TerminalIcon } from './icons'
 import { usePorts } from '../port-state'
 import { UsageBar } from './UsageBar'
 import { openRuns } from '../schedules'
 import { Popover } from './Popover'
-import { openSetup } from '../setup-controller'
-import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
 
@@ -56,39 +52,6 @@ function SettingsButton() {
     >
       <GearIcon />
     </button>
-  )
-}
-
-function HelpButton() {
-  const trigger = useRef<HTMLButtonElement>(null)
-  const [at, setAt] = useState<MenuPoint | null>(null)
-  const select = (action: () => void) => { setAt(null); action() }
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        className="tool-button statusbar-help"
-        aria-label={t('StatusBar.help')}
-        aria-haspopup="menu"
-        aria-expanded={at !== null}
-        data-tooltip={t('StatusBar.help')}
-        data-tooltip-side="top"
-        onClick={(event) => {
-          const box = event.currentTarget.getBoundingClientRect()
-          setAt(at ? null : { x: box.left, y: box.top })
-        }}
-      >
-        <HelpIcon />
-      </button>
-      {at && <ContextMenu at={at} above trigger={trigger.current} label={t('StatusBar.help')} onClose={() => setAt(null)}>
-        <MenuItem icon={<BookIcon />} label={t('GuideView.guide')} onSelect={() => select(openGuide)} />
-        <MenuItem icon={<PulseIcon />} label={t('SetupGuide.title')} onSelect={() => select(openSetup)} />
-        <div className="menu-separator" role="separator" />
-        {/* The icon its Settings section shows. */}
-        <MenuItem icon={<ChatIcon />} label={t('SupportSettings.title')} onSelect={() => select(() => setSettingsOpen(true, 'support'))} />
-      </ContextMenu>}
-    </>
   )
 }
 
@@ -180,31 +143,6 @@ function AwakeButton() {
   )
 }
 
-// How many worktrees Conclave has laid out and what they take, and how many could go: they are never
-// removed of Conclave's own accord, so this is where the user sees them pile up.
-function WorktreeButton() {
-  const supported = useWorktreesSupported()
-  const list = useWorktrees((s) => s.list)
-  const tasks = useCore((s) => s.tasks)
-  const open = useCore((s) => s.worktreesOpen)
-  if (!supported || !list || list.length === 0) return null
-  const { count, bytes, cleanable } = worktreeSummary(worktreeRows(list, tasks))
-  return (
-    <button
-      type="button"
-      className="tool-button statusbar-worktrees"
-      aria-pressed={open}
-      data-tooltip={t('StatusBar.manageConclaveWorktrees')}
-      data-tooltip-side="top-end"
-      onClick={() => setWorktreesOpen(!open)}
-    >
-      <BranchIcon />
-      <span>{tr('StatusBar.worktrees', { count: count, value2: bytes > 0 ? ` · ${formatBytes(bytes)}` : '' })}</span>
-      {cleanable > 0 && <span className="statusbar-worktrees-cleanable">{tr('StatusBar.cleanable', { cleanable: cleanable })}</span>}
-    </button>
-  )
-}
-
 // What is scheduled to start later, and whether any of it failed: the way to the page that manages
 // them. Shown while there is anything to show there.
 function ScheduleButton() {
@@ -231,15 +169,23 @@ function ScheduleButton() {
   )
 }
 
+function NodeButton() {
+  const nodes = useCore(s => s.nodes)
+  if (!nodes.length) return null
+  const count = nodes.filter(node => node.status === 'online').length
+  return <button className="tool-button statusbar-nodes" aria-label={t('WorkflowSettings.nodes')} title={t('WorkflowSettings.nodes')} onClick={() => setSettingsOpen(true, 'nodes')}>
+    <PulseIcon /><span>{count}/{nodes.length}</span>
+  </button>
+}
+
 export function StatusBar() {
   return (
     <footer className="statusbar">
       <SettingsButton />
-      <HelpButton />
       <ConnectionStatus />
+      <NodeButton />
       <UsageBar />
       <ScheduleButton />
-      <WorktreeButton />
       <PortsButton />
       <FilesButton />
       <TerminalButton />

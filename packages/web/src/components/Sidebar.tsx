@@ -66,7 +66,7 @@ export function Sidebar({ hidden, drawer, onDrawerClose, onItemSelect, children 
       data-drawer={drawer ? 'open' : undefined}
       style={{ '--sidebar-width': `${width}px` }}
       onClickCapture={(e) => {
-        if ((e.target as HTMLElement).closest('button, a, [role="button"], .sidebar-task, .sidebar-conversation, .entry')) {
+        if (e.target instanceof Element && e.target.closest('[data-sidebar-destination], .conversation-row[data-conversation-id], .sidebar-add')) {
           if (drawer && onDrawerClose) {
             onDrawerClose()
           }

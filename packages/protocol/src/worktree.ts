@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import type { Task } from './task'
+// Historical task ownership still protects a checkout until its owner has finished.
+export const TASK_STATUSES = ['pending', 'running', 'review', 'done', 'abandoned'] as const
+export const TaskStatus = z.enum(TASK_STATUSES)
+export type TaskStatus = z.infer<typeof TaskStatus>
+
+export function worktreeOwnerPrefix(id: string): string {
+  return id.slice(0, 8)
+}
 
 // A git worktree Conclave laid out under its worktrees folder: a task's, a planning checkout, a
 // conversation's, or one whose task or conversation was deleted. Conclave never removes one of its own accord; the user cleans them up.
@@ -40,7 +47,7 @@ export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'worktr
 // and a conversation keeps its own while it is there, since nothing would lay it out again.
 export function checkCleanWorktree(
   worktree: Pick<ManagedWorktree, 'changes' | 'locked' | 'alone' | 'inUse' | 'conversationId'>,
-  task: Pick<Task, 'status'> | null
+  task: { status: TaskStatus } | null
 ): WorktreeCleanBlocker | null {
   if (task && task.status !== 'done' && task.status !== 'abandoned') return 'task-active'
   if (worktree.conversationId) return 'conversation-open'

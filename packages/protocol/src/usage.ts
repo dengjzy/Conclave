@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentKind } from './task'
+import { AgentKind } from './agent'
 
 // session: rolling 5 hours · weekly: 7 days · monthly: billing month · daily: the provider's day.
 // A client names the kinds it reads (usage.list); core sends it no reading with another, since an

@@ -1,4 +1,4 @@
-import type { ChatReference, ChatQueued, ChatDecision, ChatImage, ChatItem, ChatModel, ChatOption, ChatPermissionMode, ChatTurnActivity, KnowledgeBase } from '@conclave/protocol'
+import type { ChatReference, ChatQueued, ChatDecision, ChatImage, ChatItem, ChatModel, ChatOption, ChatPermissionMode, ChatTurnActivity } from '@conclave/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
@@ -93,9 +93,6 @@ export type ChatStageOptions = {
   // Stores an image a tool result carries in its bytes (base64), for the chat to show; null when it
   // cannot. Without it, such an image shows as a placeholder.
   keepImage?: (data: string) => ChatImage | null
-  // The user's Obsidian vault, for a driver that gives roots over its protocol: writable only
-  // where the stage may edit (write is false otherwise).
-  knowledgeBase?: KnowledgeBase
   // The stage runs on a third-party model provider: its models, named as this agent takes them,
   // are the ones it offers in place of the agent's own, and what the agent reports it cost (at the
   // official list price) is not kept.

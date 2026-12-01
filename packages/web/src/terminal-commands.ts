@@ -1,4 +1,4 @@
-import type { Task, TerminalCommand } from '@conclave/protocol'
+import type { TerminalCommand } from '@conclave/protocol'
 
 export function commandTitle(command: Pick<TerminalCommand, 'label' | 'command'>): string {
   return command.label || command.command
@@ -8,16 +8,6 @@ export function commandTitle(command: Pick<TerminalCommand, 'label' | 'command'>
 export function isInside(folder: string, root: string): boolean {
   const base = root.replace(/[\\/]+$/, '')
   return folder === base || folder.startsWith(`${base}/`) || folder.startsWith(`${base}\\`)
-}
-
-// The project a terminal works in. A task's worktree counts as the project it was checked out
-// from, so a command kept for a project is there in each of its tasks too.
-export function terminalProject(cwd: string, tasks: readonly Pick<Task, 'repos'>[]): string {
-  for (const task of tasks) {
-    const repo = task.repos.find((each) => each.worktreePath && isInside(cwd, each.worktreePath))
-    if (repo) return repo.path
-  }
-  return cwd
 }
 
 // What a terminal in `project` offers, its own commands first. A query keeps the ones it is in,

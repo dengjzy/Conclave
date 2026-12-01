@@ -1,9 +1,9 @@
+import type { ChatEdit } from '../inspector-file'
+import type { BranchTarget } from './BranchStatus'
 import { localized, t, tr } from '../i18n'
 import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { RpcError, type ChangedFile, type Commit, type FileDiff } from '@conclave/protocol'
 import { revealChatEdit, useCore } from '../core-store'
-import type { ChatEdit } from '../inspector-file'
-import type { BranchTarget } from './BranchStatus'
 import { CommentableDiff, DiffCommentConversation } from './DiffComments'
 import { DiffLines } from './DiffLines'
 import { ArrowLeftIcon, ChevronRightIcon, CloseIcon, RefreshIcon } from './icons'
@@ -41,9 +41,7 @@ export function useChangedFiles(target: BranchTarget | null, updatedAt: number, 
   useEffect(() => {
     if (!rpc || !target || !key) return
     let current = true
-    const read = target.kind === 'task'
-      ? rpc.call('tasks.changes', { id: target.id }).then((repos) => repos.flatMap((repo) => repo.files))
-      : rpc.call('conversations.changes', { id: target.id }).then((folders) => folders.flatMap((folder) => folder.files))
+    const read = rpc.call('conversations.changes', { id: target.id }).then((folders) => folders.flatMap((folder) => folder.files))
     void read.catch(() => []).then((found) => {
       if (current) setFiles({ key, files: found })
     })
@@ -54,9 +52,9 @@ export function useChangedFiles(target: BranchTarget | null, updatedAt: number, 
   return files?.key === key ? files.files : null
 }
 
-export type InspectorTab = 'changes' | 'branch' | 'plan' | 'wire' | 'flow' | 'pull-request'
+export type InspectorTab = 'changes' | 'branch' | 'plan' | 'wire'
 
-const TAB_LABEL: Record<InspectorTab, string> = localized(() => ({ changes: t('Inspector.changes'), branch: t('GitInspector.branches_1030'), plan: t('chatTools.plan'), wire: t('Inspector.rawData'), flow: t('FlowPanel.flow'), 'pull-request': 'PR' }))
+const TAB_LABEL: Record<InspectorTab, string> = localized(() => ({ changes: t('Inspector.changes'), branch: t('GitInspector.branches_1030'), plan: t('chatTools.plan'), wire: t('Inspector.rawData') }))
 export const GIT_TABS: readonly InspectorTab[] = ['changes', 'branch']
 
 export function InspectorPanel({ label, ratio, onRatioChange, tabs = GIT_TABS, tab, onTab, fileCount, onRefresh, onClose, maximized = false, owner, children }: {
@@ -92,7 +90,7 @@ export function InspectorPanel({ label, ratio, onRatioChange, tabs = GIT_TABS, t
               </button>
             ))}
           </div>
-          {tab !== 'pull-request' && tab !== 'plan' && tab !== 'wire' && (
+          {tab !== 'plan' && tab !== 'wire' && (
             <button type="button" className="tool-button inspector-refresh" aria-label={t('BrowserPanel.reload')} data-tooltip={t('BrowserPanel.reload')} onClick={onRefresh}>
               <RefreshIcon />
             </button>

@@ -1,7 +1,7 @@
+import type { StateCreator } from 'zustand'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StateCreator } from 'zustand'
 import { useCore } from '../core-store'
 import { StatusBar } from './StatusBar'
 
@@ -81,23 +81,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('StatusBar help menu', () => {
-  it('offers the user guide entry and opens GuideView when selected', () => {
-    render()
-    const helpBtn = captured.nodes.find((entry) => entry.type === 'button' && entry.props.className === 'tool-button statusbar-help')
-    expect(helpBtn).toBeDefined()
-    const onClick = helpBtn?.props.onClick
-    if (typeof onClick !== 'function') throw new Error('expected help button onClick handler')
-
-    onClick({ currentTarget: { getBoundingClientRect: () => ({ left: 100, top: 400 }) } })
+describe('StatusBar', () => {
+  it('opens Settings beside the quota and utility controls', () => {
     const html = render()
-    expect(html).toContain('使用指南')
-
-    const guideItem = captured.nodes.find((entry) => entry.props.label === '使用指南' && typeof entry.props.onSelect === 'function')
-    expect(guideItem).toBeDefined()
-    if (typeof guideItem?.props.onSelect !== 'function') throw new Error('expected guide menu item onSelect')
-
-    guideItem.props.onSelect()
-    expect(useCore.getState()).toMatchObject({ overviewOpen: true, guideOpen: true })
+    expect(html).toContain('statusbar-settings')
+    expect(html).toContain('statusbar-files')
+    expect(html).toContain('statusbar-terminal')
+    const open = captured.nodes.find(node => node.props.className === 'tool-button statusbar-settings')?.props.onClick
+    if (typeof open !== 'function') throw new Error('Missing settings action')
+    open()
+    expect(useCore.getState().settingsOpen).toBe(true)
   })
 })

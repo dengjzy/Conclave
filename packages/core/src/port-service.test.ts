@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Task, type Conversation, type HostedPort, type Terminal } from '@conclave/protocol'
+import { type Conversation, type HostedPort, type Terminal } from '@conclave/protocol'
 import { daemonSchemas } from '@conclave/protocol/node'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { ownedPorts, PortService } from './port-service'
@@ -17,7 +17,7 @@ function conversation(id = chatId, folder = '/project'): Conversation {
 }
 const terminal: Terminal = { id: terminalId, sessionId: 'terminal-session', cwd: '/project', title: 'pnpm dev', createdAt: 0, conversationId: chatId }
 const port: HostedPort = { sessionId: terminal.sessionId, pid: 120, startedAt: 'server-start', address: '127.0.0.1', port: 3000, command: '/usr/bin/node', canStop: true, cwd: '/project/frontend' }
-const base = { terminals: [terminal], conversations: [conversation()], tasks: [] }
+const base = { terminals: [terminal], conversations: [conversation()] }
 const roots: string[] = []
 afterEach(() => roots.splice(0).forEach((folder) => rmSync(folder, { recursive: true, force: true })))
 
@@ -39,8 +39,7 @@ function daemonWith(initial: HostedPort[]) {
 
 describe('port ownership in core', () => {
   it('uses the terminal conversation even when another conversation shares the directory', () => {
-    const task = Task.parse({ id: taskId, title: 'Task', details: '', status: 'running', conversationId: chatId, agent: 'claude', repos: [], dependsOn: [], createdAt: 0, updatedAt: 0 })
-    const context = { ...base, conversations: [{ ...conversation(), taskId }, conversation(otherId)], tasks: [task] }
+    const context = { ...base, conversations: [{ ...conversation(), taskId }, conversation(otherId)] }
     expect(ownedPorts([port], context)[0]).toMatchObject({ conversationId: chatId, taskId, terminalId, cwd: '/project/frontend' })
   })
 
@@ -59,8 +58,8 @@ describe('port ownership in core', () => {
   })
 
   it('associates a user terminal in a task worktree with that task', () => {
-    const task = Task.parse({ id: taskId, title: 'Task', details: '', status: 'running', conversationId: chatId, agent: 'claude', repos: [{ path: '/repo', worktreePath: '/worktree', branch: 'conclave/task' }], dependsOn: [], createdAt: 0, updatedAt: 0 })
-    expect(ownedPorts([{ ...port, cwd: '/worktree/frontend' }], { ...base, terminals: [{ ...terminal, conversationId: null }], tasks: [task] })[0]).toMatchObject({ taskId, conversationId: chatId })
+    const chat = { ...conversation(chatId, '/worktree'), taskId }
+    expect(ownedPorts([{ ...port, cwd: '/worktree/frontend' }], { ...base, terminals: [{ ...terminal, conversationId: null }], conversations: [chat] })[0]).toMatchObject({ taskId, conversationId: chatId })
   })
 
   it('includes agent descendants but excludes agent roots and browser infrastructure', () => {

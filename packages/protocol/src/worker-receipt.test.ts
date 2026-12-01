@@ -1,19 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { parseHiddenTestPlan } from './hidden-test'
+import { expect, it } from 'vitest'
+import { WorkerReceipt, WorkerOutput } from './node-worker'
 
-describe('parseHiddenTestPlan', () => {
-  const plan = { command: 'pnpm test hidden', timeoutMs: 600_000, files: [{ path: 'tests/a.test.ts', content: 'test' }], note: 'login' }
-
-  it('reads a fenced JSON answer', () => {
-    expect(parseHiddenTestPlan(`Here it is:\n\`\`\`json\n${JSON.stringify(plan)}\n\`\`\``)).toEqual(plan)
-  })
-
-  it('reads the last object when the model shows an example first', () => {
-    expect(parseHiddenTestPlan(`example ${JSON.stringify({ command: 'no', files: [] })}\nanswer ${JSON.stringify(plan)}`)).toEqual(plan)
-  })
-
-  it('returns null for prose or an invalid plan', () => {
-    expect(parseHiddenTestPlan('I would write a test')).toBeNull()
-    expect(parseHiddenTestPlan('{"command":"x","files":[]}')).toBeNull()
-  })
+const output = { outputName: 'report', kind: 'report', title: 'Result', uriOrPath: '/output', digest: 'a'.repeat(64) }
+it('requires the complete SHA-256 digest of each worker output', () => {
+  expect(WorkerOutput.parse(output).digest).toHaveLength(64)
+  expect(WorkerOutput.safeParse({ ...output, digest: 'a'.repeat(63) }).success).toBe(false)
+})
+it('keeps pending and failed receipts readable without outputs', () => {
+  expect(WorkerReceipt.parse({ status: 'running' }).outputs).toEqual([])
+  expect(WorkerReceipt.parse({ status: 'failed', error: 'offline' }).error).toBe('offline')
+})
+it('rejects an incomplete output before acknowledging success', () => {
+  expect(WorkerReceipt.safeParse({ status: 'succeeded', outputs: [{ ...output, uriOrPath: '' }] }).success).toBe(false)
+  expect(WorkerReceipt.parse({ status: 'succeeded', outputs: [output] }).outputs).toEqual([output])
 })

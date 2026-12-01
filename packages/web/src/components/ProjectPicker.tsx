@@ -1,6 +1,6 @@
 import { t, tr } from '../i18n'
 import { useCallback, useState, type FormEvent } from 'react'
-import { MAX_TASK_REPOS, type TaskRepo } from '@conclave/protocol'
+import { MAX_CONVERSATION_PROJECTS } from '@conclave/protocol'
 import { perform } from '../core-store'
 import { hasNativeFolderPicker, pickFolder } from '../desktop-bridge'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
@@ -106,7 +106,7 @@ function ProjectMenu({
   )
 }
 
-type ProjectEntry = Pick<TaskRepo, 'path' | 'worktreePath'>
+type ProjectEntry = { path: string; worktreePath: string | null }
 
 // Controlled: shows `projects` and reports the new path list through `onChange`. With
 // `primaryLocked`, projects can still be added and removed but the first one stays first.
@@ -115,7 +115,7 @@ export function ProjectPicker({
   onChange,
   locked = false,
   primaryLocked = false,
-  maxProjects = MAX_TASK_REPOS,
+  maxProjects = MAX_CONVERSATION_PROJECTS,
   compact = false
 }: {
   projects: readonly ProjectEntry[]

@@ -9,7 +9,7 @@ type Fields = Pick<SavedChatCommand, 'name' | 'description' | 'prompt' | 'projec
 const SELECT = `SELECT id, name, description, prompt, project_path AS projectPath, created_at AS createdAt
   FROM chat_commands ORDER BY created_at, rowid`
 
-// Rows live in `chat_commands`, which TaskStore's migrations create.
+// Rows live in `chat_commands`, which the core database migrations create.
 export class ChatCommandStore {
   private readonly db: DatabaseSync
 

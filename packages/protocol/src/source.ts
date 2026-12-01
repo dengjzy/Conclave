@@ -8,7 +8,6 @@ import { TaskImage } from './attachments'
 // Provider and instance ids end up in file keys and task records, so they stay plain.
 export const SOURCE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
 export const SourceId = z.string().regex(SOURCE_ID_PATTERN)
-export const DEFAULT_INSTANCE = 'default'
 
 // Issue keys come from the tracker; core re-checks every one before it reaches a URL or branch name.
 export const SOURCE_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/#!-]{0,159}$/
@@ -79,31 +78,6 @@ export const LoginNotice = z.object({
 })
 export type LoginNotice = z.infer<typeof LoginNotice>
 
-// What a client may know about a credential: never its value.
-export const CredentialStatus = z.object({
-  configured: z.boolean(),
-  source: z.enum(['env', 'store']).nullable(),
-  account: z.string().nullable()
-})
-export type CredentialStatus = z.infer<typeof CredentialStatus>
-
-export const SourceInstanceInfo = z.object({
-  instance: SourceId,
-  enabled: z.boolean(),
-  settings: z.record(z.string(), z.string()),
-  credential: CredentialStatus
-})
-export type SourceInstanceInfo = z.infer<typeof SourceInstanceInfo>
-
-export const SourceDescriptor = z.object({
-  provider: SourceId,
-  name: z.string(),
-  inbox: z.boolean().optional(),
-  settings: z.array(SettingField),
-  instances: z.array(SourceInstanceInfo)
-})
-export type SourceDescriptor = z.infer<typeof SourceDescriptor>
-
 export const ISSUE_STATUS_CATEGORIES = ['todo', 'doing', 'done', 'unknown'] as const
 
 export const SourceIssue = z.object({
@@ -138,32 +112,3 @@ export type SourceFailure = z.infer<typeof SourceFailure>
 
 export const SourceProblem = z.object({ code: SourceFailure, message: z.string() })
 export type SourceProblem = z.infer<typeof SourceProblem>
-
-export const SourceInbox = z.object({
-  provider: SourceId,
-  instance: SourceId,
-  // Enabled and signed in, so it is being synced.
-  active: z.boolean(),
-  // Matching issues no task was imported from and the user has not dismissed.
-  items: z.array(SourceIssue),
-  dismissed: z.array(SourceIssue),
-  refreshedAt: z.number().nullable(),
-  refreshing: z.boolean(),
-  // The last refresh failed; `items` keeps what the one before it found.
-  problem: SourceProblem.nullable()
-})
-export type SourceInbox = z.infer<typeof SourceInbox>
-
-export function sourceLabel(source: Pick<TaskSource, 'name' | 'key'>): string {
-  return `${source.name} ${source.key}`
-}
-
-export const ResolvedSourceUrl = z.object({
-  provider: SourceId,
-  instance: SourceId,
-  sourceName: z.string().max(64),
-  issue: SourceIssue,
-  snapshot: SourceSnapshot,
-  alreadyTaskId: z.string().nullable().default(null)
-})
-export type ResolvedSourceUrl = z.infer<typeof ResolvedSourceUrl>

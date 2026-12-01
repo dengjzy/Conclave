@@ -1,52 +1,37 @@
-import { describe, expect, it } from 'vitest'
-import { CheckResult, contractNeedsHuman, newCheckFailures, TaskContractFields } from './contract'
+import { expect, it } from 'vitest'
+import { Artifact, MatterAttachment } from './artifact'
 
-describe('TaskContract', () => {
-  it('fills in a conservative contract when nothing is given', () => {
-    const contract = TaskContractFields.parse({})
-    expect(contract).toMatchObject({
-      goal: '',
-      risk: 'medium',
-      autonomy: 'confirm',
-      verification: { checks: [], criteria: [], human: [], unknowns: [], baseline: [], autonomy: 'confirm' },
-      constraints: { forbiddenPaths: [], maxAttempts: 3 }
-    })
-  })
+const id = '78c5cae4-f414-46ca-a10f-692f7ce6a741'
+const file = { id, title: 'Report', uriOrPath: '/tmp/output', spaceId: 'lab', kind: 'report', createdAt: 1 }
 
-  it('keeps a check trust hash, and leaves it out for a contract saved before trust hashes', () => {
-    const checks = [{ repo: '/code', command: 'node scripts/check.mjs', timeoutMs: 600000, required: true }]
-    expect(TaskContractFields.parse({ verification: { checks, trustedHash: 'abc' } }).verification.trustedHash).toBe('abc')
-    expect(TaskContractFields.parse({ verification: { checks } }).verification.trustedHash).toBeUndefined()
-    expect(TaskContractFields.parse({}).verification.trustedHash).toBeUndefined()
-  })
-
-  it('keeps a contract with no check for a person', () => {
-    expect(contractNeedsHuman({ verification: { version: 1, checks: [], criteria: [], human: [], unknowns: [], baseline: [], autonomy: 'auto' } })).toBe(true)
-    expect(contractNeedsHuman({
-      verification: {
-        version: 1,
-        checks: [{ repo: '/code', command: 'pnpm test', timeoutMs: 600000, required: true }],
-        criteria: [], human: [], unknowns: [], baseline: [], autonomy: 'auto'
-      }
-    })).toBe(false)
-  })
+it('requires an owner for every published artifact', () => {
+  expect(Artifact.safeParse(file).success).toBe(false)
+  expect(Artifact.parse({ ...file, matterId: id }).matterId).toBe(id)
 })
 
-describe('newCheckFailures', () => {
-  const result = (failures: string[], signature: string): CheckResult => ({
-    repo: '/code', command: 'pnpm test', status: 'fail', exitCode: 1, durationMs: 1, tail: '', signature, failures, flaky: false
-  })
+it('requires a run when an artifact belongs to its step', () => {
+  expect(Artifact.safeParse({ ...file, matterId: id, stepRunId: id }).success).toBe(false)
+  expect(Artifact.parse({ ...file, runId: id, stepRunId: id }).stepRunId).toBe(id)
+})
 
-  it('leaves out what was already failing before the task', () => {
-    expect(newCheckFailures([result(['new'], 'sig-new')], ['sig-old'])).toEqual(['new'])
-    expect(newCheckFailures([result(['old'], 'sig-old')], ['sig-old'])).toEqual([])
-  })
+it('normalizes legacy revision and output names', () => {
+  expect(Artifact.parse({ ...file, runId: id })).toMatchObject({ revision: 1, outputName: 'default', digest: null })
+  expect(Artifact.safeParse({ ...file, runId: id, revision: 0 }).success).toBe(false)
+})
 
-  it('does not block on an optional check failure', () => {
-    expect(newCheckFailures([{ ...result(['warn'], 'sig-optional'), required: false }])).toEqual([])
-  })
+it('accepts named typed revisions for a produced file', () => {
+  const artifact = Artifact.parse({ ...file, kind: 'git_commit', runId: id, revision: 2, outputName: 'branchHead' })
+  expect(artifact.outputName).toBe('branchHead')
+  expect(artifact.kind).toBe('git_commit')
+})
 
-  it('keeps every failure when there is no baseline', () => {
-    expect(newCheckFailures([result(['a'], 'a'), result(['b'], 'b')])).toEqual(['a', 'b'])
-  })
+it('rejects malformed output names and identities', () => {
+  expect(Artifact.safeParse({ ...file, runId: id, outputName: '../output' }).success).toBe(false)
+  expect(Artifact.safeParse({ ...file, runId: 'missing' }).success).toBe(false)
+})
+
+it('preserves the origin trust of imported attachments', () => {
+  const image = { id, kind: 'image', name: 'Capture', pathOrDigest: 'img', byteSize: 1 }
+  expect(MatterAttachment.parse(image).untrusted).toBe(false)
+  expect(MatterAttachment.parse({ ...image, untrusted: true }).untrusted).toBe(true)
 })

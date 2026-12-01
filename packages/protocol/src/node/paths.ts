@@ -24,15 +24,9 @@ export type ConclavePaths = {
   awakeConfig: string
   // How chats run: whether agents suggest the user's next message.
   chatSettings: string
-  // Where the first Jira integration kept its settings and token; migrated on start.
-  legacyJiraConfig: string
   // Images, by content hash; owner-only.
   attachments: string
   sessions: string
-  // The hosted browser: where the desktop app says its host listens (owner-only), for core to
-  // connect to. Earlier versions kept a Chromium download and profile here too.
-  browser: string
-  browserHostFile: string
   // Agent Skills Conclave installed: their repositories, the lock that pins them, and the bundles
   // built from them for agents.
   skills: string
@@ -57,11 +51,8 @@ export function conclavePaths(home: string = conclaveHome()): ConclavePaths {
     credentials: path.join(home, 'credentials.json'),
     awakeConfig: path.join(home, 'awake.json'),
     chatSettings: path.join(home, 'chat-settings.json'),
-    legacyJiraConfig: path.join(home, 'jira.json'),
     attachments: path.join(home, 'attachments'),
     sessions: path.join(home, 'sessions'),
-    browser: path.join(home, 'browser'),
-    browserHostFile: path.join(home, 'browser', 'host.json'),
     skills: path.join(home, 'skills'),
     mcpServers: path.join(home, 'mcp-servers.json'),
     modelProviders: path.join(home, 'model-providers.json'),

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Terminal } from '@conclave/protocol'
 import type { DaemonMethod, DaemonParams, DaemonResult } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { commandShell, plainOutput, TerminalService, userShell } from './terminal-service'
 
 type Handlers = { [M in DaemonMethod]: (params: DaemonParams<M>) => DaemonResult<M> }
@@ -48,7 +48,7 @@ function fakeDaemon(): SessionHost & { spawns: DaemonParams<'spawn'>[]; killed: 
 describe('TerminalService', () => {
   let root: string
   let database: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let daemon: ReturnType<typeof fakeDaemon>
   let emitted: Terminal[][]
   let service: TerminalService
@@ -56,7 +56,7 @@ describe('TerminalService', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-terminals-'))
     database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     daemon = fakeDaemon()
     emitted = []
     service = new TerminalService(database, daemon, (list) => emitted.push(list))

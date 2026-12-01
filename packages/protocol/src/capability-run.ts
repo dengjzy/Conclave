@@ -16,8 +16,6 @@ export const CapabilityAction = z.object({
   capability: z.literal('audio.transcribe.v1')
 })
 export type CapabilityAction = z.infer<typeof CapabilityAction>
-export const CapabilityActionRef = z.union([CapabilityAction.shape.id, z.string().max(185).regex(/^[a-z][a-z0-9.-]*:[a-z][a-z0-9._-]{0,63}$/)])
-
 export const NodeRunInput = z.object({ capability: CapabilityAction.shape.capability, audioBase64: AudioWavBase64 }).strict()
 export type NodeRunInput = z.infer<typeof NodeRunInput>
 
@@ -37,17 +35,3 @@ export const NodeRunResult = z.discriminatedUnion('status', [
   z.object({ status: z.literal('failed'), error: z.string().min(1).max(2000) })
 ])
 export type NodeRunResult = z.infer<typeof NodeRunResult>
-
-export const CapabilityRun = z.object({
-  id: z.string().uuid(),
-  taskId: z.string().min(1),
-  actionId: CapabilityActionRef,
-  nodeId: z.string().min(1),
-  nodeLabel: z.string().min(1),
-  status: z.enum(['queued', 'running', 'unreachable', 'succeeded', 'failed']),
-  segments: transcript.optional(),
-  error: z.string().max(2000).optional(),
-  createdAt: z.number().int().nonnegative(),
-  reviewedAt: z.number().int().nonnegative().optional()
-})
-export type CapabilityRun = z.infer<typeof CapabilityRun>

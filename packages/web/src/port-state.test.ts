@@ -1,5 +1,5 @@
+import type { ListeningPort } from '@conclave/protocol'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRpcClient, Task, type ListeningPort, type RpcConnection } from '@conclave/protocol'
 import { portGroups, portKey, portUrl, openPort } from './port-state'
 import { setPortsMaximized, showTerminal, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useCore } from './core-store'
 
@@ -16,19 +16,19 @@ describe('port presentation', () => {
     expect(portKey(port)).not.toBe(portKey({ ...port, address: '::1' }))
   })
 
-  it('groups services by task, while keeping unrelated terminals distinct', () => {
-    const task = Task.parse({ id: 'task', title: 'Login page', details: '', status: 'running', agent: 'claude', repos: [], dependsOn: [], createdAt: 0, updatedAt: 0 })
-    const groups = portGroups([{ ...port, taskId: task.id }, { ...port, taskId: task.id, port: 8080 }, { ...port, sessionId: 'another' }], { task }, {}, [])
+  it('groups services by terminal, while keeping unrelated terminals distinct', () => {
+    const terminal = { id: 'terminal', title: 'Login page', sessionId: 'session', createdAt: 0, cwd: '/project' }
+    const groups = portGroups([{ ...port, terminalId: terminal.id }, { ...port, terminalId: terminal.id, port: 8080 }, { ...port, sessionId: 'another' }], {}, [terminal])
     expect(groups.map((each) => [each.title, each.ports.length])).toEqual([['Login page', 2], ['终端', 1]])
   })
 })
 
 describe('port panel navigation', () => {
   it('closes inspectors when the port panel opens', () => {
-    useCore.setState({ inspectorOpen: true, conversationInspectorOpen: true })
+    useCore.setState({ conversationInspectorOpen: true })
     togglePortsPanel()
-    expect(useCore.getState()).toMatchObject({ portsPanelOpen: true, inspectorOpen: false, conversationInspectorOpen: false })
-    useCore.setState({ inspectorOpen: true })
+    expect(useCore.getState()).toMatchObject({ portsPanelOpen: true, conversationInspectorOpen: false })
+    useCore.setState({ conversationInspectorOpen: true })
     expect(useCore.getState().portsPanelOpen).toBe(false)
   })
 

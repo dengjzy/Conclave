@@ -1,75 +1,42 @@
-import { describe, expect, it } from 'vitest'
-import type { CheckResult } from '@conclave/protocol'
-import { attemptHistory, classifyFailure, detectEnvironmentDemand, failureSignature } from './flow-policy'
+import { expect, it } from 'vitest'
+import { upgradeFrom } from '../test/migration-fixture'
 
-const result = (tail: string, signature = 'sig', status: 'fail' | 'blocked' = 'fail'): CheckResult => ({
-  repo: '/code', command: 'pnpm test', status, exitCode: 1, durationMs: 1, tail, signature, failures: [tail], flaky: false
+it('upgrades v63 with conversation_native_sessions.artifacts', () => {
+  expect(upgradeFrom(63, 'conversation_native_sessions')).toContain('artifacts')
 })
 
-describe('classifyFailure', () => {
-  it('reads a compile error', () => {
-    expect(classifyFailure([result('src/a.ts(1,2): error TS2322: Type string is not assignable')])).toBe('compile')
-  })
-
-  it('reads a failing test', () => {
-    expect(classifyFailure([result('FAIL src/a.test.ts\nAssertionError: expected 1 to be 2')])).toBe('test')
-  })
-
-  it('reads an environment failure even when the output looks like a test', () => {
-    expect(classifyFailure([result('spawn pnpm ENOENT', 'sig', 'blocked')])).toBe('environment')
-    expect(classifyFailure([result('connect ECONNREFUSED 127.0.0.1:5432\ntest failed')])).toBe('environment')
-  })
-
-  it('leaves what it cannot read unknown', () => {
-    expect(classifyFailure([result('boom')])).toBe('unknown')
-  })
+it('upgrades v64 with task_contracts.task_id', () => {
+  expect(upgradeFrom(64, '_legacy_task_contracts')).toContain('task_id')
 })
 
-describe('failureSignature', () => {
-  it('joins the stable signatures of every check', () => {
-    expect(failureSignature([result('a', 'one'), result('b', 'two')])).toBe('one|two')
-  })
-
-  it('falls back to the command when a check has no signature', () => {
-    expect(failureSignature([result('a', '')])).toContain('/code')
-  })
+it('upgrades v65 with flows.id', () => {
+  expect(upgradeFrom(65, '_legacy_flows')).toContain('id')
 })
 
-describe('attemptHistory', () => {
-  it('lists the last attempts with their agent, outcome and failure kind', () => {
-    const flow = {
-      attempts: [
-        { number: 1, agent: 'claude', result: 'fail', failureKind: 'test', state: 'failed' },
-        { number: 2, agent: 'codex', result: 'fail', failureKind: 'compile', state: 'failed' }
-      ]
-    }
-    expect(attemptHistory(flow as never)).toContain('#1 claude · fail · test')
-    expect(attemptHistory(flow as never)).toContain('#2 codex · fail · compile')
-  })
+it('upgrades v66 with ideas.id', () => {
+  expect(upgradeFrom(66, '_legacy_ideas')).toContain('id')
 })
 
-describe('detectEnvironmentDemand', () => {
-  it('detects missing command tool', () => {
-    const demand = detectEnvironmentDemand([result('/bin/sh: line 1: adb: command not found')])
-    expect(demand).toMatchObject({
-      type: 'command',
-      target: 'adb'
-    })
-  })
+it('upgrades v67 with conversations.mcp_servers', () => {
+  expect(upgradeFrom(67, 'conversations')).toContain('mcp_servers')
+})
 
-  it('detects missing environment variable', () => {
-    const demand = detectEnvironmentDemand([result('Error: GITHUB_TOKEN is not defined in environment')])
-    expect(demand).toMatchObject({
-      type: 'env_var',
-      target: 'GITHUB_TOKEN'
-    })
-  })
+it('upgrades v68 with tasks.space_id', () => {
+  expect(upgradeFrom(68, '_legacy_tasks')).toContain('space_id')
+})
 
-  it('detects service connection failure', () => {
-    const demand = detectEnvironmentDemand([result('connect ECONNREFUSED 127.0.0.1:5432')])
-    expect(demand).toMatchObject({
-      type: 'service',
-      target: '127.0.0.1:5432'
-    })
-  })
+it('upgrades v69 with chat_checkpoints.id', () => {
+  expect(upgradeFrom(69, 'chat_checkpoints')).toContain('id')
+})
+
+it('upgrades v70 with outbox_effects.lane_key', () => {
+  expect(upgradeFrom(70, 'outbox_effects')).toContain('lane_key')
+})
+
+it('upgrades v71 with capability_runs.reviewed_at', () => {
+  expect(upgradeFrom(71, '_legacy_capability_runs')).toContain('reviewed_at')
+})
+
+it('upgrades v72 with workbench_spaces_v2.data_json', () => {
+  expect(upgradeFrom(72, 'workbench_spaces_v2')).toContain('data_json')
 })

@@ -1,8 +1,7 @@
-import { PullRequestPanel } from './PullRequestPanel'
+import type { Conversation, FolderChanges } from '@conclave/protocol'
 import { t } from '../i18n'
 import { GitInspector } from './GitInspector'
 import { useEffect, useState, type ReactNode } from 'react'
-import type { Conversation, FolderChanges } from '@conclave/protocol'
 import { pathShortener, usePlans } from '../chat-state'
 import { clearInspectorFile, setConversationInspectorOpen, setConversationInspectorTab, showConversationPlan, showInspectorFile, useCore } from '../core-store'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
@@ -70,7 +69,7 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const wanted = useCore((state) => state.conversationInspectorTab)
   const selectedPlan = useCore((state) => state.conversationPlan)
   const plans = usePlans(conversation.id)
-  const tabs: InspectorTab[] = [...(conversation.projectPaths.length > 0 ? GIT_TABS : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(wire ? ['wire' as const] : []), 'pull-request']
+  const tabs: InspectorTab[] = [...(conversation.projectPaths.length > 0 ? GIT_TABS : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(wire ? ['wire' as const] : [])]
   const tab = tabs.includes(wanted) ? wanted : (tabs[0] ?? 'changes')
   const [refreshCount, setRefreshCount] = useState(0)
   const [gitMaximized, setGitMaximized] = useState(false)
@@ -95,9 +94,7 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
       onClose={() => setConversationInspectorOpen(false)}
     >
       <DiffCommentConversation.Provider value={conversation.id}>
-        {tab === 'pull-request' ? (
-          <PullRequestPanel key={conversation.id} conversationId={conversation.id} />
-        ) : tab === 'wire' ? (
+        {tab === 'wire' ? (
           <WireLogView conversationId={conversation.id} />
         ) : tab === 'plan' ? (
           <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={showConversationPlan} />

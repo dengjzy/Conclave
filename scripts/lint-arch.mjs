@@ -739,8 +739,8 @@ export async function checkFeatureMapSync(rootDir = ROOT) {
     const handlersText = await readFile(handlersPath, 'utf8')
     const coreMatch = rpcText.match(/export const CORE_FEATURES = \[([^\]]+)\]/)
     const hiddenMatch = handlersText.match(/CORE_FEATURES\.filter\(\([^)]*\)\s*=>\s*!\[([^\]]+)\]\.includes\(/)
-    if (coreMatch && hiddenMatch) {
-      const hiddenSet = new Set(extractSingleQuoted(hiddenMatch[1]))
+    if (coreMatch) {
+      const hiddenSet = new Set(extractSingleQuoted(hiddenMatch?.[1] ?? ''))
       const activeFeatures = extractSingleQuoted(coreMatch[1]).filter((f) => !hiddenSet.has(f))
       const activeSet = new Set(activeFeatures)
 

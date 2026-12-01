@@ -7,15 +7,15 @@ import { AgentProfile, type ChatReference, type Conversation } from '@conclave/p
 import * as adapters from './agents'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService, type ConversationEvent } from './conversation-service'
-import { ConversationStore } from './conversation-store'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
 import { ProjectRegistry } from './project-registry'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 describe('durable first-message delivery', () => {
   let root: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   let projects: ProjectRegistry
   let attachments: AttachmentStore
@@ -73,7 +73,7 @@ describe('durable first-message delivery', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-first-message-'))
     const database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     const attachmentPath = path.join(root, 'attachments')
@@ -396,18 +396,12 @@ describe('durable first-message delivery', () => {
   it('refuses a new helper message while its parent is already being archived', async () => {
     const parent = await draft()
     const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
-    let releaseCleanup = () => {}
-    const cleanupGate = new Promise<void>((resolve) => { releaseCleanup = resolve })
-    const cleanup = vi.fn(() => cleanupGate)
-    service.setCallCleanup(cleanup)
     const archiving = service.setArchived(parent.id, true)
     try {
-      await waitFor(() => cleanup.mock.calls.length === 1)
       await expect(service.submit(helper.id, input())).rejects.toMatchObject({ reason: 'conversation-running' })
       expect(store.get(helper.id)?.initialMessage).toBeFalsy()
       expect(daemon.spawns).toHaveLength(0)
     } finally {
-      releaseCleanup()
       await archiving
     }
     expect(service.get(parent.id).archivedAt).not.toBeNull()

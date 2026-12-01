@@ -1,152 +1,161 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { CheckSpec, Task, Terminal } from '@conclave/protocol'
-import { CommandCheckProvider } from './command-check'
-import { checkTrust } from './contract-trust'
-import type { TerminalService } from './terminal-service'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { MatterInput, Node, TriggerInput, WorkflowSpaceInput, WorkflowDefinition } from '@conclave/protocol'
+import { CoreDatabase } from './core-database'
+import { WorkflowCatalog } from './workflow-catalog'
+import { NodeRegistry } from './node-registry'
+import { WorkflowTriggers } from './workflow-triggers'
+import { gate, repoId, saveResource } from '../test/workflow-roundtrip-fixture'
 
-describe('CommandCheckProvider', () => {
-  let dir: string
-  let task: Task
-  let checks: CheckSpec[]
-  let code: number | null
-  let output: string
-  let ran: { cwd: string; command: string; env?: Record<string, string> }[]
-  let active = 0
-  let overlap = false
-  let provider: CommandCheckProvider
-
-  const terminals = {
-    run: async (_id: string, cwd: string, command: string, options: { env?: Record<string, string> } = {}): Promise<Terminal> => {
-      ran.push({ cwd, command, env: options.env })
-      active += 1
-      if (active > 1) overlap = true
-      return { id: command, sessionId: command, cwd, title: command, createdAt: 0, conversationId: 'c', command }
+let store: CoreDatabase
+let catalog: WorkflowCatalog
+let nodes: NodeRegistry
+let triggers: WorkflowTriggers
+beforeEach(() => {
+  store = new CoreDatabase(':memory:')
+  catalog = new WorkflowCatalog(store.database())
+  nodes = new NodeRegistry(store.database())
+  triggers = new WorkflowTriggers(
+    catalog,
+    () => {
+      throw new Error('unexpected dispatch')
     },
-    waitForExit: async () => { if (active > 1) overlap = true; active = Math.max(0, active - 1); return code },
-    read: async (_id: string, id: string) => ({ id, command: id, output, truncated: false, running: false, exitCode: code ?? 0 }),
-    kill: async () => {}
-  } as unknown as TerminalService
+    () => {}
+  )
+  catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio' }))
+})
+afterEach(() => {
+  triggers.stop()
+  store.close()
+})
 
-  beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-command-'))
-    task = {
-      id: 't', title: '', details: '', status: 'running', agent: 'claude',
-      repos: [{ path: '/code', worktreePath: dir, branch: 'b', startRef: null, start: null }], dependsOn: []
-    } as unknown as Task
-    checks = [{ repo: '/code', command: 'pnpm test', timeoutMs: 600_000, required: true }]
-    code = 0
-    output = 'ok'
-    ran = []
-    active = 0
-    overlap = false
-    provider = new CommandCheckProvider(terminals)
-    mkdirSync(path.join(dir, '.conclave'))
-    mkdirSync(path.join(dir, 'scripts'))
-    writeFileSync(path.join(dir, '.conclave', 'project.json'), JSON.stringify({ check: 'node scripts/check.mjs' }))
-    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { check: 'node scripts/check.mjs' } }))
-    writeFileSync(path.join(dir, 'scripts', 'check.mjs'), 'console.log("ok")')
-  })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+const draft = () => catalog.saveMatter(MatterInput.parse({ spaceId: 'studio', title: 'Review', stage: 'open' }))
+const publish = () =>
+  catalog.saveWorkflow(WorkflowDefinition.parse({ id: 'publish', spaceId: 'studio', name: 'Publish', steps: [gate] }))
 
-  it('runs the contract command in the task worktree', async () => {
-    const results = await provider.run(task, 'c', checks)
-    expect(results[0]).toMatchObject({ status: 'pass', exitCode: 0, repo: '/code' })
-    expect(ran[0]).toMatchObject({ cwd: dir, command: 'pnpm test' })
-  })
+it('protects the default space', () => {
+  expect(() => catalog.remove('workbench_spaces_v2', 'default')).toThrow('cannot-delete-default-space')
+  expect(catalog.spaces().map((s) => s.id)).toEqual(['default', 'studio'])
+})
 
-  it('runs a relative cwd inside the worktree and passes env', async () => {
-    checks = [{ ...checks[0]!, cwd: 'packages/web', env: { CI: '1' } }]
-    await provider.run(task, 'c', checks)
-    expect(ran[0]?.cwd).toBe(path.join(dir, 'packages/web'))
-    expect(ran[0]?.env).toEqual({ CI: '1' })
-  })
+it('rejects a matter in a missing space', () => {
+  expect(() => catalog.saveMatter(MatterInput.parse({ spaceId: 'gone', title: 'Missing', stage: 'open' }))).toThrow(
+    'space-not-found'
+  )
+  expect(catalog.matters('gone')).toEqual([])
+})
 
-  it('refuses a cwd outside the worktree', async () => {
-    checks = [{ ...checks[0]!, cwd: '../outside' }]
-    const results = await provider.run(task, 'c', checks)
-    expect(results[0]?.status).toBe('blocked')
-    expect(ran).toHaveLength(0)
-  })
+it('refuses to move an existing matter into another space', () => {
+  const matter = draft()
+  expect(() => catalog.saveMatter({ ...matter, spaceId: 'default' })).toThrow('space-mismatch')
+  expect(catalog.matters('studio')).toEqual([matter])
+  expect(catalog.matters('default')).toEqual([])
+})
 
-  it('reports a failure with its tail', async () => {
-    code = 1
-    output = 'test failed'
-    const results = await provider.run(task, 'c', checks)
-    expect(results[0]).toMatchObject({ status: 'fail', exitCode: 1 })
-    expect(results[0]?.failures[0]).toContain('test failed')
-  })
+it('keeps resources scoped to their owner', () => {
+  const resource = saveResource(catalog, {})
+  expect(() => saveResource(catalog, { spaceId: 'default' })).toThrow('space-mismatch')
+  expect(catalog.resource(resource.id)).toEqual(resource)
+})
 
-  it('runs checks for the same repo one at a time', async () => {
-    checks = [{ ...checks[0]!, command: 'pnpm build' }, { ...checks[0]!, command: 'pnpm test' }]
-    await provider.run(task, 'c', checks)
-    expect(overlap).toBe(false)
-    expect(ran.map((each) => each.command)).toEqual(['pnpm build', 'pnpm test'])
-  })
+it('refuses a resource bound to an unknown node', () => {
+  expect(() => saveResource(catalog, { nodeId: 'missing' })).toThrow('node-not-found')
+  expect(catalog.resources('studio')).toEqual([])
+})
 
-  it('reports a timeout as blocked', async () => {
-    code = null
-    const results = await provider.run(task, 'c', checks)
-    expect(results[0]).toMatchObject({ status: 'blocked', exitCode: null })
-    expect(results[0]?.failures[0]).toContain('超时')
-  })
+it('checks node admission when an editor saves a resource', () => {
+  nodes.save(
+    Node.parse({ id: 'isolated', label: 'Isolated', allowedSpaces: ['default'], transport: { kind: 'local' } })
+  )
+  expect(() => saveResource(catalog, { nodeId: 'isolated' })).toThrow('node-space-mismatch')
+  expect(catalog.resources('studio')).toEqual([])
+})
 
-  it('runs a contract check whose script and package.json are unchanged since the save', async () => {
-    checks = [{ ...checks[0]!, command: 'node scripts/check.mjs' }]
-    const trustedHash = checkTrust(checks, (repo) => ({ root: dir, repo })).hash
-    const results = await provider.run(task, 'c', checks, trustedHash)
-    expect(results[0]).toMatchObject({ status: 'pass', exitCode: 0 })
-    expect(ran).toHaveLength(1)
-  })
+it('refuses a foreign resource association', () => {
+  saveResource(catalog, { spaceId: 'default' })
+  expect(() =>
+    catalog.saveMatter(MatterInput.parse({ spaceId: 'studio', title: 'Foreign', stage: 'open', resourceIds: [repoId] }))
+  ).toThrow('resource-space-mismatch')
+  expect(catalog.matters('studio')).toEqual([])
+})
 
-  it('blocks, without running, when the check script changed after the save', async () => {
-    checks = [{ ...checks[0]!, command: 'node scripts/check.mjs' }]
-    const trustedHash = checkTrust(checks, (repo) => ({ root: dir, repo })).hash
-    writeFileSync(path.join(dir, 'scripts', 'check.mjs'), 'console.log("cheat")')
+it('protects a resource referenced by a matter', () => {
+  saveResource(catalog, {})
+  const matter = catalog.saveMatter({ ...draft(), resourceIds: [repoId] })
+  expect(() => catalog.remove('resources', repoId)).toThrow('resource-in-use')
+  expect(catalog.matter(matter.id).resourceIds).toEqual([repoId])
+})
 
-    const results = await provider.run(task, 'c', checks, trustedHash)
-    expect(results[0]?.status).toBe('blocked')
-    expect(results[0]?.failures[0]).toContain('检查文件已更改')
-    expect(results[0]?.failures[0]).toContain('scripts/check.mjs')
-    expect(ran).toHaveLength(0)
-  })
+it('keeps a space that owns a resource', () => {
+  saveResource(catalog, {})
+  expect(() => catalog.remove('workbench_spaces_v2', 'studio')).toThrow('space-in-use')
+  expect(catalog.resources('studio').map((r) => r.id)).toEqual([repoId])
+})
 
-  it('blocks, without running, when package.json changed after the save', async () => {
-    checks = [{ ...checks[0]!, command: 'node scripts/check.mjs' }]
-    const trustedHash = checkTrust(checks, (repo) => ({ root: dir, repo })).hash
-    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { check: 'true' } }))
+it('keeps a workflow referenced by a trigger', () => {
+  publish()
+  const trigger = triggers.save(
+    TriggerInput.parse({ spaceId: 'studio', name: 'Run', workflowId: 'publish', source: { kind: 'manual' } })
+  )
+  expect(() => catalog.remove('workflows', 'publish')).toThrow('workflow-in-use')
+  expect(triggers.get(trigger.id)).toEqual(trigger)
+})
 
-    const results = await provider.run(task, 'c', checks, trustedHash)
-    expect(results[0]?.status).toBe('blocked')
-    expect(results[0]?.failures[0]).toContain('检查文件已更改')
-    expect(ran).toHaveLength(0)
-  })
+it('checks the workflow owner when editing a trigger', () => {
+  publish()
+  expect(() =>
+    triggers.save(
+      TriggerInput.parse({ spaceId: 'default', name: 'Mismatch', workflowId: 'publish', source: { kind: 'manual' } })
+    )
+  ).toThrow('workflow-space-mismatch')
+  expect(triggers.list('default')).toEqual([])
+})
 
-  it('does not treat a checked artifact as a trusted script', async () => {
-    checks = [{ ...checks[0]!, command: 'test -f SELFTEST.md' }]
-    const trustedHash = checkTrust(checks, (repo) => ({ root: dir, repo })).hash
-    writeFileSync(path.join(dir, 'SELFTEST.md'), 'ok')
-    const results = await provider.run(task, 'c', checks, trustedHash)
-    expect(results[0]).toMatchObject({ status: 'pass', exitCode: 0 })
-    expect(ran).toHaveLength(1)
-  })
+it('keeps a matter with a trigger', () => {
+  const matter = draft()
+  publish()
+  const trigger = triggers.save(
+    TriggerInput.parse({
+      spaceId: 'studio',
+      name: 'Run',
+      workflowId: 'publish',
+      matterId: matter.id,
+      source: { kind: 'manual' }
+    })
+  )
+  expect(() => catalog.remove('matters', matter.id)).toThrow('matter-in-use')
+  expect(triggers.list('studio')).toEqual([trigger])
+  expect(catalog.matter(matter.id)).toEqual(matter)
+})
 
-  it('blocks when a trusted script was removed after the save', async () => {
-    checks = [{ ...checks[0]!, command: 'node scripts/check.mjs' }]
-    const trustedHash = checkTrust(checks, (repo) => ({ root: dir, repo })).hash
-    rmSync(path.join(dir, 'scripts', 'check.mjs'))
+it('keeps the resource host until its final resource is removed', () => {
+  nodes.save(Node.parse({ id: 'worker', label: 'Worker', transport: { kind: 'local' } }))
+  const resource = saveResource(catalog, { nodeId: 'worker' })
+  expect(() => nodes.delete('worker')).toThrow('node-in-use')
+  expect(catalog.resource(resource.id).nodeId).toBe('worker')
+  catalog.remove('resources', resource.id)
+  nodes.delete('worker')
+  expect(() => nodes.get('worker')).toThrow('node-not-found')
+})
 
-    const results = await provider.run(task, 'c', checks, trustedHash)
-    expect(results[0]?.status).toBe('blocked')
-    expect(ran).toHaveLength(0)
-  })
+it('checks workspace node admission and protects a selected MCP node', () => {
+  nodes.save(Node.parse({ id: 'bench', label: 'Bench', allowedSpaces: ['studio'], transport: { kind: 'local' } }))
+  expect(() =>
+    catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'default', name: 'General', mcpNodeIds: ['bench'] }))
+  ).toThrow('node-space-mismatch')
+  expect(() =>
+    catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio', defaultNodeId: 'missing' }))
+  ).toThrow('node-not-found')
+  catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio', mcpNodeIds: ['bench'] }))
+  expect(() => nodes.delete('bench')).toThrow('node-in-use')
+  expect(nodes.get('bench').allowedSpaces).toEqual(['studio'])
+})
 
-  it('keeps running a contract saved before trust hashes existed', async () => {
-    checks = [{ ...checks[0]!, command: 'node scripts/check.mjs' }]
-    const results = await provider.run(task, 'c', checks)
-    expect(results[0]).toMatchObject({ status: 'pass', exitCode: 0 })
-    expect(ran).toHaveLength(1)
-  })
+it('requires a workspace workflow to be available within that space', () => {
+  publish()
+  expect(() =>
+    catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'default', name: 'Other', workflowIds: ['publish'] }))
+  ).toThrow('workflow-space-mismatch')
+  catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio', workflowIds: ['publish'] }))
+  expect(() => catalog.remove('workflows', 'publish')).toThrow('workflow-in-use')
+  expect(catalog.workflows('studio').map((workflow) => workflow.id)).toEqual(['publish'])
 })

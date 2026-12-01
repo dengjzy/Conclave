@@ -13,7 +13,7 @@ import { fakeChatDaemon } from '../../fake-chat-agent'
 import { ModelProviderStore } from '../../model-providers'
 import { ProjectRegistry } from '../../project-registry'
 import { Rejection } from '../../rejection'
-import { TaskStore } from '../../task-store'
+import { CoreDatabase } from '../../core-database'
 
 const KEY = 'sk-zcode-provider-secret-42'
 const Frame = z.looseObject({ id: z.string().optional(), method: z.string().optional(), params: z.looseObject({ type: z.string().optional(), commandId: z.string().optional(), payload: z.looseObject({}).optional() }).optional() })
@@ -21,7 +21,7 @@ const Spawn = z.object({ command: z.string(), args: z.array(z.string()), env: z.
 let root: string
 let sessions: string
 let store: ConversationStore
-let tasks: TaskStore
+let tasks: CoreDatabase
 let projects: ProjectRegistry
 let service: ConversationService
 let providers: ModelProviderStore
@@ -69,7 +69,7 @@ beforeEach(async () => {
   root = mkdtempSync(path.join(os.tmpdir(), 'conclave-zcode-conversation-'))
   sessions = path.join(root, 'sessions')
   const database = path.join(root, 'conclave.db')
-  tasks = new TaskStore(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
+  tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   mkdirSync(path.join(root, 'attachments'))
   daemon = fakeChatDaemon()
   service = new ConversationService(store, daemon, sessions, () => {}, projects, new AttachmentStore(path.join(root, 'attachments')), (id) => ({ command: 'node', args: ['mcp', '--conversation', id] }))

@@ -10,7 +10,7 @@ const SELECT = `SELECT id, label, command, run, project_path AS projectPath, cre
   FROM terminal_commands ORDER BY created_at, rowid`
 const Row = TerminalCommand.extend({ run: z.number().transform((run) => run === 1) })
 
-// Rows live in `terminal_commands`, which TaskStore's migrations create.
+// Rows live in `terminal_commands`, which the core database migrations create.
 export class TerminalCommandStore {
   private readonly db: DatabaseSync
 

@@ -1,21 +1,21 @@
-import { describe, expect, it, vi } from 'vitest'
-import { appendDraft, composerDraft, EMPTY_DRAFT, saveComposerDraft, subscribeDraftAppend } from './composer-drafts'
+import { matter, run, artifact } from '../test/workbench-fixture'
+import { expect, it } from 'vitest'
+import { Artifact } from '@conclave/protocol'
 
-describe('append to a conversation draft', () => {
-  it('preserves existing input and images when the composer is not mounted', () => {
-    saveComposerDraft('pull-test', { text: 'existing', mentions: [], images: [] })
-    appendDraft('pull-test', 'PR data')
-    expect(composerDraft('pull-test').text).toBe('existing\n\nPR data')
-    saveComposerDraft('pull-test', EMPTY_DRAFT)
-  })
-  it('hands text to the live composer and unsubscribes', () => {
-    const listener = vi.fn()
-    const unsubscribe = subscribeDraftAppend('pull-test', listener)
-    appendDraft('pull-test', 'one')
-    expect(listener).toHaveBeenCalledWith('one')
-    unsubscribe()
-    appendDraft('pull-test', 'two')
-    expect(composerDraft('pull-test').text).toBe('two')
-    saveComposerDraft('pull-test', EMPTY_DRAFT)
-  })
+it('requires the parent run for a step output', () => {
+  const original = artifact
+  const invalid = Artifact.safeParse({ ...original, runId: null })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('')
+  const corrected = Artifact.parse({ ...original, runId: run.id })
+  expect(corrected).toMatchObject({ runId: run.id })
+})
+
+it('rejects orphaned artifacts', () => {
+  const original = artifact
+  const invalid = Artifact.safeParse({ ...original, matterId: null, runId: null, stepRunId: null })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('')
+  const corrected = Artifact.parse({ ...original, matterId: matter.id, runId: null, stepRunId: null })
+  expect(corrected).toMatchObject({ matterId: matter.id, runId: null, stepRunId: null })
 })

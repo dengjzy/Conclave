@@ -9,7 +9,7 @@ import readline from 'node:readline'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { conclavePaths, writeCoreEndpoint } from '@conclave/protocol/node'
 import { Node, WorkflowDefinition, rpcSchemas, PROTOCOL_VERSION, type McpServerInput } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { NodeMesh } from './node-mesh'
 import { CredentialStore } from './credential-store'
 import { mcpCommand } from './mcp-command'
@@ -100,7 +100,7 @@ describe('the launcher of a user\'s MCP server', () => {
       const result=m.method==='tools/list' ? {tools:JSON.parse(process.argv[1]).map(name=>({name}))} : {called:m.params.name}
       process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')
     })`
-    const tasks = new TaskStore(conclavePaths(home).database)
+    const tasks = new CoreDatabase(conclavePaths(home).database)
     const db = tasks.database()
     const mesh = new NodeMesh(db,home)
     mesh.save({...sample,transport:{kind:'local'},

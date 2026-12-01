@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { AGENT_KINDS, Conversation, Task } from '@conclave/protocol'
+import { AGENT_KINDS, Conversation } from '@conclave/protocol'
 import { useCore } from './core-store'
 import { defaultAgent } from './default-agent'
 import { usePreferences } from './preferences'
@@ -9,9 +9,6 @@ const chat = (n: number, agent: 'claude' | 'codex' | 'cursor', createdAt: number
   id: id(n), title: '会话', titleLocked: false, agent, workspacePath: '/w', projectPaths: [], managedWorkspace: false,
   sessionId: null, createdAt, updatedAt: createdAt, ...patch
 })
-const task = (key: string, agent: 'claude' | 'codex' | 'cursor' | null, createdAt: number) => Task.parse({
-  id: key, title: key, details: '', status: 'pending', repos: [], dependsOn: [], agent, createdAt, updatedAt: createdAt
-})
 
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
@@ -19,9 +16,9 @@ beforeEach(() => {
 })
 
 describe('defaultAgent', () => {
-  it('takes the agent of the latest task or conversation the user started', () => {
-    expect(defaultAgent({ a: task('a', 'claude', 1) }, { [id(1)]: chat(1, 'codex', 2) })).toBe('codex')
-    expect(defaultAgent({ a: task('a', 'claude', 3), b: task('b', null, 4) }, { [id(1)]: chat(1, 'codex', 2) })).toBe('claude')
+  it('takes the agent of the latest independent conversation the user started', () => {
+    expect(defaultAgent([chat(2, 'claude', 1), chat(1, 'codex', 2)])).toBe('codex')
+    expect(defaultAgent([chat(2, 'claude', 3), chat(1, 'codex', 2)])).toBe('claude')
   })
 
   it('leaves out conversations that are part of other work or a routine\'s run', () => {
@@ -30,13 +27,13 @@ describe('defaultAgent', () => {
       [id(3)]: chat(3, 'cursor', 4, { discussionId: id(8) }), [id(4)]: chat(4, 'cursor', 5, { squadRunId: id(7) }),
       [id(5)]: chat(5, 'cursor', 6, { routineId: id(6) })
     }
-    expect(defaultAgent({ a: task('a', 'claude', 1) }, conversations)).toBe('claude')
+    expect(defaultAgent([chat(6, 'claude', 1), ...Object.values(conversations)])).toBe('claude')
   })
 
   it('never picks an agent turned off here, and leaves the choice open when more than one is on', () => {
     usePreferences.setState({ disabledAgents: ['codex'] })
-    expect(defaultAgent({}, { [id(1)]: chat(1, 'codex', 1) })).toBeNull()
+    expect(defaultAgent([chat(1, 'codex', 1)])).toBeNull()
     usePreferences.setState({ disabledAgents: AGENT_KINDS.filter((kind) => kind !== 'claude') })
-    expect(defaultAgent({}, { [id(1)]: chat(1, 'codex', 1) })).toBe('claude')
+    expect(defaultAgent([chat(1, 'codex', 1)])).toBe('claude')
   })
 })

@@ -1,4 +1,4 @@
-import { knowledgeBaseSkillRefs, type KnowledgeBase, type RecommendedSkillRepo, type SkillRef } from '@conclave/protocol'
+import type { RecommendedSkillRepo } from '@conclave/protocol'
 
 // A short list, not a marketplace: what Conclave's own features build on, and what it stands behind.
 export const RECOMMENDED_SKILL_REPOS: readonly RecommendedSkillRepo[] = [
@@ -19,7 +19,3 @@ export const RECOMMENDED_SKILL_REPOS: readonly RecommendedSkillRepo[] = [
     skills: ['diagram-design']
   }
 ]
-
-export function knowledgeBaseSkills(base: KnowledgeBase | null): readonly SkillRef[] {
-  return knowledgeBaseSkillRefs(base)
-}

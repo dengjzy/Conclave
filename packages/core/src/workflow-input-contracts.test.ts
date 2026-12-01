@@ -1,46 +1,47 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { TaskContractStore } from './task-contract-store'
-import { TaskStore } from './task-store'
+import { expect, it } from 'vitest'
+import { roundtripWorkflow } from '../test/workflow-roundtrip-fixture'
 
-describe('TaskContractStore', () => {
-  let dir: string
-  let tasks: TaskStore
-  let contracts: TaskContractStore
+it('reads a required named upstream artifact', () => {
+  const fields = {
+    steps: [
+      { kind: 'agent', key: 'write', title: 'Write', outputs: [{ name: 'report', kind: 'report' }], agent: {} },
+      {
+        kind: 'exec',
+        key: 'consume',
+        title: 'Read',
+        exec: { command: ['review'], inputs: [{ name: 'report', fromStep: 'write', outputName: 'report' }] }
+      }
+    ]
+  }
+  expect(roundtripWorkflow(fields)).toMatchObject(fields)
+})
 
-  beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-contract-'))
-    tasks = new TaskStore(path.join(dir, 'conclave.db'))
-    contracts = new TaskContractStore(path.join(dir, 'conclave.db'))
-  })
-  afterEach(() => {
-    contracts.close()
-    tasks.close()
-    rmSync(dir, { recursive: true, force: true })
-  })
+it('keeps optional upstream artifacts optional', () => {
+  const fields = {
+    steps: [
+      { kind: 'agent', key: 'make', title: 'Make', outputs: [{ name: 'notes', kind: 'report' }], agent: {} },
+      {
+        kind: 'agent',
+        key: 'read',
+        title: 'Read',
+        agent: { inputs: [{ name: 'hint', fromStep: 'make', outputName: 'notes', required: false }] }
+      }
+    ]
+  }
+  expect(roundtripWorkflow(fields)).toMatchObject(fields)
+})
 
-  it('keeps one contract per task and replaces it as a whole', () => {
-    const task = tasks.create('Add a filter')
-    const first = contracts.save(task.id, { goal: 'filter the list' })
-    expect(contracts.get(task.id)).toEqual(first)
-    expect(first.goal).toBe('filter the list')
-
-    const second = contracts.save(task.id, { goal: 'filter by project', risk: 'high' })
-    expect(second.risk).toBe('high')
-    expect(contracts.get(task.id)?.goal).toBe('filter by project')
-  })
-
-  it('forgets a contract with its task', () => {
-    const task = tasks.create('Add a filter')
-    contracts.save(task.id, { goal: 'filter' })
-    contracts.delete(task.id)
-    expect(contracts.get(task.id)).toBeNull()
-  })
-
-  it('refuses a task that has no contract', () => {
-    const task = tasks.create('No contract')
-    expect(() => contracts.require(task.id)).toThrowError(/task-contract-not-found/)
-  })
+it('preserves gate digest pinning', () => {
+  const fields = {
+    steps: [
+      { kind: 'agent', key: 'write', title: 'Write', outputs: [{ name: 'draft', kind: 'report' }], agent: {} },
+      {
+        kind: 'gate',
+        key: 'ok',
+        title: 'Approve',
+        gate: { prompt: 'Approve?', pinInputs: [{ name: 'draft', fromStep: 'write', outputName: 'draft' }] }
+      }
+    ]
+  }
+  expect(roundtripWorkflow(fields)).toMatchObject(fields)
 })

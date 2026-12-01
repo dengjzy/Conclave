@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { isValidSchedule, latestOccurrenceAtOrBefore, nextOccurrence, Routine, RoutineList, type RoutineSchedule } from './routine'
+import { isValidSchedule, latestOccurrenceAtOrBefore, nextOccurrence, CalendarSchedule } from './calendar-schedule'
 
 const at = (year: number, month: number, day: number, hour: number, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
 
 describe('nextOccurrence', () => {
   it('names the time today when it is still to come, else tomorrow', () => {
-    const daily: RoutineSchedule = { kind: 'daily', time: '09:00' }
+    const daily: CalendarSchedule = { kind: 'daily', time: '09:00' }
     expect(nextOccurrence(daily, at(2026, 10, 4, 8, 59))).toBe(at(2026, 10, 4, 9))
     expect(nextOccurrence(daily, at(2026, 10, 4, 9, 0))).toBe(at(2026, 10, 5, 9))
     expect(nextOccurrence(daily, at(2026, 10, 4, 9, 1))).toBe(at(2026, 10, 5, 9))
@@ -44,7 +44,7 @@ describe('nextOccurrence', () => {
 
 describe('latestOccurrenceAtOrBefore', () => {
   it('names the most recent time at or before now, which a sleeping computer makes up for', () => {
-    const daily: RoutineSchedule = { kind: 'daily', time: '09:00' }
+    const daily: CalendarSchedule = { kind: 'daily', time: '09:00' }
     expect(latestOccurrenceAtOrBefore(daily, at(2026, 10, 4, 9, 0))).toBe(at(2026, 10, 4, 9))
     expect(latestOccurrenceAtOrBefore(daily, at(2026, 10, 4, 8, 59))).toBe(at(2026, 10, 3, 9))
     expect(latestOccurrenceAtOrBefore({ kind: 'weekdays', time: '09:00' }, at(2026, 10, 4, 12))).toBe(at(2026, 10, 2, 9))
@@ -54,7 +54,7 @@ describe('latestOccurrenceAtOrBefore', () => {
   })
 
   it('is the inverse of nextOccurrence', () => {
-    const weekly: RoutineSchedule = { kind: 'weekly', days: [1, 4], time: '07:15' }
+    const weekly: CalendarSchedule = { kind: 'weekly', days: [1, 4], time: '07:15' }
     const next = nextOccurrence(weekly, at(2026, 10, 4, 0))!
     expect(latestOccurrenceAtOrBefore(weekly, next)).toBe(next)
     expect(nextOccurrence(weekly, next - 1)).toBe(next)
@@ -103,24 +103,7 @@ describe('across a change of clocks', () => {
   })
 })
 
-describe('RoutineList', () => {
-  const routine = {
-    id: '00000000-0000-4000-8000-000000000001',
-    title: '日报',
-    enabled: true,
-    schedule: { kind: 'daily', time: '09:00' },
-    target: { kind: 'new', agent: 'auto', projectPaths: [], text: '写日报' },
-    nextRunAt: 1,
-    lastFiredAt: null,
-    unread: 0,
-    lastRun: null,
-    createdAt: 0,
-    updatedAt: 0
-  }
-
-  it('drops a routine this client does not understand and keeps the rest', () => {
-    const odd = { ...routine, id: '00000000-0000-4000-8000-000000000002', schedule: { kind: 'lunar', phase: 'full' } }
-    expect(RoutineList.parse([routine, odd]).map((each) => each.id)).toEqual([routine.id])
-    expect(Routine.parse(routine).target.agent).toBe('auto')
-  })
+it('validates weekly cadence and rejects an unsupported interval before saving a trigger', () => {
+  expect(CalendarSchedule.safeParse({ kind: 'weekly', days: [1, 3], time: '07:45' }).success).toBe(true)
+  expect(CalendarSchedule.safeParse({ kind: 'hourly', every: 7 }).success).toBe(false)
 })

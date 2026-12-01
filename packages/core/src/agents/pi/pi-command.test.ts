@@ -40,7 +40,7 @@ describe('Pi command', () => {
   })
 
   it('gives it the skills bundle and tells it of the other projects and the read-only folders', () => {
-    expect(config({ ...LAUNCH, extraProjects: ['/work/other'], knowledgeBase: { path: '/vault', write: true } }).workDirs).toEqual(['/work/other', '/vault'])
+    expect(config({ ...LAUNCH, extraProjects: ['/work/other', '/vault'] }).workDirs).toEqual(['/work/other', '/vault'])
     const args = piCommand({ ...LAUNCH, extraProjects: ['/work/other'], readOnly: { dirs: ['/work/repo'] }, skills: { dir: '/conclave/skills/b' } }).args
     expect(args).toContain('/conclave/skills/b/.agents/skills')
     const note = args[args.indexOf('--append-system-prompt') + 1]
@@ -54,7 +54,7 @@ describe('Pi command', () => {
       mcp: { command: 'node', args: ['mcp.mjs', '--ready-file', '/r.json'] },
       userMcp: [{ name: 'github', type: 'stdio', command: 'conclave', args: ['mcp', '--run', 'github'] }, { name: 'docs', type: 'http', url: 'https://docs.example/mcp' }],
       planOnly: { dirs: ['/work/repo'] },
-      knowledgeBase: { path: '/vault', write: false }
+      references: ['/vault']
     }
     expect(config(launch)).toMatchObject({
       mode: 'plan',

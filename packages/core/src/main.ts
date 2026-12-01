@@ -1,3 +1,4 @@
+import { migrateCoreDatabase } from './core-database'
 import { WorkflowCatalog } from './workflow-catalog'
 import { WorkflowServices } from './workflow-services'
 import { RunEngine } from './run-engine'
@@ -26,31 +27,13 @@ import { AttachmentUploads } from './attachment-uploads'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { PluginService } from './plugin-service'
-import { ProjectStar } from './project-star'
 import { createRpcHandlers } from './rpc-handlers'
 import { SessionImports } from './session-imports'
 import { startRpcServer, type RpcServer } from './rpc-server'
-import { TaskService } from './task-service'
-import { TaskContractStore } from './task-contract-store'
-import { CommandCheckProvider } from './command-check'
-import { CheckRunner } from './check-runner'
-import { HiddenTestProvider } from './hidden-test-provider'
-import { RedFirstProvider } from './red-first'
-import { FlowService } from './flow-service'
-import { TestAuthorService } from './test-author'
-import { ReplannerService } from './replanner'
-import { PlannerService } from './planner-service'
-import { FlowStore } from './flow-store'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
-import { TaskStore } from './task-store'
-import { WorkbenchStore } from './workbench-store'
-import { CapabilityNode } from './capability-node'
-import { CapabilityRuns } from './capability-runs'
-import { readCapabilityNodes } from './capability-runs-remote'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
-import { RoutineService } from './routine-service'
 import { UsageService } from './usage-service'
 import { UsageAnalytics } from './usage-analytics'
 import type { ScanRoot } from './usage-scan'
@@ -60,10 +43,6 @@ import { warmAccount } from './quota-warmup'
 import type { ResetCreditUse, UsageSource } from './usage-source'
 import { conclaveChatMcpServer, userMcpServer } from './conclave-mcp-server'
 import { SourceConfigStore } from './source-config'
-import { LoginFlows } from './source-login-flow'
-import { migrateLegacyJira } from './source-migration'
-import { SourceService } from './source-service'
-import { builtinSourceProviders } from './sources'
 import { ConversationStore } from './conversation-store'
 import { ConversationService } from './conversation-service'
 import { NativeSessionRunner } from './native-session-runner'
@@ -73,6 +52,7 @@ import { ShellPrompt } from './shell-prompt'
 import { TerminalService } from './terminal-service'
 import { ProjectConfigStore } from './project-config'
 import { WorktreeSetup } from './worktree-setup'
+import { archivedCheckouts } from './worktree-bindings'
 import { WorktreeService } from './worktree-service'
 import { AwakeConfigStore } from './awake-config'
 import { ComputerAwakeService } from './computer-awake-service'
@@ -83,7 +63,6 @@ import { SkillsLibrary } from './skills-library'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
 import { AgentAccountStore } from './agent-accounts'
-import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
 import { useSystemProxy } from './system-proxy'
@@ -97,15 +76,9 @@ await mkdir(paths.attachments, { recursive: true, mode: 0o700 })
 await mkdir(paths.sessions, { recursive: true, mode: 0o700 })
 await mkdir(paths.skills, { recursive: true, mode: 0o700 })
 
-// TaskStore first: its migrations create every table the other stores read.
 const sharedDb = openSharedDatabase(paths.database)
-const store = new TaskStore(sharedDb)
-const workbenches = new WorkbenchStore(paths.database)
-const capabilityNodes = await readCapabilityNodes(path.join(paths.home, 'workbench-nodes.json')).catch((error: Error) => {
-  console.error('[conclave-core]', error.message)
-  return null
-})
-const capabilityRuns = new CapabilityRuns(store, workbenches, () => new CapabilityNode(path.join(paths.home, 'capability-node')), capabilityNodes)
+migrateCoreDatabase(sharedDb)
+const catalog = new WorkflowCatalog(sharedDb)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const daemon = new DaemonClient(paths.daemonSocket)
@@ -124,7 +97,6 @@ const outbox = new OutboxStore(sharedDb)
 const outboxWorker = new OutboxWorker(outbox)
 const attachments = new AttachmentStore(paths.attachments)
 let server: RpcServer | null = null
-let flows: FlowService | null = null
 let awake: ComputerAwakeService | null = null
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
@@ -135,23 +107,18 @@ const wire = new WireLog(paths.sessions, (conversationId, stageId, entries) =>
   [...(server?.connections ?? [])].filter((c) => c.wiring.has(conversationId)).forEach((c) => c.notify('debug.wireEntries', { conversationId, stageId, entries }))
 )
 
-// Built before the task service, which runs its chat tasks in it; each hands the other its events.
 const conversations: ConversationService = new ConversationService(
   conversationsStore, daemon, paths.sessions,
   (event) => {
     const watchers = (id: string) => [...(server?.connections ?? [])].filter((c) => c.watching.has(id))
     if (event.type === 'changed') {
       server?.broadcast('conversations.changed', { conversation: event.conversation })
-      // A task's conversation says whether its agent waits on the user.
-      service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
-      routines.conversationChanged(event.conversation)
       refreshAwake()
     } else if (event.type === 'deleted') {
       server?.broadcast('conversations.deleted', { id: event.id })
       smallModels.interruptConversation(event.id)
       schedules.conversationDeleted(event.id)
-      sources.tasksChanged()
     }
     else if (event.type === 'prompt') {
       const helper = conversations.get(event.conversationId)
@@ -169,11 +136,7 @@ const conversations: ConversationService = new ConversationService(
         const stage = conversationsStore.stage(id)
         if (stage) analytics.observe(stage, event.items.filter((item) => item.stageId === id))
       }
-      routines.observe(event.conversationId, event.items)
-      flows?.observe(event.conversationId, event.items)
       notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)))
-    } else if (event.type === 'planApproved') {
-      service.recordPlan(event.taskId, event.plan)
     } else if (event.type === 'usage') {
       usage.report(event.agent, event.account, event.report)
     } else {
@@ -190,53 +153,14 @@ const conversations: ConversationService = new ConversationService(
 )
 conversations.setCheckpoints(checkpoints)
 
-const service = new TaskService(
-  store,
-  projects,
-  paths.worktrees,
-  (event) => {
-    if (event.type === 'changed') {
-      server?.broadcast('tasks.changed', { task: event.task })
-      schedules.taskChanged(event.task)
-      refreshAwake()
-    } else {
-      server?.broadcast('tasks.deleted', { id: event.id })
-      schedules.taskDeleted(event.id)
-      sources.tasksChanged()
-    }
-  },
-  attachments,
-  conversations,
-  runs
-)
-
-const taskContracts = new TaskContractStore(paths.database)
-service.setTaskContracts(taskContracts)
-service.setWorkbenches(workbenches)
-conversations.setWorkbenches(workbenches)
+conversations.setWorkbenches(catalog)
 
 const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
 const credentials = new CredentialStore(paths.credentials)
 await sourceConfig.load()
 await credentials.load()
-await migrateLegacyJira(paths.legacyJiraConfig, sourceConfig, credentials).catch((error: unknown) =>
-  console.error('[conclave-core] migrating jira.json failed; it stays in place:', error)
-)
-const builtinSources = builtinSourceProviders({ config: sourceConfig, credentials })
-const sources = new SourceService(builtinSources, sourceConfig, credentials, new LoginFlows(), service, store, attachments, {
-  inboxChanged: (inbox) => server?.broadcast('sources.inboxChanged', { inbox }),
-  listChanged: (list) => server?.broadcast('sources.listChanged', { sources: list })
-})
-sources.setConversations(conversations)
-sources.setWorkbenches(workbenches)
-
-const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, builtinSources,
-  (list) => {
-    server?.broadcast('plugins.changed', { plugins: list })
-    workbenches.notifyChanged()
-  })
-workbenches.setPluginProvider(() => plugins.list())
-workbenches.onChange(() => server?.broadcast('workbenches.changed', workbenches.list()))
+const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sourceConfig,
+  (list) => server?.broadcast('plugins.changed', { plugins: list }))
 await plugins.load()
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
@@ -296,14 +220,6 @@ const standingUsage = {
 
 const schedules = new ScheduleService(paths.database, {
   beforeQuotaWait: (agent) => automation.ensureQuota(agent),
-  tasks: {
-    get: (id) => store.get(id),
-    autoRuns: () => store.list('pending').filter((task) => task.autoRun),
-    disableAutoRun: (id) => { service.update({ id, autoRun: false }) },
-    scheduleBlocker: (id) => service.scheduleBlocker(id),
-    start: (id, allowBypass, unattended) => service.start(id, allowBypass, unattended),
-    resumeChat: (id, allowBypass) => service.resumeChat(id, allowBypass)
-  },
   conversations,
   usage: standingUsage,
   mode: () => chatSettings.current().unattendedMode,
@@ -312,12 +228,7 @@ const schedules = new ScheduleService(paths.database, {
     refreshAwake()
   },
   limitChanged: (conversationId, limit) => limits.announce(conversationId, limit),
-  routines: {
-    pass: () => routines.pass(),
-    get: (id) => routines.get(id),
-    pickAgent: (routine) => routines.pickAgent(routine),
-    runChanged: (run) => routines.runChanged(run)
-  }
+
 })
 const automation = new UsageAutomation(paths.database, {
   accounts: () => accounts.list(), usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
@@ -332,23 +243,7 @@ const automation = new UsageAutomation(paths.database, {
 })
 // Speaks for the scheduler on the usage-limit cards; built after it, called only once runs change.
 const limits = new UsageLimitResumes(schedules, conversations, standingUsage, notifyChatItems, Date.now, (agent, spent) => accounts.switchFrom(agent, spent, usage.list(), Date.now()))
-// Makes the scheduler's runs for what comes due; built after it, called only from its passes.
-const routines = new RoutineService(paths.database, {
-  schedules,
-  conversations,
-  usage: standingUsage,
-  emit: (list) => server?.broadcast('routines.changed', { routines: list })
-})
-
 const terminals = new TerminalService(paths.database, daemon, (list) => server?.broadcast('terminals.changed', { terminals: list }), Date.now, new ShellPrompt(path.join(paths.home, 'shell')))
-
-const hiddenTests = new HiddenTestProvider(terminals)
-flows = new FlowService(new FlowStore(sharedDb), service, conversations, {
-  changed: (flow) => {
-    server?.broadcast('flows.changed', { flow })
-  }
-}, new TestAuthorService(conversations), new RedFirstProvider(hiddenTests), new ReplannerService(conversations), new PlannerService(conversations), { store: outbox, worker: outboxWorker })
-
 
 conversations.setNativeDeletion({
   adapter: (agent) => adapterOf(agent).nativeSessions,
@@ -362,13 +257,6 @@ const environment = new EnvironmentService({
   signedIn,
   changed: (environment) => server?.broadcast('system.environmentChanged', { environment })
 })
-// A flow may switch only to agents this machine can actually run with an account; the task's own
-// agent stays first even when it is missing, so a start still reports why.
-flows?.setAvailableAgents(async () => {
-  const found = await environment.check()
-  return AGENT_KINDS.filter((agent) => found.checks.some((check) => check.tool === agent && check.status !== 'missing' && !check.problem && check.signedIn === true))
-})
-
 const cliMaintenance = new AgentCliMaintenance(paths.database, {
   environment, daemon, terminals,
   changed: (status) => server?.broadcast('system.agentCliChanged', { status }),
@@ -393,19 +281,17 @@ await accounts.load()
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
-service.setWorktreeSetup(worktreeSetup)
-service.setCheckRunner(new CheckRunner(new CommandCheckProvider(terminals), worktreeSetup, hiddenTests))
 conversations.setWorktreeSetup(worktreeSetup)
 const terminalCommands = new TerminalCommandStore(paths.database, (commands) => server?.broadcast('terminalCommands.changed', { commands }))
 const chatCommands = new ChatCommandStore(paths.database, (commands) => server?.broadcast('chatCommands.changed', { commands }))
-const worktrees = new WorktreeService(paths.worktrees, service, () => server?.broadcast('worktrees.changed', {}), conversations)
+const worktrees = new WorktreeService(paths.worktrees, { list: () => archivedCheckouts(sharedDb) },
+  () => server?.broadcast('worktrees.changed', {}), { list: () => conversations.listAll() })
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>
   server?.broadcast('system.awakeChanged', { status })
 )
 const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setPromptSuggestions(settings.promptSuggestions)
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
-  conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
   conversations.setCapacity(settings, () => { void schedules.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
@@ -425,12 +311,11 @@ const autoArchive = new ConversationAutoArchive(
   (retentionMs) => {
     const cutoff = Date.now() - retentionMs
     conversationsStore.pruneArchivedMessages(cutoff)
-    conversationsStore.pruneFinishedRoutines(cutoff)
     conversationsStore.optimizeDatabase()
   }
 )
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
-const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), { legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null) })
+const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }))
 await skills.load()
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
@@ -445,7 +330,6 @@ conversations.setSkillsProvider(async (agent, selected) => {
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
   return bundle ? { dir: bundle.dir } : null
 })
-const catalog = new WorkflowCatalog(sharedDb)
 const mesh = new NodeMesh(sharedDb, paths.home, { credential: key => credentials.get('node', key)?.payload.token })
 const runChanged = (runId: string) => server?.broadcast('runs.changed', { runId })
 const runEngine = new RunEngine(sharedDb, mesh, conversations, paths.home, runChanged)
@@ -457,7 +341,6 @@ const workflowServices = new WorkflowServices(catalog, mesh, runEngine, peers,
 const initialChatSettings = await chatSettings.load()
 conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
-conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
 
@@ -495,7 +378,6 @@ daemon.onConnect(() => {
       conversations.recoverInitialMessages()
       await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
       terminals.reconcile(sessions)
-      await flows?.reconcile()
       void environment.check(true).catch((error: unknown) => console.error('[conclave-core] agent discovery failed', error))
       // What came due while core or the daemon was away goes now, not at the next tick.
       await schedules.tick()
@@ -547,20 +429,16 @@ try {
     host: targetHost,
     port: targetPort,
     token,
-    handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
+    handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, workbenches, acpRegistry, capabilityRuns, workflowServices)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, workflowServices)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
     const existing = await readCoreEndpoint(paths.home).catch(() => null)
     const owner = existing?.pid ? ` (existing Core PID ${existing.pid} in ${paths.home})` : ''
     console.error(`[conclave-core] port ${targetPort} is already in use${owner}. Run \`pnpm stop\` first, or set CONCLAVE_PORT / CONCLAVE_HOME.`)
-    await capabilityRuns.close()
-    taskContracts.close()
-    workbenches.close()
-    store.close()
     conversationsStore.close()
     runs.close()
     turns.close()
@@ -574,7 +452,6 @@ try {
   throw error
 }
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
-capabilityRuns.recover()
 workflowServices.triggers.start()
 const peerTimer = setInterval(() => peers.sweep(), 1000)
 peerTimer.unref()
@@ -585,7 +462,6 @@ usage.start()
 analytics.start()
 automation.start()
 announcements.start()
-routines.start()
 schedules.start()
 autoArchive.start()
 environment.start()
@@ -594,10 +470,8 @@ refreshAwake()
 void turns.catchUp().catch((error: unknown) => console.error('[conclave-core] counting earlier chat turns failed:', error))
 void analytics.catchUp((stage) => conversations.stageChatItems(stage.conversationId, stage.id), smallModels.endedSince(0))
   .catch((error: unknown) => console.error('[conclave-core] rebuilding usage history failed:', error))
-sources.start()
 // Idle chat agents are checked for once a minute, so one goes within a minute of its limit.
 setInterval(() => void conversations.releaseIdle(), 60_000).unref()
-setInterval(() => flows?.tick(), 30_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
 setInterval(() => wire.prune(), 6 * 60 * 60_000).unref()
@@ -624,28 +498,21 @@ async function shutdown(): Promise<void> {
   await automation.close()
   await usage.stop()
   await analytics.close()
-  routines.stop()
   autoArchive.stop()
-  flows?.close()
-  await capabilityRuns.close()
   await outboxWorker.close()
-  sources.stop()
   await plugins.close()
-  await sources.pause(sources.list().map((source) => source.provider))
   awake?.stop()
   cliMaintenance.close()
   daemon.stop()
   await server?.close()
   await removeCoreEndpoint(process.pid)
-  taskContracts.close()
-  workbenches.close()
-  store.close()
   conversationsStore.close()
   runs.close()
   turns.close()
   smallModels.close()
   projects.close()
   gitFavorites.close()
+  sharedDb.close()
   process.exit(0)
 }
 process.on('SIGINT', () => void shutdown())

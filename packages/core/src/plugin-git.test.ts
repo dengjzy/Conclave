@@ -5,14 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import app from '../../../package.json' with { type: 'json' }
-import { AttachmentStore } from './attachment-store'
-import { CredentialStore } from './credential-store'
 import { PluginService } from './plugin-service'
 import { SourceConfigStore } from './source-config'
-import { LoginFlows } from './source-login-flow'
-import { SourceService } from './source-service'
-import { TaskStore } from './task-store'
-import { WorkbenchStore } from './workbench-store'
 
 function git(cwd: string, args: readonly string[]): void {
   execFileSync('git', ['-C', cwd, ...args], {
@@ -29,53 +23,18 @@ function git(cwd: string, args: readonly string[]): void {
 
 describe('Git repository workbench plugins', () => {
   let root: string
-  let taskStore: TaskStore
-  let workbenches: WorkbenchStore
-  let sources: SourceService
   let plugins: PluginService
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'conclave-plugin-git-'))
-    const dbFile = path.join(root, 'conclave.db')
-    taskStore = new TaskStore(dbFile)
-    workbenches = new WorkbenchStore(dbFile)
     const config = new SourceConfigStore(path.join(root, 'sources.json'))
     await config.load()
-    const credentials = new CredentialStore(path.join(root, 'credentials.json'))
-    await credentials.load()
-    sources = new SourceService(
-      [],
-      config,
-      credentials,
-      new LoginFlows(),
-      {
-        importedKeys: () => new Set(),
-        importTask: () => {
-          throw new Error('unused')
-        },
-        get: () => {
-          throw new Error('unused')
-        },
-        setSnapshot: () => {
-          throw new Error('unused')
-        }
-      },
-      { dismissedIssues: () => new Set(), dismissIssue: () => {}, restoreIssue: () => {} },
-      new AttachmentStore(root),
-      { inboxChanged: () => {}, listChanged: () => {} }
-    )
-    plugins = new PluginService(path.join(root, 'plugins'), app.version, sources, config, [], () =>
-      workbenches.notifyChanged()
-    )
-    workbenches.setPluginProvider(() => plugins.list())
+    plugins = new PluginService(path.join(root, 'plugins'), app.version, config)
     await plugins.load()
   })
 
   afterEach(async () => {
-    sources.stop()
     await plugins.close()
-    workbenches.close()
-    taskStore.close()
     await rm(root, { recursive: true, force: true })
   })
 
@@ -149,10 +108,9 @@ describe('Git repository workbench plugins', () => {
     expect(existsSync(path.join(installedDir, 'src'))).toBe(false)
     expect(existsSync(path.join(installedDir, '.git'))).toBe(false)
 
-    // WorkbenchStore immediately exposes the custom template alongside the built-in general template.
-    const templates = workbenches.templates()
-    expect(templates.map((t) => t.templateId)).toEqual(['general', 'creator.studio'])
-    expect(templates[1]?.workflows[0]?.name).toBe('生成脚本大纲')
+    const template = plugins.list()[0]?.workbench
+    expect(template?.templateId).toBe('creator.studio')
+    expect(template?.workflows[0]?.name).toBe('生成脚本大纲')
 
     // Commit an in-place change to the private Git repo and reload without changing version or bumping version.
     await writeFile(path.join(repoDir, 'manifest.json'), JSON.stringify(makeManifest('1.0.0', '生成爆款分镜脚本'), null, 2))
@@ -161,6 +119,6 @@ describe('Git repository workbench plugins', () => {
 
     const reloaded = await plugins.reload('private.creator-workbench')
     expect(reloaded.problem).toBeNull()
-    expect(workbenches.templates()[1]?.workflows[0]?.name).toBe('生成爆款分镜脚本')
+    expect(plugins.list()[0]?.workbench?.workflows[0]?.name).toBe('生成爆款分镜脚本')
   })
 })

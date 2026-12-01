@@ -1,19 +1,18 @@
-import { describe, expect, it } from 'vitest'
-import { parseReplan } from './replan'
+import { expect, it } from 'vitest'
+import { WorkflowDefinition } from './workflow'
 
-describe('parseReplan', () => {
-  const plan = { diagnosis: 'the test assumes a route that does not exist', instruction: 'add the route before the handler', steps: [] }
-
-  it('reads a fenced answer', () => {
-    expect(parseReplan(`\`\`\`json\n${JSON.stringify(plan)}\n\`\`\``)).toEqual(plan)
-  })
-
-  it('reads the last object in prose', () => {
-    expect(parseReplan(`example ${JSON.stringify({ diagnosis: 'no', instruction: 'no' })}\nanswer ${JSON.stringify(plan)}`)).toEqual(plan)
-  })
-
-  it('rejects prose and an empty instruction', () => {
-    expect(parseReplan('try again')).toBeNull()
-    expect(parseReplan('{"diagnosis":"x","instruction":""}')).toBeNull()
-  })
+const stage = (key: string, rollback: object = {}) => ({ key, title: key, kind: 'agent', agent: {}, ...rollback })
+const parse = (...steps: unknown[]) => WorkflowDefinition.safeParse({ id: 'retry', name: 'Retry', steps }).success
+it('requires a bounded number of automatic retries', () => {
+  expect(parse(stage('a'), stage('b', { onFailStep: 'a', maxRetries: 1 }))).toBe(true)
+  expect(parse(stage('a'), stage('b', { onFailStep: 'a' }))).toBe(false)
+})
+it('rejects unknown steps and budgets beyond five retries', () => {
+  expect(parse(stage('a', { onFailStep: 'missing', maxRetries: 1 }))).toBe(false)
+  expect(parse(stage('a', { onFailStep: 'a', maxRetries: 6 }))).toBe(false)
+})
+it('prevents skipping a gate by redirecting a failed step', () => {
+  const gate = { kind: 'gate', key: 'check', title: 'Check', gate: { prompt: 'Approve?' } }
+  expect(parse(stage('a', { onFailStep: 'b', maxRetries: 1 }), gate, stage('b'))).toBe(false)
+  expect(parse(stage('a'), gate, stage('b', { onFailStep: 'a', maxRetries: 1 }))).toBe(true)
 })

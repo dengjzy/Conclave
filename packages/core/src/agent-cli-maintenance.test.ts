@@ -8,7 +8,7 @@ import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { agentCliAccess } from './agent-cli-access'
 import type { SessionHost } from './daemon-client'
 import { Rejection } from './rejection'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import type { CliTarget } from './agent-cli-target'
 
 const cleanups: Array<() => void> = []
@@ -17,7 +17,7 @@ function setup() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-cli-test-'))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   const file = path.join(dir, 'test.db')
-  new TaskStore(file).close()
+  new CoreDatabase(file).close()
   const sessions: SessionInfo[] = []
   const terminals: Terminal[] = []
   const environment: Environment = { checks: [{ tool: 'codex', status: 'ok', path: '/bin/codex', version: '1.0.0', signedIn: true }], searchPath: [], checkedAt: 1 }

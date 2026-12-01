@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { originDefault, repoStartOptions, resolveStart } from './task-start'
+import { originDefault, resolveStart } from './worktree-start'
 
-describe('task starts', () => {
+describe('worktree start revisions', () => {
   let root: string
   let remote: string
   let clone: string
@@ -46,11 +46,8 @@ describe('task starts', () => {
   it('starts from origin\'s default branch, brought up to date first', async () => {
     const latest = pushFromElsewhere('main', 'pushed later')
     expect(git(clone, 'rev-parse', 'origin/main')).not.toBe(latest)
-    expect(await resolveStart(clone, null, null, 7)).toEqual({
-      commit: latest,
-      start: { ref: 'origin/main', commit: latest, note: null, at: 7 },
-      head: false
-    })
+    expect(await resolveStart(clone, 'refs/remotes/origin/main')).toBe(latest)
+    expect(git(clone, 'branch', '--show-current')).toBe('feature/login')
   })
 
   it('looks for origin/HEAD, then origin/main, then origin/master', async () => {
@@ -65,48 +62,54 @@ describe('task starts', () => {
     expect(await originDefault(clone)).toBe('refs/remotes/origin/develop')
   })
 
-  it('starts from what the repo has checked out when there is no origin, and says so', async () => {
+  it('starts from what the repo has checked out when there is no origin', async () => {
     const local = path.join(root, 'local')
     git(root, 'init', '-q', '-b', 'trunk', local)
     const head = commit(local, 'only')
-    expect((await resolveStart(local, null, null, 1)).start).toEqual({ ref: 'trunk', commit: head, note: 'no-remote-default', at: 1 })
+    expect(await resolveStart(local, 'HEAD')).toBe(head)
+    expect(await originDefault(local)).toBeNull()
   })
 
-  it('uses the copy of origin it has when fetching fails, and says so', async () => {
+  it('uses the copy of origin it has when fetching fails', async () => {
     const known = git(clone, 'rev-parse', 'origin/main')
     git(clone, 'remote', 'set-url', 'origin', path.join(root, 'gone.git'))
-    expect((await resolveStart(clone, null, null, 1)).start).toEqual({ ref: 'origin/main', commit: known, note: 'fetch-failed', at: 1 })
+    expect(await resolveStart(clone, 'refs/remotes/origin/main')).toBe(known)
   })
 
-  it('starts where the task picked: what is checked out, a local branch, or a remote one fetched first', async () => {
-    expect((await resolveStart(clone, 'HEAD', null, 1)).start).toMatchObject({ ref: 'feature/login', commit: git(clone, 'rev-parse', 'HEAD'), note: null })
+  it('resolves a selected revision from what is checked out, a local branch, or a remote one fetched first', async () => {
+    expect(await resolveStart(clone, 'HEAD')).toBe(git(clone, 'rev-parse', 'HEAD'))
     git(clone, 'branch', 'release/2.4', 'origin/main')
-    expect((await resolveStart(clone, 'refs/heads/release/2.4', null, 1)).start).toMatchObject({ ref: 'release/2.4', note: null })
+    expect(await resolveStart(clone, 'refs/heads/release/2.4')).toBe(git(clone, 'rev-parse', 'release/2.4'))
     pushFromElsewhere('hotfix', 'first')
     git(clone, 'fetch', '-q', 'origin')
     const latest = pushFromElsewhere('hotfix', 'second')
-    expect((await resolveStart(clone, 'refs/remotes/origin/hotfix', null, 1)).start).toMatchObject({ ref: 'origin/hotfix', commit: latest, note: null })
+    expect(await resolveStart(clone, 'refs/remotes/origin/hotfix')).toBe(latest)
   })
 
   it('refuses a picked branch the repo does not have, without asking the network', async () => {
     git(clone, 'remote', 'set-url', 'origin', path.join(root, 'gone.git'))
-    await expect(resolveStart(clone, 'refs/remotes/origin/nope', null, 1)).rejects.toMatchObject({ reason: 'start-not-found' })
-    await expect(resolveStart(clone, 'refs/heads/nope', null, 1)).rejects.toMatchObject({ reason: 'start-not-found' })
+    await expect(resolveStart(clone, 'refs/remotes/origin/nope')).rejects.toMatchObject({ reason: 'start-not-found' })
+    await expect(resolveStart(clone, 'refs/heads/nope')).rejects.toMatchObject({ reason: 'start-not-found' })
   })
 
-  it('stacks on a dependency\'s branch when nothing is picked', async () => {
-    git(clone, 'branch', 'conclave/aaaa-dep', 'HEAD')
-    expect((await resolveStart(clone, null, 'conclave/aaaa-dep', 1)).start).toMatchObject({ ref: 'conclave/aaaa-dep', note: null })
+  it('can start from the commit of a detached checkout', async () => {
+    const head = git(clone, 'rev-parse', 'HEAD')
+    git(clone, 'checkout', '--detach', '-q')
+    expect(await resolveStart(clone, 'HEAD')).toBe(head)
+    expect(git(clone, 'branch', '--show-current')).toBe('')
   })
 
-  it('offers local branches, then remote ones, with what starts the branch when nothing is picked', async () => {
-    pushFromElsewhere('hotfix', 'fix')
+  it('fetches only the chosen remote ref and leaves local branches untouched', async () => {
+    const original = git(clone, 'rev-parse', 'origin/main')
+    pushFromElsewhere('hotfix', 'first')
     git(clone, 'fetch', '-q', 'origin')
-    const options = await repoStartOptions(clone, clone, null)
-    expect(options).toMatchObject({ path: clone, git: true, current: 'feature/login', fallback: 'refs/remotes/origin/main', stacked: false })
-    expect(options.refs.slice(0, 2).sort()).toEqual(['refs/heads/feature/login', 'refs/heads/main'])
-    expect(options.refs.slice(2).sort()).toEqual(['refs/remotes/origin/hotfix', 'refs/remotes/origin/main'])
-    expect(await repoStartOptions(clone, clone, 'conclave/aaaa-dep')).toMatchObject({ fallback: 'refs/heads/conclave/aaaa-dep', stacked: true })
-    expect(await repoStartOptions('/notes', null, null)).toEqual({ path: '/notes', git: false, current: null, fallback: null, stacked: false, refs: [] })
+    const head = git(clone, 'rev-parse', 'HEAD')
+    const latest = pushFromElsewhere('hotfix', 'second')
+    pushFromElsewhere('main', 'remote change')
+    expect(await resolveStart(clone, 'refs/remotes/origin/hotfix')).toBe(latest)
+    expect(git(clone, 'rev-parse', 'origin/hotfix')).toBe(latest)
+    expect(git(clone, 'rev-parse', 'origin/main')).toBe(original)
+    expect(git(clone, 'rev-parse', 'HEAD')).toBe(head)
+    expect(git(clone, 'branch', '--show-current')).toBe('feature/login')
   })
 })

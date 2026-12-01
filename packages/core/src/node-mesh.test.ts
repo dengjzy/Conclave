@@ -6,7 +6,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Artifact, Node, WorkerIdentity, WorkflowDefinition } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { NodeMesh, idleProbeMatches } from './node-mesh'
 import { createMeshWorkerServer, MeshWorker } from './mesh-worker'
 import { sha256, nodeAgentCommand, nodeCommand } from './node-transport'
@@ -20,7 +20,7 @@ let server: ReturnType<typeof createMeshWorkerServer> | undefined
 beforeEach(async () => {
   home = await mkdtemp(path.join(tmpdir(), 'conclave-node-mesh-'))
   db = new DatabaseSync(path.join(home, 'core.sqlite'))
-  new TaskStore(db)
+  new CoreDatabase(db)
   mesh = new NodeMesh(db, home, { credential: (key) => (key === 'rig' ? 'test-token' : undefined) })
   workerDb = new DatabaseSync(path.join(home, 'worker.sqlite'))
 })

@@ -3,7 +3,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentAccounts, AgentUsage, UsageAutomationPolicy } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { UsageAutomation, dailyWarmSlot, type AutomationDeps } from './usage-automation'
 import { WarmupUncertain } from './quota-warmup'
 
@@ -12,7 +12,7 @@ beforeEach(() => { now = Date.parse('2026-10-22T01:05:00Z') })
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of cleanups.splice(0)) await close() })
 function setup() {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'conclave-usage-auto-')), file = path.join(root, 'conclave.db'), tasks = new TaskStore(file)
+  const root = mkdtempSync(path.join(os.tmpdir(), 'conclave-usage-auto-')), file = path.join(root, 'conclave.db'), tasks = new CoreDatabase(file)
   const accounts: AgentAccounts = { accounts: [{ agent: 'codex', id: 'default', label: null, email: 'a@example.test', plan: null, signedIn: true, createdAt: 0 }], active: {}, autoSwitch: true }
   let reading: AgentUsage = { agent: 'codex', account: 'default', status: 'ok', updatedAt: now, windows: [{ kind: 'weekly', model: null, usedPercent: 100, resetsAt: now + 86400_000, windowMinutes: 10080 }], plan: null, error: null,
     resetCredits: { available: 2, usable: true, blockedBy: null, credits: [{ id: 'card', expiresAt: now + 3600_000, clears: ['weekly', 'session'], label: null }] } }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkflowDefinition, MatterInput, ResourceInput, TriggerInput, WorkflowSpaceInput } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { WorkflowCatalog } from './workflow-catalog'
 import { WorkflowTriggers } from './workflow-triggers'
 import { RunEngine } from './run-engine'
@@ -11,14 +11,14 @@ import { NodeMesh } from './node-mesh'
 
 describe('workflow catalog and trigger dispatch', () => {
   let directory: string
-  let store: TaskStore
+  let store: CoreDatabase
   let catalog: WorkflowCatalog
   let triggers: WorkflowTriggers
   let engine: RunEngine
 
   beforeEach(() => {
     directory = mkdtempSync(path.join(tmpdir(), 'conclave-catalog-'))
-    store = new TaskStore(path.join(directory, 'catalog.db'))
+    store = new CoreDatabase(path.join(directory, 'catalog.db'))
     const db = store.database()
     catalog = new WorkflowCatalog(db)
     const mesh = new NodeMesh(db, directory)
@@ -141,7 +141,7 @@ describe('workflow catalog and trigger dispatch', () => {
       .run(Date.now() - 1, timer.id)
     triggers.tick()
     triggers.tick()
-    const other = new TaskStore(path.join(directory, 'catalog.db'))
+    const other = new CoreDatabase(path.join(directory, 'catalog.db'))
     try {
       const reopened = new WorkflowCatalog(other.database())
       const runs = reopened.runs({ spaceId: 'lab' })

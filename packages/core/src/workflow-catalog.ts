@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   DEFAULT_SPACE_ID,
+  type AgentKind,
   Matter,
   Resource,
   WorkbenchSpaceV2,
@@ -25,7 +26,7 @@ export class WorkflowCatalog {
     if (table === 'workbench_spaces_v2') {
       if (id === DEFAULT_SPACE_ID) throw new Rejection('cannot-delete-default-space')
       if (
-        ['matters', 'work_runs', 'workflows', 'resources', 'triggers'].some((name) =>
+        ['matters', 'work_runs', 'workflows', 'resources', 'triggers', 'conversations'].some((name) =>
           this.db.prepare(`SELECT 1 FROM ${name} WHERE space_id=? LIMIT 1`).get(id)
         )
       )
@@ -44,7 +45,8 @@ export class WorkflowCatalog {
     }
     if (
       table === 'workflows' &&
-      this.db.prepare("SELECT 1 FROM triggers WHERE json_extract(data_json,'$.workflowId')=?").get(id)
+      this.db.prepare(`SELECT 1 FROM triggers WHERE json_extract(data_json,'$.workflowId')=?
+        UNION ALL SELECT 1 FROM workbench_spaces_v2 s, json_each(s.data_json,'$.workflowIds') w WHERE w.value=? LIMIT 1`).get(id, id)
     ) {
       throw new Rejection('workflow-in-use')
     }
@@ -77,9 +79,23 @@ export class WorkflowCatalog {
       .map((row) => WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json))))
   }
 
+  defaultsFor(id?: string | null, agent?: AgentKind | null) {
+    const row = this.db.prepare('SELECT data_json FROM workbench_spaces_v2 WHERE id=?').get(id ?? DEFAULT_SPACE_ID)
+    if (!row) throw new Rejection('space-not-found')
+    const space = WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json)))
+    const selected = agent ?? space.defaultAgent
+    return { spaceId: space.id, preferredAccount: selected ? space.agentAccounts[selected] ?? null : null,
+      modelProvider: space.modelProvider, mcpServers: space.mcpServers }
+  }
+
   saveSpace(input: RpcParsedParams<'workbenchesV2.save'>) {
     const space = WorkbenchSpaceV2.parse({ ...input, ...this.timestamps('workbench_spaces_v2', input.id) })
     this.checkResources(space.id, space.resourceIds)
+    for (const node of new Set([space.defaultNodeId, ...space.mcpNodeIds])) this.checkNode(node, space.id)
+    for (const id of space.workflowIds) {
+      const workflow = this.workflow(id)
+      if (workflow.spaceId !== null && workflow.spaceId !== space.id) throw new Rejection('workflow-space-mismatch')
+    }
     this.db
       .prepare(
         `INSERT INTO workbench_spaces_v2(id,position,data_json,created_at,updated_at)
@@ -114,13 +130,17 @@ export class WorkflowCatalog {
     })
   }
 
+  private checkNode(nodeId: string, spaceId: string | null) {
+    const node = this.db.prepare('SELECT allowed_spaces_json FROM nodes WHERE id=?').get(nodeId)
+    if (!node) throw new Rejection('node-not-found')
+    const allowed: unknown = JSON.parse(String(node.allowed_spaces_json))
+    if (Array.isArray(allowed) && !allowed.includes(spaceId)) throw new Rejection('node-space-mismatch')
+  }
+
   saveResource(input: RpcParsedParams<'resources.save'>) {
     const id = input.id ?? randomUUID()
     if (input.spaceId !== null) this.requireSpace(input.spaceId)
-    const node = this.db.prepare('SELECT allowed_spaces_json FROM nodes WHERE id=?').get(input.nodeId)
-    if (!node) throw new Rejection('node-not-found')
-    const allowed: unknown = JSON.parse(String(node.allowed_spaces_json))
-    if (Array.isArray(allowed) && !allowed.includes(input.spaceId)) throw new Rejection('node-space-mismatch')
+    this.checkNode(input.nodeId, input.spaceId)
     if (
       (input.nodeId !== 'local' || !path.isAbsolute(input.uriOrPath)) &&
       this.db.prepare("SELECT 1 FROM triggers WHERE json_extract(data_json,'$.source.resourceId')=?").get(id)

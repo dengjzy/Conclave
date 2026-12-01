@@ -1,4 +1,4 @@
-import { isHelper, type Conversation } from '@conclave/protocol'
+import { canReuseConversation, type Conversation } from '@conclave/protocol'
 
 // Two conversations side by side, left then right. The one in front is the selected conversation;
 // these rules say what selecting, opening beside and closing do to the pair, kept apart from the
@@ -41,7 +41,7 @@ export function closePane(panes: SplitPanes, id: string): string {
 // What can stand beside another: a conversation of the list, not a task's chat, a helper, a group
 // member, a squad member or a routine's run, and not put away.
 export function canSplit(conversation: Conversation): boolean {
-  return !isHelper(conversation) && !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && conversation.archivedAt == null
+  return canReuseConversation(conversation) && conversation.archivedAt == null
 }
 
 // ⌘\ from one conversation: the pair put away last, as it was, where this is one of it and the

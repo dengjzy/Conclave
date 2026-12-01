@@ -270,13 +270,15 @@ describe('SkillsLibrary', () => {
     expect(library.list()).toHaveLength(1)
   })
 
-  it('preserves a legacy feature selection until the user explicitly disables it', async () => {
+  it('activates skills from an older lock only after explicit selection', async () => {
     const repo = await library.install(url())
     const { activation: _activation, ...legacy } = repo
     writeFileSync(path.join(root, 'home', 'skills', 'skills.json'), JSON.stringify({ version: 1, repos: [legacy] }))
     const fallback = [{ repo: repo.id, skill: 'notes' }]
-    const reopened = new SkillsLibrary(path.join(root, 'home', 'skills'), () => {}, { legacySkills: () => fallback })
+    const reopened = new SkillsLibrary(path.join(root, 'home', 'skills'), () => {})
     await reopened.load()
+    expect(await reopened.bundleForAgent('claude')).toBeNull()
+    await reopened.setActivation(repo.id, { mode: 'selected', skills: ['notes'], agents: null })
     expect((await reopened.bundleForAgent('claude'))?.skills).toEqual(fallback)
     await reopened.setActivation(repo.id, { mode: 'selected', skills: [], agents: null })
     expect(await reopened.bundleForAgent('claude')).toBeNull()

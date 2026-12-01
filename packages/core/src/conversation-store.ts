@@ -7,12 +7,16 @@ import { AgentKind, AgentProfile, Conversation, ConversationInitialMessage, Conv
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
+const FREE_CONVERSATION = `task_id IS NULL AND routine_id IS NULL AND discussion_id IS NULL AND squad_run_id IS NULL
+  AND helper_of IS NULL AND parent_conversation_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM step_runs WHERE conversation_id = conversations.id)`
 const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_path AS workspacePath,
   project_paths AS projectPaths, reference_paths AS referencePaths,
   managed_workspace AS managedWorkspace, session_id AS sessionId, created_at AS createdAt,
   updated_at AS updatedAt, ${lastEnded('exit_code')} AS lastExitCode, ${lastEnded('ended_at')} AS lastExitAt,
   (SELECT provider_session_id FROM conversation_stages WHERE conversation_id = conversations.id AND provider_session_id IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1) AS providerSessionId,
   (SELECT plan_only FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS planOnly,
+  EXISTS(SELECT 1 FROM step_runs WHERE conversation_id = conversations.id) AS workflowManaged,
   task_id AS taskId, pinned_at AS pinnedAt, archived_at AS archivedAt, routine_id AS routineId, forked_from_id AS forkedFromId,
   discussion_id AS discussionId, squad_run_id AS squadRunId, workspace_read_only AS workspaceReadOnly, helper_of AS helperOf, source,
   agent_profile AS profile, parent_conversation_id AS parentConversationId, agent_call_id AS agentCallId,
@@ -58,7 +62,7 @@ function conversation(row: Record<string, unknown>): Conversation {
   const references: unknown = JSON.parse(String(row.referencePaths ?? '[]'))
   return Conversation.parse({ ...rest,
     ...(typeof providerSessionId === 'string' && providerSessionId ? { providerSessionId } : {}),
-    profile: parsedJson(row.profile, AgentProfile), source: source(row.source), projectPaths: JSON.parse(String(row.projectPaths)),
+    workflowManaged: Boolean(row.workflowManaged), profile: parsedJson(row.profile, AgentProfile), source: source(row.source), projectPaths: JSON.parse(String(row.projectPaths)),
     mcpServers: parsedJson(row.mcpServers, z.array(z.string())) ?? undefined,
     referencePaths: Array.isArray(references) && references.length ? references : undefined,
     initialMessage: row.initialMessage == null ? undefined : ConversationInitialMessage.parse(JSON.parse(String(row.initialMessage))),
@@ -78,7 +82,7 @@ function message(row: Record<string, unknown>): ConversationMessage {
 }
 
 export class ConversationStore {
-  private readonly db: DatabaseSync
+  protected readonly db: DatabaseSync
 
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
@@ -96,15 +100,6 @@ export class ConversationStore {
     return row ? conversation(row) : null
   }
 
-  setTask(id: string, taskId: string): void {
-    this.db.prepare('UPDATE conversations SET task_id = ?, updated_at = ? WHERE id = ?').run(taskId, Date.now(), id)
-  }
-
-  byTask(taskId: string): Conversation | null {
-    const row = this.db.prepare(`${SELECT} WHERE task_id = ? ORDER BY created_at DESC LIMIT 1`).get(taskId)
-    return row ? conversation(row) : null
-  }
-
   get(id: string): Conversation | null {
     const row = this.db.prepare(`${SELECT} WHERE id = ?`).get(id)
     return row ? conversation(row) : null
@@ -116,27 +111,15 @@ export class ConversationStore {
     projectPaths: readonly string[],
     id: string = randomUUID(),
     projectStarts: Record<string, string> = {},
-    task: { id: string; title: string } | null = null,
-    // The routine whose run opens it, with the title it is named for good: a routine's
-    // conversation is never named after its first message, which is the standing instruction.
-    routine: { id: string; title: string } | null = null,
-    // The group chat it is a member's part of, likewise named for good.
-    discussion: { id: string; title: string } | null = null,
     helperOf: string | null = null
   ): Conversation {
     const now = this.now()
-    // A task's conversation is named after it for good: its title is the task's.
-    const named = task ?? routine ?? discussion ?? (helperOf ? { title: '小助手' } : null)
     this.db.prepare(`INSERT INTO conversations
-      (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, task_id, routine_id, discussion_id, helper_of, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, named?.title ?? '新会话', Number(named !== null), agent, workspacePath, JSON.stringify(projectPaths), JSON.stringify(projectStarts),
-      Number(projectPaths.length === 0), task?.id ?? null, routine?.id ?? null, discussion?.id ?? null, helperOf, now, now)
+      (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, helper_of, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, helperOf ? '小助手' : '新会话', Number(helperOf !== null), agent, workspacePath,
+      JSON.stringify(projectPaths), JSON.stringify(projectStarts), Number(projectPaths.length === 0), helperOf, now, now)
     return this.get(id)!
-  }
-
-  setProfile(id: string, profile: AgentProfile, parentId: string | null = null, callId: string | null = null): void {
-    this.db.prepare('UPDATE conversations SET agent_profile = ?, parent_conversation_id = ?, agent_call_id = ? WHERE id = ?').run(JSON.stringify(profile), parentId, callId, id)
   }
 
   // The user's MCP servers this conversation's agents may use, by name; null when it picks none
@@ -149,16 +132,8 @@ export class ConversationStore {
     this.db.prepare('UPDATE conversations SET space_id = ?, preferred_account = ? WHERE id = ?').run(spaceId, preferredAccount, id)
   }
 
-  setSquad(id: string, runId: string | null, readOnly: boolean): void {
-    this.db.prepare('UPDATE conversations SET squad_run_id = ?, workspace_read_only = ? WHERE id = ?').run(runId, Number(readOnly), id)
-  }
-
   setWorkspaceReadOnly(id: string, readOnly: boolean): void {
     this.db.prepare('UPDATE conversations SET workspace_read_only = ? WHERE id = ?').run(Number(readOnly), id)
-  }
-
-  setSource(id: string, issue: TaskSource): void {
-    this.db.prepare('UPDATE conversations SET source = ? WHERE id = ?').run(JSON.stringify(issue), id)
   }
 
   setInitialMessage(id: string, message: ConversationInitialMessage): Conversation {
@@ -174,14 +149,6 @@ export class ConversationStore {
 
   setForkedFrom(id: string, sourceId: string): void {
     this.db.prepare('UPDATE conversations SET forked_from_id = ? WHERE id = ?').run(sourceId, id)
-  }
-
-  // The conversations a routine opened, once the routine is gone, are the user's like any other:
-  // they go back to the list. Returns the ones changed.
-  clearRoutine(routineId: string): Conversation[] {
-    const ids = this.db.prepare('SELECT id FROM conversations WHERE routine_id = ?').all(routineId).map((row) => String(row.id))
-    this.db.prepare('UPDATE conversations SET routine_id = NULL WHERE routine_id = ?').run(routineId)
-    return ids.flatMap((id) => this.get(id) ?? [])
   }
 
   // Where a task's agent works changes between stages: its projects while it only plans, its
@@ -256,7 +223,7 @@ export class ConversationStore {
   // of the archive: not pinned, and not a task's, a group chat's, a squad's or a helper.
   idleSince(before: number): string[] {
     return this.db.prepare(`SELECT id FROM conversations WHERE archived_at IS NULL AND pinned_at IS NULL
-      AND task_id IS NULL AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND parent_conversation_id IS NULL
+      AND ${FREE_CONVERSATION}
       AND MAX(updated_at, COALESCE(restored_at, 0)) < ? ORDER BY updated_at`).all(before).map((row) => String(row.id))
   }
 
@@ -362,7 +329,7 @@ export class ConversationStore {
   searchMessages(query: string): Array<{ conversationId: string; text: string }> {
     return this.db.prepare(`SELECT conversation_id AS conversationId, text, MAX(sequence) AS sequence
       FROM conversation_messages WHERE instr(lower(text), lower(?)) > 0
-      AND conversation_id IN (SELECT id FROM conversations WHERE task_id IS NULL AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND parent_conversation_id IS NULL) GROUP BY conversation_id`)
+      AND conversation_id IN (SELECT id FROM conversations WHERE ${FREE_CONVERSATION}) GROUP BY conversation_id`)
       .all(query).map((row) => ({ conversationId: String(row.conversationId), text: String(row.text) }))
   }
 
@@ -423,7 +390,6 @@ export class ConversationStore {
 
   deletionTree(id: string): string[] {
     const conversations = this.list()
-    const calls = this.db.prepare('SELECT parent_id, data FROM agent_calls').all()
     const ids = new Set([id])
     let previous = 0
     while (previous !== ids.size) {
@@ -431,11 +397,7 @@ export class ConversationStore {
       for (const conversation of conversations) {
         if ((conversation.parentConversationId && ids.has(conversation.parentConversationId)) || (conversation.helperOf && ids.has(conversation.helperOf))) ids.add(conversation.id)
       }
-      for (const call of calls) {
-        if (!ids.has(String(call.parent_id))) continue
-        const child = z.object({ conversationId: z.string() }).parse(JSON.parse(String(call.data)))
-        ids.add(child.conversationId)
-      }
+
     }
     return [...ids]
   }
@@ -501,8 +463,6 @@ export class ConversationStore {
     return [...found.values()].filter((target) => target.home !== undefined || !captured.has(JSON.stringify([target.agent, target.providerSessionId, target.cwd])))
   }
 
-  deleteCalls(id: string): void { this.db.prepare('DELETE FROM agent_calls WHERE parent_id = ?').run(id) }
-
   delete(id: string): void {
     this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id)
   }
@@ -547,18 +507,6 @@ export class ConversationStore {
       pruned++
     }
     return pruned
-  }
-
-  pruneFinishedRoutines(settledBefore: number): number {
-    try {
-      const result = this.db.prepare(`
-        DELETE FROM scheduled_runs
-        WHERE routine_id IS NOT NULL AND finished_at IS NOT NULL AND finished_at <= ?
-      `).run(settledBefore)
-      return Number(result.changes)
-    } catch {
-      return 0
-    }
   }
 
   optimizeDatabase(): void {

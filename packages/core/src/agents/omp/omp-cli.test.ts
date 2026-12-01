@@ -59,11 +59,11 @@ describe('omp CLI', () => {
     expect(ompInstallation('darwin')).toMatchObject({ shell: 'bash', command: 'curl -fsSL https://omp.sh/install | sh' })
     const base = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
     expect(omp.command(base)).toEqual({ command: 'omp', args: ['acp', '--approval-mode', 'write'] })
-    expect(omp.command({ ...base, extraProjects: ['/extra'], knowledgeBase: { path: '/vault', write: true } })).toEqual({
+    expect(omp.command({ ...base, extraProjects: ['/extra', '/vault'] })).toEqual({
       command: 'omp',
       args: ['acp', '--approval-mode', 'write', '--add-dir', '/extra', '--add-dir', '/vault']
     })
-    expect(omp.command({ ...base, knowledgeBase: { path: '/vault', write: false } }).args).toEqual(['acp', '--approval-mode', 'write'])
+    expect(omp.command({ ...base, references: ['/vault'] }).args).toEqual(['acp', '--approval-mode', 'write'])
     expect(omp.session.nativeFork).toBe('none')
     expect(omp.permissionModes).toEqual(['acceptEdits'])
   })

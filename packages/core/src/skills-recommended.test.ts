@@ -1,15 +1,17 @@
-import { describe, expect, it } from 'vitest'
-import { knowledgeBaseSkills } from './skills-recommended'
+import { expect, it } from 'vitest'
+import { RecommendedSkillRepo } from '@conclave/protocol'
+import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 
-describe('knowledge base skills', () => {
-  it('loads Obsidian skills only for writable explicit or legacy Obsidian vaults', () => {
-    const legacy = { path: '/notes', write: true }
-    expect(knowledgeBaseSkills(legacy)).toEqual([{ repo: 'kepano-obsidian-skills', skill: 'obsidian-markdown' }])
-    expect(knowledgeBaseSkills({ ...legacy, kind: 'obsidian' })).toEqual(knowledgeBaseSkills(legacy))
-    expect(knowledgeBaseSkills({ ...legacy, write: false })).toEqual([])
-    expect(knowledgeBaseSkills({ ...legacy, kind: 'obsidian', write: false })).toEqual([])
-    expect(knowledgeBaseSkills({ ...legacy, kind: 'markdown' })).toEqual([])
-    expect(knowledgeBaseSkills({ ...legacy, kind: 'markdown', write: false })).toEqual([])
-    expect(knowledgeBaseSkills(null)).toEqual([])
-  })
+it('provides installable, uniquely named recommendations with reviewable metadata', () => {
+  const repos = RECOMMENDED_SKILL_REPOS.map((repo) => RecommendedSkillRepo.parse(repo))
+  expect(repos.length).toBeGreaterThan(0)
+  expect(new Set(repos.map((repo) => repo.url)).size).toBe(repos.length)
+  for (const repo of repos) {
+    expect(new URL(repo.url).protocol).toBe('https:')
+    expect(new URL(repo.homepage).protocol).toBe('https:')
+    expect(repo.license.trim()).not.toBe('')
+    expect(repo.description.trim()).not.toBe('')
+    expect(new Set(repo.skills).size).toBe(repo.skills.length)
+    expect(repo.skills.length).toBeGreaterThan(0)
+  }
 })

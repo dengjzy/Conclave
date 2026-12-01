@@ -1,23 +1,38 @@
-import { describe, expect, it, vi } from 'vitest'
-import { pullReference, readPull } from './pull-request'
+import { artifact, wire, id } from '../test/workbench-fixture'
+import { expect, it } from 'vitest'
+import { Artifact } from '@conclave/protocol'
 
-describe('public pull request adapter', () => {
-  it('accepts only canonical GitHub pull URLs', () => {
-    expect(pullReference('https://github.com/team/repo/pull/12/')).toEqual({ owner: 'team', repo: 'repo', number: '12', url: 'https://github.com/team/repo/pull/12' })
-    for (const url of ['https://github.com.evil/team/repo/pull/12', 'https://github.com/team/repo/pull/1?x=2', 'http://github.com/team/repo/pull/1', 'https://github.com/../repo/pull/1', 'https://github.com/team/repo/pull/0']) expect(pullReference(url)).toBeNull()
-  })
-  it('reads public data only on request and marks individual failures unavailable', async () => {
-    const ref = pullReference('https://github.com/team/repo/pull/12')!
-    const request = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      expect(init?.credentials).toBe('omit')
-      const url = String(input)
-      if (url.endsWith('/pulls/12')) return Response.json({ title: 'Fix', state: 'open', merged: false, head: { sha: 'a'.repeat(40) } })
-      if (url.includes('/status?')) return Response.json({ state: 'success', total_count: 0, statuses: [] })
-      if (url.includes('/check-runs?')) return new Response('', { status: 403 })
-      return Response.json([{ user: { login: 'reviewer' }, state: 'APPROVED' }])
-    })
-    const result = await readPull(ref, new AbortController().signal, request)
-    expect(result).toMatchObject({ status: { state: 'success' }, checks: null, reviews: [{ state: 'APPROVED' }] })
-    expect(request).toHaveBeenCalledTimes(4)
-  })
+it('requires a named output identifier', () => {
+  const original = artifact
+  const invalid = Artifact.safeParse({ ...original, outputName: 'release report' })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('outputName')
+  const corrected = Artifact.parse({ ...original, outputName: 'releaseReport' })
+  expect(corrected).toMatchObject({ outputName: 'releaseReport' })
+})
+
+it('bounds revisions to positive integers', () => {
+  const original = artifact
+  const invalid = Artifact.safeParse({ ...original, revision: 0 })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('revision')
+  const corrected = Artifact.parse({ ...original, revision: 2 })
+  expect(corrected).toMatchObject({ revision: 2 })
+})
+
+it('reads distinct revisions of one step output through the v19 artifact client', async () => {
+  const client = wire()
+  const earlier = { ...artifact, id: id(75), revision: 1, digest: 'before' }
+  const later = { ...artifact, id: id(76), revision: 2, digest: 'after' }
+  const query = { spaceId: artifact.spaceId, matterId: artifact.matterId ?? undefined }
+  const reading = client.rpc.call('artifacts.list', query)
+  expect(client.sent[0]?.method).toBe('artifacts.list')
+  expect(client.sent[0]?.params).toEqual(query)
+  client.respond('artifacts.list', [later, earlier])
+  const rows = await reading
+  expect(rows.map(row => row.id)).toEqual([later.id, earlier.id])
+  expect(rows.map(row => row.revision)).toEqual([2, 1])
+  expect(rows.map(row => row.digest)).toEqual(['after', 'before'])
+  expect(rows.every(row => row.stepRunId === artifact.stepRunId)).toBe(true)
+  expect(rows.every(row => row.outputName === artifact.outputName)).toBe(true)
 })

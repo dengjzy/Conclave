@@ -1,194 +1,179 @@
-import { describe, expect, it } from 'vitest'
-import { checkCancel, checkChangePrimary, checkChatResume, checkContinue, checkEditProjects, checkEditReference, checkEditStart, checkMove, checkRedo, checkReopen, checkSavePlan, checkStart, checkStartMode, checkSubmit, checkTaskHandoff, isStartRef, reopenStatus, startKind, type Task } from './task'
+import { expect, it } from 'vitest'
+import { Matter } from './matter'
+import { Artifact, MatterAttachment } from './artifact'
+import { rpcSchemas } from './rpc'
 
-function task(overrides: Partial<Task> = {}): Task {
-  return {
-    id: '00000000-0000-4000-8000-000000000000',
-    title: 'Refactor login',
-    details: '',
-    status: 'pending',
-    repos: [],
-    dependsOn: [],
-    agent: null,
-    slug: null,
-    derivedFrom: null,
-    abandonReason: null,
-    attempts: [],
-    source: null,
-    sourceSnapshot: null,
-    images: [],
-    awaitingInput: false,
-    conversationId: null,
-    plan: null,
-    launch: {},
-    createdAt: 0,
-    updatedAt: 0,
-    ...overrides
-  }
-}
+const id = 'a9c642e1-3c91-457d-b402-b52f3d41b6fd'
+const item = { spaceId: 'lab', stage: 'new', title: 'Check report' }
+const save = rpcSchemas['matters.save'].params
+const step = { stepRunId: id }
+const ref = { connectorId: 'tracker', externalKey: 'CHECK-3', url: null, snapshotMarkdown: 'Original', fetchedAt: 1 }
 
-describe('checkEditProjects', () => {
-  it('locks projects for live, launching and abandoned tasks', () => {
-    expect(checkEditProjects(task({ status: 'running' }))).toBe('task-running')
-    expect(checkEditProjects(task({ status: 'abandoned' }))).toBe('task-abandoned')
-    expect(checkEditProjects(task(), true)).toBe('run-in-progress')
-    for (const status of ['pending', 'review', 'done'] as const) {
-      expect(checkEditProjects(task({ status }))).toBeNull()
-    }
-  })
+it('preserves valid canonical git references for conversation project starts', () => {
+  const isStartRef = (branch: string) => rpcSchemas['conversations.create'].params.safeParse({ agent: 'claude', projectPaths: ['/workspace'], branch }).success
+  for (const value of ['HEAD', 'refs/heads/release/2.4', 'refs/remotes/origin/main']) expect(isStartRef(value)).toBe(true)
+  for (const value of ['main', 'origin/main', 'refs/tags/v1', '--upload-pack=x', 'refs/heads/a b', 'refs/heads/']) expect(isStartRef(value)).toBe(false)
 })
 
-describe('checkEditStart', () => {
-  it('lets a start be picked until the repo has its branch, when projects may be edited', () => {
-    expect(checkEditStart(task(), { branch: null })).toBeNull()
-    expect(checkEditStart(task({ status: 'review' }), { branch: 'conclave/00000000-refactor-login' })).toBe('branch-exists')
-    expect(checkEditStart(task({ status: 'running' }), { branch: null })).toBe('task-running')
-    expect(checkEditStart(task(), { branch: null }, true)).toBe('run-in-progress')
-  })
+it('requires a matter title and space while allowing a server-assigned identity', () => {
+  expect(save.parse(item).id).toBeUndefined()
+  expect(save.parse({ ...item, id }).id).toBe(id)
+  expect(save.safeParse({ ...item, spaceId: undefined }).success).toBe(false)
+  expect(save.safeParse({ ...item, stage: undefined }).success).toBe(false)
+  expect(save.safeParse({ ...item, id: 'bad' }).success).toBe(false)
 })
 
-describe('checkEditReference', () => {
-  it('makes only an additional project one to read, and never one that has its worktree', () => {
-    const repo = (path: string, more: object = {}) => ({ path, worktreePath: null, branch: null, ...more })
-    const twoRepos = task({ repos: [{ ...repo('/app'), startRef: null, start: null }, { ...repo('/docs'), startRef: null, start: null }] })
-    expect(checkEditReference(twoRepos, repo('/docs'))).toBeNull()
-    expect(checkEditReference(twoRepos, repo('/app'))).toBe('primary-reference')
-    expect(checkEditReference(twoRepos, repo('/docs', { worktreePath: '/wt/docs', branch: 'conclave/x' }))).toBe('worktree-exists')
-    expect(checkEditReference(twoRepos, repo('/docs', { reference: true }))).toBeNull()
-    expect(checkEditReference(task({ ...twoRepos, status: 'running' }), repo('/docs'))).toBe('task-running')
-  })
+it('bounds and trims titles before requests leave the client', () => {
+  expect(save.parse({ ...item, title: '  Review  ' }).title).toBe('Review')
+  expect(save.safeParse({ ...item, title: '' }).success).toBe(false)
+  expect(save.safeParse({ ...item, title: '   ' }).success).toBe(false)
+  expect(save.safeParse({ ...item, title: 'a'.repeat(201) }).success).toBe(false)
+  expect(save.parse({ ...item, title: 'a'.repeat(200) }).title).toHaveLength(200)
 })
 
-describe('isStartRef', () => {
-  it('takes HEAD and branches by their full name, nothing a shell or git would read as more', () => {
-    for (const ref of ['HEAD', 'refs/heads/release/2.4', 'refs/remotes/origin/main']) expect(isStartRef(ref)).toBe(true)
-    for (const ref of ['main', 'origin/main', 'refs/tags/v1', '--upload-pack=x', 'refs/heads/a b', 'refs/heads/']) expect(isStartRef(ref)).toBe(false)
-  })
+it('preserves domain-defined stages and types on the shared contract', () => {
+  expect(save.parse(item).kind).toBe('item')
+  expect(save.parse({ ...item, kind: 'firmware' }).kind).toBe('firmware')
+  expect(save.parse({ ...item, stage: 'peer review' }).stage).toBe('peer review')
+  expect(save.safeParse({ ...item, kind: '' }).success).toBe(false)
+  expect(save.safeParse({ ...item, kind: 'x'.repeat(49) }).success).toBe(false)
 })
 
-describe('checkChangePrimary', () => {
-  it('keeps the primary project once a task\'s chat has begun', () => {
-    expect(checkChangePrimary(task({ conversationId: 'chat' }))).toBe('primary-fixed')
-    expect(checkChangePrimary(task({ status: 'review' }))).toBeNull()
-    expect(checkChangePrimary(task())).toBeNull()
-  })
+it('validates custom fields against their stored string representation', () => {
+  expect(save.parse(item).customFields).toEqual({})
+  expect(save.parse({ ...item, customFields: { board: 'Volteer', revision: '2' } }).customFields.board).toBe('Volteer')
+  expect(save.safeParse({ ...item, customFields: { revision: 2 } }).success).toBe(false)
+  expect(save.safeParse({ ...item, customFields: null }).success).toBe(false)
 })
 
-describe('checkMove', () => {
-  it('lets a running task be closed, but never moves a done task back', () => {
-    expect(checkMove(task({ status: 'running' }), 'done')).toBeNull()
-    expect(checkMove(task({ status: 'done' }), 'pending')).toBe('invalid-transition')
-    expect(checkMove(task({ status: 'done' }), 'abandoned')).toBe('invalid-transition')
-  })
-
-  it('never allows a manual move into running', () => {
-    expect(checkMove(task(), 'running')).toBe('invalid-transition')
-    expect(checkMove(task({ status: 'running' }), 'running')).toBe('invalid-transition')
-  })
-
-  it('accepts a task under review, and moves it nowhere else', () => {
-    expect(checkMove(task({ status: 'review' }), 'done')).toBeNull()
-    expect(checkMove(task({ status: 'review' }), 'pending')).toBe('invalid-transition')
-    expect(checkMove(task({ status: 'review' }), 'running')).toBe('invalid-transition')
-  })
-
-  it('lets a pending task be closed without running', () => {
-    expect(checkMove(task(), 'done')).toBeNull()
-  })
+it('keeps records linkable to resources from a workspace', () => {
+  expect(save.parse(item).resourceIds).toEqual([])
+  expect(save.parse({ ...item, resourceIds: [id] }).resourceIds).toEqual([id])
+  expect(save.safeParse({ ...item, resourceIds: ['project folder'] }).success).toBe(false)
+  expect(save.safeParse({ ...item, resourceIds: id }).success).toBe(false)
 })
 
-describe('checkContinue and checkRedo', () => {
-  const repos = [{ path: '/repo', worktreePath: '/wt', branch: 'conclave/x', startRef: null, start: null }]
-
-  it('continues only finished tasks, under review or accepted, whose dependencies are still accepted', () => {
-    const done = task({ status: 'done', repos, agent: 'claude' })
-    expect(checkContinue(done, [])).toBeNull()
-    expect(checkContinue(task({ status: 'review', repos, agent: 'claude' }), [])).toBeNull()
-    expect(checkContinue(done, [{ status: 'running' }])).toBe('blocked')
-    expect(checkContinue(task({ repos, agent: 'claude' }), [])).toBe('not-done')
-  })
-
-  it('redoes only finished tasks', () => {
-    expect(checkRedo(task({ status: 'done' }))).toBeNull()
-    expect(checkRedo(task({ status: 'review' }))).toBeNull()
-    expect(checkRedo(task({ status: 'running' }))).toBe('not-done')
-    expect(checkRedo(task({ status: 'abandoned' }))).toBe('not-done')
-  })
+it('reads the source snapshot when present', () => {
+  expect(save.parse(item).externalRef).toBeNull()
+  expect(save.parse({ ...item, externalRef: ref }).externalRef).toEqual(ref)
+  expect(save.safeParse({ ...item, externalRef: { ...ref, fetchedAt: 'yesterday' } }).success).toBe(false)
+  expect(save.safeParse({ ...item, externalRef: { ...ref, snapshotMarkdown: 'a'.repeat(50001) } }).success).toBe(false)
 })
 
-describe('cancelling and reopening', () => {
-  it('cancels a task not yet accepted, and reopens one cancelled where its work stands', () => {
-    expect((['pending', 'running', 'review'] as const).map((status) => checkCancel(task({ status })))).toEqual([null, null, null])
-    expect(checkCancel(task({ status: 'done' }))).toBe('task-done')
-    expect(checkCancel(task({ status: 'abandoned' }))).toBe('task-cancelled')
-    expect(checkReopen(task({ status: 'review' }), null)).toBe('not-cancelled')
-    expect(checkReopen(task({ status: 'abandoned' }), null)).toBeNull()
-    expect(checkReopen(task({ status: 'abandoned' }), { id: 'successor' })).toBe('task-redone')
-    const repo = { path: '/app', worktreePath: null, branch: null, startRef: null, start: null }
-    expect(reopenStatus(task({ repos: [repo] }))).toBe('pending')
-    expect(reopenStatus(task({ repos: [{ ...repo, worktreePath: '/wt/app', branch: 'conclave/x' }] }))).toBe('review')
-  })
+it('stores attachment metadata without crossing the web/files process boundary', () => {
+  const file = { id, kind: 'log', name: 'Build log', pathOrDigest: '/work/build.log', byteSize: 54 }
+  expect(save.parse(item).attachments).toEqual([])
+  expect(save.parse({ ...item, attachments: [file] }).attachments[0]?.byteSize).toBe(54)
+  expect(MatterAttachment.safeParse({ ...file, kind: 'link' }).success).toBe(false)
+  expect(MatterAttachment.safeParse({ ...file, byteSize: -4 }).success).toBe(false)
+  expect(MatterAttachment.safeParse({ ...file, name: 'x'.repeat(261) }).success).toBe(false)
 })
 
-describe('a task in the chat view', () => {
-  const ready = { repos: [{ path: '/code/app', worktreePath: null, branch: null, startRef: null, start: null }], agent: 'claude' as const }
-  const done = [{ status: 'done' as const }]
-  const unfinished = [{ status: 'done' as const }, { status: 'review' as const }]
+it('returns core-assigned timestamps and archived state on a persisted matter', () => {
+  expect(Matter.safeParse({ ...item, id }).success).toBe(false)
+  const record = Matter.parse({ ...item, id, createdAt: 1, updatedAt: 2 })
+  expect(record.archivedAt).toBeNull()
+  expect(record.triage).toBe(false)
+  expect(record.body).toBe('')
+  expect(Matter.parse({ ...record, archivedAt: 3 }).archivedAt).toBe(3)
+})
 
-  it('allows only planning until dependencies are accepted', () => {
-    expect(checkStartMode(unfinished, 'plan')).toBeNull()
-    for (const mode of ['ask', 'acceptEdits', 'auto', 'bypass', 'readOnly']) {
-      expect(checkStartMode(unfinished, mode)).toBe('dependencies-unfinished')
-      expect(checkStartMode(done, mode)).toBeNull()
-      expect(checkStartMode([], mode)).toBeNull()
-    }
-  })
+it('reads Phase A matter records with optional metadata absent and retains later updates', () => {
+  const read = rpcSchemas['matters.get'].result
+  const legacy = { ...item, id, createdAt: 1, updatedAt: 1 }
+  const restored = read.parse(legacy)
+  expect(restored.kind).toBe('item')
+  expect(restored.attachments).toEqual([])
+  expect(restored.resourceIds).toEqual([])
+  expect(restored.customFields).toEqual({})
+  expect(restored.externalRef).toBeNull()
+  const update = { ...restored, archivedAt: 9, body: 'Checked', triage: true, customFields: { status: 'Ready' }, updatedAt: 10 }
+  const [fromList] = rpcSchemas['matters.list'].result.parse([update])
+  expect(fromList).toEqual(read.parse(update))
+  expect(fromList?.archivedAt).toBe(9)
+  expect(fromList?.customFields.status).toBe('Ready')
+  expect(read.safeParse({ ...update, updatedAt: null }).success).toBe(false)
+})
 
-  it('starts by planning, carrying the plan out only once what it builds on is done', () => {
-    expect(startKind(done)).toBe('execute')
-    expect(startKind([])).toBe('execute')
-    expect(startKind(unfinished)).toBe('plan')
-    expect(checkStart(task(ready), unfinished)).toBeNull()
-    expect(checkStart(task({ ...ready, conversationId: 'c' }), unfinished)).toBe('planning')
-    expect(checkStart(task({ ...ready, conversationId: 'c' }), done)).toBeNull()
-    expect(checkStart(task({ ...ready, status: 'running' }), done)).toBe('not-pending')
-    expect(checkStart(task({ agent: 'claude' }), done)).toBe('missing-repo')
-    expect(checkStart(task({ ...ready, agent: null }), done)).toBe('missing-agent')
-  })
+it('uses a run reference to read a matter timeline without acquiring a peer identity', () => {
+  const messages = rpcSchemas['peer.messages'].params
+  expect(messages.parse({ runId: id })).toEqual({ runId: id })
+  expect(messages.safeParse({ stepRunId: id }).success).toBe(false)
+  expect(messages.safeParse({ matterId: id }).success).toBe(false)
+  expect(messages.safeParse({ runId: 'other space' }).success).toBe(false)
+  expect(rpcSchemas['peer.list'].params.safeParse({ runId: id }).success).toBe(false)
+  expect(rpcSchemas['peer.done'].params.safeParse({ runId: id, summary: 'Read' }).success).toBe(false)
+})
 
-  it('hands a running chat task in for review, never mid-turn', () => {
-    const running = task({ ...ready, status: 'running', conversationId: 'c' })
-    expect(checkSubmit(running, 'idle')).toBeNull()
-    expect(checkSubmit(running, null)).toBeNull()
-    expect(checkSubmit(running, 'running')).toBe('agent-working')
-    expect(checkSubmit(running, 'awaiting')).toBe('agent-working')
-    expect(checkSubmit(task({ ...ready, status: 'running' }), 'idle')).toBe('not-chat')
-    expect(checkSubmit(task({ ...ready, status: 'review', conversationId: 'c' }), 'idle')).toBe('not-running')
-  })
+it('requires a valid workspace filter for collection RPCs', () => {
+  expect(rpcSchemas['matters.list'].params.safeParse({}).success).toBe(false)
+  expect(rpcSchemas['resources.list'].params.safeParse({ spaceId: 'Lab Space' }).success).toBe(false)
+  expect(rpcSchemas['runs.list'].params.parse({ spaceId: 'lab', matterId: id })).toMatchObject({ matterId: id })
+  expect(rpcSchemas['triggers.list'].params.parse({ spaceId: 'lab' })).toEqual({ spaceId: 'lab' })
+  expect(rpcSchemas['workflows.list'].params.safeParse({ spaceId: '../lab' }).success).toBe(false)
+})
 
-  it('goes on by message while planning or working, and reopens a finished task as continuing does', () => {
-    const chat = { ...ready, conversationId: 'c' }
-    expect(checkChatResume(task(chat), unfinished)).toBeNull()
-    expect(checkChatResume(task({ ...chat, status: 'running' }), done)).toBeNull()
-    expect(checkChatResume(task({ ...chat, status: 'review' }), done)).toBeNull()
-    expect(checkChatResume(task({ ...chat, status: 'done' }), unfinished)).toBe('blocked')
-    expect(checkChatResume(task({ ...chat, status: 'abandoned' }), done)).toBe('abandoned')
-    expect(checkChatResume(task(ready), done)).toBe('no-chat')
-  })
+it('serializes a repeatable start tied to the matter and workflow', () => {
+  const start = { matterId: id, spaceId: 'lab', workflowId: 'review', requestId: 'first-start' }
+  expect(rpcSchemas['runs.start'].params.parse(start)).toEqual(start)
+  expect(rpcSchemas['runs.start'].params.safeParse({ ...start, requestId: '' }).success).toBe(false)
+  expect(rpcSchemas['runs.start'].params.safeParse({ ...start, matterId: 'missing' }).success).toBe(false)
+  expect(rpcSchemas['runs.start'].params.safeParse({ ...start, workflowId: '../review' }).success).toBe(false)
+})
 
-  it('hands a chat to another agent where a message could go on with it, once its agent is idle', () => {
-    const chat = { ...ready, conversationId: 'c' }
-    expect(checkTaskHandoff(task({ ...chat, status: 'running' }), done, 'idle')).toBeNull()
-    expect(checkTaskHandoff(task({ ...chat, status: 'review' }), done, null)).toBeNull()
-    expect(checkTaskHandoff(task({ ...chat, status: 'running' }), done, 'running')).toBe('chat-busy')
-    expect(checkTaskHandoff(task({ ...chat, status: 'running' }), done, 'awaiting')).toBe('chat-busy')
-    expect(checkTaskHandoff(task({ ...chat, status: 'abandoned' }), done, 'idle')).toBe('abandoned')
-    expect(checkTaskHandoff(task(ready), done, null)).toBe('no-chat')
-  })
+it('addresses an approval to one step execution', () => {
+  expect(rpcSchemas['runs.approve'].params.parse(step)).toEqual(step)
+  expect(rpcSchemas['runs.approve'].params.safeParse({ runId: id }).success).toBe(false)
+  expect(rpcSchemas['runs.approve'].params.safeParse({ stepKey: 'check' }).success).toBe(false)
+  expect(rpcSchemas['runs.approve'].params.safeParse({ stepRunId: '' }).success).toBe(false)
+})
 
-  it('keeps a plan for later only while the task cannot run', () => {
-    expect(checkSavePlan(task({ ...ready, conversationId: 'c' }))).toBeNull()
-    expect(checkSavePlan(task({ ...ready, conversationId: 'c', status: 'running' }))).toBe('not-pending')
-    expect(checkSavePlan(task(ready))).toBe('no-chat')
-  })
+it('requires a recorded reason when settling verification', () => {
+  const verify = rpcSchemas['runs.verifyStep'].params
+  expect(verify.parse({ ...step, note: ' flash verified ', outcome: 'succeeded' }).note).toBe('flash verified')
+  expect(verify.parse({ ...step, note: 'Check failed', outcome: 'failed' }).outcome).toBe('failed')
+  expect(verify.safeParse({ ...step, note: '', outcome: 'succeeded' }).success).toBe(false)
+  expect(verify.safeParse({ ...step, note: 'Later', outcome: 'paused' }).success).toBe(false)
+})
+
+it('models pause and resume explicitly for one step', () => {
+  const pending = rpcSchemas['runs.setHumanPending'].params
+  expect(pending.parse({ ...step, pending: true }).pending).toBe(true)
+  expect(pending.parse({ ...step, pending: false }).pending).toBe(false)
+  expect(pending.safeParse(step).success).toBe(false)
+  expect(pending.safeParse({ ...step, pending: 'false' }).success).toBe(false)
+})
+
+it('distinguishes retrying a step from cancelling the whole run', () => {
+  expect(rpcSchemas['runs.retry'].params.parse(step)).toEqual(step)
+  expect(rpcSchemas['runs.retry'].params.safeParse({ id }).success).toBe(false)
+  expect(rpcSchemas['runs.cancel'].params.parse({ id })).toEqual({ id })
+  expect(rpcSchemas['runs.cancel'].params.safeParse(step).success).toBe(false)
+})
+
+it('uses stable event IDs to fire triggers exactly once in the engine', () => {
+  const fire = rpcSchemas['triggers.fire'].params
+  expect(fire.parse({ id, eventId: 'click-7' })).toEqual({ id, eventId: 'click-7' })
+  expect(fire.safeParse({ id }).success).toBe(false)
+  expect(fire.safeParse({ id, eventId: 'x'.repeat(121) }).success).toBe(false)
+  expect(fire.safeParse({ eventId: 'click-7' }).success).toBe(false)
+})
+
+it('scopes artifact queries to one matter, run, or step', () => {
+  const list = rpcSchemas['artifacts.list'].params
+  expect(list.parse({ spaceId: 'lab', matterId: id }).matterId).toBe(id)
+  expect(list.parse({ spaceId: 'lab', runId: id }).runId).toBe(id)
+  expect(list.parse({ spaceId: 'lab', stepRunId: id }).stepRunId).toBe(id)
+  expect(list.safeParse({ runId: id }).success).toBe(false)
+  expect(list.safeParse({ spaceId: 'lab', matterId: 'task' }).success).toBe(false)
+})
+
+it('retains artifact ownership, digest and revision in a run result', () => {
+  const wire = { id, spaceId: 'lab', runId: id, stepRunId: id, matterId: id, title: 'Transcript', kind: 'transcript', uriOrPath: 'conclave://transcript/input', digest: 'sha', createdAt: 3 }
+  const result = Artifact.parse(wire)
+  expect(result.runId).toBe(id)
+  expect(result.matterId).toBe(id)
+  expect(result.digest).toBe('sha')
+  expect(result.revision).toBe(1)
+  expect(result.kind).toBe('transcript')
 })

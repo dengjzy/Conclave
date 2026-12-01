@@ -18,14 +18,14 @@ import { peerToolsOverCore } from './mcp-peer-tools'
 import { OutboxStore } from './outbox-store'
 import { OutboxWorker } from './outbox-worker'
 import { PeerBus } from './peer-bus'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { readStepRun, readWorkRun } from './run-records'
 import { recomputeStepAndRunState } from './run-state'
 import { ChatLog } from './chat-log'
 
 async function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'conclave-peers-'))
-  const tasks = new TaskStore(path.join(root, 'conclave.db'))
+  const tasks = new CoreDatabase(path.join(root, 'conclave.db'))
   const db = tasks.database()
   const outbox = new OutboxStore(db)
   const worker = new OutboxWorker(outbox)

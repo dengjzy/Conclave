@@ -16,7 +16,7 @@ import { NodeMesh } from './node-mesh'
 import { createMeshWorkerServer, MeshWorker } from './mesh-worker'
 import { currentSteps, readStepRun, readWorkRun } from './run-records'
 import { resolveInputs, registerOutput, pinDigests, protectedInputs } from './workflow-inputs'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { WorkflowCatalog } from './workflow-catalog'
 import { openSharedDatabase } from './sqlite-transaction'
 
@@ -31,7 +31,7 @@ function setup() {
   cleanups.push(() => rmSync(home, { recursive: true, force: true }))
   const open = () => {
     const db = openSharedDatabase(path.join(home, 'conclave.db'))
-    new TaskStore(db)
+    new CoreDatabase(db)
     const mesh = new NodeMesh(db, home, { credential: () => 'worker-test' })
     const unused = () => {
       throw new Error('unexpected-chat-call')

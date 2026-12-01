@@ -1,321 +1,238 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StateCreator } from 'zustand'
-import { Conversation, Task, createRpcClient, type Routine, type RpcConnection, type ScheduledRun } from '@conclave/protocol'
+import { lease, render, node, run, step, message, chat, workflow } from '../../test/workbench-fixture'
+import { beforeEach, expect, it } from 'vitest'
 import { useCore } from '../core-store'
-import { OverviewEntry } from './OverviewEntry'
-import { OverviewView } from './OverviewView'
-import { SchedulePicker } from './SchedulePicker'
+import { RunHistory } from './MatterDetail'
 
-// Keep the existing SSR markup checks; capture handlers to exercise the same RPC and navigation paths.
-const captured = vi.hoisted(() => {
-  const nodes: { type: unknown; props: Record<string, unknown> }[] = []
-  const layouts: (() => void)[] = []
-  return { nodes, values: new Map<number, unknown>(), cursor: 0, layouts }
-})
-vi.mock('react', async (importOriginal) => {
-  const react = await importOriginal<typeof import('react')>()
-  return { ...react, useLayoutEffect: (effect: () => void) => captured.layouts.push(effect), useState: (initial: unknown) => {
-    const index = captured.cursor++
-    if (!captured.values.has(index)) captured.values.set(index, typeof initial === 'function' ? initial() : initial)
-    return [captured.values.get(index), (next: unknown) => captured.values.set(index, typeof next === 'function' ? next(captured.values.get(index)) : next)]
-  } }
-})
-vi.mock('react/jsx-runtime', async (importOriginal) => {
-  const runtime = await importOriginal<typeof import('react/jsx-runtime')>()
-  const capture = (...args: Parameters<typeof runtime.jsx>) => {
-    const [type, props] = args
-    if (props && typeof props === 'object') captured.nodes.push({ type, props: Object.fromEntries(Object.entries(props)) })
-    return runtime.jsx(...args)
-  }
-  return { ...runtime, jsx: capture, jsxs: capture }
-})
-vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
-  const runtime = await importOriginal<typeof import('react/jsx-dev-runtime')>()
-  return { ...runtime, jsxDEV: (...args: Parameters<typeof runtime.jsxDEV>) => {
-    const [type, props] = args
-    if (props && typeof props === 'object') captured.nodes.push({ type, props: Object.fromEntries(Object.entries(props)) })
-    return runtime.jsxDEV(...args)
-  } }
-})
-vi.mock('zustand', async (importOriginal) => {
-  const zustand = await importOriginal<typeof import('zustand')>()
-  return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
-    const store = zustand.create(initializer)
-    return Object.assign((selector: (state: T) => unknown) => selector(store.getState()), store)
-  } }
-})
-const now = new Date(2026, 9, 14, 12).getTime()
-const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
-const task = (patch: object = {}) => Task.parse({ id: 'task', title: '运行任务', details: '', status: 'running', repos: [], dependsOn: [], agent: 'codex', createdAt: now, updatedAt: now, ...patch })
-const chat = (patch: object = {}) => Conversation.parse({ id: id(1), title: '提交修复', titleLocked: false, agent: 'claude', workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: 's', createdAt: now, updatedAt: now, chat: { turn: 'idle' }, ...patch })
-const run = (patch: Partial<ScheduledRun> = {}): ScheduledRun => ({ id: id(2), title: '预约工作', agent: 'codex', target: { kind: 'task', taskId: 'task' }, notBefore: now + 3600_000, resetsAt: null, status: 'waiting', conversationId: null, attempts: 0, error: null, createdAt: now, settledAt: null, ...patch })
-const routine = (patch: Partial<Routine> = {}): Routine => ({ id: id(3), title: '定时巡检', enabled: true, schedule: { kind: 'daily', time: '18:00' }, target: { kind: 'new', agent: 'auto', projectPaths: [], text: '巡检' }, nextRunAt: now + 3600_000, lastFiredAt: null, unread: 0, lastRun: null, createdAt: now, updatedAt: now, ...patch })
-function render() {
-  captured.nodes = []
-  captured.layouts = []
-  captured.cursor = 0
-  return renderToStaticMarkup(createElement(OverviewView))
-}
-function node(type: unknown, predicate: (props: Record<string, unknown>) => boolean) {
-  const found = captured.nodes.find((node) => node.type === type && predicate(node.props))
-  if (!found) throw new Error(`missing node: ${String(type)}`)
-  return found.props
-}
-function click(label: string) {
-  const props = node('button', (props) => props['aria-label'] === label || props.children === label || (Array.isArray(props.children) && props.children.join('') === label))
-  if (typeof props.onClick !== 'function') throw new Error('button has no click handler')
-  props.onClick()
-}
-function connect() {
-  const sent: Array<{ id: number; method: string; params: unknown }> = []
-  const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
-  const rpc: RpcConnection = { ...client, features: [], close: () => {}, closed: new Promise(() => {}) }
-  useCore.setState({ rpc, connection: 'connected', attentionSummaryMode: 'complete', attentionSummaryLoading: false })
-  return { sent, rpc }
+let currentRun = run
+let rows = [step]
+function asExec() {
+  currentRun = { ...run, workflowSnapshot: { ...workflow, steps: [{ ...workflow.steps[0]!, kind: 'exec', title: 'Run command',
+    exec: { nodeId: node.id, command: ['version'], requiresLease: false, params: {}, inputs: [], requiresGates: [] } }] } }
 }
 beforeEach(() => {
-  useCore.setState(useCore.getInitialState(), true)
-  captured.values.clear()
-  captured.cursor = 0
-  vi.spyOn(Date, 'now').mockReturnValue(now)
+  currentRun = run
+  rows = [step]
 })
 
-describe('overview page', () => {
-  it.each([
-    ['/w/conclave-agents', '/w/orca', '/w/lobehub'],
-    ['C:\\work\\conclave-agents', 'C:\\work\\orca'],
-    ['/w/conclave-agents']
-  ])('shows only the primary project in row metadata (%j)', (...projectPaths) => {
-    connect()
-    useCore.setState({
-      tasks: { task: task({ repos: projectPaths.map((path) => ({ path, worktreePath: null, branch: null })) }) },
-      conversations: { [id(1)]: chat({ projectPaths }) }, unseen: { [id(1)]: true },
-      schedules: [run()], routines: [routine({ target: { kind: 'new', agent: 'auto', projectPaths, text: '巡检' } })]
-    })
-    render()
-    const projects = captured.nodes.filter((entry) => entry.type === 'span' && entry.props.className === 'overview-project')
-    expect(projects).toHaveLength(4)
-    for (const { props } of projects) {
-      expect(props.children).toBe('conclave-agents')
-      expect(props.title).toBe(projectPaths.join('\n'))
-    }
-  })
+const view = () => render(RunHistory, { run: currentRun, steps: rows, messages: [message], showChat() {} })
 
-  it('omits project metadata when no project is attached', () => {
-    useCore.setState({ tasks: { task: task() } })
-    expect(render()).not.toContain('class="overview-project"')
-  })
+it("shows the approval and gate prompt for the current attempt", () => {
+  const html = view()
+  expect(html).toContain("Approve release?")
+  expect(html).toContain("gate-approve")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("Waiting for approval")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("Verify step")
+  expect(html).not.toContain("Retry")
+})
 
-  it('shows the empty message only after a successful connected snapshot', () => {
-    expect(render()).not.toContain('暂时没有进行中的工作')
-    expect(render()).toContain('尚未连接到 core')
-    useCore.setState({ connection: 'connected', attentionSummaryMode: 'complete' })
-    expect(render()).toContain('正在读取待处理事项')
-    expect(render()).not.toContain('暂时没有进行中的工作')
-    useCore.setState({ attentionSummaryLoading: false })
-    expect(render()).toContain('暂时没有进行中的工作')
-    useCore.setState({ attentionSummaryError: 'snapshot failed' })
-    expect(render()).toContain('聊天摘要加载失败')
-    expect(render()).toContain('重试')
-    expect(render()).not.toContain('暂时没有进行中的工作')
-  })
+it("renders the snapshotted title when the live workflow has changed", () => {
+  currentRun = { ...run, workflowSnapshot: { ...workflow, name: 'Pinned definition' } }
+  const html = view()
+  expect(html).toContain("Pinned definition")
+  expect(html).toContain("Approve release?")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("Release workflow")
+})
 
-  it('shows limited-core and disconnection notices without hiding known items', () => {
-    useCore.setState({ tasks: { task: task({ status: 'review', title: '验收登录修复' }) }, attentionSummaryMode: 'limited', attentionSummaryLoading: false })
-    expect(render()).toContain('当前 core 的任务聊天详情不完整')
-    expect(render()).toContain('以下为最近收到的信息')
-    expect(render()).toContain('验收登录修复')
-    expect(render()).toContain('去处理')
-  })
+it("hides the cancellation action for a completed run", () => {
+  currentRun = { ...run, status: 'succeeded' }
+  const html = view()
+  expect(html).toContain("Succeeded")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("#1")
+  expect(html).not.toContain("Cancel run")
+  expect(html).not.toContain("gate-approve")
+})
 
-  it('offers allow and deny for a plain approval, and only the chat for a plan', async () => {
-    const { sent, rpc } = connect()
-    const bash = { requestId: 'r1', kind: 'approval', tool: 'Bash', title: 'git commit -m fix', decisions: ['allow', 'deny'], open: 2 }
-    useCore.setState({ conversations: { [id(1)]: chat({ chat: { turn: 'awaiting', request: bash } }) } })
-    const plain = render()
-    expect(plain).toContain('git commit -m fix')
-    expect(plain).toContain('还有 1 项')
-    click('允许一次：git commit -m fix')
-    expect(sent[0]).toMatchObject({ method: 'conversations.respond', params: { id: id(1), requestId: 'r1', decision: 'allow' } })
-    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ok: true } }))
-    await Promise.resolve()
-    captured.values.clear()
-    render()
-    click('拒绝：git commit -m fix')
-    expect(sent[1]).toMatchObject({ method: 'conversations.respond', params: { decision: 'deny' } })
-    useCore.setState({ conversations: { [id(1)]: chat({ chat: { turn: 'awaiting', request: { ...bash, tool: 'ExitPlanMode', title: '计划', open: 1 } } }) } })
-    expect(render()).not.toContain('允许一次')
-    expect(render()).toContain('去处理')
-  })
+it("shows cancelled step state without an approval", () => {
+  rows = [{ ...step, status: 'cancelled' }]
+  const html = view()
+  expect(html).toContain("Cancelled")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("#1")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("gate-approve")
+  expect(html).not.toContain("Pause")
+})
 
-  it('keeps the entry at zero and counts conversations rather than requests', () => {
-    const empty = renderToStaticMarkup(createElement(OverviewEntry))
-    expect(empty).toContain('总览')
-    expect(empty).not.toContain('inbox-entry-count')
-    useCore.setState({ tasks: { task: task({ awaitingInput: true }) } })
-    expect(renderToStaticMarkup(createElement(OverviewEntry))).toContain('总览，1 项等你处理')
-    expect(render()).toContain('等我 1')
-  })
+it("shows lane and attempt for parallel work", () => {
+  rows = [{ ...step, stepKey: 'parallel', laneKey: 'writer', attempt: 2 }]
+  const html = view()
+  expect(html).toContain("writer")
+  expect(html).toContain("parallel")
+  expect(html).toContain("#2")
+  expect(html).toContain("Pause")
+  expect(html).not.toContain("Sign off")
+  expect(html).not.toContain("Approve release?")
+})
 
-  it('toggles each range and returns to all without losing navigation scroll', () => {
-    connect()
-    useCore.setState({ tasks: { task: task(), review: task({ id: 'review', status: 'review', title: '待验收' }) }, schedules: [run()], conversations: { [id(1)]: chat() }, unseen: { [id(1)]: true } })
-    expect(render()).toContain('aria-label="未读"')
-    for (const [label, range, section] of [['等我 1', 'mine', '需要我'], ['在跑 1', 'running', '进行中'], ['接下来 1', 'next', '接下来'], ['未读 1', 'unread', '未读']] as const) {
-      render()
-      click(label)
-      expect(useCore.getState().overviewFilter).toBe(range)
-      const filtered = render()
-      expect(filtered).toContain(`aria-label="${section}"`)
-      expect(filtered).not.toContain(`aria-label="${section === '未读' ? '需要我' : '未读'}"`)
-      expect(filtered).toContain('aria-pressed="true"')
-      click(label)
-      expect(useCore.getState().overviewFilter).toBeNull()
-    }
-    render()
-    const scroll = node('section', (props) => props['aria-label'] === '总览').onScroll
-    if (typeof scroll !== 'function') throw new Error('missing scroll handler')
-    scroll({ currentTarget: { scrollTop: 420 } })
-    click('打开：提交修复')
-    expect(useCore.getState()).toMatchObject({ overviewOpen: false, overviewScroll: 420, selectedConversationId: id(1) })
-  })
+it("distinguishes a held worker from a gate", () => {
+  rows = [{ ...step, stepKey: 'build', status: 'waiting_human', humanPending: true }]
+  const html = view()
+  expect(html).toContain("Paused by operator")
+  expect(html).toContain("Resume")
+  expect(html).toContain("build")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("gate-approve")
+  expect(html).not.toContain("Verify step")
+})
 
-  it('says in the head what waits, who works and what comes next', () => {
-    connect()
-    useCore.setState({
-      tasks: { review: task({ id: 'review', status: 'review', title: '待验收' }) },
-      conversations: { [id(1)]: chat({ chat: { turn: 'running', doing: { tool: 'Bash', title: 'pnpm test' } } }) },
-      schedules: [run({ notBefore: now + 3600_000 })]
-    })
-    const markup = render()
-    expect(markup).toContain('1 待验收')
-    expect(markup).toContain('Claude Code 工作中')
-    expect(markup).toContain('下一个 13:00')
-    expect(markup).toContain('都看过了')
-    expect(markup).toContain('data-next=""')
-  })
+it("protects terminal steps from additional manual holds", () => {
+  rows = [{ ...step, stepKey: 'build', status: 'succeeded' }]
+  const html = view()
+  expect(html).toContain("Succeeded")
+  expect(html).toContain("build")
+  expect(html).toContain("#1")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("Pause")
+  expect(html).not.toContain("Resume")
+})
 
-  it('restores the saved scroll when the overview mounts again', () => {
-    useCore.setState({ overviewScroll: 420, overviewFilter: 'mine' })
-    render()
-    const ref = node('section', (props) => props['aria-label'] === '总览').ref
-    const element = { scrollTop: 0 }
-    if (!ref || typeof ref !== 'object' || !('current' in ref)) throw new Error('missing page ref')
-    ref.current = element
-    for (const effect of captured.layouts) effect()
-    expect(element.scrollTop).toBe(420)
-  })
+it("lists step lease nodes beside host identity", () => {
+  rows = [{ ...step, leaseNodeIds: ['servo', 'console'] }]
+  const html = view()
+  expect(html).toContain("servo, console")
+  expect(html).toContain("lab-node")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("#1")
+  expect(html).not.toContain("Verify step")
+})
 
-  it('resets the page and saved scroll when switching ranges in either direction', () => {
-    useCore.setState({ overviewScroll: 420, tasks: { task: task({ status: 'review' }) } })
-    for (const expectedFilter of ['mine', null] as const) {
-      render()
-      const ref = node('section', (props) => props['aria-label'] === '总览').ref
-      const element = { scrollTop: 420 }
-      if (!ref || typeof ref !== 'object' || !('current' in ref)) throw new Error('missing page ref')
-      ref.current = element
-      click('等我 1')
-      expect(element.scrollTop).toBe(0)
-      expect(useCore.getState()).toMatchObject({ overviewFilter: expectedFilter, overviewScroll: 0 })
-      useCore.setState({ overviewScroll: 420 })
-    }
-  })
+it("reveals the transcript entry for a bound conversation", () => {
+  rows = [{ ...step, conversationId: chat.id }]
+  const html = view()
+  expect(html).toContain("Open conversation")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("Approve release?")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("Peer messages")
+})
 
-  it('opens the management pages for failed appointments and routines', () => {
-    connect()
-    useCore.setState({ schedules: [run({ status: 'failed' })], routines: [routine({ unread: 1, lastRun: run({ status: 'failed' }) })] })
-    const markup = render()
-    expect(markup.match(/data-reason="crashed"/g)).toHaveLength(2)
-    expect(markup).toContain('role="img" aria-label="预约 · Codex"')
-    expect(markup).toContain('role="img" aria-label="定时任务"')
-    expect(markup).toContain('aria-hidden="true"')
-    click('查看失败的预约：预约工作')
-    expect(useCore.getState()).toMatchObject({ routinesOpen: true, routinesTab: 'schedules', overviewOpen: false })
-    click('查看失败的定时任务：定时巡检')
-    expect(useCore.getState()).toMatchObject({ routinesOpen: true, routinesTab: 'routines' })
-  })
+it("displays the worker summary when it returns", () => {
+  rows = [{ ...step, outputSummary: '12 checks passed', status: 'succeeded' }]
+  const html = view()
+  expect(html).toContain("12 checks passed")
+  expect(html).toContain("Succeeded")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("#1")
+  expect(html).not.toContain("gate-approve")
+})
 
-  it('opens a running task from the row by keyboard', () => {
-    useCore.setState({ tasks: { task: task() } })
-    render()
-    const row = node('div', (props) => props.role === 'button')
-    expect(row.tabIndex).toBe(0)
-    const preventDefault = vi.fn()
-    if (typeof row.onKeyDown !== 'function') throw new Error('missing keyboard handler')
-    row.onKeyDown({ key: 'Enter', preventDefault })
-    expect(preventDefault).toHaveBeenCalled()
-    expect(useCore.getState()).toMatchObject({ overviewOpen: false, selectedId: 'task' })
-  })
+it("preserves error diagnostics for failed steps", () => {
+  rows = [{ ...step, error: 'link down', status: 'failed' }]
+  const html = view()
+  expect(html).toContain("link down")
+  expect(html).toContain("Failed")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("gate-approve")
+  expect(html).not.toContain("Retry")
+})
 
-  it('collapses tomorrow and later, then expands and collapses on click', () => {
-    useCore.setState({ schedules: [run({ notBefore: now + 86400_000, title: '明晚工作' })] })
-    expect(render()).toContain('明天及以后 1 项')
-    expect(render()).not.toContain('明晚工作')
-    click('明天及以后 1 项')
-    expect(render()).toContain('明晚工作')
-    expect(node('button', (props) => Array.isArray(props.children) && props.children.join('') === '明天及以后 1 项')['aria-expanded']).toBe(true)
-    click('明天及以后 1 项')
-    expect(render()).not.toContain('明晚工作')
-  })
+it("offers retries within the attempt budget", () => {
+  currentRun = { ...run, workflowSnapshot: { ...workflow, steps: workflow.steps.map(s => ({ ...s, maxRetries: 1 })) } }
+  rows = [{ ...step, status: 'failed' }]
+  const html = view()
+  expect(html).toContain("Retry")
+  expect(html).toContain("Failed")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("#1")
+  expect(html).not.toContain("gate-approve")
+})
 
-  it('marks a conversation and a routine read through their respective sources', () => {
-    const { sent } = connect()
-    useCore.setState({ conversations: { [id(1)]: chat() }, unseen: { [id(1)]: true }, routines: [routine({ unread: 2 })] })
-    render()
-    click('标为已读：提交修复')
-    expect(useCore.getState().unseen).toEqual({})
-    click('标为已读：定时巡检')
-    expect(sent[0]).toMatchObject({ method: 'routines.markAllSeen', params: { routineId: id(3) } })
-  })
+it("requires manual verification on uncertain started exec steps", () => {
+  asExec()
+  rows = [{ ...step, startedAt: 1, nodeVerificationPending: true, status: 'waiting_verification' }]
+  const html = view()
+  expect(html).toContain("Verify step")
+  expect(html).toContain("Needs verification")
+  expect(html).toContain("Run command")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("gate-approve")
+})
 
-  it('clears every unread conversation behind a single task row', () => {
-    useCore.setState({ tasks: { task: task({ status: 'done' }) }, conversations: { [id(1)]: chat({ taskId: 'task' }), [id(4)]: chat({ id: id(4), taskId: 'task' }) }, unseen: { [id(1)]: true, [id(4)]: true } })
-    render()
-    click('标为已读：运行任务')
-    expect(useCore.getState().unseen).toEqual({})
-    expect(render()).not.toContain('aria-label="未读"')
-  })
+it("prevents manual verification for a job with external tracking", () => {
+  asExec()
+  rows = [{ ...step, startedAt: 1, externalRunId: 'job-1', nodeVerificationPending: true, status: 'waiting_verification' }]
+  const html = view()
+  expect(html).toContain("Needs verification")
+  expect(html).toContain("Run command")
+  expect(html).toContain("lab-node")
+  expect(html).not.toContain("Verify step")
+  expect(html).not.toContain("gate-approve")
+})
 
-  it('reschedules appointments and immediately runs appointments and routines', async () => {
-    const { sent, rpc } = connect()
-    const scheduled = run()
-    useCore.setState({ schedules: [scheduled], routines: [routine()] })
-    render()
-    click('改期：预约工作')
-    render()
-    const picker = node(SchedulePicker, () => true)
-    expect(picker.initial).toBe(scheduled.notBefore)
-    if (typeof picker.onSchedule !== 'function') throw new Error('missing scheduling callback')
-    const changed = picker.onSchedule(now + 7200_000)
-    expect(sent[0]).toMatchObject({ method: 'schedules.update', params: { id: scheduled.id, notBefore: now + 7200_000 } })
-    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...scheduled, notBefore: now + 7200_000 } }))
-    expect(await changed).toBe(true)
-    click('立即运行：预约工作')
-    click('立即运行：定时巡检')
-    expect(sent.slice(1)).toMatchObject([{ method: 'schedules.runNow', params: { id: id(2) } }, { method: 'routines.runNow', params: { id: id(3) } }])
-  })
+it("displays peer delivery and both endpoints when enabled", () => {
+  currentRun = { ...run, workflowSnapshot: { ...workflow, peerPolicy: { enabled: true, maxHops: 6, maxWallClockMs: 10000 } } }
+  const html = view()
+  expect(html).toContain("Peer messages")
+  expect(html).toContain("worker")
+  expect(html).toContain("reviewer")
+  expect(html).toContain("queued")
+  expect(html).toContain("Review ready")
+  expect(html).not.toContain("Rejected")
+})
 
-  it.each(['schedule', 'routine'] as const)('disables %s run-now until the RPC settles and allows retry after failure', async (kind) => {
-    const { sent, rpc } = connect()
-    useCore.setState(kind === 'schedule' ? { schedules: [run()] } : { routines: [routine()] })
-    const label = `立即运行：${kind === 'schedule' ? '预约工作' : '定时巡检'}`
-    render()
-    click(label)
-    click(label)
-    expect(sent).toHaveLength(1)
-    render()
-    expect(node('button', (props) => props['aria-label'] === label).disabled).toBe(true)
-    click(label)
-    expect(sent).toHaveLength(1)
-    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, error: { code: -32000, message: 'try again' } }))
-    await vi.waitFor(() => {
-      render()
-      expect(node('button', (props) => props['aria-label'] === label).disabled).toBe(false)
-    })
-    click(label)
-    expect(sent).toHaveLength(2)
-    expect(sent[1]?.method).toBe(kind === 'schedule' ? 'schedules.runNow' : 'routines.runNow')
-  })
+it("does not expose peer traffic when a run has no peer policy", () => {
+  const html = view()
+  expect(html).toContain("Release workflow")
+  expect(html).toContain("Sign off")
+  expect(html).toContain("Approve release?")
+  expect(html).not.toContain("Peer messages")
+  expect(html).not.toContain("Review ready")
+  expect(html).not.toContain("worker")
+})
+
+it("renders an empty timeline for a run before its first attempt", () => {
+  rows = []
+  currentRun = { ...run, status: 'queued' }
+  const html = view()
+  expect(html).toContain("Release workflow")
+  expect(html).toContain("Queued")
+  expect(html).toContain("Cancel run")
+  expect(html).toContain("matter-steps")
+  expect(html).not.toContain("Sign off")
+  expect(html).not.toContain("gate-approve")
+})
+
+it('lets the operator finish an uncertain exec after manually releasing the lease', () => {
+  asExec()
+  rows = [{ ...step, startedAt: 1, status: 'running' }]
+  useCore.setState({ leases: [{ ...lease, status: 'unverified' }] })
+  expect(view()).not.toContain('Verify step')
+  useCore.setState({ leases: [{ ...lease, releasedAt: 5, verifyNote: 'Bench confirmed idle', status: 'released' }] })
+  expect(view()).toContain('Verify step')
+})
+
+it.each([
+  ['queued', 'Queued', true],
+  ['running', 'Running', true],
+  ['waiting_peer', 'Waiting for peer', true],
+  ['waiting_node', 'Waiting for node', true],
+  ['waiting_verification', 'Needs verification', true],
+  ['waiting_human', 'Waiting for approval', true],
+  ['failed', 'Failed', false],
+  ['succeeded', 'Succeeded', false],
+  ['cancelled', 'Cancelled', false]
+] as const)('keeps %s runs cancellable only while active', (status, label, cancellable) => {
+  currentRun = { ...run, status }
+  rows = [{ ...step, status }]
+  const html = view()
+  expect(html).toContain(`data-status="${status}"`)
+  expect(html).toContain(label)
+  expect(html.includes('Cancel run')).toBe(cancellable)
+  expect(html.includes('gate-approve')).toBe(status === 'waiting_human')
+})
+
+it('shows one readable label per node while retaining the host and lease IDs', () => {
+  useCore.setState({ nodes: [node, { ...node, id: 'lab-2', label: 'Second bench' }] })
+  rows = [{ ...step, leaseNodeIds: [step.hostNodeId, 'lab-2'] }]
+  const html = view()
+  expect(html).toContain('Bench, Second bench')
+  expect(html).not.toContain('Bench, Bench')
+  expect(html).toContain('Host: lab-node')
+  expect(html).toContain('Leased nodes: lab-node, lab-2')
 })

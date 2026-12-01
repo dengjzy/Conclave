@@ -67,9 +67,6 @@ export const WorkbenchExtension = z.object({
   return ids.length > 0 && new Set(ids).size === ids.length
 }, 'A workbench extension needs actions with distinct IDs')
 
-export const InstalledWorkbenchExtension = z.object({ pluginId: z.string(), contribution: WorkbenchExtension })
-export type InstalledWorkbenchExtension = z.infer<typeof InstalledWorkbenchExtension>
-
 const extensionIds = z.array(z.string().min(1).max(120)).max(32)
   .refine((ids) => new Set(ids).size === ids.length, 'Duplicate workbench extension')
 
@@ -115,12 +112,6 @@ export const WorkbenchContribution = z.object({
 })
 export type WorkbenchContribution = z.infer<typeof WorkbenchContribution>
 
-export const WorkbenchTemplate = WorkbenchContribution.extend({
-  pluginId: z.string().nullable(),
-  builtin: z.boolean()
-})
-export type WorkbenchTemplate = z.infer<typeof WorkbenchTemplate>
-
 // A user's isolated workbench instance (e.g. main engineering work vs side-project content studio).
 export const WorkbenchSpace = z.object({
   id: SpaceId,
@@ -145,42 +136,6 @@ export const WorkbenchSpace = z.object({
 })
 export type WorkbenchSpace = z.infer<typeof WorkbenchSpace>
 
-export const WorkbenchSpaceInput = z.object({
-  id: SpaceId.nullable().optional(),
-  name: z.string().trim().min(1).max(60),
-  icon: z.string().max(32).nullable().optional(),
-  color: z.string().max(32).nullable().optional(),
-  templateId: TemplateId.optional(),
-  extensionIds: extensionIds.optional(),
-  defaultAgent: AgentKind.nullable().optional(),
-  agentAccounts: z.partialRecord(AgentKind, z.string().min(1).max(80)).optional(),
-  modelProvider: ModelProviderId.nullable().optional(),
-  sourceBindings: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
-  projectPaths: z.array(z.string().trim().min(1)).max(20).optional(),
-  mcpServers: z.array(z.string().min(1).max(200)).max(100).nullable().optional(),
-  privacyBadgeOnly: z.boolean().optional()
-})
-export type WorkbenchSpaceInput = z.infer<typeof WorkbenchSpaceInput>
-
 export function spaceIdOf(entity: { spaceId?: string | null }): string {
   return entity.spaceId && entity.spaceId.length > 0 ? entity.spaceId : DEFAULT_SPACE_ID
-}
-
-// Local IDs remain stable for the primary template. Additional packages own a separate namespace.
-export function composeWorkbenchTemplate(template: WorkbenchTemplate, ids: readonly string[] = [], catalog: readonly InstalledWorkbenchExtension[] = []): WorkbenchTemplate {
-  const enabled = ids.flatMap((id) => catalog.filter((entry) => entry.pluginId === id))
-  if (!enabled.length) return template
-  return {
-    ...template,
-    workflows: [...template.workflows, ...enabled.flatMap(({ pluginId, contribution }) =>
-      contribution.workflows.map((workflow) => ({ ...workflow, id: `${pluginId}:${workflow.id}` })))],
-    capabilityActions: [...template.capabilityActions ?? [], ...enabled.flatMap(({ pluginId, contribution }) =>
-      contribution.capabilityActions.map((action) => ({ ...action, id: `${pluginId}:${action.id}` })))]
-  }
-}
-
-export function spaceMatchesSource(space: Pick<WorkbenchSpace, 'sourceBindings'>, provider: string, instance = 'default'): boolean {
-  if (space.sourceBindings === null) return true
-  if (space.sourceBindings.length === 0) return false
-  return space.sourceBindings.includes(provider) || space.sourceBindings.includes(`${provider}/${instance}`)
 }

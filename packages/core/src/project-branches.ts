@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { shortTaskId, type BranchHolder, type Conversation, type ProjectBranches } from '@conclave/protocol'
+import { worktreeOwnerPrefix, type BranchHolder, type Conversation, type ProjectBranches } from '@conclave/protocol'
 import { gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
@@ -35,7 +35,7 @@ export function branchHolders(elsewhere: Record<string, string>, main: string | 
     if (main && same(folder, main)) return [ref, { kind: 'main' }]
     const users = conversations.filter((conversation) => same(conversation.workspacePath, folder) || conversation.projectPaths.some((project) => same(project, folder)))
     const made = path.basename(path.dirname(folder))
-    const owner = users.find((conversation) => shortTaskId(conversation.id) === made || (conversation.taskId && shortTaskId(conversation.taskId) === made))
+    const owner = users.find((conversation) => worktreeOwnerPrefix(conversation.id) === made || (conversation.taskId && worktreeOwnerPrefix(conversation.taskId) === made))
       ?? [...users].sort((a, b) => b.updatedAt - a.updatedAt)[0]
     return [ref, owner ? { kind: 'conversation', conversationId: owner.id, title: owner.title, archived: owner.archivedAt != null } : { kind: 'other' }]
   }))

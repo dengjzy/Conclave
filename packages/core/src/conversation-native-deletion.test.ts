@@ -5,8 +5,8 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { AgentProfile, type AgentKind } from '@conclave/protocol'
 import type { NativeSessions } from './native-session'
-import { TaskStore } from './task-store'
-import { ConversationStore } from './conversation-store'
+import { CoreDatabase } from './core-database'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { ConversationService } from './conversation-service'
 import { ProjectRegistry } from './project-registry'
 import { AttachmentStore } from './attachment-store'
@@ -19,7 +19,7 @@ import { ownedSessionLog } from './owned-native-sessions'
 it('deletes real native files across handoffs, completed delegates and diagnostic sessions while preserving projects and independent forks', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'conclave-native-delete-integration-'))
   const database = path.join(root, 'conclave.db')
-  const tasks = new TaskStore(database)
+  const tasks = new CoreDatabase(database)
   const store = new ConversationStore(database)
   const projects = new ProjectRegistry(database)
   const sessions = path.join(root, 'conclave-sessions')

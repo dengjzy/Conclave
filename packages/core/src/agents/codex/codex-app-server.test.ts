@@ -642,11 +642,11 @@ describe('CodexAppServer commands', () => {
     })
   })
 
-  it('makes the user\'s vault a writable root of each turn, but only where the stage may write it', () => {
-    const writable = new CodexAppServer('stage-1', { ...OPTIONS, extraDirs: ['/work/web'], knowledgeBase: { path: '/notes/vault', write: true } })
+  it('only gives writable project roots to each turn', () => {
+    const writable = new CodexAppServer('stage-1', { ...OPTIONS, extraDirs: ['/work/web', '/notes/vault'] })
     handshake(writable)
     expect(writable.send('go').wire).toMatchObject({ params: { sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/work/web', '/notes/vault'] } } })
-    const reading = new CodexAppServer('stage-1', { ...OPTIONS, knowledgeBase: { path: '/notes/vault', write: false } })
+    const reading = new CodexAppServer('stage-1', { ...OPTIONS, references: ['/notes/vault'] })
     handshake(reading)
     expect(reading.send('go').wire).toMatchObject({ params: { sandboxPolicy: { type: 'workspaceWrite', writableRoots: [] } } })
   })

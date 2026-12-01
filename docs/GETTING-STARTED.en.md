@@ -1,6 +1,6 @@
 # Conclave user guide
 
-Look up configuration and features here when you need them. The Web setup guide checks whether an agent is installed and usable, then asks whether to configure task sources. To check again, open **Help → Check your setup** at the bottom left.
+Start a conversation from the sidebar. Use the switcher to create a space, then press Alt+N to create a Matter. Open Settings with Ctrl+, to check agent sign-in, add resources or define workflows.
 
 Open Conclave in a browser after starting its Node services; see [Run from source](ARCHITECTURE.md#7-从源码运行). Closing the page leaves daemon-owned agents running. This repository does not provide an embedded browser host.
 
@@ -32,24 +32,9 @@ Pick it in the **Provider** control of the input box when starting a conversatio
 
 In [**Settings → Accounts**](conclave:settings/accounts), click **Add Claude Code account** (or Codex), then **Add and sign in**, finish in the terminal below and click **Make active**. When an account runs out, the conversation moves on to the next one by default.
 
-## Task sources
+## Spaces, resources and approval
 
-**Optional,** to import tasks from GitHub, Jira, Linear or ZenTao.
-
-![Settings → Plugins → Recommended plugins](assets/guide/plugins.en.png)
-
-1. In [**Settings → Plugins**](conclave:settings/plugins), click **Install plugin**.
-2. Open **Settings → Integrations → the source's name**, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
-3. In **Inbox** in the sidebar, click **Sync now**, then **Import task** on an issue.
-
-| Source | What you need |
-|---|---|
-| GitHub | Personal access token and a search query (add `label:bug` for bugs only) |
-| Jira | Site, sign-in email, API token and JQL |
-| Linear | Personal API key |
-| ZenTao | RESTful API v1 URL (such as `https://zentao.company.com/zentao/api.php/v1`), token and product ID |
-
-For a platform outside the recommendations, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/dengjzy/Conclave/blob/main/docs/PLUGINS.md).
+In Resources & DB, add a project directory, repository or database to the current space. In Workflows & Triggers, save a workflow with a Gate. Open a Matter and start the workflow. Its timeline shows each step and its execution node. Open a step conversation to see the chat. Inspect artifact paths and digests in the right column. Gate approval persists the selected digests with this run.
 
 ## Features
 
@@ -78,9 +63,8 @@ The Conversations category requires **Let Agents read your Conclave records** in
 
 | You can also schedule | Where |
 |---|---|
-| A task | The clock button on the task's toolbar |
 | Approving a plan | **Schedule approval** on the plan card |
-| View, reschedule or cancel | "N schedules" in the status bar, or **Up next** in the Overview |
+| View, reschedule or cancel | Settings → Schedules |
 
 When it is due, the agent runs unattended in the mode shown in the popover; **Change in settings** picks another. Nothing runs while the computer sleeps; turn on **Keep computer awake** from the coffee cup in the status bar.
 
@@ -101,9 +85,7 @@ Each side has its own input, progress and approvals.
 
 | Feature | How |
 |---|---|
-| Autonomous task flows | Define checks in a task's contract and run; Conclave drives implementation, verification and retries |
-| Conversation preferences | Configure title naming, auto-archiving and quick-task models in [**Settings → Conversations**](conclave:settings/conversation) |
+| Node leases | Verify an occupied node in Settings or enter a reason to confirm a manual release |
+| Conversation preferences | Configure conversation suggestions and quick-task models in [**Settings → Conversations**](conclave:settings/conversation) |
 | Conversation groups | **Group and sort** on the sidebar's **Conversations**: by project, agent or run status |
 | Keeps running | Agents run in a background process; closing the window does not stop them |
-
-You can open this guide any time from **Help → User guide** at the bottom left.

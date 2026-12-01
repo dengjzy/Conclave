@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
 import { CheckpointStore } from './checkpoint-store'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { ConversationStore } from './conversation-store'
 import { ConversationService } from './conversation-service'
 import { ProjectRegistry } from './project-registry'
@@ -87,7 +87,7 @@ describe('git-checkpoint', () => {
 
     const dbDir = makeTempDir('conclave-cp-db-')
     const dbFile = path.join(dbDir, 'conclave.db')
-    const tasks = new TaskStore(dbFile)
+    const tasks = new CoreDatabase(dbFile)
     const store = new CheckpointStore(dbFile)
     const recorded = store.record({
       conversationId: 'conv-a',
@@ -110,7 +110,7 @@ describe('git-checkpoint', () => {
     const repo = initRepo()
     const root = makeTempDir('conclave-cp-conv-')
     const dbFile = path.join(root, 'conclave.db')
-    const tasks = new TaskStore(dbFile)
+    const tasks = new CoreDatabase(dbFile)
     const convStore = new ConversationStore(dbFile)
     const projects = new ProjectRegistry(dbFile)
     const checkpoints = new CheckpointStore(dbFile)

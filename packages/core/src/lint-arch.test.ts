@@ -4,9 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AGENT_KINDS, type Conversation, type HiddenTestPlan, type Task } from '@conclave/protocol'
-import type { ConversationService } from './conversation-service'
-import { TestAuthorService } from './test-author'
+import { AGENT_KINDS } from '@conclave/protocol'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const LINT_ARCH_SCRIPT = path.join(REPO_ROOT, 'scripts/lint-arch.mjs')
@@ -393,7 +391,14 @@ describe('platform test harness gates', () => {
 
   it('follows a git move before a full rewrite and rejects an unmapped deletion', async () => {
     const old = "it('before', () => expect(prepare()).toBeReady())\n"
-    const dir = await createSyntheticRepo({ 'old.test.ts': old, 'kept.test.ts': old + '// independent\n' })
+    const stopped = 'packages/core/src/stopped.test.ts'
+    const ignored = 'packages/core/src/ignored.test.ts'
+    const dir = await createSyntheticRepo({
+      'old.test.ts': old,
+      'kept.test.ts': old + '// independent\n',
+      [stopped]: "it('starts', () => expect(start()).toBeTruthy())\n",
+      [ignored]: "it('stops', () => expect(stop()).toBeTruthy())\n"
+    })
     const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
     git('init', '--quiet')
     git('config', 'user.name', 'Test')
@@ -403,6 +408,8 @@ describe('platform test harness gates', () => {
     git('commit', '-qm', 'baseline')
     const base = git('rev-parse', 'HEAD')
     git('mv', 'old.test.ts', 'new.test.ts')
+    git('mv', stopped, 'outside.test.ts')
+    git('mv', ignored, 'packages/core/src/ignored.test.tsx')
     git('commit', '-qm', 'move')
     await writeFile(path.join(dir, 'new.test.ts'), "it('after', () => restore())\n")
     git('rm', 'kept.test.ts')
@@ -412,57 +419,39 @@ describe('platform test harness gates', () => {
     expect(changes).toContainEqual({ status: 'R', file: 'new.test.ts', beforeText: old, afterText: "it('after', () => restore())\n" })
     const { failures } = evaluateTestPolicy(changes)
     expect(failures).toContain('kept.test.ts was deleted')
+    expect(failures).toContain(stopped + ' was deleted')
+    expect(failures).toContain(ignored + ' was deleted')
     expect(failures.some(reason => reason.includes('zero expect/assert calls'))).toBe(true)
   })
 
-  it('TestAuthorService instructs behavioral assertions and rejects plans with internal relative vi.mock or assertionless it blocks', async () => {
-    const task = {
-      id: 'task', title: 'Login', details: 'Check login', status: 'running', agent: 'claude',
-      conversationId: '00000000-0000-4000-8000-000000000001',
-      repos: [{ path: '/code', worktreePath: null, branch: null, startRef: null, start: null }], dependsOn: []
-    } as unknown as Task
-    const conv = { id: '00000000-0000-4000-8000-000000000002' } as unknown as Conversation
+  it('rejects weakened replacement suites independently of their filename', async () => {
+    const { evaluateTestPolicy } = await loadSelfTestPolicy()
+    const compare = (afterText: string) => evaluateTestPolicy([{
+      status: 'M', file: 'gate.test.ts',
+      beforeText: "it('opens', () => expect(open()).toBe(true))", afterText
+    }]).failures
+    expect(compare('')).not.toEqual([])
+    expect(compare("it.skip('opens', () => expect(open()).toBe(true))")).not.toEqual([])
+    expect(compare("it('opens', () => open())")).not.toEqual([])
+    expect(compare("vi." + "mock('./gate'); it('opens', () => expect(open()).toBe(true))")).not.toEqual([])
+    expect(compare("it('restores', () => expect(reopen()).toBe(true))")).toEqual([])
+  })
 
-    const makeChats = (plan: HiddenTestPlan) => {
-      const sent: string[] = []
-      const chats = {
-        create: async () => conv,
-        continue: async () => conv,
-        send: async (_id: string, message: string) => { sent.push(message) },
-        chatPage: () => ({ items: [] }),
-        waitForTurn: async () => true,
-        messages: () => [{ role: 'assistant', complete: true, text: JSON.stringify(plan) }],
-        stop: async () => {}
-      } as unknown as Pick<ConversationService, 'create' | 'continue' | 'send' | 'chatPage' | 'messages' | 'stop' | 'waitForTurn'>
-      return { chats, sent }
+  it('rejects additional skipped tests or suites while the existing tests still pass', async () => {
+    const { evaluateTestPolicy } = await loadSelfTestPolicy()
+    const beforeText = "it('runs', () => expect(open()).toBe(true))\n"
+    const failures = (extra: string) => evaluateTestPolicy([{
+      status: 'R', file: 'replacement.test.ts', beforeText, afterText: beforeText + extra
+    }]).failures
+    for (const added of [
+      "it.skip('later', () => expect(open()).toBe(true))",
+      "test.todo('pending')",
+      "describe.skip('group', () => { it('nested', () => expect(open()).toBe(true)) })",
+      "describe.todo('future group')",
+      "it.skip.each([1,2])('case', number => expect(number).toBeDefined())"
+    ]) {
+      expect(failures(added)).toContain('replacement.test.ts: 0 → 1 skipped')
     }
-
-    const relMock = ['vi.', 'mock', "('./service', () => ({}))"].join('')
-    const withRelativeMock = makeChats({
-      command: 'pnpm test',
-      files: [{ path: 'tests/a.test.ts', content: `${relMock}\nit('works', () => { expect(1).toBe(1) })` }],
-      note: 'mocked',
-      timeoutMs: 60_000
-    })
-    expect(await new TestAuthorService(withRelativeMock.chats).author(task)).toBeNull()
-    expect(withRelativeMock.sent[0]).toContain('vi.mock')
-    expect(withRelativeMock.sent[0]).toContain('expect / assert')
-
-    const withNoAssert = makeChats({
-      command: 'pnpm test',
-      files: [{ path: 'tests/a.test.ts', content: `it('empty', () => { const a = 1 })` }],
-      note: 'empty',
-      timeoutMs: 60_000
-    })
-    expect(await new TestAuthorService(withNoAssert.chats).author(task)).toBeNull()
-
-    const validPlan: HiddenTestPlan = {
-      command: 'pnpm test',
-      files: [{ path: 'tests/a.test.ts', content: `it('works', () => { expect(1).toBe(1) })` }],
-      note: 'real test',
-      timeoutMs: 60_000
-    }
-    const valid = makeChats(validPlan)
-    expect(await new TestAuthorService(valid.chats).author(task)).toEqual(validPlan)
+    expect(failures("// describe.skip('example')\nconst example = \"test.todo('documented')\"")).toEqual([])
   })
 })

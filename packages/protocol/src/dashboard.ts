@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentKind } from './task'
+import { AgentKind } from './agent'
 import { SmallModelStats } from './model-cost'
 
 // Days count as the client's calendar days, which is why it names its time zone.

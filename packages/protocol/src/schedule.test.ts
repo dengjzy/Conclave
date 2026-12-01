@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkAutoRun, limitOf, ScheduledRunList } from './schedule'
-import { Task } from './task'
+import { RequestedTarget, isScheduleOpen, limitOf, ScheduledRunList } from './schedule'
 
 const run = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -17,24 +16,25 @@ const run = {
   settledAt: null
 }
 
-describe('checkAutoRun', () => {
-  const ready = () => Task.parse({ id: 'next', title: 'Next', details: '', status: 'pending', repos: [{ path: '/code/app', worktreePath: null, branch: null }], agent: 'claude', dependsOn: ['first'], createdAt: 0, updatedAt: 0 })
-
-  it('can arm a pending task, including one with a saved planning conversation', () => {
-    expect(checkAutoRun(ready())).toBeNull()
-    expect(checkAutoRun({ ...ready(), conversationId: 'planning' })).toBeNull()
+describe('v19 queue targets', () => {
+  it('permits a new conversation message but leaves quota resumes to core', () => {
+    expect(RequestedTarget.parse({ kind: 'conversation', conversationId: run.id, text: ' resume ' }).text).toBe('resume')
+    expect(RequestedTarget.safeParse({ kind: 'resume', conversationId: run.id, stageId: 's', itemId: 'limit' }).success).toBe(false)
   })
 
-  it('requires dependencies, a project, and an unattended Agent', () => {
-    expect(checkAutoRun({ ...ready(), dependsOn: [] })).toBe('missing-dependencies')
-    expect(checkAutoRun({ ...ready(), repos: [] })).toBe('missing-repo')
-    expect(checkAutoRun({ ...ready(), agent: null })).toBe('missing-agent')
-    expect(checkAutoRun({ ...ready(), agent: 'cursor' })).toBe('agent-unattended-unsupported')
-    expect(checkAutoRun({ ...ready(), squadId: 'squad' })).toBe('squad-schedule-unsupported')
+  it('rejects new legacy targets while reading historic entries', () => {
+    expect(RequestedTarget.safeParse(run.target).success).toBe(false)
+    expect(RequestedTarget.safeParse({ kind: 'routine', routineId: run.id }).success).toBe(false)
+    expect(ScheduledRunList.parse([run])[0]?.target).toEqual(run.target)
+    expect(RequestedTarget.safeParse({ kind: 'conversation', conversationId: 'task-id', text: '' }).success).toBe(false)
+    expect(RequestedTarget.safeParse({ kind: 'conversation', conversationId: run.id, text: 'x'.repeat(100001) }).success).toBe(false)
   })
 
-  it.each(['running', 'review', 'done', 'abandoned'] as const)('does not arm a %s task', (status) => {
-    expect(checkAutoRun({ ...ready(), status })).toBe('not-pending')
+  it('keeps only waiting and starting schedules open', () => {
+    expect(isScheduleOpen({ status: 'waiting' })).toBe(true)
+    expect(isScheduleOpen({ status: 'starting' })).toBe(true)
+    expect(isScheduleOpen({ status: 'started' })).toBe(false)
+    expect(isScheduleOpen({ status: 'cancelled' })).toBe(false)
   })
 
   it('keeps the automatic trigger when reading queue rows from core', () => {

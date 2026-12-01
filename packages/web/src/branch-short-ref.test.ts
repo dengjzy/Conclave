@@ -1,36 +1,21 @@
-import { describe, expect, it } from 'vitest'
-import type { RepoStartOptions } from '@conclave/protocol'
-import { fallbackText, pickedText, shortRef } from './task-starts'
+import { expect, it } from 'vitest'
+import { shortRef } from './git-refs'
 
-const option = (overrides: Partial<RepoStartOptions> = {}): RepoStartOptions => ({
-  path: '/code/app',
-  git: true,
-  current: 'feature/login',
-  fallback: 'refs/remotes/origin/main',
-  stacked: false,
-  refs: [],
-  ...overrides
+it("renders local branches without the heads prefix", () => {
+  expect(shortRef('refs/heads/main')).toBe('main')
+  expect(shortRef('refs/heads/release/v2')).toBe('release/v2')
+  expect(shortRef('refs/heads/candidate-2')).toBe('candidate-2')
 })
-const nobody = () => undefined
 
-describe('task starts in words', () => {
-  it('names branches as git does on the command line', () => {
-    expect(shortRef('refs/heads/release/2.4')).toBe('release/2.4')
-    expect(shortRef('refs/remotes/origin/main')).toBe('origin/main')
-    expect(shortRef('HEAD')).toBe('HEAD')
-  })
+it("keeps the remote namespace in branch choices", () => {
+  expect(shortRef('refs/remotes/origin/main')).toBe('origin/main')
+  expect(shortRef('refs/remotes/team/feature/v2')).toBe('team/feature/v2')
+  expect(shortRef('refs/remotes/upstream/HEAD')).toBe('upstream/HEAD')
+})
 
-  it('says what starts the branch when nothing is picked', () => {
-    expect(fallbackText(option(), nobody)).toEqual({ ref: 'origin/main', says: 'origin 的默认分支，开始前先拉取' })
-    expect(fallbackText(option({ fallback: 'refs/heads/conclave/5e1a-api', stacked: true }), (branch) => (branch === 'conclave/5e1a-api' ? '登录接口' : undefined)))
-      .toEqual({ ref: 'conclave/5e1a-api', says: '依赖任务「登录接口」的分支' })
-    expect(fallbackText(option({ fallback: null }), nobody)).toEqual({ ref: 'feature/login', says: '没有 origin 的默认分支，用项目当前的分支' })
-  })
-
-  it('shows what was picked, and that a remote branch is fetched first', () => {
-    expect(pickedText({ startRef: null }, option(), nobody)).toEqual({ ref: 'origin/main', says: '默认' })
-    expect(pickedText({ startRef: 'HEAD' }, option(), nobody)).toEqual({ ref: 'feature/login', says: '项目当前的分支' })
-    expect(pickedText({ startRef: 'refs/heads/release/2.4' }, option(), nobody)).toEqual({ ref: 'release/2.4', says: null })
-    expect(pickedText({ startRef: 'refs/remotes/origin/hotfix' }, option(), nobody)).toEqual({ ref: 'origin/hotfix', says: '开始前先拉取' })
-  })
+it("retains refs outside heads and remotes unchanged", () => {
+  expect(shortRef('HEAD')).toBe('HEAD')
+  expect(shortRef('main')).toBe('main')
+  expect(shortRef('refs/tags/release')).toBe('refs/tags/release')
+  expect(shortRef('refs/conclave/checkpoints/chat')).toBe('refs/conclave/checkpoints/chat')
 })

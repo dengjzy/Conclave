@@ -1,6 +1,9 @@
 # Autonomy
 
-This is the current scheme. It replaces the per-phase P0–P14 notes.
+> This document describes the protocol 18 engine. The [architecture](ARCHITECTURE.md#2-空间事项与工作流) describes the current Matter workflows, approvals and retries.
+
+
+
 
 ## The pieces
 

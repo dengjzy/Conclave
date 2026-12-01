@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MESSAGES } from './shared/messages'
 import { getLocale, localized, messageSearchText, setLocale, t, tr, useLocale } from './i18n'
-import { STATUS_LABEL, chatDayAndTime, reasonText } from './labels'
+import { chatDayAndTime, reasonText } from './labels'
 import { compact } from './stat-format'
-import { ROUTINE_TEMPLATES } from './routine-templates'
+import { WORKBENCH_PRESETS } from '@conclave/protocol'
 
 const PLURAL = /\{(\w+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g
 const fields = (text: string) => [...new Set([...text.replace(PLURAL, '{$1}').matchAll(/\{(\w+)\}/g)].map((match) => match[1]))].sort()
@@ -49,7 +49,7 @@ describe('live language changes', () => {
     expect(table).toBe(tableReference)
     expect(Object.entries(table)).toEqual([['pending', 'Pending']])
     expect([...list]).toEqual(['Pending'])
-    expect(STATUS_LABEL.pending).toBe('Pending')
+    expect(reasonText('missing-repo', '')).toBe('Add a project first')
     setLocale('zh-CN')
     expect(list[0]).toBe('未执行')
   })
@@ -77,9 +77,9 @@ describe('live language changes', () => {
   })
 
   it('keeps template instructions independent of display language', () => {
-    const instructions = ROUTINE_TEMPLATES.map((template) => template.text)
+    const stages = WORKBENCH_PRESETS.map(preset => preset.stages)
     setLocale('en')
-    expect(ROUTINE_TEMPLATES[0]?.title).toBe('Daily code review')
-    expect(ROUTINE_TEMPLATES.map((template) => template.text)).toEqual(instructions)
+    expect(WORKBENCH_PRESETS[0]?.id).toBe('general')
+    expect(WORKBENCH_PRESETS.map(preset => preset.stages)).toEqual(stages)
   })
 })

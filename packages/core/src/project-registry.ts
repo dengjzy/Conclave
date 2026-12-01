@@ -5,7 +5,7 @@ import { normalizeRepoPath } from './workspace'
 const RECENT_LIMIT = 50
 
 // The projects tasks and conversations have used, most recent first, offered again when
-// picking one. Rows live in known_repos, which TaskStore's migrations create and seed.
+// picking one. Rows live in known_repos, which the core database migrations create and seed.
 export class ProjectRegistry {
   private readonly db: DatabaseSync
 

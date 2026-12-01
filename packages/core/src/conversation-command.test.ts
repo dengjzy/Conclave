@@ -69,31 +69,30 @@ describe('chatCommand', () => {
     expect(chatCommand('cursor', null, false, null).args).toEqual(['acp'])
   })
 
-  it('gives each agent the user\'s vault as its own folder, writable where the stage may write, and says where it is', () => {
-    const vault = { path: '/notes/vault', write: true }
-    const claude = chatCommand('claude', 's', false, null, ['/code/web'], { knowledgeBase: vault }).args
+  it('passes project roots, read-only references and workflow instructions independently', () => {
+    const instructions = 'Review /notes/vault'
+    const claude = chatCommand('claude', 's', false, null, ['/code/web', '/notes/vault'], { instructions }).args
     expect(claude).toEqual(expect.arrayContaining(['--add-dir', '/code/web', '--add-dir', '/notes/vault', '--append-system-prompt', expect.stringContaining('/notes/vault')]))
     expect(claude).not.toContain('--allowedTools')
-    // Where it may not write, the vault is readable without asking, and not a working folder.
-    const fenced = chatCommand('claude', 's', false, null, [], { planOnly: { dirs: ['/code/app'] }, knowledgeBase: { ...vault, write: false } }).args
+    const fenced = chatCommand('claude', 's', false, null, [], { planOnly: { dirs: ['/code/app'] }, references: ['/notes/vault'], instructions }).args
     expect(fenced).not.toContain('--add-dir')
     expect(fenced[fenced.indexOf('--allowedTools') + 1]).toContain('Read(//notes/vault/**)')
     expect(fenced).toEqual(expect.arrayContaining(['--append-system-prompt', expect.stringContaining('/notes/vault')]))
     // Codex hears of it in its config; the root itself goes with each turn.
-    expect(chatCommand('codex', null, false, null, [], { knowledgeBase: vault }).args).toEqual(['app-server', '-c', expect.stringMatching(/^developer_instructions=".*\/notes\/vault.*"$/)])
-    expect(chatCommand('cursor', null, false, null, ['/code/web'], { knowledgeBase: vault }).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/notes/vault', 'acp'])
-    expect(chatCommand('cursor', null, false, null, [], { knowledgeBase: { ...vault, write: false } }).args).toEqual(['acp'])
+    expect(chatCommand('codex', null, false, null, [], { instructions }).args).toEqual(['app-server', '-c', expect.stringMatching(/^developer_instructions=".*\/notes\/vault.*"$/)])
+    expect(chatCommand('cursor', null, false, null, ['/code/web', '/notes/vault'], { instructions }).args).toEqual(['--add-dir', '/code/web', '--add-dir', '/notes/vault', 'acp'])
+    expect(chatCommand('cursor', null, false, null, [], { references: ['/notes/vault'] }).args).toEqual(['acp'])
     // Without one, nothing changes.
     expect(chatCommand('claude', 's', false, null, []).args).not.toContain('--append-system-prompt')
   })
 
-  it('does not inject a system prompt for Conclave MCP tools alone, only when vault or instructions are present', () => {
+  it('does not inject a system prompt for Conclave MCP tools alone, only when instructions are present', () => {
     const mcp = { command: 'node', args: ['mcp.mjs'] }
     expect(chatCommand('claude', 's', false, null, [], { mcp }).args).not.toContain('--append-system-prompt')
     expect(chatCommand('claude', 's', false, null, [], { mcp }).args[chatCommand('claude', 's', false, null, [], { mcp }).args.indexOf('--allowedTools') + 1]).not.toContain('user_todo')
     expect(chatCommand('codex', null, false, null, [], { mcp }).args.join(' ')).not.toContain('developer_instructions')
-    const vault = { path: '/notes/vault', write: true }
-    const claude = chatCommand('claude', 's', false, null, [], { mcp, knowledgeBase: vault }).args
+    const instructions = 'Review /notes/vault'
+    const claude = chatCommand('claude', 's', false, null, [], { mcp, instructions }).args
     expect(claude.filter((arg) => arg === '--append-system-prompt')).toHaveLength(1)
     expect(claude[claude.indexOf('--append-system-prompt') + 1]).toContain('/notes/vault')
     expect(claude[claude.indexOf('--append-system-prompt') + 1]).not.toContain('user_todo')
@@ -109,11 +108,10 @@ describe('chatCommand', () => {
   })
 
   it.each(['markdown', 'obsidian'] as const)('passes %s instructions to Claude and Codex without changing folder access', (kind) => {
-    const base = { path: '/notes', write: true, kind }
     const format = kind === 'markdown' ? '普通 Markdown' : 'Obsidian Markdown'
-    const claude = chatCommand('claude', null, false, null, [], { knowledgeBase: base }).args
+    const claude = chatCommand('claude', null, false, null, ['/notes'], { instructions: format }).args
     expect(claude).toEqual(expect.arrayContaining(['--add-dir', '/notes', '--append-system-prompt', expect.stringContaining(format)]))
-    const codex = chatCommand('codex', null, false, null, [], { knowledgeBase: base }).args
+    const codex = chatCommand('codex', null, false, null, ['/notes'], { instructions: format }).args
     expect(codex).toEqual(['app-server', '-c', expect.stringContaining(format)])
   })
 

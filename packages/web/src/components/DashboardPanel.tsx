@@ -1,10 +1,8 @@
 import { getLocale, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { TASK_STATUSES, type DashboardStats } from '@conclave/protocol'
+import { type DashboardStats } from '@conclave/protocol'
 import { perform, useCore } from '../core-store'
 import { DASHBOARD_RANGES, type DashboardRange } from '../dashboard-model'
-import { STATUS_LABEL } from '../labels'
-import { percent } from '../stat-format'
 import { ActivityHeatmap } from './ActivityHeatmap'
 import { DailyBars } from './DailyBars'
 import { DashboardKpis } from './DashboardKpis'
@@ -17,7 +15,6 @@ import { agentShares, useUsageHistory, type UsageDrill } from '../usage-report'
 import { RefreshIcon } from './icons'
 import { ModelBreakdown } from './ModelBreakdown'
 import { Segmented } from './SettingsControls'
-import { StatusIcon } from './StatusIcon'
 
 const SOURCE_OPTIONS = localized(() => [
   { value: 'all', label: t('UsageAnalytics.all') }, { value: 'conclave', label: 'Conclave' }, { value: 'external', label: t('UsageAnalytics.external') }
@@ -43,40 +40,6 @@ function useDashboard(range: DashboardRange) {
   return { report, loading, load }
 }
 
-// What the tasks are now: the range does not apply, a task has no history of its statuses.
-function TaskStatuses() {
-  const tasks = useCore((s) => s.tasks)
-  const all = Object.values(tasks)
-  const counts = TASK_STATUSES.map((status) => ({ status, count: all.filter((task) => task.status === status).length }))
-  return (
-    <section className="dashboard-panel" aria-labelledby="dashboard-statuses">
-      <header className="dashboard-panel-header">
-        <h3 id="dashboard-statuses">{t('DashboardPanel.taskStatus')}</h3>
-        <span className="dashboard-panel-note">{tr('DashboardPanel.totalNow', { value1: all.length })}</span>
-      </header>
-      {all.length === 0 ? (
-        <p className="dashboard-empty muted">{t('DashboardPanel.noTasksYet')}</p>
-      ) : (
-        <>
-          <div className="dashboard-status-bar" aria-hidden="true">
-            {counts.map(({ status, count }) => count > 0 && <span key={status} data-status={status} style={{ flexGrow: count }} />)}
-          </div>
-          <ul className="dashboard-status-list">
-            {counts.map(({ status, count }) => (
-              <li key={status}>
-                <StatusIcon status={status} decorative />
-                <span>{STATUS_LABEL[status]}</span>
-                <span className="dashboard-status-count">{count}</span>
-                <span className="dashboard-status-share muted">{percent(count, all.length)}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
-  )
-}
-
 // What the page is narrowed to: an agent, then a model or an account of it.
 function DrillChip({ drill, onClear }: { drill: UsageDrill; onClear: () => void }) {
   const name = useAccountName()
@@ -90,7 +53,6 @@ function DrillChip({ drill, onClear }: { drill: UsageDrill; onClear: () => void 
   )
 }
 
-// The overview's 统计: the days before, as its 现在 is the work at hand.
 export function DashboardPanel() {
   const [range, setRange] = useState<DashboardRange>(7)
   const [drill, setDrill] = useState<UsageDrill>({})
@@ -148,7 +110,6 @@ export function DashboardPanel() {
           )}
           <div className="dashboard-row dashboard-row-wide">
             <DailyBars days={days} />
-            <TaskStatuses />
           </div>
           {spent && (
             <div className="dashboard-row dashboard-row-wide">

@@ -35,7 +35,7 @@ export type RpcClient = {
   failAll(error: Error): void
 }
 
-// Transport-agnostic so browser, Electron renderer and Node CLI share one client.
+// Browser and Node clients share framing and result validation.
 export function createRpcClient(send: (frame: string) => void): RpcClient {
   let nextId = 1
   const pending = new Map<number, Pending>()

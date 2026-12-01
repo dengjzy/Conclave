@@ -16,7 +16,7 @@ export type PiExtensionConfig = {
   servers: Record<string, PiMcpServer>
   // Folders no edit or write may touch, in any mode.
   noEdit: string[]
-  // Folders besides its own that acceptEdits lets it edit: the other projects, a vault it may write.
+  // Folders besides its own that acceptEdits lets it edit: the additional project roots.
   workDirs: string[]
   // MCP tools, as Pi names them, that plan and readOnly still allow.
   readTools: string[]

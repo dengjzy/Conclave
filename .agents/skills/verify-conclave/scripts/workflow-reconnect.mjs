@@ -1,3 +1,4 @@
+import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { openSync, closeSync } from 'node:fs'
@@ -23,7 +24,7 @@ async function until(probe, name) {
   } while (Date.now() < end)
   throw new Error('Timed out awaiting ' + name)
 }
-const fixture = await mkdtemp(path.join(os.tmpdir(), 'conclave-v71-fixture-'))
+const fixture = await mkdtemp(path.join(os.tmpdir(), 'conclave-v72-fixture-'))
 async function bootFromHistory() {
   try {
     const history = await seedHistory(fixture)
@@ -43,7 +44,7 @@ try {
   await sandbox('doctor', '--sandbox', sandboxFile)
   connection = await connectRpc(state.wsUrl)
   assert.ok(connection.features.includes('workflow-runs-v2'))
-  const imported = await readHistory(connection, history)
+  const imported = await readHistory(connection, history, state.home)
   const runs = await worker.start(connection, history.matter, until)
   const { id } = await connection.call('conversations.create', { agent: 'claude', projectPaths: [state.sampleRepo] })
   const items = []
@@ -82,8 +83,7 @@ try {
     {
       cwd: state.repoRoot,
       env: {
-        ...process.env,
-        CONCLAVE_HOME: state.home,
+        ...sandboxEnvironment(state.home),
         CONCLAVE_PORT: String(state.port),
         CONCLAVE_HOST: '127.0.0.1',
         PATH: path.join(state.scratchDir, 'bin') + path.delimiter + process.env.PATH,
@@ -123,13 +123,13 @@ try {
   const page = await connection.call('conversations.watchChat', { id })
   assert.equal(page.items.filter((i) => i.kind === 'assistant' && i.text === 'before/gap/after').length, 1)
   assert.equal(page.items.filter((i) => i.kind === 'user' && i.text === 'verify-workflow-reconnect').length, 1)
-  assert.deepEqual(await readHistory(connection, history), imported)
+  assert.deepEqual(await readHistory(connection, history, state.home), imported)
   const recovered = await worker.finish(connection, runs, until)
   await writeFile(
     path.join(evidence, 'reconnect.json'),
     JSON.stringify({ id, imported, recovered, deltas, items: page.items }, null, 2)
   )
-  console.log('workflow-reconnect: ok · v71 history · lost PUT · exclusive board · before/gap/after · ' + evidence)
+  console.log('workflow-reconnect: ok · v71 history + v72 delta → v73 archive · lost PUT · exclusive board · before/gap/after · ' + evidence)
 } finally {
   connection?.close()
   await worker?.close()

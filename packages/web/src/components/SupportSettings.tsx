@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { PROJECT_GITHUB_URL } from '@conclave/protocol'
 import { t } from '../i18n'
-import { ProjectStarSettings } from './ProjectStarSettings'
 import { SettingsRow } from './SettingsControls'
 import { CheckIcon, CopyIcon } from './icons'
 
@@ -32,7 +31,6 @@ export function SupportSettings() {
   }
 
   return <>
-    <ProjectStarSettings />
     <SettingsRow label={t('SupportSettings.share')} description={<>
       {t('SupportSettings.shareDescription')}
       <span className="support-share-status" role="status" aria-atomic="true" data-error={result === 'error' || undefined}>

@@ -680,7 +680,6 @@ export class RunEngine {
         deferStart: true,
         referencePaths: workspace.references
       },
-      null,
       id
     )
     await this.chats.submit(id, { ref: step.id, text: instruction })

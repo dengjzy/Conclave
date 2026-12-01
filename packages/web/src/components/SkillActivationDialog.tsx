@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, type AgentKind, type SkillActivation, type SkillRef, type SkillRepo } from '@conclave/protocol'
+import {
+  AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, type AgentKind, type SkillRepo,
+  type SkillActivation
+} from '@conclave/protocol'
 import { perform } from '../core-store'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
@@ -8,12 +11,12 @@ import { Segmented, SettingsRow } from './SettingsControls'
 
 const takers = AGENT_KINDS.filter((kind) => agentDescriptor(kind).capabilities.skills)
 
-export function SkillActivationDialog({ repo, repos, fallback, onClose, onManage }: { repo: SkillRepo; repos: readonly SkillRepo[]; fallback: readonly SkillRef[]; onClose: () => void; onManage: (id: string) => void }) {
+export function SkillActivationDialog({ repo, repos, onClose, onManage }: { repo: SkillRepo; repos: readonly SkillRepo[]; onClose: () => void; onManage: (id: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const [draft, setDraft] = useState<SkillActivation>(() => repo.activation ?? { mode: 'selected', skills: activatedSkillNames(repo, fallback), agents: null })
+  const [draft, setDraft] = useState<SkillActivation>(() => repo.activation ?? { mode: 'selected', skills: activatedSkillNames(repo), agents: null })
   const [saving, setSaving] = useState(false)
-  const effective = repos.map((each) => each.id === repo.id ? { ...each, activation: draft } : each.activation ? each : { ...each, activation: { mode: 'selected' as const, skills: activatedSkillNames(each, fallback), agents: null } })
+  const effective = repos.map((each) => each.id === repo.id ? { ...each, activation: draft } : each)
   const conflicts = skillNameConflicts(effective, takers).filter((conflict) => conflict.repos.includes(repo.id))
   const usable = repo.skills.filter((skill) => skill.problem === null)
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close() }, [])

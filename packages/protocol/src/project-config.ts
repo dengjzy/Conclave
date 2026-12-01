@@ -36,3 +36,5 @@ export function tidyProjectConfig(config: ProjectConfig): ProjectConfig {
 export function projectRunsCommands(config: ProjectConfig): boolean {
   return Boolean(config.setup || config.check)
 }
+
+export const PROJECT_GITHUB_URL = 'https://github.com/dengjzy/Conclave'

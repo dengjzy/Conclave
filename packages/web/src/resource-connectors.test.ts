@@ -1,59 +1,39 @@
-import { describe, expect, it } from 'vitest'
-import type { SourceDescriptor, SourceInbox, SourceIssue } from '@conclave/protocol'
-import { activeInboxes, inboxTab, investigationProjects, rememberInvestigationProjects } from './source-inboxes'
+import { resource } from '../test/workbench-fixture'
+import { expect, it } from 'vitest'
+import { ResourceInput } from '@conclave/protocol'
 
-const issue = (key: string): SourceIssue => ({
-  key, title: key, url: `https://demo.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null
-})
-const inbox = (provider: string, instance: string, overrides: Partial<SourceInbox> = {}): SourceInbox => ({
-  provider, instance, active: true, items: [], dismissed: [], refreshedAt: 1, refreshing: false, problem: null, ...overrides
-})
-const source = (provider: string, name: string, instances: string[]): SourceDescriptor => ({
-  provider,
-  name,
-  settings: [],
-  instances: instances.map((instance) => ({
-    instance, enabled: true, settings: {}, credential: { configured: true, source: 'store', account: null }
-  }))
+it('preserves a database MCP endpoint', () => {
+  const original = resource
+  const invalid = ResourceInput.safeParse({ ...original, connector: { mcpHttpUrl: 'intranet' } })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('connector.mcpHttpUrl')
+  const corrected = ResourceInput.parse({ ...original, connector: { mcpHttpUrl: 'https://db.local/mcp' } })
+  expect(corrected).toMatchObject({ connector: { mcpHttpUrl: 'https://db.local/mcp' } })
 })
 
-describe('source inboxes', () => {
-  const sources = [source('jira', 'Jira', ['default']), source('github', 'GitHub', ['default', 'reviews']), source('zentao', '禅道', ['default'])]
-
-  it('lists the active inboxes in source order, naming instances past the default', () => {
-    const active = activeInboxes(sources, {
-      'github/reviews': inbox('github', 'reviews'),
-      'github/default': inbox('github', 'default'),
-      'jira/default': inbox('jira', 'default'),
-      'zentao/default': inbox('zentao', 'default', { active: false })
-    })
-    expect(active.map(({ key, name }) => [key, name])).toEqual([
-      ['jira/default', 'Jira'],
-      ['github/default', 'GitHub'],
-      ['github/reviews', 'GitHub · reviews']
-    ])
-    expect(activeInboxes(null, {})).toEqual([])
-  })
-
-  it('keeps the tab asked for, else opens the first with work waiting, else the first', () => {
-    const active = activeInboxes(sources, {
-      'jira/default': inbox('jira', 'default'),
-      'github/default': inbox('github', 'default', { items: [issue('acme/widgets#1')] })
-    })
-    expect(inboxTab(active, 'jira/default')).toBe('jira/default')
-    expect(inboxTab(active, null)).toBe('github/default')
-    expect(inboxTab(active, 'github/gone')).toBe('github/default')
-    expect(inboxTab(active.slice(0, 1), null)).toBe('jira/default')
-    expect(inboxTab([], 'jira/default')).toBeNull()
-  })
+it('requires a nonempty sync command vector', () => {
+  const original = resource
+  const invalid = ResourceInput.safeParse({ ...original, connector: { syncCommand: [] } })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('connector.syncCommand')
+  const corrected = ResourceInput.parse({ ...original, connector: { syncCommand: ['catalog', 'sync'] } })
+  expect(corrected).toMatchObject({ connector: { syncCommand: ['catalog', 'sync'] } })
 })
 
-describe('investigation projects', () => {
-  it('remembers per inbox where its issues were last looked into', () => {
-    expect(investigationProjects('github/default')).toEqual([])
-    rememberInvestigationProjects('github/default', ['/code/app', '/code/lib'])
-    rememberInvestigationProjects('jira/default', ['/code/api'])
-    expect(investigationProjects('github/default')).toEqual(['/code/app', '/code/lib'])
-    expect(investigationProjects('jira/default')).toEqual(['/code/api'])
-  })
+it('validates read-only tool names', () => {
+  const original = resource
+  const invalid = ResourceInput.safeParse({ ...original, connector: { readOnlyRules: [{ tool: '' }] } })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('connector.readOnlyRules.0.tool')
+  const corrected = ResourceInput.parse({ ...original, connector: { readOnlyRules: [{ tool: 'list_tables', strictArgs: true }] } })
+  expect(corrected).toMatchObject({ connector: { readOnlyRules: [{ tool: 'list_tables', strictArgs: true }] } })
+})
+
+it('requires nonempty MCP stdio executables', () => {
+  const original = resource
+  const invalid = ResourceInput.safeParse({ ...original, connector: { mcpStdio: { command: '', args: [] } } })
+  expect(invalid.success).toBe(false)
+  expect(invalid.error?.issues[0]?.path.join('.')).toBe('connector.mcpStdio.command')
+  const corrected = ResourceInput.parse({ ...original, connector: { mcpStdio: { command: 'db-mcp', args: ['--read-only'] } } })
+  expect(corrected).toMatchObject({ connector: { mcpStdio: { command: 'db-mcp', args: ['--read-only'] } } })
 })

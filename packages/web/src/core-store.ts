@@ -1,183 +1,77 @@
-import type { AgentSmokeTestResult } from '@conclave/protocol'
+import type { InspectorTab } from './components/Inspector'
+import type { ChatEdit, InspectorFile } from './inspector-file'
 import { mergeCliStatuses } from './agent-cli-state'
-import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, isHelper, usageAccount, type AgentAccounts } from '@conclave/protocol'
-import { useEffect, useMemo, useState } from 'react'
-import { create } from 'zustand'
+import { t } from './i18n'
 import {
-  RpcError,
-  USAGE_WINDOW_KINDS,
-  connectRpc,
-  coreUrl,
-  type AgentCliStatus,
-  type AgentKind,
-  type AgentUsage,
-  type ResetCreditOutcome,
-  type LoginNotice,
-  type LoginPrompt,
-  type RpcConnection,
-  type Routine,
-  type RpcParams,
-  type SourceDescriptor,
-  type SourceInbox,
-  type SourceProblem,
-  type Task,
-  type Terminal,
-  type TerminalCommand,
-  type SavedChatCommand,
-  type SkillRepo,
-  type McpServer,
-  type ModelProvider,
-  type Conversation,
-  type ConversationConfiguration,
-  type ComputerAwakeStatus,
-  type ChatSettings,
-  type Environment,
-  type ScheduledRun,
-  type WorkbenchSpace,
-  type WorkbenchTemplate,
-  type InstalledWorkbenchExtension,
-  spaceIdOf
+  accountsSupported, activeAccount, isHelper, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
+  coreUrl, spaceIdOf, WorkbenchSpaceV2, type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
+  type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
+  type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
+  type ModelProvider, type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
+  type Environment, type ScheduledRun, type Conversation, type Matter, type WorkRun, type Resource,
+  type WorkflowDefinition, type TriggerRule, type Node, type NodeLease
 } from '@conclave/protocol'
+import { useMemo } from 'react'
+import { create } from 'zustand'
+
 import {
-  FALLBACK_DEFAULT_SPACE,
-  FALLBACK_GENERAL_TEMPLATE,
-  filterConversationsForSpace,
-  filterTaskMapForSpace,
-  resolveActiveSpace,
-  resolveSpaceTemplate
-} from './workbench-filter'
+  canSplit, closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes
+} from './conversation-split'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
 import { usePreferences } from './preferences'
-import { closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes } from './conversation-split'
-import { activeInboxes, inboxKey } from './source-inboxes'
-import type { InspectorTab } from './components/Inspector'
-import type { ChatEdit, InspectorFile } from './inspector-file'
 import { resolveCoreEndpoint } from './core-endpoint'
 import { reasonText } from './labels'
 import { askProjectTrust } from './project-trust'
 import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
 import { exclusivePanels } from './side-panels'
-import { actionableItems, type ActionableItem } from './attention'
-import { overview, type Overview } from './overview'
-import { attentionSummaryMode, fetchAttentionSummaries, replaySummaryChanges, type AttentionSummaryMode } from './attention-summaries'
-
-export type OverviewFilter = null | 'mine' | 'running' | 'next' | 'unread'
-export type OverviewPane = 'now' | 'stats'
-export type RoutinesTab = 'workflows' | 'routines' | 'schedules'
-export type WorkbenchActionTarget = { kind: 'preset' | 'capability'; id: string }
+import { filterConversationsForSpace } from './workbench-filter'
+import { replaySummaryChanges } from './attention-summaries'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
+export type Section = 'matters' | 'conversations'
 
-// What the right-hand pane shows for the selected task.
-// terminal: a task's agent in a terminal · chat: a task started in the chat view, in its chat
-export type TaskView = 'detail' | 'chat'
-export type Section = 'tasks' | 'conversations'
-
-// A sign-in this window started. The flow lives in core and ends if the connection drops.
-export type LoginState = {
-  provider: string
-  instance: string
-  name: string
-  flowId: string
-  prompt: { promptId: string; prompt: LoginPrompt } | null
-  notices: LoginNotice[]
-  // Set once core reports the flow finished.
-  result: { account: string | null; problem: SourceProblem | null } | null
+const initialSpace = WorkbenchSpaceV2.parse({ id: 'default', name: '通用工作台', createdAt: 0, updatedAt: 0 })
+const emptySpaceData = {
+  matters: Array<Matter>(), runs: Array<WorkRun>(), workflows: Array<WorkflowDefinition>(), resources: Array<Resource>(),
+  triggers: Array<TriggerRule>(), nodes: Array<Node>(), leases: Array<NodeLease>()
 }
 
-export type CoreState = {
+export type CoreState = typeof emptySpaceData & {
+  spaces: WorkbenchSpaceV2[]
+  selectedMatterId: string | null
+  newMatterOpen: boolean
+  workbenchDialogOpen: boolean
+  editingSpaceId: string | null
+  workflowRevision: number
   connection: ConnectionState
   rpc: RpcConnection | null
-  tasks: Record<string, Task>
   conversations: Record<string, Conversation>
-  // Conversations whose turn finished while the user was elsewhere, until they look.
   unseen: Readonly<Record<string, true>>
   section: Section
   selectedConversationId: string | null
-  // The page a new conversation starts from while chats are the default (see ConversationDraft).
   conversationDraft: boolean
   conversationDraftKey: string
-  // Bumped when a flow changes; a task inspector reads its flow again on this.
-  flowsRevision: number
-  // The projects the new-conversation page was last asked to start with; a new object each time, so
-  // asking again applies again.
   conversationDraftProjects: { paths: readonly string[] } | null
-  // The inbox issue the new conversation is to look into; null for an ordinary one.
-  conversationDraftIssue: DraftIssue | null
-  // A fresh settings snapshot; its key also keeps this composer's input separate from other drafts.
   conversationDraftFrom: { key: string; title: string; configuration: ConversationConfiguration } | null
-  selectedId: string | null
-  taskAction: (WorkbenchActionTarget & { taskId: string }) | null
-  view: TaskView
-  // The inspector beside a task's terminal or chat, kept open from one task to the next, on the
-  // tab last shown; a chat task's plan tab shows taskInspectorPlan (an item key; null: the newest).
-  inspectorOpen: boolean
-  taskInspectorTab: InspectorTab
-  taskInspectorPlan: string | null
-  // A conversation's, which the user opens, or a plan the agent proposes; on the tab last shown.
   conversationInspectorOpen: boolean
   conversationInspectorTab: InspectorTab
-  // The plan its plan tab shows, by item key; null for the newest.
   conversationPlan: string | null
   gitRevision: number
   inspectorFile: InspectorFile | null
-  // A turn's edit a chat should bring into view; seq tells a repeat of the same one apart.
   chatReveal: (ChatEdit & { seq: number }) | null
   awake: ComputerAwakeStatus | null
-  // How chats run, as core keeps them; null until core says, or on a core without them.
   chatSettings: ChatSettings | null
-  // What core found of git and the agent CLIs; null until it says, or on a core that does not look.
   agentCli: Partial<Record<AgentKind, AgentCliStatus>>
   environment: Environment | null
-  newTaskOpen: boolean
-  // What the new task dialog starts from when it opens on a task already begun, as the board's quick add hands over.
-  newTaskDraft: NewTaskDraft | null
-  taskLaunchId: string | null
-  // Tasks whose start this window is waiting on: their chat shows that it is coming.
-  startingTasks: readonly string[]
   settingsOpen: boolean
-  // Which settings section to show when settings open; null keeps the first.
   settingsSection: string | null
-  // The source inbox takes the right-hand pane instead of a task.
-  inboxOpen: boolean
-  // The inbox tab last shown, as an inboxKey; the tabs appear once two sources are signed in.
-  inboxTab: string | null
-  // So does the page of worktrees, over whatever else was shown there.
-  worktreesOpen: boolean
-  // And the page of what runs later: its routines, or its reservations (预约).
-  routinesOpen: boolean
-  routinesTab: RoutinesTab
-  // The routines as core keeps them, each with how many of its runs the user has yet to look at;
-  // empty on a core without them.
-  routines: Routine[]
-  overviewOpen: boolean
-  // The getting-started guide stands in the overview's place until anything else is opened.
-  guideOpen: boolean
-  // What the overview shows: the work now, or the stats of the days before.
-  overviewView: OverviewPane
-  overviewFilter: OverviewFilter
-  overviewScroll: number
-  attentionSummaryMode: AttentionSummaryMode | null
-  attentionSummaryLoading: boolean
-  attentionSummaryError: string | null
-  // What is scheduled to start later, open ones first in the order they go; empty from a core without.
   schedules: ScheduledRun[]
   error: string | null
-  // null until core answers usage.list; an older core without it leaves it null. Each agent's
-  // active account's reading; accountUsage holds every account's.
   usage: Partial<Record<AgentKind, AgentUsage>> | null
   accountUsage: AgentUsage[]
-  // The agents' accounts (Settings → 账号), on a core that keeps them.
   accounts: AgentAccounts | null
-  // The agent whose usage card to open, asked from outside the status bar (a quota notification);
-  // the status bar clears it once open.
   usageCardAgent: AgentKind | null
-  // null until core answers sources.list.
-  sources: SourceDescriptor[] | null
-  inboxes: Record<string, SourceInbox>
-  // Shells in the app's terminal panel, oldest first. The panel only hides them; they keep running.
   terminals: Terminal[]
   terminalPanelOpen: boolean
   terminalMaximized: boolean
@@ -185,52 +79,28 @@ export type CoreState = {
   portsMaximized: boolean
   filesPanelOpen: boolean
   filesMaximized: boolean
-  // Folders the user picked in the files panel over what they look at, while they still look at it
-  // (the context it was picked in); null to follow it.
   filesFolders: { scope: FileScope; context: string } | null
-  // The go-to-file box over the files panel's folders (⌘P).
   fileQuickOpen: boolean
-  // Top to bottom among the utility panels that are open; reopening one moves it to the end.
   utilityPanelOrder: UtilityPanelKind[]
   activeTerminalId: string | null
-  // Commands kept for the terminal panel, oldest first; empty from a core that keeps none.
   terminalCommands: TerminalCommand[]
-  // The user's own chat commands, oldest first; empty from a core that keeps none.
   chatCommands: SavedChatCommand[]
-  // The skills repositories core installed; empty from a core without a library.
   skillRepos: SkillRepo[]
-  // The user's MCP servers (Settings → MCP), on a core that keeps them.
   mcpServers: McpServer[]
-  // The user's model providers (Settings → 服务商), on a core that keeps them.
   modelProviders: ModelProvider[]
-  login: LoginState | null
-  spaces: WorkbenchSpace[]
-  extensions: InstalledWorkbenchExtension[]
-  templates: WorkbenchTemplate[]
-  workbenchDialogOpen: boolean
-  editingSpaceId: string | null
 }
 
 export const useCore = create<CoreState>()(() => ({
   connection: 'connecting',
   rpc: null,
-  tasks: {},
   conversations: {},
   unseen: {},
-  section: 'tasks',
+  section: 'matters',
   selectedConversationId: null,
   conversationDraft: false,
   conversationDraftKey: 'blank',
   conversationDraftProjects: null,
-  conversationDraftIssue: null,
   conversationDraftFrom: null,
-  flowsRevision: 0,
-  selectedId: null,
-  taskAction: null,
-  view: 'detail',
-  inspectorOpen: false,
-  taskInspectorTab: 'changes',
-  taskInspectorPlan: null,
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
   conversationPlan: null,
@@ -241,34 +111,14 @@ export const useCore = create<CoreState>()(() => ({
   chatSettings: null,
   agentCli: {},
   environment: null,
-  newTaskOpen: false,
-  newTaskDraft: null,
-  taskLaunchId: null,
-  startingTasks: [],
   settingsOpen: false,
   settingsSection: null,
-  inboxOpen: false,
-  inboxTab: null,
-  worktreesOpen: false,
-  routinesOpen: false,
-  routinesTab: 'routines',
-  overviewOpen: true,
-  guideOpen: false,
-  overviewView: 'now',
-  overviewFilter: null,
-  overviewScroll: 0,
-  attentionSummaryMode: null,
-  attentionSummaryLoading: true,
-  attentionSummaryError: null,
   schedules: [],
-  routines: [],
   error: null,
   usage: null,
   accountUsage: [],
   accounts: null,
   usageCardAgent: null,
-  sources: null,
-  inboxes: {},
   terminals: [],
   terminalPanelOpen: false,
   terminalMaximized: false,
@@ -285,67 +135,34 @@ export const useCore = create<CoreState>()(() => ({
   skillRepos: [],
   mcpServers: [],
   modelProviders: [],
-  login: null,
-  spaces: [FALLBACK_DEFAULT_SPACE],
-  templates: [FALLBACK_GENERAL_TEMPLATE],
-  extensions: [],
+  ...emptySpaceData,
+  spaces: [initialSpace],
+  selectedMatterId: null,
+  newMatterOpen: false,
   workbenchDialogOpen: false,
-  editingSpaceId: null
+  editingSpaceId: null,
+  workflowRevision: 0
 }))
 
-// One side of the room beside the content at a time: the terminal, ports or files panel, or an inspector.
 useCore.subscribe((next, previous) => {
   const patch = exclusivePanels(next, previous)
   if (patch) useCore.setState(patch)
 })
 
-// A started task opens on its chat until it is closed: that is where the work happens. One under
-// review opens with the inspector showing what the agent changed.
-export function selectTask(id: string | null, action?: WorkbenchActionTarget): void {
-  useCore.setState((s) => {
-    const task = id ? s.tasks[id] : undefined
-    if (action) {
-      const { space, template } = activeSpaceSnapshot(s)
-      if (!task || spaceIdOf(task) !== space.id || task.triage || task.archivedAt != null || task.status === 'abandoned') return s
-      const offered = action.kind === 'preset' ? template.workflows
-        : s.rpc?.features.includes('workbench-capability-runs') ? template.capabilityActions : undefined
-      if (!offered?.some((entry) => entry.id === action.id)) return s
-    }
-    const review = task?.status === 'review'
-    const chat = task?.conversationId && task.status !== 'done' && task.status !== 'abandoned'
-    return {
-      selectedId: id,
-      taskAction: action && id ? { ...action, taskId: id } : null,
-      inspectorFile: s.section === 'tasks' && s.selectedId === id ? s.inspectorFile : null,
-      section: 'tasks',
-      inboxOpen: false,
-      worktreesOpen: false,
-      routinesOpen: false,
-      overviewOpen: false,
-      settingsOpen: false,
-      view: chat && !action ? 'chat' : 'detail',
-      inspectorOpen: review || s.inspectorOpen
-    }
-  })
+export function selectMatter(id: string | null) {
+  useCore.setState({ selectedMatterId: id, section: 'matters', settingsOpen: false, newMatterOpen: false, selectedConversationId: null, conversationDraft: false, inspectorFile: null })
 }
 
-export function setTaskInspectorTab(tab: InspectorTab): void {
-  useCore.setState({ taskInspectorTab: tab })
-}
-
-export function showTaskChanges(): void {
-  useCore.setState({ inspectorOpen: true, taskInspectorTab: 'changes', inspectorFile: null })
+export function setNewMatterOpen(open: boolean) {
+  useCore.setState({ newMatterOpen: open, ...(open ? { error: null } : {}) })
 }
 
 export function showInspectorFile(kind: InspectorFile['kind'], id: string, project: string, file: string, edit: ChatEdit | null = null): void {
   useCore.setState((s) => ({
-    inspectorFile: { kind, id, project, file, revision: (s.inspectorFile?.revision ?? 0) + 1, edit },
-    ...(kind === 'task'
-      ? { inspectorOpen: true, taskInspectorTab: 'changes' as const }
-      : { conversationInspectorOpen: true, conversationInspectorTab: 'changes' as const })
+    conversationInspectorOpen: true, conversationInspectorTab: 'changes',
+    inspectorFile: { kind, id, project, file, revision: (s.inspectorFile?.revision ?? 0) + 1, edit }
   }))
 }
-
 export function revealChatEdit(edit: ChatEdit): void {
   useCore.setState((s) => ({ chatReveal: { ...edit, seq: (s.chatReveal?.seq ?? 0) + 1 } }))
 }
@@ -354,19 +171,9 @@ export function clearInspectorFile(): void {
   useCore.setState({ inspectorFile: null })
 }
 
-// One of a chat task's plans by item key, or null for its newest.
-export function showTaskPlan(key: string | null): void {
-  useCore.setState({ inspectorOpen: true, taskInspectorTab: 'plan', taskInspectorPlan: key })
-}
-
-// Older cores list only free conversations, so a task's view may still need its summary.
 export async function loadConversation(id: string): Promise<void> {
   const conversation = await perform((rpc) => rpc.call('conversations.get', { id }))
   if (conversation) useCore.setState((s) => ({ conversations: { ...s.conversations, [conversation.id]: conversation } }))
-}
-
-export function setInspectorOpen(open: boolean): void {
-  useCore.setState({ inspectorOpen: open })
 }
 
 export function setConversationInspectorOpen(open: boolean): void {
@@ -414,15 +221,8 @@ function hiddenUtilityPanel(s: CoreState, panel: UtilityPanelKind): UtilityPanel
   return utilityPanels(s, visibleUtilityPanelOrder(s.utilityPanelOrder, openPanels(s)).filter((each) => each !== panel), true)
 }
 
-// A new terminal starts in the folder of whatever the user is looking at: a task's worktree, a
-// conversation's project. Core falls back to home.
 function contextFolder(s: CoreState): string | undefined {
-  if (s.section === 'conversations') {
-    const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
-    return conversation && !conversation.managedWorkspace ? conversation.workspacePath : undefined
-  }
-  const repo = (s.selectedId ? s.tasks[s.selectedId] : undefined)?.repos[0]
-  return repo ? repo.worktreePath ?? repo.path : undefined
+  return filesContext(s).scope?.roots[0]
 }
 
 // Keeps the tab the user was on while it exists, else the newest one.
@@ -540,19 +340,16 @@ export function toggleFilesPanel(): void {
   useCore.setState((s) => (s.filesPanelOpen ? hiddenUtilityPanel(s, 'files') : shownUtilityPanel(s, 'files')))
 }
 
-// What the user is looking at, which the files panel follows: a key that changes when they look
-// elsewhere, and the folders it has, null where it has none (a page, or nothing selected).
 export function filesContext(s: CoreState): { key: string; scope: FileScope | null } {
-  if (s.settingsOpen || s.overviewOpen || s.inboxOpen || s.worktreesOpen || s.routinesOpen) return { key: 'page', scope: null }
+  if (s.settingsOpen) return { key: 'settings', scope: null }
   if (s.section === 'conversations') {
     const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
     return { key: `conversation:${s.selectedConversationId ?? ''}`, scope: conversation ? { conversationId: conversation.id, roots: conversation.projectPaths } : null }
   }
-  const task = s.selectedId ? s.tasks[s.selectedId] : undefined
-  const conversation = task?.conversationId ? s.conversations[task.conversationId] : undefined
-  const scope: FileScope | null = conversation ? { conversationId: conversation.id, roots: conversation.projectPaths }
-    : task?.repos.length ? { conversationId: null, roots: task.repos.map((repo) => repo.worktreePath ?? repo.path) } : null
-  return { key: `task:${s.selectedId ?? ''}`, scope }
+  const matter = s.matters.find(row => row.id === s.selectedMatterId)
+  const roots = s.resources.filter(resource => matter?.resourceIds.includes(resource.id) && resource.nodeId === 'local' &&
+    (resource.kind === 'directory' || resource.kind === 'git_repo')).map(resource => resource.uriOrPath)
+  return { key: `matter:${s.selectedMatterId ?? ''}`, scope: roots.length ? { conversationId: null, roots } : null }
 }
 
 // The folders the files panel shows: the ones the user picked while they look at the same thing,
@@ -594,13 +391,14 @@ export function showFilesPanel(scope?: FileScope | null): void {
 
 export function selectConversation(id: string | null): void {
   const s = useCore.getState()
+  const conversation = id ? s.conversations[id] : null
+  if (conversation && (conversation.workflowManaged || spaceIdOf(conversation) !== activeSpaceSnapshot().space.id)) return
   const current = s.section === 'conversations' ? s.selectedConversationId : null
   setSplitPanes(panesAfterSelect(savedPanes(), current, id))
   useCore.setState((s) => {
     const { [id ?? '']: _seen, ...unseen } = s.unseen
-    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: false, unseen }
+    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, settingsOpen: false, selectedMatterId: null, conversationDraft: false, unseen }
   })
-  if (id) markRoutineRunSeen(id)
 }
 
 function savedPanes(): SplitPanes | null {
@@ -616,19 +414,27 @@ function setSplitPanes(panes: SplitPanes | null): void {
 export function useSplitPanes(): SplitPanes | null {
   const saved = usePreferences((p) => p.splitPanes)
   const current = useCore((s) => (s.section === 'conversations' ? s.selectedConversationId : null))
-  const exists = useCore((s) => saved.every((id) => s.conversations[id]))
-  const panes = useMemo(() => splitPanesOf(saved), [saved, getLocale()])
+  const { space } = useActiveSpace()
+  const exists = useCore((s) => saved.every(id => splitPartner(s.conversations[id], space.id)))
+  const panes = useMemo(() => splitPanesOf(saved), [saved])
   return exists ? shownPanes(panes, current) : null
 }
 
+function splitPartner(conversation: Conversation | undefined, spaceId: string): boolean {
+  return Boolean(conversation && spaceIdOf(conversation) === spaceId && canSplit(conversation))
+}
+
 function visiblePanes(s: CoreState): SplitPanes | null {
-  return s.section === 'conversations' ? shownPanes(savedPanes(), s.selectedConversationId) : null
+  const panes = s.section === 'conversations' ? shownPanes(savedPanes(), s.selectedConversationId) : null
+  return panes?.every(id => splitPartner(s.conversations[id], activeSpaceSnapshot().space.id)) ? panes : null
 }
 
 // Opens a conversation beside the one in front, which stays where it is; the new one comes forward.
 export function openBeside(id: string): void {
   const s = useCore.getState()
   const current = s.section === 'conversations' ? s.selectedConversationId : null
+  const spaceId = activeSpaceSnapshot().space.id
+  if (!current || !splitPartner(s.conversations[id], spaceId) || !splitPartner(s.conversations[current], spaceId)) return
   const panes = panesBeside(savedPanes(), current, id)
   if (!panes) return
   setSplitPanes(panes)
@@ -652,8 +458,10 @@ export function toggleSplit(): void {
     closeSplitPane(panes[0] === current ? panes[1] : panes[0])
     return
   }
-  if (!current) return
-  const restored = restorePanes(current, usePreferences.getState().splitLast, s.conversations)
+  const spaceId = activeSpaceSnapshot().space.id
+  if (!current || !splitPartner(s.conversations[current], spaceId)) return
+  const scoped = filterConversationsForSpace(s.conversations, spaceId)
+  const restored = restorePanes(current, usePreferences.getState().splitLast, scoped)
   if (restored) setSplitPanes(restored)
 }
 
@@ -670,75 +478,72 @@ export function focusPaneInput(index: 0 | 1): void {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-split-pane="${index + 1}"] .chat-dock-composer .chat-input`)?.focus())
 }
 
-// Opening a routine's conversation is looking at its run, whose id the conversation shares; core
-// keeps that, so every window and the dock count agree. Harmless on any other conversation.
-export function markRoutineRunSeen(conversationId: string): void {
-  const { conversations, rpc } = useCore.getState()
-  if (!conversations[conversationId]?.routineId || !rpc?.features.includes('routines')) return
-  void rpc.call('routines.markSeen', { runId: conversationId }).catch(() => {})
-}
-
-// A turn that was going and is now over, in a conversation the user is not looking at. A
-// routine's conversation is left out: core keeps whether its run was looked at.
 function finishedUnseen(s: CoreState, previous: Conversation | undefined, next: Conversation): boolean {
-  if (next.delegation?.open || isHelper(next) || next.routineId || next.discussionId || next.squadRunId || next.parentConversationId) return false
+  if (next.workflowManaged || next.delegation?.open || isHelper(next) || next.routineId || next.discussionId || next.squadRunId || next.parentConversationId) return false
   const working = previous?.chat?.turn === 'running' || previous?.chat?.turn === 'awaiting'
   // Both columns of a split are in view: neither one finishing is news.
   const looking = s.section === 'conversations' && (s.selectedConversationId === next.id || Boolean(visiblePanes(s)?.includes(next.id)))
   return working && next.chat?.turn !== 'running' && next.chat?.turn !== 'awaiting' && !looking
 }
 
-// An issue as the new-conversation page shows it: which inbox it is in, and what to call it.
-export type DraftIssue = { provider: string; instance: string; key: string; title: string; url: string; source: string }
-
-export function activeSpaceSnapshot(state = useCore.getState()): {
-  space: WorkbenchSpace
-  template: WorkbenchTemplate
-} {
-  const activeSpaceId = usePreferences.getState().activeSpaceId
-  const space = resolveActiveSpace(state.spaces, activeSpaceId)
-  return { space, template: resolveSpaceTemplate(space, state.templates, state.extensions) }
+function selectedSpace(spaces: WorkbenchSpaceV2[], id: string) {
+  return spaces.find(space => space.id === id) ?? spaces.find(space => space.id === 'default') ?? spaces[0] ?? initialSpace
 }
 
-export function useActiveSpace(): { space: WorkbenchSpace; template: WorkbenchTemplate } {
-  const activeSpaceId = usePreferences((p) => p.activeSpaceId)
-  const spaces = useCore((s) => s.spaces)
-  const templates = useCore((s) => s.templates)
-  const extensions = useCore((s) => s.extensions)
-  return useMemo(() => {
-    const space = resolveActiveSpace(spaces, activeSpaceId)
-    return { space, template: resolveSpaceTemplate(space, templates, extensions) }
-  }, [spaces, templates, extensions, activeSpaceId])
+export function activeSpaceSnapshot() {
+  return { space: selectedSpace(useCore.getState().spaces, usePreferences.getState().activeSpaceId) }
 }
 
-export function switchSpace(spaceId: string): void {
-  const changed = usePreferences.getState().activeSpaceId !== spaceId
-  usePreferences.setState({ activeSpaceId: spaceId, splitPanes: [], splitLast: [] })
-  useCore.setState((s) => {
-    const selectedTask = s.selectedId ? s.tasks[s.selectedId] : undefined
-    const selectedConversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
-    const taskMismatch = selectedTask !== undefined && spaceIdOf(selectedTask) !== spaceId
-    const convMismatch = selectedConversation !== undefined && spaceIdOf(selectedConversation) !== spaceId
-    return {
-      ...(changed ? {
-        taskAction: null,
-        overviewView: 'now' as const,
-        overviewScroll: 0,
-        overviewFilter: null,
-        routinesTab: 'workflows' as const
-      } : {}),
-      ...(taskMismatch ? { selectedId: null, view: 'detail' as const } : {}),
-      ...(convMismatch ? { selectedConversationId: null } : {}),
-      ...(s.conversationDraft
-        ? {
-            conversationDraftKey: crypto.randomUUID(),
-            conversationDraftProjects: null,
-            conversationDraftIssue: null,
-            conversationDraftFrom: null
-          }
-        : {})
-    }
-  })
+export function useActiveSpace() {
+  const activeId = usePreferences(s => s.activeSpaceId)
+  const spaces = useCore(s => s.spaces)
+  return { space: selectedSpace(spaces, activeId) }
+}
+
+let loadSequence = 0
+
+export async function refreshSpace() {
+  const { rpc } = useCore.getState()
+  if (!rpc) return
+  const sequence = ++loadSequence
+  const spaceId = activeSpaceSnapshot().space.id
+  try {
+    const [matters, runs, workflows, resources, nodes, leases, triggers] = await Promise.all([
+      rpc.call('matters.list', { spaceId }), rpc.call('runs.list', { spaceId }), rpc.call('workflows.list', { spaceId }),
+      rpc.call('resources.list', { spaceId }), rpc.call('nodes.list', { spaceId }), rpc.call('nodes.leases', {}),
+      rpc.call('triggers.list', { spaceId })
+    ])
+    if (sequence !== loadSequence || rpc !== useCore.getState().rpc || activeSpaceSnapshot().space.id !== spaceId) return
+    useCore.setState(s => ({
+      matters, runs, workflows, resources, nodes, leases: leases.filter(lease => runs.some(run => run.id === lease.runId)), triggers,
+      selectedMatterId: matters.some(row => row.id === s.selectedMatterId) ? s.selectedMatterId : null,
+      workflowRevision: s.workflowRevision + 1
+    }))
+  } catch (error) {
+    if (sequence === loadSequence && rpc === useCore.getState().rpc) showError(String(error))
+  }
+}
+
+function resetSpace() {
+  ++loadSequence
+  selectMatter(null)
+  useCore.setState({ ...emptySpaceData, workbenchDialogOpen: false, editingSpaceId: null, conversationDraftProjects: null, conversationDraftFrom: null, filesFolders: null })
+  void refreshSpace()
+}
+
+usePreferences.subscribe((next, prev) => {
+  if (next.activeSpaceId !== prev.activeSpaceId) resetSpace()
+})
+
+export function switchSpace(spaceId: string) {
+  const prefs = usePreferences.getState()
+  if (spaceId === prefs.activeSpaceId) {
+    resetSpace()
+    return
+  }
+  const spaceSplits = { ...prefs.spaceSplits, [prefs.activeSpaceId]: { panes: prefs.splitPanes, last: prefs.splitLast } }
+  const next = spaceSplits[spaceId]
+  usePreferences.setState({ activeSpaceId: spaceId, splitPanes: next?.panes ?? [], splitLast: next?.last ?? [], spaceSplits })
 }
 
 export function openWorkbenchDialog(spaceId: string | null = null): void {
@@ -750,16 +555,13 @@ export function closeWorkbenchDialog(): void {
   useCore.setState({ workbenchDialogOpen: false, editingSpaceId: null })
 }
 
-// `projects`: what the page starts with, as from a project's group; without, it starts with the active space's defaults.
-// `issue`: the inbox issue the conversation is opened to look into.
-export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null): void {
-  const effectiveProjects = projects ?? (activeSpaceSnapshot().space.projectPaths.length > 0 ? activeSpaceSnapshot().space.projectPaths : undefined)
-  useCore.setState({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: effectiveProjects ? { paths: [...effectiveProjects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from })
+export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null): void {
+  const paths = projects ?? activeSpaceSnapshot().space.projectPaths
+  useCore.setState({ selectedConversationId: null, selectedMatterId: null, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: paths.length ? { paths: [...paths] } : null, conversationDraftFrom: from })
 }
 
-export function conversationDraftVisible(state: Pick<CoreState, 'section' | 'conversationDraft' | 'selectedConversationId' | 'settingsOpen' | 'overviewOpen' | 'inboxOpen' | 'worktreesOpen' | 'routinesOpen'>): boolean {
-  if (state.settingsOpen || state.overviewOpen || state.inboxOpen || state.worktreesOpen || state.routinesOpen) return false
-  return state.section === 'conversations' && state.conversationDraft && !state.selectedConversationId
+export function conversationDraftVisible(state: Pick<CoreState, 'section' | 'conversationDraft' | 'selectedConversationId' | 'settingsOpen'>): boolean {
+  return !state.settingsOpen && state.section === 'conversations' && state.conversationDraft && !state.selectedConversationId
 }
 
 export function openNewConversationDraft(projects?: readonly string[]): void {
@@ -768,13 +570,7 @@ export function openNewConversationDraft(projects?: readonly string[]): void {
   openConversationDraft(projects)
 }
 
-export function useSourceInvestigateSupported(): boolean {
-  return useCore((state) => state.rpc?.features.includes('source-investigate') ?? false)
-}
-
-export function closeConversationDraft(): void {
-  openOverview()
-}
+export function closeConversationDraft(): void { selectMatter(null) }
 
 // Whether core writes a commit message with the target's agent (git.commitMessage).
 export function useCommitMessageSupported(): boolean {
@@ -786,206 +582,15 @@ export function useConversationArchiveSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-archive') ?? false)
 }
 
-// Whether core cancels and reopens tasks (tasks.cancel, tasks.reopen).
-export function useTaskCancelSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('task-cancel') ?? false)
-}
-
-// Whether a redo keeps the task, starting it over in place, rather than making a new one.
-export function useTaskRedoInPlace(): boolean {
-  return useCore((s) => s.rpc?.features.includes('task-redo-in-place') ?? false)
-}
-
-// A page of its own, as the overview is: an issue may become a task or be looked into in a
-// conversation, so the inbox belongs to neither. The sidebar entry shows a failure in place of the
-// count, so opening it then shows that failure.
-export function setInboxOpen(open: boolean): void {
-  useCore.setState((s) => open
-    ? {
-        inboxOpen: true,
-        inboxTab: activeInboxes(s.sources, s.inboxes).find((entry) => entry.inbox.problem)?.key ?? s.inboxTab,
-        section: 'tasks',
-        selectedId: null,
-        selectedConversationId: null,
-        conversationDraft: false,
-        settingsOpen: false,
-        worktreesOpen: false,
-        routinesOpen: false,
-        overviewOpen: false
-      }
-    : OVERVIEW)
-}
-
-export function setInboxTab(key: string): void {
-  useCore.setState({ inboxTab: key })
-}
-
-export function showView(view: TaskView): void {
-  useCore.setState({ view })
-}
-
-export function setTaskStarting(id: string, starting: boolean): void {
-  useCore.setState((s) => ({ startingTasks: starting ? [...s.startingTasks.filter((each) => each !== id), id] : s.startingTasks.filter((each) => each !== id) }))
-}
-
-// A task's start opens its chat at once: core fetches, lays out a checkout and starts the agent
-// before its first message goes, which takes a while. A start that fails, its error shown, goes back
-// to the details while the user is still on the task.
-export async function openChatWhileStarting(taskId: string, start: () => Promise<unknown>): Promise<boolean> {
-  selectTask(taskId)
-  useCore.setState({ view: 'chat' })
-  setTaskStarting(taskId, true)
-  const started = await start()
-  setTaskStarting(taskId, false)
-  if (!started && useCore.getState().selectedId === taskId) useCore.setState({ view: 'detail' })
-  return Boolean(started)
-}
-
-export type NewTaskDraft = { title: string; repos: readonly string[]; agent: AgentKind | null }
-
-export function setNewTaskOpen(open: boolean, draft: NewTaskDraft | null = null): void {
-  useCore.setState({ newTaskOpen: open, newTaskDraft: open ? draft : null })
-}
-
 export function setSettingsOpen(open: boolean, section: string | null = null): void {
-  useCore.setState({ settingsOpen: open, settingsSection: section, ...(open ? { overviewOpen: false } : {}) })
+  useCore.setState({ settingsOpen: open, settingsSection: section })
 }
-
-export function setWorktreesOpen(open: boolean): void {
-  useCore.setState(open ? { worktreesOpen: true, routinesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false } : OVERVIEW)
-}
-
-// The reservations are a tab of the routines' page: what runs once, beside what runs again.
-export function setSchedulesOpen(open: boolean): void {
-  setRoutinesOpen(open, 'schedules')
-}
-
-// Without a tab, the page opens on the one it was left on.
+export function setSchedulesOpen(open: boolean): void { setSettingsOpen(open, 'schedules') }
+export function useSchedulesOpen(): boolean { return useCore(s => s.settingsOpen && s.settingsSection === 'schedules') }
 export function openUsageCard(agent: AgentKind | null): void {
   useCore.setState({ usageCardAgent: agent })
 }
 
-export function setRoutinesOpen(open: boolean, tab?: RoutinesTab): void {
-  if (!open) return openOverview()
-  useCore.setState({ routinesOpen: true, ...(tab ? { routinesTab: tab } : {}), worktreesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false })
-}
-
-export function useSchedulesOpen(): boolean {
-  return useCore((s) => s.routinesOpen && s.routinesTab === 'schedules')
-}
-
-// The overview has no close of its own: it is what every other page leaves behind when it closes,
-// but a task, which goes back to the task board.
-const OVERVIEW = {
-  overviewOpen: true, guideOpen: false, section: 'tasks', selectedId: null, selectedConversationId: null, conversationDraft: false,
-  inboxOpen: false, worktreesOpen: false, routinesOpen: false, settingsOpen: false
-} as const
-
-export function openOverview(): void {
-  useCore.setState(OVERVIEW)
-}
-
-export function closeMobileDetail(): void {
-  useCore.setState({
-    selectedConversationId: null,
-    selectedId: null,
-    conversationDraft: false,
-    settingsOpen: false,
-    overviewOpen: false,
-    inboxOpen: false,
-    worktreesOpen: false,
-    routinesOpen: false
-  })
-}
-
-export function openGuide(): void {
-  useCore.setState({ ...OVERVIEW, guideOpen: true })
-}
-
-export function useActionableItems(): ActionableItem[] {
-  const tasks = useCore((s) => s.tasks)
-  const conversations = useCore((s) => s.conversations)
-  const mode = useCore((s) => s.attentionSummaryMode)
-  const schedules = useCore((s) => s.schedules)
-  const { space } = useActiveSpace()
-  return useMemo(() => {
-    const scopedTasks = filterTaskMapForSpace(tasks, space.id)
-    const scopedConversations = filterConversationsForSpace(conversations, space.id)
-    return actionableItems({ tasks: scopedTasks, conversations: scopedConversations, schedules }, mode === 'complete')
-  }, [tasks, conversations, schedules, mode, space.id, getLocale()])
-}
-
-export function setOverviewView(view: OverviewPane): void {
-  useCore.setState({ overviewView: view, overviewScroll: 0 })
-}
-
-export function setOverviewFilter(filter: OverviewFilter): void {
-  useCore.setState({ overviewFilter: filter, overviewScroll: 0 })
-}
-
-export function setOverviewScroll(scroll: number): void {
-  useCore.setState({ overviewScroll: scroll })
-}
-
-export function useOverview(): Overview {
-  const tasks = useCore((s) => s.tasks)
-  const conversations = useCore((s) => s.conversations)
-  const unseen = useCore((s) => s.unseen)
-  const routines = useCore((s) => s.routines)
-  const schedules = useCore((s) => s.schedules)
-  const mode = useCore((s) => s.attentionSummaryMode)
-  const { space } = useActiveSpace()
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000)
-    return () => clearInterval(timer)
-  }, [])
-  return useMemo(() => {
-    const scopedTasks = filterTaskMapForSpace(tasks, space.id)
-    const scopedConversations = filterConversationsForSpace(conversations, space.id)
-    return overview({
-      tasks: scopedTasks,
-      conversations: scopedConversations,
-      unseen,
-      routines,
-      schedules,
-      now,
-      includeTaskSummaries: mode === 'complete'
-    })
-  }, [tasks, conversations, unseen, routines, schedules, now, mode, space.id, getLocale()])
-}
-
-export function openAttentionItem(item: ActionableItem): void {
-  if (item.target.kind === 'conversation') {
-    if (useCore.getState().conversations[item.target.id]) selectConversation(item.target.id)
-  } else {
-    const task = useCore.getState().tasks[item.target.id]
-    if (!task || task.status === 'done' || task.status === 'abandoned') return
-    selectTask(task.id)
-    if (task.status === 'review' && task.conversationId) showTaskChanges()
-  }
-}
-
-export async function refreshAttentionSummaries(): Promise<void> {
-  const { rpc, attentionSummaryLoading } = useCore.getState()
-  if (!rpc || attentionSummaryLoading) return
-  useCore.setState({ attentionSummaryLoading: true, attentionSummaryError: null, agentCli: {} })
-  try {
-    const conversations = await fetchAttentionSummaries(rpc)
-    if (useCore.getState().rpc !== rpc) return
-    useCore.setState((s) => ({
-      conversations: attentionSummaryMode(rpc) === 'complete' ? conversations : {
-        ...Object.fromEntries(Object.values(s.conversations).filter((c) => c.taskId).map((c) => [c.id, c])),
-        ...conversations
-      },
-      attentionSummaryMode: attentionSummaryMode(rpc), attentionSummaryLoading: false, attentionSummaryError: null
-    }))
-  } catch (error) {
-    if (useCore.getState().rpc === rpc) useCore.setState({ attentionSummaryLoading: false, attentionSummaryError: error instanceof Error ? error.message : String(error) })
-  }
-}
-
-// Each agent's reading as what runs next spends it: its active account's.
 function byAgent(usage: AgentUsage[], accounts: AgentAccounts | null): Partial<Record<AgentKind, AgentUsage>> {
   return Object.fromEntries(usage.filter((entry) => usageAccount(entry) === activeAccount(accounts, entry.agent)).map((entry) => [entry.agent, entry]))
 }
@@ -1048,42 +653,6 @@ export async function spendResetCredit(agent: AgentKind, requestId: string, cred
   return (await rpc.call('usage.useResetCredit', { agent, requestId, creditId, ...(account ? { account } : {}) })).outcome
 }
 
-function patchLogin(flowId: string, patch: (login: LoginState) => Partial<LoginState>): void {
-  useCore.setState((s) => (s.login && s.login.flowId === flowId ? { login: { ...s.login, ...patch(s.login) } } : {}))
-}
-
-// The flow id is chosen here: its first prompt can arrive before the reply to sources.login.
-export async function startLogin(provider: string, instance: string, name: string): Promise<void> {
-  const flowId = crypto.randomUUID()
-  useCore.setState({ login: { provider, instance, name, flowId, prompt: null, notices: [], result: null } })
-  const started = await perform((rpc) => rpc.call('sources.login', { provider, instance, flowId }))
-  if (!started) {
-    useCore.setState((s) => (s.login?.flowId === flowId ? { login: null } : {}))
-  }
-}
-
-export async function answerLogin(value: string): Promise<void> {
-  const { login } = useCore.getState()
-  if (!login?.prompt) {
-    return
-  }
-  const { flowId } = login
-  const { promptId } = login.prompt
-  patchLogin(flowId, () => ({ prompt: null }))
-  await perform((rpc) => rpc.call('sources.answer', { flowId, promptId, value }))
-}
-
-// Cancels a flow still running; after it finished this only closes the dialog.
-export function closeLogin(): void {
-  const { login } = useCore.getState()
-  useCore.setState({ login: null })
-  if (login && !login.result) {
-    const { flowId } = login
-    void perform((rpc) => rpc.call('sources.cancelLogin', { flowId }))
-  }
-}
-
-// Whether the core this window talks to can switch a chat stage's permission mode, model and effort.
 export function useChatOptionsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('chat-options') ?? false)
 }
@@ -1109,27 +678,10 @@ export function usePlanModesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('plan-modes') ?? false)
 }
 
-// A core that keeps the mode, model and effort a task starts in (Task.launch).
-export function useTaskLaunchSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('task-launch') ?? false)
-}
-
 export function useFileMentionsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('file-mentions') ?? false)
 }
 
-// The task board stands where a task would: the tasks section with none open and no page over it.
-export function useTaskBoardOpen(): boolean {
-  return useCore((s) => s.section === 'tasks' && s.selectedId === null && !s.inboxOpen && !s.worktreesOpen
-    && !s.routinesOpen && !s.overviewOpen && !s.settingsOpen)
-}
-
-// Whether a task's chat can go to another agent (tasks.handoff).
-export function useTaskHandoffSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('task-handoff') ?? false)
-}
-
-// Whether a new conversation can work in worktrees of its projects rather than in them.
 export function useConversationWorktreesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-worktrees') ?? false)
 }
@@ -1143,12 +695,6 @@ export function useConversationPinSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-pin') ?? false)
 }
 
-export function useWorktreesSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('worktrees') ?? false)
-}
-
-// An older core keeps no starts, and would drop a picked one without a word.
-// Whether core hosts a browser for chat agents.
 // Core can record the raw traffic with chat agents (settings → 调试) and serves it to the inspector.
 export function useWireLogSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('wire-log') ?? false)
@@ -1158,10 +704,6 @@ export function useWireLogSupported(): boolean {
 export function useWireLogShown(): boolean {
   const supported = useWireLogSupported()
   return useCore((s) => supported && (s.chatSettings?.wireLog ?? false))
-}
-
-export function useKnowledgeBaseSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('knowledge-base') ?? false)
 }
 
 export function useProjectConfigEditSupported(): boolean {
@@ -1190,10 +732,6 @@ export function useMcpServersSupported(): boolean {
 
 export function useUsageLimitSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('usage-limit') ?? false)
-}
-
-export function useDashboardSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('dashboard') ?? false)
 }
 
 export async function setChatSettings(patch: Partial<ChatSettings>): Promise<void> {
@@ -1233,18 +771,9 @@ export function useChatCommandsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('chat-commands') ?? false)
 }
 
-// Whether core starts tasks and conversations later on their own (schedules.*).
+// Whether core starts scheduled conversations and resumes interrupted turns (schedules.*).
 export function useSchedulesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('schedules') ?? false)
-}
-
-// Whether core runs routines, rules that open a conversation on a schedule (routines.*).
-export function useRoutinesSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('routines') ?? false)
-}
-
-export function useTaskStartSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('task-start') ?? false)
 }
 
 export function showError(message: string): void {
@@ -1299,45 +828,18 @@ async function withProjectTrust<T>(rpc: RpcConnection, action: (rpc: RpcConnecti
   }
 }
 
-export function updateTask(id: string, patch: Omit<RpcParams<'tasks.update'>, 'id'>): Promise<Task | null> {
-  return perform((rpc) => rpc.call('tasks.update', { id, ...patch }))
-}
-
-function migrateDeletedSpaceRecords<T extends { spaceId?: string | null }>(
-  records: Readonly<Record<string, T>>,
-  spaceIds: ReadonlySet<string>
-): Record<string, T> | null {
-  let changed = false
-  const next: Record<string, T> = {}
-  for (const [id, record] of Object.entries(records)) {
-    if (!spaceIds.has(spaceIdOf(record))) {
-      changed = true
-      next[id] = { ...record, spaceId: FALLBACK_DEFAULT_SPACE.id }
-    } else {
-      next[id] = record
-    }
-  }
-  return changed ? next : null
-}
-
-// Reassigns tasks and conversations belonging to a deleted space so live views reflect the SQLite migration immediately.
-export function applyWorkbenchesChanged(spaces: readonly WorkbenchSpace[], templates: readonly WorkbenchTemplate[], extensions: readonly InstalledWorkbenchExtension[] = []): void {
-  const spaceIds = new Set(spaces.map((space) => space.id))
-  useCore.setState((s) => {
-    const tasks = migrateDeletedSpaceRecords(s.tasks, spaceIds)
-    const conversations = migrateDeletedSpaceRecords(s.conversations, spaceIds)
-    return {
-      spaces: [...spaces],
-      templates: [...templates],
-      extensions: [...extensions],
-      ...(tasks ? { tasks } : {}),
-      ...(conversations ? { conversations } : {})
-    }
+// Split partners are shared preferences. The foreground pane belongs to this browser tab.
+function rememberSplitOnReload(): string | null {
+  const key = 'conclave.splitFocus'
+  window.addEventListener('pagehide', () => {
+    const state = useCore.getState()
+    const focus = !state.settingsOpen && visiblePanes(state) ? state.selectedConversationId : null
+    try {
+      if (focus) sessionStorage.setItem(key, focus)
+      else sessionStorage.removeItem(key)
+    } catch { /* Browsers with storage disabled still support in-memory splits. */ }
   })
-  const activeSpaceId = usePreferences.getState().activeSpaceId
-  if (!spaceIds.has(activeSpaceId)) {
-    switchSpace(FALLBACK_DEFAULT_SPACE.id)
-  }
+  try { return sessionStorage.getItem(key) } catch { return null }
 }
 
 const RETRY_MS = 1000
@@ -1345,6 +847,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // One loop for the app's lifetime; survives core restarts (new port and token).
 export function startCoreConnection(): void {
+  let splitFocus = rememberSplitOnReload()
   void (async () => {
     for (;;) {
       const endpoint = await resolveCoreEndpoint()
@@ -1357,26 +860,10 @@ export function startCoreConnection(): void {
         useCore.setState({ connection: 'connecting' })
         const rpc = await connectRpc(coreUrl(endpoint))
         let initialized = false
-        const taskChanges = new Map<string, Task | null>()
         const conversationChanges = new Map<string, Conversation | null>()
         let changedSchedules: ScheduledRun[] | null = null
-        let changedRoutines: Routine[] | null = null
-        useCore.setState({ attentionSummaryLoading: true, attentionSummaryError: null, agentCli: {} })
-        rpc.on('flows.changed', () => {
-          useCore.setState((state) => ({ flowsRevision: state.flowsRevision + 1 }))
-        })
+        useCore.setState({ agentCli: {} })
         rpc.on('git.changed', () => useCore.setState((s) => ({ gitRevision: s.gitRevision + 1 })))
-        rpc.on('tasks.changed', ({ task }) => {
-          if (!initialized) taskChanges.set(task.id, task)
-          useCore.setState((s) => ({ tasks: { ...s.tasks, [task.id]: task } }))
-        })
-        rpc.on('tasks.deleted', ({ id }) => {
-          if (!initialized) taskChanges.set(id, null)
-          useCore.setState((s) => {
-            const { [id]: _removed, ...tasks } = s.tasks
-            return { tasks, selectedId: s.selectedId === id ? null : s.selectedId }
-          })
-        })
         rpc.on('conversations.changed', ({ conversation }) => {
           if (!initialized) conversationChanges.set(conversation.id, conversation)
           useCore.setState((s) => {
@@ -1417,7 +904,6 @@ export function startCoreConnection(): void {
           // A reading of an account removed goes with it.
           ...withUsage(s.accountUsage.filter((entry) => !accountsSupported(entry.agent) || accounts.accounts.some((each) => each.agent === entry.agent && each.id === usageAccount(entry))), accounts)
         })))
-        rpc.on('sources.listChanged', ({ sources }) => useCore.setState({ sources }))
         // The last shell exiting puts the panel away, as closing the last tab would.
         rpc.on('terminals.changed', ({ terminals }) =>
           useCore.setState((s) => ({
@@ -1431,77 +917,63 @@ export function startCoreConnection(): void {
         rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
         rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
-        rpc.on('workbenches.changed', ({ spaces, templates, extensions }) => applyWorkbenchesChanged(spaces, templates, extensions))
         rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs })
         })
-        rpc.on('routines.changed', ({ routines }) => {
-          if (!initialized) changedRoutines = routines
-          useCore.setState({ routines })
-        })
-        rpc.on('sources.inboxChanged', ({ inbox }) =>
-          useCore.setState((s) => ({ inboxes: { ...s.inboxes, [inboxKey(inbox)]: inbox } }))
-        )
-        rpc.on('sources.loginPrompt', ({ flowId, promptId, prompt }) => patchLogin(flowId, () => ({ prompt: { promptId, prompt } })))
-        rpc.on('sources.loginNotice', ({ flowId, notice }) => patchLogin(flowId, (login) => ({ notices: [...login.notices, notice] })))
-        rpc.on('sources.loginFinished', ({ flowId, account, problem }) =>
-          patchLogin(flowId, () => ({ prompt: null, result: { account, problem } }))
-        )
-        const tasks = await rpc.call('tasks.list', {})
-        let conversations: Record<string, Conversation> | null = null
-        let summaryError: string | null = null
-        try {
-          conversations = await fetchAttentionSummaries(rpc)
-        } catch (error) {
-          summaryError = error instanceof Error ? error.message : String(error)
+        let spaceVersion = 0
+        const reloadSpaces = async () => {
+          const version = ++spaceVersion
+          const spaces = await rpc.call('workbenchesV2.list', {})
+          if (version !== spaceVersion) return
+          useCore.setState({ spaces })
+          const saved = usePreferences.getState().activeSpaceId
+          if (!spaces.some(space => space.id === saved)) switchSpace(activeSpaceSnapshot().space.id)
         }
+        rpc.on('workbenchV2.changed', ({ entity }) => {
+          if (entity === 'space') void reloadSpaces().then(refreshSpace).catch(error => showError(String(error)))
+          else void refreshSpace()
+        })
+        rpc.on('runs.changed', () => void refreshSpace())
+        await reloadSpaces()
+        const conversations = await rpc.call('conversations.list', { includeTasks: true })
         const usage = await rpc.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] }).catch(() => null)
-        const sources = await rpc.call('sources.list', {})
         const modelProviders = rpc.features.includes('model-providers') ? await rpc.call('modelProviders.list', {}) : []
-        const inboxes = await rpc.call('sources.inbox', {})
         const terminals = await rpc.call('terminals.list', {}).catch(() => [])
         const terminalCommands = rpc.features.includes('terminal-commands') ? await rpc.call('terminalCommands.list', {}).catch(() => []) : []
         if (rpc.features.includes('keep-awake')) void rpc.call('system.awakeStatus', {}).then((awake) => useCore.setState({ awake })).catch(() => {})
         if (rpc.features.includes('prompt-suggestions')) void rpc.call('system.chatSettings', {}).then((chatSettings) => useCore.setState({ chatSettings })).catch(() => {})
         const schedules = rpc.features.includes('schedules') ? await rpc.call('schedules.list', {}).catch(() => []) : []
-        const routines = rpc.features.includes('routines') ? await rpc.call('routines.list', {}).catch(() => []) : []
         if (rpc.features.includes('chat-commands')) void rpc.call('chatCommands.list', {}).then((chatCommands) => useCore.setState({ chatCommands })).catch(() => {})
         if (rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         const accounts = rpc.features.includes('agent-accounts') ? await rpc.call('accounts.list', {}).catch(() => null) : null
-        const workbenches = rpc.features.includes('workbenches') ? await rpc.call('workbenches.list', {}).catch(() => null) : null
         if (rpc.features.includes('environment')) void rpc.call('system.environment', {}).then((environment) => useCore.setState({ environment })).catch(() => {})
         useCore.setState((s) => ({
           rpc,
           connection: 'connected',
-          tasks: replaySummaryChanges(tasks, taskChanges),
-          conversations: replaySummaryChanges(Object.values(conversations ?? s.conversations), conversationChanges),
-          schedules: changedSchedules ?? schedules,
-          routines: changedRoutines ?? routines,
-          attentionSummaryMode: attentionSummaryMode(rpc),
-          attentionSummaryLoading: false,
-          attentionSummaryError: summaryError,
-          accounts,
-          ...(workbenches ? { spaces: workbenches.spaces, templates: workbenches.templates, extensions: workbenches.extensions ?? [] } : {}),
-          ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
-          sources,
-          modelProviders,
-          inboxes: Object.fromEntries(inboxes.map((inbox) => [inboxKey(inbox), inbox])),
-          terminals,
-          activeTerminalId: activeAmong(s.activeTerminalId, terminals),
-          terminalCommands,
-          ...(s.inboxOpen && !inboxes.some((inbox) => inbox.active) ? OVERVIEW : {})
+          conversations: replaySummaryChanges(conversations, conversationChanges), schedules: changedSchedules ?? schedules,
+          accounts, ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
+          modelProviders, terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
         }))
+        if (splitFocus) {
+          const state = useCore.getState()
+          const panes = savedPanes()
+          const spaceId = activeSpaceSnapshot().space.id
+          if (panes?.includes(splitFocus) && panes.every(id => splitPartner(state.conversations[id], spaceId)) &&
+              state.section === 'matters' && !state.selectedMatterId && !state.settingsOpen && !state.newMatterOpen && !state.workbenchDialogOpen) {
+            selectConversation(splitFocus)
+          }
+          splitFocus = null
+        }
         initialized = true
-        taskChanges.clear()
         conversationChanges.clear()
+        await refreshSpace()
         await rpc.closed
       } catch {
-        // Fall through to retry; the badge already shows we're not connected.
+        // Retry the handshake when core restarts.
       }
-      // A sign-in belongs to the connection that started it; core has dropped it.
-      useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null })
+      useCore.setState({ rpc: null, connection: 'connecting', environment: null })
       await sleep(RETRY_MS)
     }
   })()

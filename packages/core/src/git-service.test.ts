@@ -4,11 +4,11 @@ import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Conversation, Task, type GitTarget } from '@conclave/protocol'
+import { Conversation, type GitTarget } from '@conclave/protocol'
 import { GitService } from './git-service'
 import { committedDiff, filesBetween } from './git-repository'
 import { GitFavoriteStore } from './git-favorite-store'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 describe('Git management', () => {
@@ -16,11 +16,11 @@ describe('Git management', () => {
   let repo: string
   let remote: string
   let service: GitService
-  let store: TaskStore
+  let store: CoreDatabase
   let favorites: GitFavoriteStore
   let target: GitTarget
   let conversations: Conversation[]
-  let tasks: Task[]
+  let protectedBranches: { repo: string; branch: string }[]
   let launching: boolean
   const record = vi.fn(async () => {})
   const commit = (name: string, content: string, message = name) => { writeFileSync(path.join(repo, name), content); git(repo, 'add', '--', name); git(repo, 'commit', '-q', '-m', message); return git(repo, 'rev-parse', 'HEAD') }
@@ -34,11 +34,11 @@ describe('Git management', () => {
     commit('file.txt', 'base\n', 'initial')
     git(repo, 'push', '-q', '-u', 'origin', 'main')
     conversations = [Conversation.parse({ id: randomUUID(), title: 'test', titleLocked: false, agent: 'claude', workspacePath: repo, projectPaths: [repo], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 })]
-    tasks = []; launching = false; record.mockClear()
+    protectedBranches = []; launching = false; record.mockClear()
     const database = path.join(root, 'conclave.db')
-    store = new TaskStore(database)
+    store = new CoreDatabase(database)
     favorites = new GitFavoriteStore(database)
-    service = new GitService({ get: (id) => { const task = tasks.find((task) => task.id === id); if (!task) throw new Error('task missing'); return task }, list: () => tasks, isLaunching: () => launching }, {
+    service = new GitService({ branches: () => protectedBranches, inUse: () => launching }, {
       get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false
     }, favorites)
     target = { kind: 'conversation', id: conversations[0]!.id, project: repo }
@@ -162,11 +162,11 @@ describe('Git management', () => {
   it('lists upstreams and worktree holders and protects task branches even after cleanup', async () => {
     const worktree = path.join(root, 'worktree')
     git(repo, 'worktree', 'add', '-q', '-b', 'conclave/task', worktree)
-    tasks.push(Task.parse({ id: 'task', title: 'task', details: '', status: 'done', repos: [{ path: repo, worktreePath: worktree, branch: 'conclave/task' }], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0 }))
+    protectedBranches.push({ repo, branch: 'conclave/task' })
     expect(await service.status(target)).toMatchObject({ branch: 'main', upstream: 'origin/main', changes: 0 })
     expect((await service.status(target)).branches.find((branch) => branch.name === 'conclave/task')).toMatchObject({ protected: true, worktree })
     await expect(service.execute(target, { kind: 'delete', ref: 'refs/heads/conclave/task' })).rejects.toMatchObject({ reason: 'git-protected' })
-    git(repo, 'worktree', 'remove', worktree); tasks[0]!.repos[0]!.worktreePath = null
+    git(repo, 'worktree', 'remove', worktree)
     await expect(service.execute(target, { kind: 'rename', ref: 'refs/heads/conclave/task', name: 'new' })).rejects.toMatchObject({ reason: 'git-protected' })
   })
 
@@ -179,11 +179,10 @@ describe('Git management', () => {
     conversations[0]!.sessionId = null; conversations[0]!.starting = true
     await expect(service.execute(target, { kind: 'fetch' })).rejects.toMatchObject({ reason: 'chat-busy' })
     conversations[0]!.starting = false
-    tasks.push(Task.parse({ id: 'task', title: '', details: '', status: 'running', repos: [{ path: repo, worktreePath: repo, branch: 'main' }], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0 }))
     const taskTarget: GitTarget = { kind: 'task', id: 'task', project: repo }
-    await expect(service.execute(taskTarget, { kind: 'switch', ref: 'refs/remotes/origin/main' })).rejects.toMatchObject({ reason: 'task-conversation' })
-    await expect(service.execute(taskTarget, { kind: 'detach', ref: 'HEAD' })).rejects.toMatchObject({ reason: 'task-conversation' })
-    await service.execute(taskTarget, { kind: 'create', name: 'candidate', ref: 'HEAD', checkout: false })
+    await expect(service.execute(taskTarget, { kind: 'switch', ref: 'refs/remotes/origin/main' })).rejects.toMatchObject({ reason: 'task-retired' })
+    await expect(service.execute(taskTarget, { kind: 'detach', ref: 'HEAD' })).rejects.toMatchObject({ reason: 'task-retired' })
+    await expect(service.execute(taskTarget, { kind: 'create', name: 'candidate', ref: 'HEAD', checkout: false })).rejects.toMatchObject({ reason: 'task-retired' })
     expect(git(repo, 'branch', '--show-current')).toBe('main')
     launching = true
     await expect(service.execute(target, { kind: 'fetch' })).rejects.toMatchObject({ reason: 'chat-busy' })

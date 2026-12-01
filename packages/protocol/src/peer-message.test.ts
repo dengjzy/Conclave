@@ -1,90 +1,85 @@
-import { describe, expect, it } from 'vitest'
-import { DEFAULT_DISCUSSION_REQUIREMENTS, Discussion, DiscussionCreate, MAX_DISCUSSION_REQUIREMENTS, checkAddDiscussionMember, checkDiscussionAction, checkEditDiscussionProjects, checkArchiveDiscussion, checkNewDiscussionTopic, checkRemoveDiscussionMember, currentTopic, memberLetter } from './discussion'
+import { expect, it } from 'vitest'
+import { PeerBinding, PeerDone, PeerReceipt, PeerSend } from './peer-rpc'
+import { PeerMessage } from './work-run'
+import { rpcSchemas } from './rpc'
 
-describe('discussion requirements', () => {
-  const create = { topic: 'Compare caches', projectPaths: [], members: [{ agent: 'claude', name: 'Ann' }, { agent: 'codex', name: 'Bob' }], chair: 0 }
+const id = '85bc897a-2f2e-49af-b29d-0bb81b0ea131'
+const binding = { runId: id, stepRunId: id, conversationId: id, peerId: 'qa' }
+const send = { toPeer: 'dev', body: 'Please verify.', idempotencyKey: 'attempt1/check' }
+const output = { outputName: 'report', path: 'result.txt', kind: 'report', title: 'Result' }
+const message = { id, runId: id, spaceId: 'lab', fromStepRunId: id, toStepRunId: id,
+  fromPeer: 'qa', toPeer: 'dev', hopNumber: 1, idempotencyKey: 'ref', requestFingerprint: 'hash', body: ' review ', createdAt: 5, status: 'delivered' }
 
-  it('keeps older requests valid and distinguishes omitted from explicitly empty requirements', () => {
-    expect(DiscussionCreate.parse(create).requirements).toBe(DEFAULT_DISCUSSION_REQUIREMENTS)
-    expect(DiscussionCreate.parse({ ...create, requirements: '   ' }).requirements).toBe('')
-    expect(DiscussionCreate.parse({ ...create, requirements: '  Use tables.  ' }).requirements).toBe('Use tables.')
-  })
-
-  it('keeps the legacy concluding turn by default and accepts an explicit opt-out', () => {
-    expect(DiscussionCreate.parse(create).summarize).toBe(true)
-    expect(DiscussionCreate.parse({ ...create, summarize: false }).summarize).toBe(false)
-    expect(DiscussionCreate.safeParse({ ...create, summarize: null }).success).toBe(false)
-    expect(Discussion.shape.summarize.parse(undefined)).toBe(true)
-    expect(Discussion.shape.summarize.parse(false)).toBe(false)
-  })
-
-  it('rejects oversized or malformed requirements before starting agents', () => {
-    expect(DiscussionCreate.safeParse({ ...create, requirements: 'x'.repeat(MAX_DISCUSSION_REQUIREMENTS + 1) }).success).toBe(false)
-    expect(DiscussionCreate.safeParse({ ...create, requirements: null }).success).toBe(false)
-  })
+it('requires the complete run/step/conversation binding on a sending peer', () => {
+  expect(PeerBinding.parse(binding)).toEqual(binding)
+  expect(PeerBinding.safeParse({ ...binding, runId: 'other' }).success).toBe(false)
+  expect(PeerBinding.safeParse({ ...binding, stepRunId: '' }).success).toBe(false)
+  expect(PeerBinding.safeParse({ ...binding, conversationId: null }).success).toBe(false)
+  expect(PeerBinding.safeParse({ ...binding, peerId: '' }).success).toBe(false)
 })
 
-describe('checkDiscussionAction', () => {
-  it('pauses and stops only what runs, and not the summary', () => {
-    expect(checkDiscussionAction({ state: 'running', step: 'round' }, 'pause')).toBeNull()
-    expect(checkDiscussionAction({ state: 'running', step: 'summary' }, 'pause')).toBe('summing-up')
-    expect(checkDiscussionAction({ state: 'paused', step: 'round' }, 'pause')).toBe('not-running')
-    expect(checkDiscussionAction({ state: 'pausing', step: 'round' }, 'stop')).toBeNull()
-    expect(checkDiscussionAction({ state: 'done', step: 'summary' }, 'stop')).toBe('not-running')
-  })
-
-  it('resumes a pause, adds a round to a pause or a finish, and concludes anything unfinished', () => {
-    expect(checkDiscussionAction({ state: 'pausing', step: 'round' }, 'resume')).toBeNull()
-    expect(checkDiscussionAction({ state: 'running', step: 'round' }, 'resume')).toBe('not-paused')
-    expect(checkDiscussionAction({ state: 'done', step: 'summary' }, 'nextRound')).toBeNull()
-    expect(checkDiscussionAction({ state: 'running', step: 'round' }, 'nextRound')).toBe('not-paused')
-    expect(checkDiscussionAction({ state: 'paused', step: 'summary' }, 'conclude')).toBeNull()
-    expect(checkDiscussionAction({ state: 'done', step: 'summary' }, 'conclude')).toBe('done')
-  })
+it('limits delivery requests to a peer address, message and idempotency key', () => {
+  expect(PeerSend.parse(send)).toMatchObject({ artifactIds: [], outputs: [] })
+  expect(PeerSend.safeParse({ ...send, body: ' ' }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, body: 'x'.repeat(20001) }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, idempotencyKey: '' }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, toPeer: 'x'.repeat(65) }).success).toBe(false)
 })
 
-describe('changing a group chat midway', () => {
-  const member = (id: string, position: number, status: 'idle' | 'working' = 'idle') => ({
-    id, conversationId: id, agent: 'claude' as const, model: null, effort: null, name: id, role: '', status, position
-  })
-  const group = (members: ReturnType<typeof member>[], projectPaths: string[] = ['/repo']) => ({ members, formerMembers: [], chairId: 'a', projectPaths })
+it('validates published output names, paths and artifact IDs before delivery', () => {
+  expect(PeerSend.parse({ ...send, outputs: [output], artifactIds: [id] }).outputs).toEqual([output])
+  expect(PeerSend.safeParse({ ...send, outputs: [{ ...output, outputName: 'bad/path' }] }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, outputs: [{ ...output, path: '' }] }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, artifactIds: ['invalid'] }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, outputs: Array(17).fill(output) }).success).toBe(false)
+})
 
-  it('lets members join up to the limit, and leave unless the chair, answering, or two are left', () => {
-    expect(checkAddDiscussionMember(group(['a', 'b', 'c', 'd', 'e'].map((id, i) => member(id, i))))).toBe('full')
-    expect(checkAddDiscussionMember(group([member('a', 0), member('b', 1)]))).toBeNull()
-    const three = group([member('a', 0), member('b', 1, 'working'), member('c', 2)])
-    expect(checkRemoveDiscussionMember(three, 'a')).toBe('chair')
-    expect(checkRemoveDiscussionMember(three, 'b')).toBe('busy')
-    expect(checkRemoveDiscussionMember(three, 'c')).toBeNull()
-    expect(checkRemoveDiscussionMember({ ...three, summarize: false }, 'a')).toBeNull()
-    expect(checkRemoveDiscussionMember({ ...three, summarize: false }, 'b')).toBe('busy')
-    expect(checkRemoveDiscussionMember({ ...three, summarize: true }, 'a')).toBe('chair')
-    expect(checkRemoveDiscussionMember(group([member('a', 0), member('c', 2)]), 'c')).toBe('too-few')
-    expect(checkRemoveDiscussionMember({ ...group([member('a', 0), member('c', 2)]), summarize: false }, 'a')).toBe('too-few')
-  })
+it('keeps worker supplied data out of server-assigned receipt fields', () => {
+  expect(PeerSend.safeParse({ ...send, hopNumber: 3 }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, status: 'delivered' }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, outputs: [{ ...output, digest: 'unverified' }] }).success).toBe(false)
+  expect(PeerSend.safeParse({ ...send, artifactIds: Array(17).fill(id) }).success).toBe(false)
+  expect(PeerSend.parse({ ...send, toPeer: 'documentation' }).toPeer).toBe('documentation')
+})
 
-  it('changes projects only where there are some and everyone is idle', () => {
-    expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1)], []))).toBe('no-projects')
-    expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1, 'working')]))).toBe('busy')
-    expect(checkEditDiscussionProjects(group([member('a', 0), member('b', 1)]))).toBeNull()
-  })
+it('requires explicit opt-in to discard outstanding messages when finishing', () => {
+  expect(PeerDone.parse({ summary: 'Verified' }).discardPending).toBe(false)
+  expect(PeerDone.parse({ summary: '', discardPending: true }).discardPending).toBe(true)
+  expect(PeerDone.safeParse({ summary: 'x'.repeat(16001) }).success).toBe(false)
+  expect(PeerDone.safeParse({}).success).toBe(false)
+  expect(PeerDone.safeParse({ summary: '', forceRelease: true }).success).toBe(false)
+})
 
-  it('moves on to a new topic only once nothing is out, and knows the topic now discussed', () => {
-    const idle = [member('a', 0), member('b', 1)]
-    expect(checkNewDiscussionTopic({ state: 'running', members: idle })).toBe('busy')
-    expect(checkNewDiscussionTopic({ state: 'pausing', members: idle })).toBe('busy')
-    expect(checkNewDiscussionTopic({ state: 'paused', members: [member('a', 0), member('b', 1, 'working')] })).toBe('busy')
-    expect(checkNewDiscussionTopic({ state: 'done', members: idle })).toBeNull()
-    expect(checkArchiveDiscussion({ state: 'running', members: idle })).toBe('busy')
-    expect(checkArchiveDiscussion({ state: 'paused', members: idle })).toBeNull()
-    const said = (text: string, topic: boolean) => ({ text, topic })
-    expect(currentTopic({ topic: 'first' }, [said('aside', false)])).toBe('first')
-    expect(currentTopic({ topic: 'first' }, [said('second', true), said('third', true), said('aside', false)])).toBe('third')
-  })
+it('reads peer traffic for one run from the user-facing wire', () => {
+  expect(rpcSchemas['peer.messages'].params.parse({ runId: id })).toEqual({ runId: id })
+  expect(rpcSchemas['peer.messages'].params.safeParse({ conversationId: id }).success).toBe(false)
+  expect(rpcSchemas['peer.messages'].result.parse([message])[0]?.body).toBe('review')
+  expect(rpcSchemas['peer.messages'].result.parse([])).toEqual([])
+  expect(rpcSchemas['peer.messages'].result.safeParse({ messages: [message] }).success).toBe(false)
+})
 
-  it('keeps each member\'s letter by when it joined, a former one\'s too', () => {
-    const left = { members: [member('a', 0), member('c', 2)], formerMembers: [member('b', 1)] }
-    expect(['a', 'b', 'c'].map((id) => memberLetter(left, id))).toEqual(['A', 'B', 'C'])
-    expect(memberLetter(left, 'nobody')).toBeNull()
-  })
+it('retains recoverable and terminal delivery states on readback', () => {
+  expect(PeerMessage.parse({ ...message, status: 'queued' }).status).toBe('queued')
+  expect(PeerMessage.parse({ ...message, status: 'delivering' }).status).toBe('delivering')
+  expect(PeerMessage.parse({ ...message, status: 'uncertain' }).status).toBe('uncertain')
+  expect(PeerMessage.parse({ ...message, status: 'rejected' }).status).toBe('rejected')
+  expect(PeerMessage.parse({ ...message, status: 'dropped' }).status).toBe('dropped')
+})
+
+it('recovers routing and publication metadata in a persisted delivery receipt', () => {
+  const row = PeerMessage.parse({ ...message, deliveredAt: 9, deliveredStageId: id, artifactIds: [id], publishedArtifactIds: [id] })
+  expect(row.deliveredAt).toBe(9)
+  expect(row.deliveredStageId).toBe(id)
+  expect(row.artifactIds).toEqual([id])
+  expect(row.publishedArtifactIds).toEqual([id])
+  expect([row.fromPeer,row.toPeer]).toEqual(['qa','dev'])
+})
+
+it('rejects malformed receipts at the RPC result boundary', () => {
+  const receipt = { messageId: id, hopNumber: 1, artifactIds: [], publishedArtifactIds: [], status: 'queued' }
+  expect(PeerReceipt.parse(receipt)).toEqual(receipt)
+  expect(PeerReceipt.safeParse({ ...receipt, hopNumber: 0 }).success).toBe(false)
+  expect(PeerReceipt.safeParse({ ...receipt, status: 'lost' }).success).toBe(false)
+  expect(PeerReceipt.safeParse({ ...receipt, messageId: 'bad' }).success).toBe(false)
+  expect(PeerReceipt.safeParse({ ...receipt, artifactIds: ['foreign'] }).success).toBe(false)
 })

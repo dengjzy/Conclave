@@ -1,7 +1,7 @@
+import type { Notice } from './attention'
 import { t } from './i18n'
 import { z } from 'zod'
 import { AgentKind } from '@conclave/protocol'
-import type { Notice } from './attention'
 
 // What an Electron preload or native container exposes; absent when the UI runs in a plain browser.
 declare global {
@@ -162,8 +162,7 @@ export function setBadge(count: number): void {
 }
 
 const Target = z.union([
-  z.object({ kind: z.enum(['task', 'conversation']), id: z.string() }),
-  z.object({ kind: z.literal('routines') }),
+  z.object({ kind: z.literal('conversation'), id: z.string() }),
   z.object({ kind: z.literal('usage'), agent: AgentKind })
 ])
 

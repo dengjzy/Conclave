@@ -1,5 +1,5 @@
+import type { ScheduledRun } from '@conclave/protocol'
 import { describe, expect, it } from 'vitest'
-import { Task, type ScheduledRun } from '@conclave/protocol'
 import { fromLocalInput, nextNight, openRunsForConversation, runAction, scheduleNoticesBetween, scheduleState, scheduleTime, toLocalInput } from './schedules'
 
 const at = (year: number, month: number, day: number, hour: number, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
@@ -7,7 +7,7 @@ const at = (year: number, month: number, day: number, hour: number, minute = 0) 
 function run(patch: Partial<ScheduledRun>): ScheduledRun {
   return {
     id: '00000000-0000-4000-8000-000000000001',
-    target: { kind: 'task', taskId: 'task-1' },
+    target: { kind: 'conversation', conversationId: 'chat-1', text: 'Hi' },
     title: 'Dark mode',
     agent: 'claude',
     notBefore: null,
@@ -48,12 +48,10 @@ describe('schedule times', () => {
 describe('scheduleState', () => {
   const now = at(2026, 10, 3, 15)
 
-  it('distinguishes dependency waits from quota waits and keeps completed history readable', () => {
-    const dependent = Task.parse({ id: 'next', title: 'Next', details: '', repos: [], status: 'pending', agent: 'claude', dependsOn: ['first'], createdAt: 0, updatedAt: 0 })
-    const first = { ...dependent, id: 'first', status: 'review' as const, dependsOn: [] }
+  it('keeps historical task targets readable and settles their failure without an invalid navigation link', () => {
     const automatic = run({ target: { kind: 'task', taskId: 'next', afterDependencies: true }, resetsAt: now + 60_000 })
-    expect(scheduleState(automatic, now, { next: dependent, first })).toBe('等待依赖')
-    expect(scheduleState(automatic, now, { next: dependent, first: { ...first, status: 'done' } })).toMatch(/^等额度恢复/)
+    expect(scheduleNoticesBetween([automatic], [{ ...automatic, status: 'failed', error: 'task-retired' }])).toEqual([])
+    expect(scheduleState(automatic, now)).toMatch(/^等额度恢复/)
     expect(runAction(automatic)).toBe('依赖完成后自动执行')
     expect(scheduleState({ ...automatic, status: 'cancelled', error: 'auto-run-cancelled' }, now)).toBe('已取消：自动执行已关闭')
   })
@@ -79,7 +77,7 @@ describe('scheduleNoticesBetween', () => {
     const waiting = run({})
     const failed = run({ status: 'failed', error: 'missing-repo' })
     expect(scheduleNoticesBetween([waiting], [failed])).toEqual([
-      { title: 'Dark mode', body: '预约没能开始：请先添加项目', target: { kind: 'task', id: 'task-1' } }
+      { title: 'Dark mode', body: '预约没能开始：请先添加项目', target: { kind: 'conversation', id: 'chat-1' } }
     ])
     expect(scheduleNoticesBetween([failed], [failed])).toEqual([])
     expect(scheduleNoticesBetween([], [failed])).toEqual([])

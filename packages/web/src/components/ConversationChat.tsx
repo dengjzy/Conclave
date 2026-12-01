@@ -1,8 +1,16 @@
 import { getLocale, t, tr } from '../i18n'
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { CODEX_IMAGE_GENERATION, cursorProviderError, isPlanApproval, isPreviewTool, chatReferencesIn, parseForkMessage, parseHandoffMessage, toolImagePath, type AgentKind, type ChatItem, type Conversation, type ConversationStage } from '@conclave/protocol'
+import {
+  CODEX_IMAGE_GENERATION, cursorProviderError, isPlanApproval, isPreviewTool, chatReferencesIn,
+  parseForkMessage, parseHandoffMessage, toolImagePath, type AgentKind, type Conversation, type ChatItem,
+  type ConversationStage
+} from '@conclave/protocol'
 import { ChatShotCard } from './ChatShotCard'
-import { chatBlocks, dropChat, finalReplies, foldsOfTools, itemKey, pathShortener, prependChatPage, previousTodos, saidText, setChatPage, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock, type TimelineEntry, type TurnAgent, type TurnFile } from '../chat-state'
+import {
+  chatBlocks, dropChat, finalReplies, foldsOfTools, itemKey, pathShortener, prependChatPage, previousTodos,
+  saidText, setChatPage, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock,
+  type TimelineEntry, type TurnAgent, type TurnFile
+} from '../chat-state'
 import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from '../chat-disclosure'
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
@@ -36,7 +44,7 @@ import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatMessageRelay, useMessageRelay } from './chat-message-relay'
 import { useChatTypeface } from '../chat-typeface'
-import { freshKeys, useJustFinished } from '../chat-motion'
+import { freshKeys } from '../chat-motion'
 import { acknowledgeInitialMessage, sendInitialMessage, useInitialMessage, type InitialMessage } from '../initial-messages'
 import { Spinner } from './Spinner'
 import { ChatFind, useChatFindState, type ChatHistoryResult } from './ChatFind'
@@ -79,14 +87,9 @@ function MessageTime({ at }: { at: number }) {
 
 // A task's chat says where each stage ran: only planning beside the projects, or in its worktrees;
 // and, once the task was redone, which go at it the stage belongs to.
-function StageDivider({ conversationId, stage, task }: { conversationId: string; stage: ConversationStage; task: boolean }) {
-  const attempts = useCore((s) => {
-    const taskId = s.conversations[conversationId]?.taskId
-    return taskId ? s.tasks[taskId]?.attempts : undefined
-  })
+function StageDivider({ stage, task }: { conversationId: string; stage: ConversationStage; task: boolean }) {
   const where = stage.planOnly ? t('ConversationChat.readOnlyPlanning') : task ? t('ConversationChat.runningInWorktree') : ''
-  const attempt = attempts && attempts.length > 0 ? t('ConversationChat.attempt', { value1: 1 + attempts.filter((each) => each.at <= stage.startedAt).length }) : ''
-  return <div className="chat-stage">{agentLabel(stage.agent)} · {chatDayAndTime(stage.startedAt)}{where}{attempt}</div>
+  return <div className="chat-stage">{agentLabel(stage.agent)} · {chatDayAndTime(stage.startedAt)}{where}</div>
 }
 
 // How long each finished thought took, by item key.
@@ -662,9 +665,6 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
 
   const items = page?.items ?? NO_ITEMS
   useEffect(() => acknowledgeInitialMessage(id, items), [id, items, conversation.initialMessage])
-  // A task's redos, each starting its chat over.
-  const attempts = useCore((s) => (conversation.taskId ? s.tasks[conversation.taskId]?.attempts : undefined))
-  const redoneAt = useMemo(() => (attempts ?? []).map((attempt) => attempt.at), [attempts, getLocale()])
   const entries = useMemo(() => {
     // A plan shows with its approval; the call's own card would only repeat it.
     const plans = new Set(items.flatMap((item) =>
@@ -674,14 +674,14 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     const limited = new Set(items.flatMap((item) =>
       item.kind === 'usageLimit' ? [itemKey({ stageId: item.stageId, id: item.id.replace(/^limit:/, 'turn:') })] : []))
     const limitWords = new Set(items.flatMap((item) => (item.kind === 'usageLimit' && item.message ? [`${item.stageId}\n${item.message.trim()}`] : [])))
-    return timeline(stages, items, redoneAt).flatMap((entry): TimelineEntry[] => {
+    return timeline(stages, items, []).flatMap((entry): TimelineEntry[] => {
       if (entry.kind !== 'item') return [entry]
       const { item } = entry
       if (plans.has(itemKey(item))) return []
       if (item.kind === 'assistant' && limitWords.has(`${item.stageId}\n${item.text.trim()}`)) return []
       return item.kind === 'turn' && limited.has(itemKey(item)) ? [{ kind: 'item', item: { ...item, error: null } }] : [entry]
     })
-  }, [stages, items, redoneAt, getLocale()])
+  }, [stages, items, getLocale()])
   const foldTurns = usePreferences((s) => s.foldTurns)
   const blocks = useMemo(
     () => chatBlocks(entries, { foldTurns: variant === 'compact' || foldTurns }),

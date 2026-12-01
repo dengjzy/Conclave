@@ -1,7 +1,6 @@
 import path from 'node:path'
 import { RESERVED_MCP_SERVER_NAME } from '@conclave/protocol'
 import { conclaveReadTools, type AgentCommand } from '../../agent-command'
-import { startNote } from '../../agent-prompt'
 import type { AgentLaunch } from '../agent-adapter'
 import { anthropicBaseUrl } from '../../provider-request'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV, type ProviderLaunch } from '../../provider-launch'
@@ -24,7 +23,7 @@ export function piStartMode(launch: { preferred?: AgentLaunch['preferred']; plan
 
 // What the extension (pi-extension.ts) is told for this start.
 export function piExtensionConfig(launch: AgentLaunch): PiExtensionConfig {
-  const { mcp, userMcp = [], knowledgeBase } = launch
+  const { mcp, userMcp = [] } = launch
   const fenced = launch.planOnly ?? launch.readOnly
   const servers: Record<string, PiMcpServer> = {
     ...(mcp ? { [RESERVED_MCP_SERVER_NAME]: { command: mcp.command, args: mcp.args, ...(mcp.env ? { env: mcp.env } : {}) } } : {}),
@@ -33,8 +32,8 @@ export function piExtensionConfig(launch: AgentLaunch): PiExtensionConfig {
   return {
     mode: piStartMode(launch),
     servers,
-    noEdit: [...(fenced?.dirs ?? []), ...(launch.references ?? []), ...(knowledgeBase && !knowledgeBase.write ? [knowledgeBase.path] : [])],
-    workDirs: [...launch.extraProjects, ...(knowledgeBase?.write ? [knowledgeBase.path] : [])],
+    noEdit: [...(fenced?.dirs ?? []), ...(launch.references ?? [])],
+    workDirs: [...launch.extraProjects],
     readTools: mcp ? conclaveReadTools().map((tool) => `mcp__${RESERVED_MCP_SERVER_NAME}__${tool}`) : [],
     ...(launch.provider ? { provider: piProvider(launch.provider) } : {})
   }
@@ -57,10 +56,10 @@ export function piProvider(provider: ProviderLaunch): PiProvider {
 // What Pi is told once, in its system prompt: Conclave's start note, and the folders it may work in
 // besides its own, which it reaches by their paths (Pi has no option for more folders).
 export function piSystemNote(launch: AgentLaunch): string | null {
-  const { extraProjects, knowledgeBase, instructions } = launch
+  const { extraProjects, instructions } = launch
   const fenced = launch.planOnly ?? launch.readOnly
   const notes = [
-    startNote({ knowledgeBase, instructions }),
+    instructions,
     extraProjects.length ? `这个会话还涉及以下项目文件夹，需要时按绝对路径访问：\n${extraProjects.map((dir) => `- ${dir}`).join('\n')}` : null,
     fenced ? `以下文件夹只读，不能修改其中的文件：\n${fenced.dirs.map((dir) => `- ${dir}`).join('\n')}` : null
   ]

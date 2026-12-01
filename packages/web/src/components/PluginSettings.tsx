@@ -1,7 +1,7 @@
+import type { PluginInstallSource, PluginInfo, RecommendedPlugin } from '@conclave/protocol'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useState } from 'react'
-import type { PluginInfo, PluginInstallSource, RecommendedPlugin } from '@conclave/protocol'
-import { perform, setSettingsOpen, useCore } from '../core-store'
+import { perform, useCore } from '../core-store'
 import { pickPlugin } from '../desktop-bridge'
 import { SettingsGroup, Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
@@ -98,26 +98,6 @@ export function PluginSettings() {
   return (
     <div className="plugin-settings">
       {status && <p className="settings-status" role="status">{status}</p>}
-      <SettingsGroup title={t('PluginSettings.builtinSourcesGroup')}>
-        <div className="settings-row">
-          <div className="settings-row-text">
-            <span className="settings-row-label">{t('PluginSettings.builtinSourcesTitle')}</span>
-            <p className="settings-row-description">{t('PluginSettings.builtinSourcesDesc')}</p>
-          </div>
-          <div className="settings-row-control">
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                setSettingsOpen(false)
-                useCore.setState({ section: 'tasks', selectedId: null })
-              }}
-            >
-              {t('PluginSettings.openAgendaToConfigure')}
-            </button>
-          </div>
-        </div>
-      </SettingsGroup>
       {externalRecommended.length > 0 && <SettingsGroup title={t('PluginSettings.recommended')}>
         {externalRecommended.map((entry) => {
           const installed = plugins?.find((plugin) => plugin.id === entry.id)
@@ -139,21 +119,6 @@ export function PluginSettings() {
             <div className="settings-row">
               <div className="settings-row-text">
                 <span id={`${ids}-${plugin.id}`} className="settings-row-label">{pluginDisplayTitle(plugin)}</span>
-                {plugin.workbenchExtension && (
-                  <p className="settings-row-description">
-                    {t('Workbench.extensionType')} · {[...plugin.workbenchExtension.workflows.map((workflow) => workflow.name),
-                      ...plugin.workbenchExtension.capabilityActions.map((action) => action.title)].join(' · ')}
-                  </p>
-                )}
-                {plugin.workbench && (
-                  <p className="settings-row-description">
-                    <span className="task-tag">
-                      {t('PluginSettings.workbenchTemplateBadge', {
-                        name: getLocale() === 'en' && plugin.workbench.nameEn ? plugin.workbench.nameEn : plugin.workbench.name
-                      })}
-                    </span>
-                  </p>
-                )}
                 <p className="settings-row-description">{plugin.id} · {plugin.version} · {plugin.enabled ? plugin.problem ? t('PluginSettings.failedToStart') : t('PluginSettings.enabled') : t('PluginSettings.disabled')}</p>
                 <p className="settings-row-description">
                   {plugin.origin.kind === 'bundled'

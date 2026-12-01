@@ -1,61 +1,32 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { CredentialStore } from './credential-store'
-import { SourceConfigStore } from './source-config'
-import { migrateLegacyJira } from './source-migration'
+import { expect, it } from 'vitest'
+import { roundtripMatter } from '../test/workflow-roundtrip-fixture'
 
-describe('migrateLegacyJira', () => {
-  let dir: string
-  let legacy: string
-  let sources: SourceConfigStore
-  let credentials: CredentialStore
+it('retains source identity and an external key', () => {
+  const fields = {
+    externalRef: { connectorId: 'tracker', externalKey: 'B-9', url: null, snapshotMarkdown: null, fetchedAt: 100 }
+  }
+  expect(roundtripMatter(fields)).toMatchObject(fields)
+})
 
-  beforeEach(async () => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-migrate-'))
-    legacy = path.join(dir, 'jira.json')
-    sources = new SourceConfigStore(path.join(dir, 'sources.json'))
-    credentials = new CredentialStore(path.join(dir, 'credentials.json'))
-    await sources.load()
-    await credentials.load()
-  })
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true })
-  })
+it('retains a versioned external Markdown snapshot and URL', () => {
+  const fields = {
+    externalRef: {
+      connectorId: 'docs',
+      externalKey: 'draft',
+      url: 'https://example.org/draft',
+      snapshotMarkdown: '## Draft',
+      fetchedAt: 150
+    }
+  }
+  expect(roundtripMatter(fields)).toMatchObject(fields)
+})
 
-  const writeLegacy = () =>
-    writeFileSync(legacy, JSON.stringify({ site: 'https://acme.atlassian.net', email: 'me@acme.com', token: 'secret', jql: 'project = X' }))
-
-  it('splits jira.json into settings and a credential record, then removes it', async () => {
-    writeLegacy()
-    await migrateLegacyJira(legacy, sources, credentials, () => 7)
-    expect(sources.get('jira', 'default')).toEqual({
-      provider: 'jira',
-      instance: 'default',
-      enabled: true,
-      settings: { site: 'https://acme.atlassian.net', jql: 'project = X' }
-    })
-    expect(credentials.get('jira', 'default')).toEqual({ kind: 'basic', payload: { email: 'me@acme.com', token: 'secret' }, account: null, updatedAt: 7 })
-    expect(existsSync(legacy)).toBe(false)
-    // A second run finds nothing to do.
-    await migrateLegacyJira(legacy, sources, credentials)
-    expect(credentials.get('jira', 'default')?.updatedAt).toBe(7)
-  })
-
-  it('finishes a migration that stopped halfway, without overwriting what already moved', async () => {
-    writeLegacy()
-    await sources.save({ provider: 'jira', instance: 'default', enabled: false, settings: { site: 'https://acme.atlassian.net', jql: 'kept' } })
-    await migrateLegacyJira(legacy, sources, credentials)
-    expect(sources.get('jira', 'default')?.settings.jql).toBe('kept')
-    expect(credentials.get('jira', 'default')?.payload.token).toBe('secret')
-    expect(existsSync(legacy)).toBe(false)
-  })
-
-  it('leaves a file it cannot understand where it is', async () => {
-    writeFileSync(legacy, '{ not json')
-    await migrateLegacyJira(legacy, sources, credentials)
-    expect(existsSync(legacy)).toBe(true)
-    expect(sources.list()).toEqual([])
-  })
+it('round-trips trusted and imported attachments separately', () => {
+  const fields = {
+    attachments: [
+      { id: 'a1', name: 'hero.jpg', kind: 'image', pathOrDigest: 'a1', byteSize: 200, untrusted: false },
+      { id: 'a2', name: 'note.log', kind: 'log', pathOrDigest: 'a2', byteSize: 10, untrusted: true }
+    ]
+  }
+  expect(roundtripMatter(fields)).toMatchObject(fields)
 })

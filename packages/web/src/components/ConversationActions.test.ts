@@ -1,13 +1,14 @@
+import type { StateCreator } from 'zustand'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { StateCreator } from 'zustand'
 import { createRpcClient, type Conversation, type ConversationConfiguration, type RpcConnection } from '@conclave/protocol'
 import { useCore } from '../core-store'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { useInitialMessages } from '../initial-messages'
 import { useChat } from '../chat-state'
-import { newConversationFrom, sendToNewConversation } from './ConversationActions'
+import { buildTurnStops, ChatTurnRail } from './ChatTurnRail'
+import { conversationSessionId, newConversationFrom, sendToNewConversation } from './ConversationActions'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
 
@@ -62,7 +63,7 @@ describe('new conversation from current settings', () => {
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: configuration }))
     await opening
     const state = useCore.getState()
-    expect(state).toMatchObject({ conversationDraft: true, selectedConversationId: null, conversationDraftIssue: null, conversationDraftProjects: { paths: configuration.projectPaths }, conversationDraftFrom: { title: source.title, configuration } })
+    expect(state).toMatchObject({ conversationDraft: true, selectedConversationId: null, selectedMatterId: null, conversationDraftProjects: { paths: configuration.projectPaths }, conversationDraftFrom: { title: source.title, configuration } })
     expect(state.conversations).toEqual({ [source.id]: source })
     expect(composerDraft(null).text).toBe('ordinary draft')
     expect(composerDraft(source.id).images).toHaveLength(1)
@@ -212,5 +213,37 @@ describe('initial message status in a reopened conversation', () => {
     expect(html.match(/durable first message/g)).toHaveLength(1)
     expect(html).not.toContain('正在发送首条消息')
     expect(html).not.toContain('chat-initial-error')
+  })
+})
+
+describe('conversation navigation', () => {
+  const now = 1
+  it('prefers underlying CLI providerSessionId for copying session ID and renders multi-turn rail stops', () => {
+    expect(
+      conversationSessionId({
+        id: '11111111-1111-4111-8111-111111111111',
+        providerSessionId: 'dfd164ec-2ebf-4623-8400-51e4627faaad'
+      })
+    ).toEqual({
+      full: 'dfd164ec-2ebf-4623-8400-51e4627faaad',
+      short: 'dfd164ec…'
+    })
+    expect(conversationSessionId({ id: '11111111-1111-4111-8111-111111111111' })).toEqual({
+      full: '11111111-1111-4111-8111-111111111111',
+      short: '11111111…'
+    })
+
+    const container = { current: null }
+    const single = buildTurnStops([{ key: 'u1', prompt: 'Hello', reply: 'Hi', at: now }])
+    expect(renderToStaticMarkup(createElement(ChatTurnRail, { turns: single, container, onJump: () => {} }))).toBe('')
+
+    const turns = buildTurnStops([
+      { key: 'u1', prompt: 'Inspect architecture', reply: 'Here is the overview', at: now },
+      { key: 'u2', prompt: 'Update agenda channels', reply: 'Built-in GitHub, GitLab, and Jira are active', at: now }
+    ])
+    const railHtml = renderToStaticMarkup(createElement(ChatTurnRail, { turns, container, onJump: () => {} }))
+    expect(railHtml).toContain('aria-label="对话轮次导航"')
+    expect(railHtml).toContain('第 1 / 2 轮：Inspect architecture')
+    expect(railHtml).toContain('第 2 / 2 轮：Update agenda channels')
   })
 })

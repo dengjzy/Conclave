@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentProfile, type AgentKind } from '@conclave/protocol'
-import { TaskStore } from './task-store'
-import { ConversationStore } from './conversation-store'
+import { CoreDatabase } from './core-database'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { ConversationDeletion } from './conversation-deletion'
 import type { NativeSession, NativeSessionExecutor, NativeSessions } from './native-session'
 import { ChatLog } from './chat-log'
@@ -14,7 +14,7 @@ const executor: NativeSessionExecutor = { command: async () => '', acp: async ()
 
 describe('conversation native history deletion', () => {
   let root: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   let deletion: ConversationDeletion
   let removed: string[]
@@ -29,7 +29,7 @@ describe('conversation native history deletion', () => {
   const setup = () => {
     deletion = new ConversationDeletion(store, {
       quiesce: async (ids) => { stopped.push([...ids]) },
-      removeStopped: async (id) => { local.push(id); store.deleteCalls(id); store.delete(id) },
+      removeStopped: async (id) => { local.push(id); store.delete(id) },
       changed: () => {}
     }, path.join(root, 'sessions'))
     deletion.configure({ adapter: () => adapter, executor, home: () => undefined })
@@ -37,7 +37,7 @@ describe('conversation native history deletion', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-delete-'))
     const db = path.join(root, 'test.db')
-    tasks = new TaskStore(db)
+    tasks = new CoreDatabase(db)
     store = new ConversationStore(db)
     removed = []; local = []; stopped = []; children = new Map(); fail = null
     adapter = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TerminalCommand } from '@conclave/protocol'
-import { isInside, offeredCommands, pastedCommand, terminalProject } from './terminal-commands'
+import { isInside, offeredCommands, pastedCommand, commandTitle } from './terminal-commands'
 
 let next = 0
 function command(fields: Partial<TerminalCommand>): TerminalCommand {
@@ -17,15 +17,13 @@ describe('isInside', () => {
   })
 })
 
-describe('terminalProject', () => {
-  const tasks = [{ repos: [{ path: '/code/app', worktreePath: '/home/.conclave/worktrees/1/app', branch: null, startRef: null, start: null }] }]
-
-  it('reads a task worktree as the project it came from', () => {
-    expect(terminalProject('/home/.conclave/worktrees/1/app/src', tasks)).toBe('/code/app')
+describe('commandTitle', () => {
+  it('shows the project command label when supplied', () => {
+    expect(commandTitle({ command: 'pnpm build', label: 'Build release' })).toBe('Build release')
   })
 
-  it('takes any other folder as it is', () => {
-    expect(terminalProject('/code/other', tasks)).toBe('/code/other')
+  it('uses command text when the operator left its label empty', () => {
+    expect(commandTitle({ command: 'git status', label: '' })).toBe('git status')
   })
 })
 

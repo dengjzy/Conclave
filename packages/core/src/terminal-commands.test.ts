@@ -3,13 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MAX_TERMINAL_COMMANDS, type TerminalCommand } from '@conclave/protocol'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import { TerminalCommandStore } from './terminal-commands'
 
 describe('TerminalCommandStore', () => {
   let root: string
   let database: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let emitted: TerminalCommand[][]
   let clock: number
   let store: TerminalCommandStore
@@ -17,7 +17,7 @@ describe('TerminalCommandStore', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-terminal-commands-'))
     database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     emitted = []
     clock = 1000
     store = new TerminalCommandStore(database, (list) => emitted.push(list), () => clock++)

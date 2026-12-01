@@ -1,5 +1,8 @@
 # Conclave 自我迭代指南（Task + Contract + Flow 闭环）
 
+> 本文记录协议 18 的自治任务流。当前事项工作流、审批及重试见[技术架构](ARCHITECTURE.md#2-空间事项与工作流)。
+
+
 Conclave 自身仓库的修复与演进直接复用标准的 **Task + Acceptance Contract + Flow + Worktree + Hidden Git Checkpoint** 闭环完成，不再单独维护平行的 `EvolutionService` / `EvolutionDialog` 子系统。
 
 ## 用 Conclave 修 Conclave 的标准流程

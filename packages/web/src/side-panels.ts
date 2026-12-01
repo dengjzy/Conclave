@@ -4,19 +4,16 @@ export type SidePanels = {
   terminalPanelOpen: boolean
   portsPanelOpen?: boolean
   filesPanelOpen?: boolean
-  inspectorOpen: boolean
   conversationInspectorOpen: boolean
   utilityPanelOrder: UtilityPanelKind[]
 }
 
-// Terminal, ports, files and the inspectors take the same room beside the content, so one opening
-// puts the other away, whichever way it was opened (a button, a shortcut, a plan or a review showing
-// itself). The browser panel is not among them. Null when nothing need change.
+// A utility panel and the conversation inspector share the same side of the window.
 export function exclusivePanels(next: SidePanels, previous: SidePanels): Partial<SidePanels> | null {
   const dockOpened = (next.terminalPanelOpen && !previous.terminalPanelOpen) || (next.portsPanelOpen && !previous.portsPanelOpen) || (next.filesPanelOpen && !previous.filesPanelOpen)
-  const inspectorOpened = (next.inspectorOpen && !previous.inspectorOpen) || (next.conversationInspectorOpen && !previous.conversationInspectorOpen)
+  const inspectorOpened = next.conversationInspectorOpen && !previous.conversationInspectorOpen
   if (dockOpened) {
-    return next.inspectorOpen || next.conversationInspectorOpen ? { inspectorOpen: false, conversationInspectorOpen: false } : null
+    return next.conversationInspectorOpen ? { conversationInspectorOpen: false } : null
   }
   if (inspectorOpened && (next.terminalPanelOpen || next.portsPanelOpen || next.filesPanelOpen)) {
     return { terminalPanelOpen: false, ...(next.portsPanelOpen ? { portsPanelOpen: false } : {}), ...(next.filesPanelOpen ? { filesPanelOpen: false } : {}), utilityPanelOrder: [] }

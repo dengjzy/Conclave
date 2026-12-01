@@ -32,8 +32,8 @@ export function dshRuntimeConfig(launch: AgentLaunch): DshRuntimeConfig {
   const mode = lock ?? (wanted.success && (wanted.data !== 'bypass' || launch.allowBypass) ? wanted.data : 'ask')
   return {
     mode, lock, allowBypass: Boolean(launch.allowBypass) && !lock,
-    workDirs: [...launch.extraProjects, ...(launch.knowledgeBase?.write ? [launch.knowledgeBase.path] : [])],
-    noEdit: [...(launch.planOnly?.dirs ?? launch.readOnly?.dirs ?? []), ...(launch.references ?? []), ...(launch.knowledgeBase && !launch.knowledgeBase.write ? [launch.knowledgeBase.path] : [])],
+    workDirs: [...launch.extraProjects],
+    noEdit: [...(launch.planOnly?.dirs ?? launch.readOnly?.dirs ?? []), ...(launch.references ?? [])],
     readTools: conclaveReadTools().map((tool) => `mcp__conclave__${tool}`),
     skills: launch.skills ? [path.join(launch.skills.dir, '.agents', 'skills')] : [],
     agentPreset: launch.preferred?.agentPreset ?? null,

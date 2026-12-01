@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Task, type AgentKind, type AgentUsage, type ChatItem, type Routine, type ScheduledRun, type ScheduleTaskBlocker, type UnattendedMode } from '@conclave/protocol'
-import { CONTINUE_TEXT, SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './agent-prompt'
+import { type AgentKind, type AgentUsage, type ChatItem, type ScheduledRun, type UnattendedMode } from '@conclave/protocol'
+import { CONTINUE_TEXT, SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './scheduled-prompt'
 import { AttachmentStore } from './attachment-store'
 import { pngBytes } from './image-fixtures'
 import { ConversationService } from './conversation-service'
@@ -14,23 +15,18 @@ import { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
-import { MIGRATIONS, TaskStore } from './task-store'
+import { MIGRATIONS, CoreDatabase } from './core-database'
 import { applyLegacyMigrations } from './legacy-database'
-import { backfillWorkflowHistory } from './workflow-history'
 import { WorkflowCatalog } from './workflow-catalog'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 
 const HOUR = 3_600_000
 
-const pendingTask = (): Task => Task.parse({
-  id: 'task-1', title: 'Dark mode', details: '', status: 'pending', repos: [], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0
-})
-
 describe('ScheduleService', () => {
   let root: string
   let database: string
-  let tasks: TaskStore
+  let core: CoreDatabase
   let store: ConversationStore
   let projects: ProjectRegistry
   let daemon: ReturnType<typeof fakeChatDaemon>
@@ -40,24 +36,13 @@ describe('ScheduleService', () => {
   let usage: AgentUsage[]
   let mode: UnattendedMode
   let announced: ScheduledRun[]
-  // The task the fake task service knows, how its start goes, and the starts asked of it.
-  let task: Task | null
-  let blocker: ScheduleTaskBlocker | null
-  let startFails: Error | null
-  let starts: Array<{ id: string; unattended: UnattendedMode }>
-  let dependencies: Map<string, Task>
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   let limits: UsageLimitResumes
   let emitted: ChatItem[]
-  // The one routine the fake routine service knows, the agent it picks for 'auto', and the runs
-  // it heard of.
-  let routine: Routine | null
-  let picked: AgentKind
-  let heard: ScheduledRun[]
   let beforeQuotaWait: ((agent: AgentKind) => Promise<void>) | undefined
 
-  function serve(autoRun = false): void {
+  function serve(): void {
     conversations = new ConversationService(store, daemon, path.join(root, 'sessions'),
       (event) => { if (event.type === 'chatItems') limits.observe(event.conversationId, event.items) },
       projects, attachments())
@@ -69,31 +54,11 @@ describe('ScheduleService', () => {
     }
     schedules = new ScheduleService(database, {
       beforeQuotaWait: (agent) => beforeQuotaWait?.(agent) ?? Promise.resolve(),
-      tasks: {
-        get: (id) => (task?.id === id ? task : dependencies.get(id) ?? null),
-        autoRuns: autoRun ? () => task?.autoRun ? [task] : [] : undefined,
-        disableAutoRun: (id) => { if (task?.id === id) task = { ...task, autoRun: false } },
-        scheduleBlocker: () => blocker,
-        start: async (id, _allowBypass, unattended) => {
-          starts.push({ id, unattended })
-          if (startFails) throw startFails
-          const started: Task = { ...pendingTask(), status: 'running', conversationId: 'chat-of-task' }
-          task = started
-          return started
-        },
-        resumeChat: async () => pendingTask()
-      },
       conversations,
       usage: { list: () => usage, refresh: async () => usage },
       mode: () => mode,
       emit: (runs) => { announced = runs },
       limitChanged: (conversationId, limit) => limits.announce(conversationId, limit),
-      routines: {
-        pass: async () => {},
-        get: (id) => (routine?.id === id ? routine : null),
-        pickAgent: () => picked,
-        runChanged: (changed) => { heard.push(changed) }
-      }
     }, () => clock)
     limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, (_conversationId, items) => emitted.push(...items), () => clock)
   }
@@ -151,7 +116,7 @@ describe('ScheduleService', () => {
     beforeQuotaWait = undefined
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-schedule-'))
     database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    core = new CoreDatabase(database)
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     daemon = fakeChatDaemon()
@@ -160,35 +125,28 @@ describe('ScheduleService', () => {
     mode = 'acceptEdits'
     announced = []
     emitted = []
-    task = null
-    blocker = null
-    startFails = null
-    starts = []
-    dependencies = new Map()
-    routine = null
-    picked = 'claude'
-    heard = []
     serve()
   })
 
-  afterEach(() => {
-    schedules.stop()
+  afterEach(async () => {
+    await schedules.stop()
     projects.close()
     store.close()
-    tasks.close()
+    core.close()
     rmSync(root, { recursive: true, force: true })
   })
 
   it('rejects Cursor scheduling and rechecks a target whose agent changed before dispatch', async () => {
-    task = { ...pendingTask(), agent: 'cursor' }
-    expect(() => schedules.create({ kind: 'task', taskId: task!.id }, clock + HOUR)).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
-    task = pendingTask()
-    const scheduled = schedules.create({ kind: 'task', taskId: task.id }, clock + HOUR)
-    task = { ...task, agent: 'cursor' }
+    const chat = await conversations.create('cursor', [], undefined, { deferStart: true })
+    const target = { kind: 'conversation', conversationId: chat.id, text: 'Later' } as const
+    expect(() => schedules.create(target, null)).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
+    const original = await conversations.create('claude', [])
+    const row = schedules.create({ ...target, conversationId: original.id }, clock + HOUR)
+    core.database().prepare("UPDATE conversations SET agent = 'cursor' WHERE id = ?").run(original.id)
     clock += HOUR
     await due()
-    expect(run(scheduled.id)).toMatchObject({ status: 'failed', error: 'agent-unattended-unsupported' })
-    expect(starts).toEqual([])
+    expect(run(row.id)).toMatchObject({ status: 'failed', error: 'agent-unattended-unsupported' })
+    expect(userTexts(original.id)).toEqual([])
   })
 
   it('runs a conversation on a model provider whatever the agent\'s own quota says, and waits on no reset of it', async () => {
@@ -359,70 +317,53 @@ describe('ScheduleService', () => {
     expect(run(c!.id)?.status).toBe('started')
   })
 
-  it('starts a task carried out unattended, and drops it once the task is started by hand or deleted', async () => {
-    task = pendingTask()
-    blocker = 'dependencies-unfinished'
-    expect(() => schedules.create({ kind: 'task', taskId: 'task-1' }, null)).toThrow(expect.objectContaining({ reason: 'dependencies-unfinished' }))
-    blocker = null
-    const scheduled = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
-    expect(() => schedules.create({ kind: 'task', taskId: 'task-1' }, null)).toThrow(expect.objectContaining({ reason: 'already-scheduled' }))
-
-    mode = 'bypass'
-    expect(await schedules.runNow(scheduled.id)).toMatchObject({ status: 'started', conversationId: 'chat-of-task' })
-    expect(starts).toEqual([{ id: 'task-1', unattended: 'bypass' }])
-
-    task = pendingTask()
-    const again = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
-    schedules.taskChanged({ id: 'task-1', status: 'running', conversationId: null })
-    expect(run(again.id)).toMatchObject({ status: 'cancelled', error: 'task-started' })
-    const third = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
-    schedules.taskDeleted('task-1')
-    expect(run(third.id)).toMatchObject({ status: 'cancelled', error: 'task-not-found' })
-  })
-
-  it('tries again after a start that failed, and gives up on one its rules refuse', async () => {
-    task = pendingTask()
-    const scheduled = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
+  it('tries again after a transient scheduled turn and gives up on a permanent refusal', async () => {
+    const { id } = await conversations.create('claude', [])
+    const queued = schedules.create({ kind: 'conversation', conversationId: id, text: 'retry' }, clock + HOUR)
+    const send = conversations.runScheduled.bind(conversations)
+    conversations.runScheduled = async () => { throw new Error('agent disconnected') }
     clock += HOUR
-    startFails = new Error('spawn failed')
     await due()
-    expect(run(scheduled.id)).toMatchObject({ status: 'waiting', attempts: 1, error: 'spawn failed' })
+    expect(run(queued.id)).toMatchObject({ status: 'waiting', attempts: 1, error: 'agent disconnected' })
     await due()
-    expect(starts).toHaveLength(1)
-
+    expect(run(queued.id)?.attempts).toBe(1)
+    conversations.runScheduled = async () => { throw new Rejection('stage-read-only') }
     clock += 60_000
-    startFails = new Rejection('missing-repo')
     await due()
-    expect(run(scheduled.id)).toMatchObject({ status: 'failed', attempts: 2, error: 'missing-repo' })
+    expect(run(queued.id)).toMatchObject({ status: 'failed', attempts: 2, error: 'stage-read-only' })
+    expect(userTexts(id)).toEqual([])
+    conversations.runScheduled = send
     schedules.clear()
     expect(schedules.list()).toEqual([])
   })
 
-  it('keeps a capacity-blocked run queued without using retry attempts and starts when a slot opens', async () => {
-    conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
+  it('keeps a capacity-blocked conversation queued without using retry attempts', async () => {
     const live = await conversations.create('claude', [])
-    task = pendingTask()
-    const queued = schedules.create({ kind: 'task', taskId: 'task-1' }, null)
+    conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
+    const deferred = await conversations.create('claude', [], undefined, { deferStart: true })
+    const queued = schedules.create({ kind: 'conversation', conversationId: deferred.id, text: 'go' }, null)
     await due()
     expect(run(queued.id)).toMatchObject({ status: 'waiting', attempts: 0 })
-    expect(starts).toHaveLength(0)
-
+    expect(userTexts(deferred.id)).toEqual([])
     daemon.exit(live.sessionId!, 0)
     await due()
     expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 })
-    expect(starts).toHaveLength(1)
+    expect(userTexts(deferred.id)).toHaveLength(1)
   })
 
-  it('does not exhaust retries if capacity becomes full between admission and launch', async () => {
-    task = pendingTask()
-    startFails = new Rejection('agent-capacity')
-    const queued = schedules.create({ kind: 'task', taskId: 'task-1' }, null)
+  it('waits for a slot when admission changes between the quota check and launch', async () => {
+    const { id } = await conversations.create('claude', [])
+    const send = conversations.runScheduled.bind(conversations)
+    conversations.runScheduled = async () => { throw new Rejection('agent-capacity') }
+    const queued = schedules.create({ kind: 'conversation', conversationId: id, text: 'go' }, null)
     await due()
     expect(run(queued.id)).toMatchObject({ status: 'waiting', attempts: 0, error: 'agent-capacity' })
+    expect(userTexts(id)).toEqual([])
+    conversations.runScheduled = send
     clock += 60_000
-    startFails = null
     await due()
-    expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 })
+    expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0, error: null })
+    expect(userTexts(id)).toHaveLength(1)
   })
 
   it('takes a start core was making when it stopped as made, once its message went out', async () => {
@@ -433,7 +374,7 @@ describe('ScheduleService', () => {
     const raw = new DatabaseSync(database)
     raw.prepare("UPDATE scheduled_runs SET status = 'starting' WHERE id = ?").run(scheduled.id)
     raw.close()
-    schedules.stop()
+    await schedules.stop()
     serve()
     schedules.start()
     expect(run(scheduled.id)).toMatchObject({ status: 'started', conversationId: conversation.id })
@@ -603,7 +544,7 @@ describe('ScheduleService', () => {
       const raw = new DatabaseSync(database)
       raw.prepare("UPDATE scheduled_runs SET status = 'starting'").run()
       raw.close()
-      schedules.stop()
+      await schedules.stop()
       serve()
       schedules.start()
       expect(statusOf(item)?.status).toBe('continued')
@@ -611,16 +552,6 @@ describe('ScheduleService', () => {
     })
 
     it('upgrades a v71 copy with two task chats, reviewed text and both quota resume targets', async () => {
-      await schedules.stop()
-      projects.close()
-      store.close()
-      const legacyFile = path.join(root, 'legacy.db')
-      const legacy = new DatabaseSync(legacyFile)
-      applyLegacyMigrations(legacy, MIGRATIONS.slice(0, 71))
-      database = legacyFile
-      store = new ConversationStore(database)
-      projects = new ProjectRegistry(database)
-      serve()
       const first = await limitedChat(clock + HOUR)
       const second = await limitedChat(clock + HOUR)
       const converted = schedules.create({ kind: 'conversation', conversationId: second.id, text: 'finish the report' }, clock + HOUR)
@@ -628,6 +559,17 @@ describe('ScheduleService', () => {
       const resume = schedules.list().find(row => row.target.kind === 'resume')!
       await conversations.send(second.id, 'finish the report', [], false, false, `schedule:${converted.id}`)
       await settle()
+      await schedules.stop()
+      store.close()
+      projects.close()
+      const legacy = new DatabaseSync(path.join(root, 'legacy.db'))
+      applyLegacyMigrations(legacy, MIGRATIONS.slice(0, 71))
+      legacy.prepare('ATTACH DATABASE ? AS source').run(database)
+      for (const table of ['conversations', 'conversation_stages', 'conversation_messages', 'scheduled_runs']) {
+        legacy.exec(`INSERT INTO main.${table} SELECT * FROM source.${table}`)
+      }
+      legacy.exec('DETACH DATABASE source')
+      expect(legacy.prepare('PRAGMA user_version').get()?.user_version).toBe(71)
       legacy.prepare("UPDATE scheduled_runs SET status='starting' WHERE id=?").run(converted.id)
       const taskId = 'c4fe4652-67c9-460f-9921-90cd2cc46cee'
       legacy.prepare("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (?,'Meeting','done',1,3)").run(taskId)
@@ -636,17 +578,14 @@ describe('ScheduleService', () => {
       legacy.prepare(`INSERT INTO capability_runs(id,task_id,request_id,action_id,node_id,node_label,audio_hash,status,segments,created_at,reviewed_at)
         VALUES ('49e6ef55-19d3-48c4-b3d9-e85209b56c45',?,'migration','transcribe','local','Local','hash','succeeded',?,2,3)`)
         .run(taskId, JSON.stringify(segments))
-      await schedules.stop()
-      store.close()
-      projects.close()
       database = path.join(root, 'upgrade-copy.db')
       legacy.prepare('VACUUM INTO ?').run(database)
       legacy.close()
 
-      tasks.close()
-      tasks = new TaskStore(database)
+      core.close()
+      core = new CoreDatabase(database)
       const rows = () => {
-        const catalog = new WorkflowCatalog(tasks.database())
+        const catalog = new WorkflowCatalog(core.database())
         const matter = catalog.matter(taskId)
         return { matter, runs: catalog.runs({ spaceId: matter.spaceId, matterId: matter.id }).map(workRun => ({
           workRun, steps: catalog.steps(workRun.id).map(step => ({ step, artifacts: catalog.artifacts({ spaceId: matter.spaceId, stepRunId: step.id }) }))
@@ -657,11 +596,11 @@ describe('ScheduleService', () => {
       const steps = imported.runs.flatMap(r => r.steps)
       expect(steps.flatMap(({ step }) => step.conversationId ? [step.conversationId] : []).sort()).toEqual([first.id, second.id].sort())
       expect(steps.flatMap(s => s.artifacts).find(a => a.kind === 'transcript')?.metadata.segments).toEqual(segments)
-      backfillWorkflowHistory(tasks.database())
-      tasks.close()
-      tasks = new TaskStore(database)
+      expect(core.database().prepare('PRAGMA user_version').get()?.user_version).toBe(73)
+      core.close()
+      core = new CoreDatabase(database)
       expect(rows()).toEqual(imported)
-      expect(tasks.database().prepare('PRAGMA foreign_key_check').all()).toEqual([])
+      expect(core.database().prepare('PRAGMA foreign_key_check').all()).toEqual([])
 
       store = new ConversationStore(database)
       projects = new ProjectRegistry(database)
@@ -689,9 +628,9 @@ describe('ScheduleService', () => {
       expect(statusOf({ ...item, id: 'limit:unknown' })).toMatchObject({ status: 'cancelled', autoContinue: false, continueAt: null })
     })
 
-    it('drops the resume of a task chat whose task is no longer worked on, and of a chat handed to the other agent', async () => {
+    it('drops a resume when its conversation is deleted or handed to another agent', async () => {
       const first = await limitedChat()
-      schedules.taskChanged({ id: 'task-9', status: 'review', conversationId: first.id })
+      schedules.conversationDeleted(first.id)
       expect(statusOf(first.item)?.status).toBe('cancelled')
       clock = Date.now()
       const second = await limitedChat()
@@ -766,283 +705,248 @@ describe('ScheduleService', () => {
     })
   })
 
-  describe("a routine's runs", () => {
-    const ROUTINE_ID = '00000000-0000-4000-8000-000000000101'
-    function daily(patch: Partial<Routine['target']> = {}, enabled = true): Routine {
-      return {
-        id: ROUTINE_ID, title: '日报', enabled, schedule: { kind: 'daily', time: '09:00' },
-        target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报', ...patch },
-        nextRunAt: null, lastFiredAt: null, unread: 0, lastRun: null, createdAt: 0, updatedAt: 0
-      }
-    }
-    const rows = () => new DatabaseSync(database).prepare('SELECT id, status, conversation_id AS conversationId, routine_id AS routineId, due_at AS dueAt, finished_at AS finishedAt, outcome, seen_at AS seenAt, error FROM scheduled_runs ORDER BY created_at').all()
+  function legacyRun(kind: 'task' | 'routine', notBefore: number | null = null, status = 'waiting') {
+    const id = randomUUID()
+    const routineId = kind === 'routine' ? randomUUID() : null
+    const target = kind === 'routine' ? { kind, routineId } : { kind, taskId: randomUUID(), afterDependencies: true }
+    core.database().prepare(`INSERT INTO scheduled_runs
+      (id, target, agent, title, not_before, position, status, routine_id, created_at, updated_at)
+      VALUES (?, ?, 'claude', ?, ?, 1, ?, ?, ?, ?)`)
+      .run(id, JSON.stringify(target), kind, notBefore, status, routineId, clock, clock)
+    return id
+  }
 
-    it('opens a conversation under its own id, named for the routine, and sends the instruction unattended', async () => {
-      routine = daily()
-      const made = schedules.insertRoutineRun(routine, clock - 60_000, 'claude')!
-      expect(made).toMatchObject({ target: { kind: 'routine', routineId: ROUTINE_ID }, routineId: ROUTINE_ID, dueAt: clock - 60_000, title: '日报', status: 'waiting' })
-      await due()
-      const conversation = conversations.get(made.id)
-      expect(conversation).toMatchObject({ id: made.id, routineId: ROUTINE_ID, titleLocked: true, agent: 'claude' })
-      expect(conversation.title.startsWith('日报 · ')).toBe(true)
-      expect(userTexts(made.id)).toEqual([`${UNATTENDED_NOTE}\n\n写今天的日报`])
-      expect(rows()).toEqual([expect.objectContaining({ id: made.id, status: 'started', conversationId: made.id, finishedAt: null })])
-      expect(heard.map((each) => each.status)).toContain('started')
-      // The list keeps the run while it is open only; once started it is the routine's history.
-      expect(schedules.list()).toEqual([])
-    })
+  const saved = (id: string) => core.database().prepare('SELECT * FROM scheduled_runs WHERE id=?').get(id)
+  const queue = async (text: string, notBefore: number | null = clock + HOUR) => {
+    const chat = await conversations.create('claude', [])
+    const row = schedules.create({ kind: 'conversation', conversationId: chat.id, text }, notBefore)
+    return { chat, row }
+  }
 
-    it('makes one run per occurrence, however often the routine comes round to it', () => {
-      routine = daily()
-      const first = schedules.insertRoutineRun(routine, 1000, 'claude')
-      expect(first).not.toBeNull()
-      expect(schedules.insertRoutineRun(routine, 1000, 'claude')).toBeNull()
-      expect(schedules.recordSkippedRun(routine, 1000, 'previous-running', 'claude')).toBeNull()
-      expect(schedules.insertRoutineRun(routine, 2000, 'claude')).not.toBeNull()
-      expect(rows()).toHaveLength(2)
-    })
-
-    it('keeps the conversation it already made when a start is tried again', async () => {
-      routine = daily()
-      const made = schedules.insertRoutineRun(routine, clock - 60_000, 'claude')!
-      // Core stopped after opening the conversation, before sending: the run was still starting.
-      await conversations.create('claude', [], undefined, {}, { id: ROUTINE_ID, title: '日报 · 早' }, made.id)
-      new DatabaseSync(database).prepare("UPDATE scheduled_runs SET status = 'starting', conversation_id = ? WHERE id = ?").run(made.id, made.id)
-      schedules.stop()
-      serve()
-      schedules.start()
-      expect(rows()[0]).toMatchObject({ status: 'waiting', conversationId: made.id })
-      await due()
-      expect(rows()[0]).toMatchObject({ status: 'started', conversationId: made.id })
-      expect(store.list().map((each) => each.id)).toEqual([made.id])
-      expect(userTexts(made.id)).toEqual([`${UNATTENDED_NOTE}\n\n写今天的日报`])
-    })
-
-    it('blocks the next occurrence while a run is open or at work, skipped records notwithstanding', async () => {
-      routine = daily()
-      const made = schedules.insertRoutineRun(routine, 1000, 'claude')!
-      expect(schedules.hasBlockingRun(ROUTINE_ID)).toBe(true)
-      await due()
-      expect(schedules.hasBlockingRun(ROUTINE_ID)).toBe(true)
-      schedules.recordSkippedRun(routine, 2000, 'previous-running', 'claude')
-      expect(schedules.hasBlockingRun(ROUTINE_ID)).toBe(true)
-      expect(schedules.markFinished(made.id, 'awaiting', clock)).toBe(true)
-      expect(schedules.hasBlockingRun(ROUTINE_ID)).toBe(false)
-      expect(schedules.unfinishedRoutineRuns().map((each) => each.id)).toEqual([made.id])
-      expect(schedules.markFinished(made.id, 'completed', clock + 1)).toBe(true)
-      expect(schedules.unfinishedRoutineRuns()).toEqual([])
-    })
-
-    it('settles an outcome once, reopens a question that was answered, and counts what is unread', async () => {
-      routine = daily()
-      const made = schedules.insertRoutineRun(routine, 1000, 'claude')!
-      await due()
-      expect(schedules.unreadCount(ROUTINE_ID)).toBe(0)
-      expect(schedules.markFinished(made.id, 'awaiting', clock)).toBe(true)
-      expect(schedules.unreadCount(ROUTINE_ID)).toBe(1)
-      expect(schedules.markSeen(made.id)).toBe(true)
-      expect(schedules.markSeen(made.id)).toBe(false)
-      expect(schedules.unreadCount(ROUTINE_ID)).toBe(0)
-      // The question answered, the turn ends: that is new to look at.
-      expect(schedules.markFinished(made.id, 'completed', clock + 1)).toBe(true)
-      expect(rows()[0]).toMatchObject({ outcome: 'completed', seenAt: null })
-      expect(schedules.unreadCount(ROUTINE_ID)).toBe(1)
-      // A turn replayed from the log changes nothing more.
-      expect(schedules.markFinished(made.id, 'failed', clock + 2, 'again')).toBe(false)
-      expect(rows()[0]).toMatchObject({ outcome: 'completed', error: null })
-      expect(schedules.markAllSeen(ROUTINE_ID)).toBe(true)
-      expect(schedules.unreadCount(ROUTINE_ID)).toBe(0)
-      expect(schedules.runsFor(ROUTINE_ID, null, 10).map((each) => each.id)).toEqual([made.id])
-      expect(schedules.lastRunFor(ROUTINE_ID)?.id).toBe(made.id)
-      schedules.clear()
-      expect(rows()).toHaveLength(1)
-      schedules.deleteRoutineRuns(ROUTINE_ID)
-      expect(rows()).toHaveLength(0)
-    })
-
-    it('fails a run whose routine is gone or paused, and says which', async () => {
-      routine = daily()
-      const made = schedules.insertRoutineRun(routine, 1000, 'claude')!
-      routine = daily({}, false)
-      await due()
-      expect(rows()[0]).toMatchObject({ id: made.id, status: 'failed', error: 'routine-paused' })
-      expect(schedules.unreadCount(ROUTINE_ID)).toBe(1)
-      routine = daily()
-      const second = schedules.insertRoutineRun(routine, 2000, 'claude')!
-      routine = null
-      await due()
-      expect(rows()[1]).toMatchObject({ id: second.id, status: 'cancelled', error: 'routine-not-found' })
-      const third = schedules.insertRoutineRun(daily(), 3000, 'claude')!
-      schedules.cancelRoutineRuns(ROUTINE_ID, 'routine-paused')
-      expect(rows()[2]).toMatchObject({ id: third.id, status: 'cancelled', error: 'routine-paused' })
-    })
-
-    it("gives an 'auto' routine's run the agent with quota when it starts, and keeps it from then on", async () => {
-      routine = daily({ agent: 'auto' })
-      // Codex had the quota when the run was made; by the time it starts, Claude does.
-      const made = schedules.insertRoutineRun(routine, 1000, 'codex')!
-      picked = 'claude'
-      await due()
-      expect(rows()[0]).toMatchObject({ status: 'started', conversationId: made.id })
-      expect(conversations.get(made.id).agent).toBe('claude')
-      expect(run(made.id)).toBeUndefined()
-      expect(heard.find((each) => each.status === 'started')?.agent).toBe('claude')
-    })
+  it('settles a retired task without reading its archive or spending quota', async () => {
+    const id = legacyRun('task')
+    usage = exhausted(null)
+    expect(schedules.openCount()).toBe(1)
+    await due()
+    expect(saved(id)).toMatchObject({ status: 'cancelled', error: 'task-retired', settled_at: clock, attempts: 0 })
+    expect(run(id)?.target).toMatchObject({ kind: 'task', afterDependencies: true })
+    expect(schedules.openCount()).toBe(0)
+    expect(daemon.spawns).toHaveLength(0)
   })
 
-  describe('automatic dependency runs', () => {
-    function arm(): void {
-      schedules.stop()
-      serve(true)
-      task = { ...pendingTask(), autoRun: true, dependsOn: ['first', 'second'] }
-      dependencies.set('first', { ...pendingTask(), id: 'first', status: 'done' })
-      dependencies.set('second', { ...pendingTask(), id: 'second', status: 'review' })
-    }
+  it('keeps the original routine occurrence as archived schedule history', async () => {
+    const id = legacyRun('routine')
+    const original = saved(id)
+    expect(run(id)?.status).toBe('waiting')
+    await due()
+    expect(saved(id)).toMatchObject({ routine_id: original?.routine_id, target: original?.target, error: 'routine-retired', status: 'cancelled' })
+    expect(schedules.list()).toEqual([])
+    schedules.clear()
+    expect(saved(id)?.settled_at).toBe(clock)
+    expect(store.list()).toEqual([])
+  })
 
-    function complete(): void {
-      dependencies.set('second', { ...pendingTask(), id: 'second', status: 'done' })
-    }
+  it('respects a future historic deadline until it comes due', async () => {
+    const id = legacyRun('task', clock + HOUR)
+    await due()
+    expect(run(id)).toMatchObject({ status: 'waiting', attempts: 0, error: null })
+    clock += HOUR - 1
+    await due()
+    expect(schedules.openCount()).toBe(1)
+    clock += 1
+    await due()
+    expect(saved(id)?.status).toBe('cancelled')
+    expect(saved(id)?.error).toBe('task-retired')
+    expect(schedules.openCount()).toBe(0)
+  })
 
-    it('waits for every dependency to be accepted, then starts exactly once across competing ticks', async () => {
-      arm()
-      await due()
-      const queued = schedules.list()[0]
-      expect(queued).toMatchObject({ target: { kind: 'task', taskId: 'task-1', afterDependencies: true }, status: 'waiting', attempts: 0 })
-      expect(starts).toEqual([])
-      dependencies.set('second', { ...pendingTask(), id: 'second', status: 'abandoned' })
-      await due()
-      expect(starts).toEqual([])
-      complete()
-      schedules.taskChanged(dependencies.get('second') ?? pendingTask())
-      await Promise.all([schedules.tick(), schedules.tick(), schedules.tick()])
-      expect(starts).toEqual([{ id: 'task-1', unattended: 'acceptEdits' }])
-      expect(run(queued?.id ?? '')).toMatchObject({ status: 'started' })
-      expect(task?.autoRun).toBeFalsy()
-      await due()
-      expect(starts).toHaveLength(1)
-      expect(schedules.list()).toHaveLength(1)
-    })
+  it('resolves a manual start of a retired target without starting a process', async () => {
+    const id = legacyRun('routine', clock + HOUR)
+    expect(schedules.list().map(r => r.id)).toEqual([id])
+    expect(await schedules.runNow(id)).toMatchObject({ status: 'cancelled', error: 'routine-retired' })
+    await expect(schedules.runNow(id)).rejects.toMatchObject({ reason: 'schedule-settled' })
+    expect(saved(id)?.attempts).toBe(0)
+    expect(daemon.spawns).toHaveLength(0)
+  })
 
-    it('cannot force an automatic run to ignore its unfinished dependencies', async () => {
-      arm()
-      await due()
-      const queued = schedules.list()[0]
-      await expect(schedules.runNow(queued?.id ?? '')).rejects.toMatchObject({ reason: 'dependencies-unfinished' })
-      expect(run(queued?.id ?? '')?.status).toBe('waiting')
-      expect(task?.autoRun).toBe(true)
-      expect(starts).toEqual([])
-    })
+  it('recovers a claimed task across process restart and retires it once', async () => {
+    const id = legacyRun('task', null, 'starting')
+    await schedules.stop()
+    serve()
+    schedules.start()
+    await due()
+    expect(saved(id)).toMatchObject({ error: 'task-retired', attempts: 0, status: 'cancelled', settled_at: clock })
+    clock += HOUR
+    await due()
+    expect(saved(id)?.settled_at).toBe(clock - HOUR)
+    expect(schedules.openCount()).toBe(0)
+    expect(daemon.spawns).toHaveLength(0)
+  })
 
-    it('cancels when the switch is turned off and permits one fresh run when rearmed', async () => {
-      arm()
-      await due()
-      const first = schedules.list()[0]
-      task = { ...pendingTask(), autoRun: false, dependsOn: ['first', 'second'] }
-      schedules.taskChanged(task)
-      complete()
-      await due()
-      expect(run(first?.id ?? '')?.status).toBe('cancelled')
-      expect(starts).toEqual([])
-      task = { ...task, autoRun: true }
-      await due()
-      expect(starts).toHaveLength(1)
-      expect(schedules.list()).toHaveLength(2)
-    })
+  it('lets a conversation dispatch alongside due retired rows', async () => {
+    const task = legacyRun('task')
+    const routine = legacyRun('routine')
+    const { chat, row } = await queue('run beside history', null)
+    await due()
+    expect(saved(task)?.error).toBe('task-retired')
+    expect(saved(routine)?.error).toBe('routine-retired')
+    expect(run(row.id)).toMatchObject({ status: 'started', conversationId: chat.id })
+    expect(userTexts(chat.id)).toHaveLength(1)
+    expect(schedules.openCount()).toBe(0)
+  })
 
-    it('turns the switch off when the user cancels the queued run', async () => {
-      arm()
-      await due()
-      schedules.cancel(schedules.list()[0]?.id ?? '')
-      expect(task?.autoRun).toBe(false)
-      complete()
-      await due()
-      expect(starts).toEqual([])
-      expect(schedules.list()).toHaveLength(1)
-    })
+  it('distinguishes a user cancellation from retirement at dispatch', async () => {
+    const id = legacyRun('task', clock + HOUR)
+    expect(schedules.cancel(id)).toMatchObject({ status: 'cancelled', error: null })
+    clock += HOUR
+    await due()
+    expect(saved(id)?.error).toBeNull()
+    expect(saved(id)?.attempts).toBe(0)
+    expect(saved(id)?.settled_at).toBe(clock - HOUR)
+    expect(daemon.spawns).toHaveLength(0)
+  })
 
-    it('restores the same queue row after a restart and recovers a switch disabled before queue cancellation', async () => {
-      arm()
-      await due()
-      const queued = schedules.list()[0]
-      schedules.stop()
-      serve(true)
-      schedules.start()
-      await due()
-      expect(schedules.list()).toHaveLength(1)
-      expect(schedules.list()[0]?.id).toBe(queued?.id)
-      task = { ...pendingTask(), autoRun: false, dependsOn: ['first', 'second'] }
-      schedules.stop()
-      serve(true)
-      await due()
-      expect(run(queued?.id ?? '')?.status).toBe('cancelled')
-      expect(starts).toEqual([])
-    })
+  it('preserves settled historic runs across restart', async () => {
+    const id = legacyRun('routine', null, 'started')
+    const before = saved(id)
+    await schedules.stop()
+    serve()
+    schedules.start()
+    await due()
+    expect(saved(id)).toEqual(before)
+    expect(schedules.list()).toEqual([])
+    expect(schedules.openCount()).toBe(0)
+    expect(store.list()).toEqual([])
+  })
 
-    it('finds an armed task without a queue row after a restart and starts once dependencies completed offline', async () => {
-      arm()
-      complete()
-      schedules.stop()
-      serve(true)
-      schedules.start()
-      await due()
-      expect(starts).toHaveLength(1)
-      expect(schedules.list()).toHaveLength(1)
-      expect(schedules.list()[0]?.status).toBe('started')
-    })
+  it('keeps new conversation and quota entries out of the retired routines table', async () => {
+    const count = () => core.database().prepare('SELECT count(*) n FROM _legacy_routines').get()?.n
+    expect(count()).toBe(0)
+    const { chat, row } = await queue('later')
+    const limited = await limitedChat()
+    expect(schedules.openCount()).toBe(2)
+    expect(schedules.openFor(chat.id).map(r => r.id)).toEqual([row.id])
+    expect(schedules.openFor(limited.id)[0]?.target.kind).toBe('resume')
+    expect(count()).toBe(0)
+  })
 
-    it('keeps waiting for quota after dependencies finish, using the unattended mode', async () => {
-      arm()
-      complete()
-      usage = exhausted(clock + HOUR)
-      mode = 'bypass'
-      await due()
-      expect(starts).toEqual([])
-      expect(task?.autoRun).toBe(true)
-      expect(schedules.list()[0]).toMatchObject({ status: 'waiting', resetsAt: clock + HOUR })
-      clock += HOUR + 5_001
-      usage = []
-      await due()
-      expect(starts).toEqual([{ id: 'task-1', unattended: 'bypass' }])
-    })
+  it('reorders only the named rows ahead of the rest', async () => {
+    const a = await queue('A')
+    const b = await queue('B')
+    const c = await queue('C')
+    schedules.reorder([c.row.id])
+    expect(schedules.list().map(r => r.id)).toEqual([c.row.id, a.row.id, b.row.id])
+    expect(saved(c.row.id)?.position).toBe(1)
+    expect(saved(a.row.id)?.position).toBe(2)
+    expect(saved(b.row.id)?.position).toBe(3)
+    expect(schedules.openCount()).toBe(3)
+  })
 
-    it('leaves a failed start in history and does not create an endless series of retries', async () => {
-      arm()
-      complete()
-      startFails = new Rejection('missing-repo')
-      await due()
-      expect(schedules.list()[0]).toMatchObject({ status: 'failed', error: 'missing-repo' })
-      expect(task?.autoRun).toBe(false)
-      clock += HOUR
-      await due()
-      expect(starts).toHaveLength(1)
-      expect(schedules.list()).toHaveLength(1)
-    })
+  it('dispatches a conversation only once when two clients request the same start', async () => {
+    const { chat, row } = await queue('once')
+    const result = await Promise.allSettled([schedules.runNow(row.id), schedules.runNow(row.id)])
+    expect(result.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(run(row.id)?.status).toBe('started')
+    expect(saved(row.id)?.attempts).toBe(0)
+    expect(userTexts(chat.id)).toHaveLength(1)
+    expect(schedules.openCount()).toBe(0)
+  })
 
-    it('does not duplicate or cancel a task already scheduled by hand when auto-run is disabled', async () => {
-      arm()
-      complete()
-      task = { ...pendingTask(), dependsOn: ['first', 'second'] }
-      const manual = schedules.create({ kind: 'task', taskId: task.id }, clock + HOUR)
-      task = { ...task, autoRun: true }
-      await due()
-      expect(schedules.list()).toHaveLength(1)
-      task = { ...task, autoRun: false }
-      schedules.taskChanged(task)
-      await due()
-      expect(run(manual.id)?.status).toBe('waiting')
-      schedules.cancel(manual.id)
-    })
+  it('keeps cancelled scheduled prompts out of the chat on reload', async () => {
+    const { chat, row } = await queue('never send')
+    schedules.cancel(row.id)
+    await schedules.stop()
+    serve()
+    schedules.start()
+    clock += HOUR
+    await due()
+    expect(run(row.id)).toMatchObject({ status: 'cancelled', error: null })
+    expect(saved(row.id)?.conversation_id).toBeNull()
+    expect(userTexts(chat.id)).toEqual([])
+    expect(schedules.openFor(chat.id)).toEqual([])
+  })
 
-    it('does not start if a prerequisite is missing or a task loses all dependencies', async () => {
-      arm()
-      dependencies.delete('second')
-      await due()
-      expect(starts).toEqual([])
-      task = { ...pendingTask(), autoRun: true, dependsOn: [] }
-      schedules.taskChanged(task)
-      await due()
-      expect(task?.autoRun).toBe(false)
-      expect(starts).toEqual([])
-    })
+  it('preserves a postponed prompt after restart and uses the edited text', async () => {
+    const { chat, row } = await queue('first')
+    schedules.update(row.id, { text: 'second', notBefore: clock + 2 * HOUR })
+    await schedules.stop()
+    serve()
+    await conversations.reconcile((await daemon.request('list', {})).sessions)
+    schedules.start()
+    clock += HOUR
+    await due()
+    expect(userTexts(chat.id)).toEqual([])
+    expect(run(row.id)?.target).toMatchObject({ kind: 'conversation', text: 'second' })
+    clock += HOUR
+    await due()
+    expect(run(row.id)?.status).toBe('started')
+    expect(userTexts(chat.id)).toEqual([`${UNATTENDED_NOTE}\n\nsecond`])
+  })
+
+  it('cancels only the removed conversation when another chat is queued', async () => {
+    const a = await queue('A')
+    const b = await queue('B')
+    schedules.conversationDeleted(a.chat.id)
+    expect(run(a.row.id)?.error).toBe('conversation-not-found')
+    expect(run(a.row.id)?.status).toBe('cancelled')
+    expect(run(b.row.id)?.status).toBe('waiting')
+    expect(schedules.openCount()).toBe(1)
+    expect(schedules.openFor(b.chat.id).map(r => r.id)).toEqual([b.row.id])
+  })
+
+  it('clears recent history without discarding another waiting prompt', async () => {
+    const a = await queue('A')
+    const b = await queue('B')
+    schedules.cancel(a.row.id)
+    expect(schedules.list()).toHaveLength(2)
+    schedules.clear()
+    expect(saved(a.row.id)).toBeUndefined()
+    expect(saved(b.row.id)?.status).toBe('waiting')
+    expect(schedules.openCount()).toBe(1)
+    expect(announced.map(r => r.id)).toEqual([b.row.id])
+  })
+
+  it('keeps a user message waiting when its resume binding is explicitly released', async () => {
+    const { id, item } = await limitedChat()
+    const converted = schedules.create({ kind: 'conversation', conversationId: id, text: 'finish writing' }, clock + HOUR)
+    expect(schedules.runForLimit({ stageId: item.stageId, itemId: item.id })?.id).toBe(converted.id)
+    expect(schedules.unbind(converted.id).target).toEqual({ kind: 'conversation', conversationId: id, text: 'finish writing' })
+    expect(schedules.runForLimit({ stageId: item.stageId, itemId: item.id })).toBeNull()
+    expect(saved(converted.id)?.status).toBe('waiting')
+    expect(schedules.openFor(id)).toHaveLength(1)
+  })
+
+  it('does not edit the stored text of a quota resume', async () => {
+    const { id, item } = await limitedChat()
+    const [resume] = schedules.openFor(id)
+    if (!resume) throw new Error('missing quota resume')
+    expect(() => schedules.update(resume.id, { text: 'injected message' })).toThrow('only a conversation run sends a message')
+    expect(schedules.openFor(id)[0]?.target.kind).toBe('resume')
+    expect(statusOf(item)?.status).toBe('waiting')
+    expect(continues(id)).toEqual([])
+    expect(saved(resume.id)?.attempts).toBe(0)
+  })
+
+  it('uses the newest quota item when a later limit replaces an unsent resume', async () => {
+    const { id, item } = await limitedChat()
+    const earlier = schedules.openFor(id)[0]!
+    const later = schedules.createResume(id, { stageId: item.stageId, itemId: 'limit:next' }, clock + HOUR)
+    expect(later.id).not.toBe(earlier.id)
+    expect(run(earlier.id)).toMatchObject({ status: 'cancelled', error: 'superseded' })
+    expect(schedules.openFor(id).map(r => r.id)).toEqual([later.id])
+    expect(schedules.runForLimit({ stageId: item.stageId, itemId: 'limit:next' })?.id).toBe(later.id)
+    expect(schedules.openCount()).toBe(1)
+  })
+
+  it('a later user action releases only older quota resumes', async () => {
+    const { id } = await limitedChat()
+    const first = schedules.openFor(id)[0]!
+    schedules.userActed(id, first.createdAt)
+    expect(run(first.id)?.status).toBe('waiting')
+    schedules.userActed(id, first.createdAt + 1)
+    expect(run(first.id)?.status).toBe('cancelled')
+    expect(saved(first.id)?.error).toBe('user-continued')
+    expect(schedules.openFor(id)).toEqual([])
+    expect(continues(id)).toHaveLength(0)
   })
 })

@@ -1,7 +1,7 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { agentDescriptor, ChatPermissionMode, type AgentKind, type ChatCatalog, type ExternalSession } from '@conclave/protocol'
-import { closeConversationDraft, perform, selectConversation, setNewTaskOpen, setSettingsOpen, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
+import { agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
+import { closeConversationDraft, perform, selectConversation, setSettingsOpen, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
@@ -27,7 +27,6 @@ import { AgentIcon, CloseIcon, EnterIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
 import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
-import { inboxKey, rememberInvestigationProjects } from '../source-inboxes'
 import { agentCatalogScope } from '../agent-models'
 import { catalogKey, providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
@@ -60,21 +59,17 @@ export function ConversationDraft() {
   const from = useCore((s) => s.conversationDraftFrom)
   const { space } = useActiveSpace()
   const initial = from?.configuration
-  const composerId = from?.key ?? null
-  const defaultAgentKind = initial?.agent ?? space.defaultAgent ?? defaultAgent(useCore.getState().tasks, useCore.getState().conversations)
+  const composerId = from?.key ?? `new-conversation:${space.id}`
+  const defaultAgentKind = initial?.agent ?? space.defaultAgent ?? defaultAgent(Object.values(useCore.getState().conversations).filter(item => (item.spaceId ?? 'default') === space.id))
   const [agent, setAgent] = useState<AgentKind | null>(() => defaultAgentKind ?? null)
   // Asked for again while the page is open (another project's ＋), it takes the new ones.
   const requested = useCore((s) => s.conversationDraftProjects)
   const [projectPaths, setProjectPaths] = useState<string[]>(() => [...(requested?.paths ?? space.projectPaths)])
   useEffect(() => { if (requested) setProjectPaths([...requested.paths]) }, [requested])
-  const investigateSupported = useSourceInvestigateSupported()
-  const draftIssue = useCore((s) => s.conversationDraftIssue)
-  const issue = investigateSupported ? draftIssue : null
   const [worktree, setWorktree] = useState(false)
   const [draft] = useState(() => composerDraft(composerId))
   const { value, setText, setValue } = useMentionedText({ text: draft.text, mentions: draft.mentions })
   const { text } = value
-  const flowsSupported = useCore((state) => state.rpc?.features.includes('flows') ?? false)
   const [busy, setBusy] = useState(false)
   // Kept per agent, so switching back finds the mode picked for it.
   const [modes, setModes] = useState<Partial<Record<AgentKind, ChatPermissionMode>>>(() => {
@@ -185,14 +180,13 @@ export function ConversationDraft() {
   const offeredModes = agent ? startModes(agent, model) : []
   const chosenMode = agent ? modes[agent] : undefined
   // Looking into an issue starts where the agent only reads, as a group chat member does.
-  const reading = agent && issue && offeredModes.includes(agentDescriptor(agent).discussionMode) ? agentDescriptor(agent).discussionMode : null
-  const mode = agent ? (chosenMode && offeredModes.includes(chosenMode) ? chosenMode : reading ?? defaultStartMode(agent, offeredModes)) : null
+  const mode = agent ? (chosenMode && offeredModes.includes(chosenMode) ? chosenMode : defaultStartMode(agent, offeredModes)) : null
   const effort = pick.effort && (!catalog || efforts.includes(pick.effort)) ? pick.effort : null
   const agentPresets = agent ? agentDescriptor(agent).agentPresets : undefined
   const chosenPreset = agent ? presets[agent] : undefined
   const preset = agentPresets ? (chosenPreset && agentPresets.options.some((opt) => opt.id === chosenPreset) ? chosenPreset : agentPresets.defaultPreset) : null
   const settingsLoading = Boolean(initial && agent && optionsSupported && catalog === undefined)
-  const canSend = !busy && !settingsLoading && attached.uploading === 0 && agent !== null && (issue !== null || text.trim() !== '' || attached.images.length > 0)
+  const canSend = !busy && !settingsLoading && attached.uploading === 0 && agent !== null && (text.trim() !== '' || attached.images.length > 0)
   // The model a start would run, as quota windows name models; unknown until its catalog is in.
   const modelFor = (kind: AgentKind) => {
     const models = catalogs[keyFor(kind)]?.models ?? []
@@ -231,30 +225,12 @@ export function ConversationDraft() {
       }, notBefore)
       if (!run) return false
       saveComposerDraft(composerId, EMPTY_DRAFT)
-      useCore.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created }, conversationDraftIssue: null }))
+      useCore.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created } }))
       selectConversation(created.id)
       return true
     } finally {
       setBusy(false)
     }
-  }
-  // Core fetches the issue and starts the agent on it before answering, so the page waits.
-  const investigate = async () => {
-    if (!agent || !issue || !quotaAllows(agent)) return
-    setBusy(true)
-    const note = written.trim()
-    const opened = await perform((rpc) => rpc.call('sources.investigate', {
-      provider: issue.provider, instance: issue.instance, key: issue.key, agent, ...where, ...(note ? { note } : {}), ...(rpc.features.includes('chat-references') ? { references: messageReferences(writtenMessage, note) } : {}), ...startOptions(), ...chosen
-    }))
-    if (!opened) {
-      setBusy(false)
-      return
-    }
-    rememberInvestigationProjects(inboxKey(issue), projectPaths)
-    // Images go nowhere here, so any already attached wait for the next new conversation.
-    saveComposerDraft(composerId, { ...EMPTY_DRAFT, images: attached.images })
-    useCore.setState((state) => ({ conversations: { ...state.conversations, [opened.id]: opened }, conversationDraftIssue: null }))
-    selectConversation(opened.id)
   }
   // Open before launching; the first message keeps its own delivery and retry state.
   const send = async () => {
@@ -269,7 +245,6 @@ export function ConversationDraft() {
       return
     }
     if (!canSend) return
-    if (issue) return investigate()
     setBusy(true)
     const created = await create()
     if (created) {
@@ -281,9 +256,8 @@ export function ConversationDraft() {
   return (
     <section className="detail terminal-view conversation-view" aria-label={t('ConversationDraft.newConversation')}>
       <header className="detail-header conversation-header">
-        {issue ? <span className="terminal-view-title">{t('ConversationDraft.investigateIssue')}</span> : <span className="muted">{t('ConversationDraft.newConversation')}</span>}
+        <span className="muted">{t('ConversationDraft.newConversation')}</span>
         <div className="toolbar">
-          {flowsSupported && <button type="button" className="tool-button autonomous-task-button" onClick={() => setNewTaskOpen(true, { title: written.trim().slice(0, 200), repos: projectPaths, agent: null })}>{t('ConversationDraft.autonomousTask')}</button>}
           <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={closeConversationDraft}><CloseIcon /></button>
         </div>
       </header>
@@ -291,15 +265,6 @@ export function ConversationDraft() {
         <div className="chat-view" data-width={width} {...typeface}>
           <div className="chat-list chat-draft">
             <div className="chat-draft-start">
-              {issue && (
-                <div className="chat-draft-issue">
-                  <span className="muted">{tr('ConversationDraft.investigate', { value1: issue.source })}</span>
-                  <a className="chat-draft-issue-key" href={issue.url} target="_blank" rel="noreferrer" data-tooltip={t('ConversationDraft.openIn', { value1: issue.source })}>{issue.key}</a>
-                  <span className="chat-draft-issue-title" title={issue.title}>{issue.title}</span>
-                  <button type="button" className="tool-button" aria-label={t('ConversationDraft.stopInvestigatingThisIssue')} data-tooltip={t('ConversationDraft.switchToRegularConversation')} disabled={busy}
-                    onClick={() => useCore.setState({ conversationDraftIssue: null })}><CloseIcon /></button>
-                </div>
-              )}
               <h2 className="chat-draft-title">{from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart')}</h2>
               <div className="chat-draft-agents" role="radiogroup" aria-label="agent">
                 {installed.map((kind) => {
@@ -328,13 +293,11 @@ export function ConversationDraft() {
                 })}
               </div>
               <p className="chat-draft-hint muted">
-                {issue
-                  ? t('ConversationDraft.agentReadsTheOriginalIssueAndInvestigatesIn')
-                  : from ? t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title }) : t('ConversationDraft.sendingTheFirstMessageCreatesTheConversationAnd')}
+                {from ? t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title }) : t('ConversationDraft.sendingTheFirstMessageCreatesTheConversationAnd')}
               </p>
               <OtherProjectsHint agent={agent} projectCount={projectPaths.length} />
-              {!issue && <ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
-              {!issue && sessionImportSupported && (
+              {<ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
+              {sessionImportSupported && (
                 <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} />
               )}
             </div>
@@ -370,7 +333,7 @@ export function ConversationDraft() {
             >
               {commandMenu.menu}
               {mentionMenu.menu}
-              {imagesSupported && !issue && <ChatImageStrip images={attached.images} uploading={attached.uploading} onRemove={attached.remove} />}
+              {imagesSupported && <ChatImageStrip images={attached.images} uploading={attached.uploading} onRemove={attached.remove} />}
               <MentionField
                 value={value}
                 setValue={setValue}
@@ -379,7 +342,7 @@ export function ConversationDraft() {
                 autoFocus
                 readOnly={busy}
                 aria-label={t('ConversationDraft.firstMessage')}
-                placeholder={!agent ? t('ConversationDraft.chooseAnAgentAboveFirst') : issue ? t('ConversationDraft.additionalInstructionsOptionalEnterToInvestigate') : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: agentLabel(agent) })}
+                placeholder={!agent ? t('ConversationDraft.chooseAnAgentAboveFirst') : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: agentLabel(agent) })}
                 onPasteCapture={imagesSupported ? attached.handlers.onPaste : undefined}
                 onKeyDownCapture={(event) => {
                   if (commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event) || !sendsMessage(event)) return
@@ -388,7 +351,7 @@ export function ConversationDraft() {
                 }}
               />
               <div className="chat-options">
-                {imagesSupported && !issue && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
+                {imagesSupported && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
                 {agent && (
                   <ProviderPicker agent={agent} value={providerId} disabled={busy} onChange={(next) => {
                     // Models differ between accounts, so what was picked for the old one goes.
@@ -444,7 +407,7 @@ export function ConversationDraft() {
                     references={writtenMessage.references}
                     images={attached.images.map((img) => img.id)}
                     disabledReason={
-                      busy && agent ? (issue ? t('ConversationDraft.readingIssueAndStarting', { value1: agentLabel(agent) }) : inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) }))
+                      busy && agent ? (inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) }))
                         : attached.uploading > 0 ? t('ChatComposer.imagesAreStillUploading')
                         : attached.images.length > 0 && !scheduleImagesSupported ? t('ChatComposer.thisCoreCannotScheduleMessagesWithImagesYet')
                         : null
@@ -458,7 +421,7 @@ export function ConversationDraft() {
                   type="button"
                   className="chat-input-button" data-tooltip-side="top-end"
                   aria-label={t('ChatComposer.sendEnter')}
-                  data-tooltip={busy && agent ? (issue ? t('ConversationDraft.readingIssueAndStarting', { value1: agentLabel(agent) }) : inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : issue ? t('ConversationDraft.investigateEnter') : t('ChatComposer.sendEnter')}
+                  data-tooltip={busy && agent ? (inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : t('ChatComposer.sendEnter')}
                   disabled={!canSend}
                   onClick={() => void send()}
                 >

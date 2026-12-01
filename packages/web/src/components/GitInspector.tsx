@@ -1,7 +1,10 @@
 import { getLocale, localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react'
-import type { GitAction, GitBranch, GitCommit, GitComparison, GitDetail, GitHistory, GitResult, GitStatus, GitTarget, ProjectHead } from '@conclave/protocol'
-import { checkGitOperation, RpcError, trackedBranch } from '@conclave/protocol'
+import {
+  checkGitOperation, RpcError, trackedBranch, type GitAction, type GitBranch, type GitCommit,
+  type GitHistory, type GitResult, type GitStatus, type GitTarget, type ProjectHead, type GitComparison,
+  type GitDetail
+} from '@conclave/protocol'
 import { perform, openTerminal, useCore } from '../core-store'
 import { gitGraph } from '../git-graph'
 import { commitRefs } from '../git-refs'
@@ -269,7 +272,7 @@ function GitRepository({ target, updatedAt, refresh }: { target: GitTarget; upda
 }
 
 function ConflictRow({ target, directory, file, disabled, resolve }: { target: GitTarget; directory: string; file: string; disabled: boolean; resolve: () => void }) {
-  const conversationId = useCore((s) => target.kind === 'conversation' ? target.id : s.tasks[target.id]?.conversationId ?? '')
+  const conversationId = target.kind === 'conversation' ? target.id : ''
   const resolved = { path: `${directory.replace(/[\\/]$/, '')}/${file}`, root: directory, relative: file, kind: 'file' as const }
   return <div className="git-conflict-row"><span className="mono" title={file}>{file}</span>
     {conversationId && <button className="button" onClick={() => showResolvedFile({ conversationId, roots: [directory] }, resolved, null)}>{t('chatTools.preview')}</button>}

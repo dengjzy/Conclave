@@ -2,8 +2,6 @@ import { z } from 'zod'
 import { ChatReference } from './chat-reference'
 import { AttachmentId } from './attachments'
 import { AgentKind } from './agent'
-import { ModelProviderId } from './model-provider-id'
-import { KnowledgeBase } from './knowledge'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
 
@@ -37,18 +35,9 @@ export const ChatSettings = z.object({
   agentConcurrency: z.partialRecord(AgentKind, z.number().int().min(1).max(50)).optional(),
   // Whether core records the raw traffic with chat agents (see WireEntry); older cores omit it.
   wireLog: z.boolean().optional(),
-  // Whether an agent that can may drive the user's own browser, signed in as they are (Claude Code
-  // through Claude in Chrome), from its next start. Older cores omit it.
-  userBrowser: z.boolean().optional(),
   // Whether agents get the tools that read the user's conversations, tasks and group chats in
   // Conclave (see HISTORY_TOOLS), from their next start. Older cores omit it.
   readHistory: z.boolean().optional(),
-  // Whether agents note down what is left for the user as the conversation's to-dos (TODO_TOOLS),
-  // from their next start, and clients show them. Older cores omit it.
-  userTodos: z.boolean().optional(),
-  // The user's local knowledge base, given to agents from their next start; null is none. Nullable so a
-  // client can clear it through a partial update. Older cores omit it.
-  knowledgeBase: KnowledgeBase.nullable().optional(),
   // Free conversations idle this many days are archived; null is off, the default. Nullable so a
   // client can turn it off through a partial update. Older cores omit it.
   autoArchiveDays: z.number().int().min(1).max(365).nullable().optional(),
@@ -109,16 +98,13 @@ export const CHAT_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'rea
 export const ChatPermissionMode = z.enum(CHAT_PERMISSION_MODES)
 export type ChatPermissionMode = z.infer<typeof ChatPermissionMode>
 
-export const TaskLaunchOptions = z.object({
+export const ChatStageOptions = z.object({
   permissionMode: ChatPermissionMode.optional(),
-  // null resets a previous task stage's choice to the agent/model default.
+  // null resets a previous chat stage's choice to the agent/model default.
   model: z.string().trim().min(1).max(200).nullable().optional(),
-  effort: z.string().trim().min(1).max(200).nullable().optional(),
-  // The model provider the task's conversation starts on; null its agent's own account. Fixed once
-  // the conversation is made: a start may only name the same. Older cores leave it out.
-  modelProvider: ModelProviderId.nullable().optional()
+  effort: z.string().trim().min(1).max(200).nullable().optional()
 })
-export type TaskLaunchOptions = z.infer<typeof TaskLaunchOptions>
+export type ChatStageOptions = z.infer<typeof ChatStageOptions>
 
 export const CHAT_OPTIONS = ['permissionMode', 'model', 'effort', 'agentPreset'] as const
 export const ChatOption = z.enum(CHAT_OPTIONS)
@@ -474,3 +460,20 @@ export const ChatItemList = z.array(z.unknown()).transform((items) =>
     return parsed.success ? [parsed.data] : []
   })
 )
+
+// The agent's look into the user's bookmarks, read-only.
+export const BROWSER_BOOKMARKS_TOOL = 'browser_bookmarks'
+export function isBrowserBookmarksTool(name: string): boolean {
+  return conclaveToolName(name) === BROWSER_BOOKMARKS_TOOL
+}
+
+// Historical tool calls retain their names in saved conversations.
+const TODO_TOOLS = ['list', 'add', 'check'] as const
+export type TodoToolKind = (typeof TODO_TOOLS)[number]
+function todoToolName(kind: TodoToolKind): string {
+  return `user_todo_${kind}`
+}
+export function todoToolKind(name: string): TodoToolKind | null {
+  const own = conclaveToolName(name)
+  return TODO_TOOLS.find((kind) => own === todoToolName(kind)) ?? null
+}

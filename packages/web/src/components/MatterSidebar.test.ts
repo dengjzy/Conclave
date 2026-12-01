@@ -1,40 +1,43 @@
-import { describe, expect, it } from 'vitest'
-import type { FlowNode, RepoChanges, Task } from '@conclave/protocol'
-import { flowChangeSummary, flowGlyph, flowWorktree } from './flow-trajectory'
+import { render, seedSpace, matter } from '../../test/workbench-fixture'
+import { expect, it } from 'vitest'
+import { useCore } from '../core-store'
+import { SidebarMatters } from './MatterBoard'
 
-describe('flow trajectory helpers', () => {
-  it('uses a state glyph before the node kind', () => {
-    expect(flowGlyph('plan', 'pending')).toBe('◇')
-    expect(flowGlyph('implement', 'running')).toBe('◉')
-    expect(flowGlyph('verify', 'done')).toBe('✓')
-    expect(flowGlyph('verify', 'failed')).toBe('×')
-  })
+const view = () => render(SidebarMatters, {})
 
-  it('shows the task worktree branch and path', () => {
-    const task = { repos: [{ path: '/repo', worktreePath: '/wt', branch: 'feat/x', startRef: null, start: { ref: 'main', commit: 'c', note: null, at: 1 } }] } as unknown as Task
-    expect(flowWorktree(task)).toEqual({ branch: 'feat/x', path: '/wt', base: 'main' })
-  })
+it("offers quick-add alongside a board navigation action", () => {
+  seedSpace()
+  const html = view()
+  expect(html).toContain("new-matter")
+  expect(html).toContain("Matters")
+  expect(html).toContain("Filter by stage")
+  expect(html).toContain("All stages")
+})
 
-  it('sums what the run changed across the worktrees that have a compare point', () => {
-    const changes = [
-      { path: '/repo', branch: 'feat/x', base: 'abc', commits: [], files: [{ path: 'a.ts', oldPath: null, kind: 'modified', additions: 10, deletions: 2 }] },
-      { path: '/other', branch: 'feat/y', base: 'def', commits: [], files: [{ path: 'b.ts', oldPath: null, kind: 'added', additions: 3, deletions: 0 }, { path: 'c.bin', oldPath: null, kind: 'added', additions: null, deletions: null }] },
-      // A conversation running in a project root has no worktree to compare against.
-      { path: '/plain', branch: null, base: null, commits: [], files: [{ path: 'd.ts', oldPath: null, kind: 'modified', additions: 9, deletions: 9 }] }
-    ] as unknown as RepoChanges[]
-    expect(flowChangeSummary(changes)).toEqual({
-      files: 3,
-      added: 13,
-      removed: 2,
-      repos: [
-        { repo: '/repo', files: changes[0]!.files },
-        { repo: '/other', files: changes[1]!.files }
-      ]
-    })
-  })
+it("marks the selected matter for accessibility", () => {
+  seedSpace()
+  useCore.setState({ selectedMatterId: matter.id })
+  const html = view()
+  expect(html).toContain("aria-current=\"true\"")
+  expect(html).toContain("Prepare release")
+  expect(html).toContain("Waiting for approval")
+})
 
-  it('separates no answer yet from an answer with nothing changed', () => {
-    expect(flowChangeSummary(null)).toBeNull()
-    expect(flowChangeSummary([])).toEqual({ files: 0, added: 0, removed: 0, repos: [] })
-  })
+it("shows configured stages as filter choices", () => {
+  seedSpace()
+  const html = view()
+  expect(html).toContain("value=\"draft\"")
+  expect(html).toContain("value=\"review\"")
+  expect(html).toContain("Draft")
+  expect(html).toContain("Review")
+})
+
+it("keeps archived titles out of the sidebar", () => {
+  seedSpace()
+  useCore.setState({ matters: [{ ...matter, archivedAt: 5 }] })
+  const html = view()
+  expect(html).toContain("Matters")
+  expect(html).toContain("All stages")
+  expect(html).not.toContain("Prepare release")
+  expect(html).not.toContain("Waiting for approval")
 })

@@ -34,7 +34,7 @@ export class SkillsLibrary {
     private readonly root: string,
     private readonly changed: (repos: readonly SkillRepo[]) => void,
     // Tests install from a local repository; users only over https, which prompts for nothing.
-    private readonly options: { allowFileUrls?: boolean; legacySkills?: () => readonly SkillRef[] } = {}
+    private readonly options: { allowFileUrls?: boolean } = {}
   ) {}
 
   private get lockFile(): string { return path.join(this.root, 'skills.json') }
@@ -133,9 +133,7 @@ export class SkillsLibrary {
   }
 
   private requireNoConflicts(repos: readonly SkillRepo[], id: string): void {
-    const fallback = this.options.legacySkills?.() ?? []
-    const effective = repos.map((repo) => repo.activation ? repo : { ...repo, activation: { mode: 'selected' as const, skills: activatedSkillNames(repo, fallback), agents: null } })
-    const conflicts = skillNameConflicts(effective, skillAgents()).filter((conflict) => conflict.repos.includes(id))
+    const conflicts = skillNameConflicts(repos, skillAgents()).filter((conflict) => conflict.repos.includes(id))
     if (conflicts.length) throw new Rejection('skills-name-conflict', conflicts.slice(0, 5).map((conflict) => `${conflict.name} · ${agentDescriptor(conflict.agent).label}：${conflict.repos.join('、')}`).join('；'))
   }
 
@@ -206,7 +204,7 @@ export class SkillsLibrary {
     const skills = await scanSkills(source)
     this.requireUsable(skills)
     let activation = rollback && repo.previousActivation !== undefined ? repo.previousActivation ?? undefined : repo.activation
-    const unavailable = activatedSkillNames(repo, this.options.legacySkills?.() ?? []).filter((name) => !skills.some((skill) => skill.name === name && skill.problem === null))
+    const unavailable = activatedSkillNames(repo).filter((name) => !skills.some((skill) => skill.name === name && skill.problem === null))
     if (!rollback && !allowUnavailable && unavailable.length) throw new Rejection('skills-update-confirmation', unavailable.join('、'))
     if (activation) activation = { ...activation, skills: activation.skills.filter((name) => skills.some((skill) => skill.name === name && skill.problem === null)) }
     const moved: SkillRepo = { ...repo, commit, previousCommit: repo.commit, previousActivation: repo.activation ?? null, activation, updatedAt: Date.now(), plugin: await readPluginManifest(source), skills }
@@ -242,10 +240,9 @@ export class SkillsLibrary {
   bundleForAgent(agent: AgentKind): Promise<SkillBundle | null> {
     return this.serially(async () => {
       if (!agentDescriptor(agent).capabilities.skills) return null
-      const fallback = this.options.legacySkills?.() ?? []
       const selected = this.repos.flatMap((repo) => {
         if (repo.activation?.agents && !repo.activation.agents.includes(agent)) return []
-        return activatedSkillNames(repo, fallback).map((skill) => ({ repo: repo.id, skill }))
+        return activatedSkillNames(repo).map((skill) => ({ repo: repo.id, skill }))
       })
       // A damaged or hand-edited lock must not make every unrelated skill disappear at launch.
       const counts = new Map<string, number>()

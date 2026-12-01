@@ -8,7 +8,7 @@ import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
 import { ProjectRegistry } from '../../project-registry'
-import { TaskStore } from '../../task-store'
+import { CoreDatabase } from '../../core-database'
 import { requireCursorCli } from './cursor-cli'
 import { writePrivateJson } from '@conclave/protocol/node'
 
@@ -16,7 +16,7 @@ vi.mock('./cursor-cli', async (original) => ({ ...await original<object>(), requ
 const Frame = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional() })
 const modes = { currentModeId: 'agent', availableModes: [{ id: 'agent', name: 'Agent' }, { id: 'plan', name: 'Plan' }, { id: 'ask', name: 'Ask' }] }
 let root: string
-let tasks: TaskStore
+let tasks: CoreDatabase
 let store: ConversationStore
 let projects: ProjectRegistry
 let service: ConversationService
@@ -29,7 +29,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'conclave-cursor-conversation-'))
   const database = path.join(root, 'conclave.db')
-  tasks = new TaskStore(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
+  tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   mkdirSync(path.join(root, 'attachments'))
   answerPrompt = true
   unsaved = new Set()

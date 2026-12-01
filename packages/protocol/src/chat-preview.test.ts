@@ -1,22 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { browserHostOf, describeBrowserPage, describeClosedTab, isLocalHost, normalizeBrowserUrl, parseBrowserPage, parseClosedTab } from './browser'
-import { browserToolKind, imageMarker, isConclaveRequest, isBrowserTool, isPreviewImage, isPreviewTool, conclaveToolName, takeImageMarkers, toolImagePath } from './chat'
+import { isRpcMethod, isRpcNotificationName, CORE_FEATURES } from './rpc'
+import { browserToolKind, imageMarker, isConclaveRequest, isBrowserBookmarksTool, isBrowserTool, isPreviewImage, isPreviewTool, conclaveToolName, takeImageMarkers, todoToolKind, toolImagePath } from './chat'
 import { McpServerName } from './mcp'
 import { isTerminalRunTool } from './terminal'
-
-describe('isLocalHost', () => {
-  it('takes the names a developer serves on', () => {
-    for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '[::1]', '::1', 'app.localhost', 'api.test']) {
-      expect(isLocalHost(host), host).toBe(true)
-    }
-  })
-
-  it('refuses everything else, including names that merely contain a local one', () => {
-    for (const host of ['example.com', 'localhost.evil.com', 'evil.localhost.com', '127.0.0.1.nip.io', 'test', 'mytest.dev']) {
-      expect(isLocalHost(host), host).toBe(false)
-    }
-  })
-})
 
 describe('tool names', () => {
   it('reads Conclave tools as either agent names them', () => {
@@ -84,34 +70,54 @@ describe('image markers', () => {
     expect(takeImageMarkers('[conclave-image nope 1x1]\nplain')).toEqual({ text: '[conclave-image nope 1x1]\nplain', images: [] })
   })
 })
-describe('normalizeBrowserUrl', () => {
-  it('leaves a URL with a scheme alone and gives the rest one', () => {
-    expect(normalizeBrowserUrl('https://example.com')).toBe('https://example.com')
-    expect(normalizeBrowserUrl('about:blank')).toBe('about:blank')
-    expect(normalizeBrowserUrl('example.com/path')).toBe('https://example.com/path')
+describe('historical browser tools on the v19 wire', () => {
+  it('recognizes archived bookmark and todo calls without treating third-party tools as Conclave tools', () => {
+    expect(isBrowserBookmarksTool('mcp__conclave__browser_bookmarks')).toBe(true)
+    expect(isBrowserBookmarksTool('conclave.browser_bookmarks')).toBe(true)
+    expect(isBrowserBookmarksTool('browser_bookmarks')).toBe(false)
+    expect(isBrowserBookmarksTool('mcp__tracker__browser_bookmarks')).toBe(false)
+    expect(todoToolKind('mcp__conclave__user_todo_add')).toBe('add')
+    expect(todoToolKind('conclave.user_todo_list')).toBe('list')
+    expect(todoToolKind('conclave.user_todo_check')).toBe('check')
+    expect(todoToolKind('conclave.user_todo_delete')).toBeNull()
+    expect(todoToolKind('thirdparty.user_todo_list')).toBeNull()
   })
 
-  it('sends a bare local address to http, and names the host a URL goes to', () => {
-    expect(normalizeBrowserUrl('localhost:5173')).toBe('http://localhost:5173')
-    expect(normalizeBrowserUrl('127.0.0.1:3000/app')).toBe('http://127.0.0.1:3000/app')
-    expect(normalizeBrowserUrl(' localhost ')).toBe('http://localhost')
-    expect(browserHostOf('example.com/x')).toBe('example.com')
-    expect(browserHostOf('about:blank')).toBeNull()
-    expect(browserHostOf('data:text/html,hi')).toBeNull()
-  })
-})
-
-describe('browser page text', () => {
-  const tab = { id: '8a0b5f7c-5b0e-4e8d-9d1e-0c1c2b3a4d5e', url: 'http://localhost:5173/', title: 'Conclave 测试页' }
-
-  it('reads the page back out of what the tool told the model', () => {
-    expect(parseBrowserPage(describeBrowserPage(tab, '- heading [ref=e1]'))).toEqual(tab)
-    expect(parseBrowserPage(describeBrowserPage({ ...tab, title: '' }, null))).toEqual({ ...tab, title: '' })
-    expect(parseBrowserPage('用户拒绝了访问 example.com。')).toBeNull()
+  it('omits hosted navigation and subscriptions', () => {
+    expect(isRpcMethod('browser.navigate')).toBe(false)
+    expect(isRpcMethod('browser.watch')).toBe(false)
+    expect(isRpcMethod('browser.snapshot')).toBe(false)
+    expect(isRpcNotificationName('browser.tabsChanged')).toBe(false)
   })
 
-  it('reads a closed tab back, and nothing else as one', () => {
-    expect(parseClosedTab(describeClosedTab(tab.id))).toBe(tab.id)
-    expect(parseClosedTab(describeBrowserPage(tab, null))).toBeNull()
+  it('omits the old bookmark repository', () => {
+    expect(isRpcMethod('bookmarks.list')).toBe(false)
+    expect(isRpcMethod('bookmarks.import')).toBe(false)
+    expect(isRpcNotificationName('bookmarks.changed')).toBe(false)
+  })
+
+  it('advertises chat references without advertising the former embedded browser', () => {
+    expect(CORE_FEATURES).toContain('chat-references')
+    expect(CORE_FEATURES).toContain('file-preview')
+    expect(CORE_FEATURES).not.toContain('browser')
+    expect(CORE_FEATURES).not.toContain('bookmarks')
+  })
+
+  it('keeps the attachment reader and editor on the new wire', () => {
+    expect(isRpcMethod('attachments.read')).toBe(true)
+    expect(isRpcMethod('attachments.stat')).toBe(true)
+    expect(isRpcMethod('files.resolve')).toBe(true)
+    expect(isRpcMethod('files.read')).toBe(true)
+  })
+
+  it('retains chat streaming and historical actions for project folders', () => {
+    expect(isRpcNotificationName('conversations.chatItems')).toBe(true)
+    expect(isRpcNotificationName('conversations.chatDelta')).toBe(true)
+    expect(isRpcMethod('projects.searchFiles')).toBe(true)
+  })
+
+  it('does not treat browser marker text as a screenshot', () => {
+    expect(takeImageMarkers('[browser-page]')).toEqual({ text: '[browser-page]', images: [] })
+    expect(toolImagePath({ name: 'browser_click', title: '/tmp/image.png' })).toBeNull()
   })
 })

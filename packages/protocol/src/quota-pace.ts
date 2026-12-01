@@ -1,4 +1,4 @@
-import type { AgentKind } from './task'
+import type { AgentKind } from './agent'
 import { quotaVerdict, type AgentUsage, type QuotaState, type UsageWindow } from './usage'
 
 // How a window is being spent against its clock, from the rate so far:

@@ -1,55 +1,29 @@
+import type { UtilityPanelKind } from './utility-panel-order'
+import { conversationDraftVisible, focusSplitPane, selectMatter, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
+import { MatterBoard, NewMatterDialog, SidebarMatters } from './components/MatterBoard'
+import { MatterDetail } from './components/MatterDetail'
+import './matter-workspace.css'
 import { t, useLocale } from './i18n'
 import { useEffect, useState } from 'react'
-import { closeMobileDetail, conversationDraftVisible, focusSplitPane, selectTask, setFileQuickOpen, setNewTaskOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useActiveSpace, useCore, useSplitPanes } from './core-store'
 import { ArrowLeftIcon, SidebarIcon } from './components/icons'
-import { NewTaskDialog } from './components/NewTaskDialog'
 import { SettingsPage } from './components/SettingsPage'
-import { SourceLoginDialog } from './components/SourceLoginDialog'
 import { ProjectTrustDialog } from './components/ProjectTrustDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
-import { TaskDetail } from './components/TaskDetail'
-import { TaskBoard } from './components/TaskBoard'
-import { SidebarTasks } from './components/SidebarTasks'
-import { TaskChat } from './components/TaskChat'
 import { ConversationList } from './components/ConversationList'
 import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
 import { ConversationSplit } from './components/ConversationSplit'
 import { ConversationDrafts } from './components/ConversationDrafts'
-import { EnvironmentNotice } from './components/EnvironmentNotice'
 import { StatusBar } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { FileQuickOpen } from './components/FileQuickOpen'
-import { WorktreeManager } from './components/WorktreeManager'
-import { RoutinesView } from './components/RoutinesView'
-import { RoutinesEntry } from './components/RoutinesEntry'
-import { OverviewEntry } from './components/OverviewEntry'
-import { OverviewView } from './components/OverviewView'
-import { GuideView } from './components/GuideView'
-import { SetupGuide } from './components/SetupGuide'
-import { useFirstRunSetup } from './setup-controller'
 import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
-import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { WorkbenchSwitcher } from './components/WorkbenchSwitcher'
-import { WorkbenchHome, WorkbenchHomeEntry, workbenchHomeLabel } from './components/WorkbenchHome'
-import { hasWorkflowCatalog } from './components/WorkbenchWorkflows'
-import { workbenchPresentation } from './workbench-presentation'
 import { WorkbenchDialog } from './components/WorkbenchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
-import type { UtilityPanelKind } from './utility-panel-order'
-
-// Esc goes from a task back to the board, unless it is meant for what has the focus:
-// typing (the composer interrupts the agent with it), a terminal, or a menu or dialog, which close first.
-function leavesTask(event: KeyboardEvent): boolean {
-  const s = useCore.getState()
-  if (event.defaultPrevented || s.section !== 'tasks' || s.selectedId === null) return false
-  if (s.settingsOpen || s.newTaskOpen || s.taskLaunchId || s.worktreesOpen || s.routinesOpen || s.overviewOpen || s.inboxOpen) return false
-  const typing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"], dialog')
-  return !typing && !document.querySelector('dialog[open]')
-}
 
 function inTerminal(event: KeyboardEvent): boolean {
   return event.target instanceof Element && event.target.closest('.xterm') !== null
@@ -57,28 +31,18 @@ function inTerminal(event: KeyboardEvent): boolean {
 
 export function App() {
   useLocale((state) => state.locale)
-  const { space, template } = useActiveSpace()
-  const { home, itemsLabel } = workbenchPresentation(template)
   usePortPolling()
-  const selectedId = useCore((s) => s.selectedId)
+  const activeSpaceId = usePreferences(s => s.activeSpaceId)
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
   const splitPanes = useSplitPanes()
   const conversationDraft = useCore((s) => s.conversationDraft)
   const showingDraft = useCore(conversationDraftVisible)
-  const view = useCore((s) => s.view)
+  const selectedId = useCore(s => s.selectedMatterId)
   const error = useCore((s) => s.error)
-  const newTaskOpen = useCore((s) => s.newTaskOpen)
+  const newMatterOpen = useCore(s => s.newMatterOpen)
   const workbenchDialogOpen = useCore((s) => s.workbenchDialogOpen)
-  const taskLaunchId = useCore((s) => s.taskLaunchId)
-  const settingsOpen = useCore((s) => s.settingsOpen)
-  const worktreesOpen = useCore((s) => s.worktreesOpen)
-  const routinesOpen = useCore((s) => s.routinesOpen)
-  const overviewOpen = useCore((s) => s.overviewOpen)
-  const guideOpen = useCore((s) => s.guideOpen)
-  useFirstRunSetup()
-  const inboxOpen = useCore((s) => s.inboxOpen)
-  const loginOpen = useCore((s) => s.login !== null)
+  const settingsOpen = useCore(s => s.settingsOpen)
   const terminalPanelOpen = useCore((s) => s.terminalPanelOpen)
   const terminalMaximized = useCore((s) => s.terminalMaximized)
   const portsPanelOpen = useCore((s) => s.portsPanelOpen)
@@ -104,11 +68,11 @@ export function App() {
       const isAltN = event.altKey && !event.ctrlKey && !event.metaKey && isN
       const isPrimaryK = hasPrimaryModifier(event) && !event.shiftKey && !event.altKey && isK
 
-      // Alt+N (and Ctrl+N / ⌘N) opens New Task
+      // Alt+N and Ctrl/⌘+N create a matter.
       if (isPrimaryN || isAltN) {
         event.preventDefault()
         event.stopPropagation()
-        setNewTaskOpen(true)
+        setNewMatterOpen(true)
         return
       }
 
@@ -141,10 +105,10 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         toggleSplit()
-      } else if (event.key === 'Escape' && useCore.getState().settingsOpen && !useCore.getState().newTaskOpen) {
+      } else if (event.key === 'Escape' && useCore.getState().settingsOpen && !useCore.getState().newMatterOpen) {
         setSettingsOpen(false)
-      } else if (event.key === 'Escape' && leavesTask(event)) {
-        selectTask(null)
+      } else if (event.key === 'Escape' && !document.querySelector('dialog[open]') && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"]'))) {
+        selectMatter(null)
       }
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
@@ -183,44 +147,27 @@ export function App() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('detail')
 
+  const displayedMobileView = settingsOpen || selectedId || selectedConversationId || conversationDraft ? 'detail' : mobileView
+
   const onMobileSelect = () => {
     setMobileView('detail')
     setMobileDrawerOpen(false)
   }
 
   const handleBackToList = () => {
-    closeMobileDetail()
+    selectMatter(null)
     setMobileView('list')
     setMobileDrawerOpen(false)
   }
-
-  const hasActiveDetail = Boolean(
-    settingsOpen ||
-    overviewOpen ||
-    inboxOpen ||
-    worktreesOpen ||
-    routinesOpen ||
-    (section === 'conversations' && (selectedConversationId || conversationDraft)) ||
-    selectedId
-  )
-
-  const conversationTitle = useCore((s) => selectedConversationId ? s.conversations[selectedConversationId]?.title : undefined)
-  const taskTitle = useCore((s) => selectedId ? s.tasks[selectedId]?.title : undefined)
-
-  const activeMobileTitle = settingsOpen ? t('StatusBar.settings')
-    : overviewOpen ? (home ? workbenchHomeLabel(home) : t('OverviewEntry.overview_1276'))
-    : routinesOpen ? (hasWorkflowCatalog(space, template) ? t('Workbench.workflows') : t('RoutinesEntry.scheduled'))
-    : section === 'tasks' ? taskTitle || itemsLabel
-    : conversationTitle || t('sidebar.conversations')
 
   return (
     <div
       className="app"
       data-sidebar-hidden={(sidebarHidden && !settingsOpen) || undefined}
-      data-has-detail={hasActiveDetail ? 'true' : undefined}
-      data-mobile-view={mobileView}
+      data-has-detail={(settingsOpen || selectedConversationId || selectedId || conversationDraft) ? 'true' : undefined}
+      data-mobile-view={displayedMobileView}
     >
-      {mobileView === 'detail' && (
+      {displayedMobileView === 'detail' && (
         <header className="mobile-nav-bar">
           <button
             type="button"
@@ -231,11 +178,14 @@ export function App() {
             <ArrowLeftIcon />
             <span>{t('MobileNav.list')}</span>
           </button>
-          <span className="mobile-nav-title">{activeMobileTitle}</span>
+          <span className="mobile-nav-title">{settingsOpen ? t('StatusBar.settings') : t('Workbench.switcherLabel')}</span>
           <button
             type="button"
             className="mobile-nav-btn"
-            onClick={() => setMobileDrawerOpen((v) => !v)}
+            onClick={() => {
+              if (settingsOpen) setSettingsOpen(false)
+              setMobileDrawerOpen((v) => !v)
+            }}
             aria-label={t('MobileNav.menu')}
           >
             <SidebarIcon />
@@ -261,34 +211,16 @@ export function App() {
               onItemSelect={onMobileSelect}
             >
               <WorkbenchSwitcher />
-              {home ? <WorkbenchHomeEntry layout={home} /> : <OverviewEntry />}
-              {home && <SidebarTasks />}
-              <RoutinesEntry />
-              <EnvironmentNotice />
-              {!home && <SidebarTasks />}
+              <SidebarMatters key={activeSpaceId} />
               <ConversationList />
             </Sidebar>
-            {overviewOpen ? (
-              guideOpen ? <GuideView /> : home ? <WorkbenchHome key={space.id} space={space} template={template} layout={home} /> : <OverviewView />
-            ) : inboxOpen ? (
-              <TaskBoard />
-            ) : worktreesOpen ? (
-              <WorktreeManager />
-            ) : routinesOpen ? (
-              <RoutinesView />
-            ) : showingDraft ? (
+            {showingDraft ? (
               <ConversationDrafts />
             ) : section === 'conversations' ? (
               splitPanes && selectedConversationId ? <ConversationSplit panes={splitPanes} active={selectedConversationId} /> :
               selectedConversationId ? <ConversationView key={selectedConversationId} id={selectedConversationId} /> :
-                <section className="detail-empty"><div className="detail-empty-body">{t('App.chooseOrCreateAConversation')}</div></section>
-            ) : selectedId && view === 'chat' ? (
-              <TaskChat key={selectedId} taskId={selectedId} />
-            ) : selectedId ? (
-              <TaskDetail key={selectedId} taskId={selectedId} />
-            ) : (
-              <TaskBoard />
-            )}
+                <MatterBoard />
+            ) : selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <MatterBoard />}
           </>
         )}
         {(portsPanelOpen || terminalPanelOpen || filesPanelOpen) && (
@@ -299,19 +231,16 @@ export function App() {
           />
         )}
       </main>
-      <SetupGuide />
       {/* After the workspace: where drag regions overlap, the later one wins, and the sidebar and
           pane headers under it are drag regions. */}
       {!settingsOpen && !maximizedUtility && <WindowBrand />}
       <StatusBar />
       {fileQuickOpen && <FileQuickOpen />}
-      {newTaskOpen && <NewTaskDialog />}
       {workbenchDialogOpen && <WorkbenchDialog />}
-      {taskLaunchId && <TaskLaunchDialog key={taskLaunchId} taskId={taskLaunchId} />}
-      {loginOpen && <SourceLoginDialog />}
+      {newMatterOpen && <NewMatterDialog />}
       <ProjectTrustDialog />
       <ConfirmDialog />
-      {error && !newTaskOpen && !taskLaunchId && <ErrorToast message={error} />}
+      {error && <ErrorToast message={error} />}
     </div>
   )
 }

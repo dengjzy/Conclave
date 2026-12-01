@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { createRpcClient } from './client'
 import { RpcRequest } from './rpc'
 
-it('dispatches additive requests and notifications through the version 18 client', async () => {
+it('dispatches workflow requests and notifications through the v19 client', async () => {
   const changes: string[] = []
   const id = randomUUID()
   const client = createRpcClient((frame) => {

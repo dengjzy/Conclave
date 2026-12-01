@@ -1,8 +1,11 @@
+import type { Terminal } from '@conclave/protocol'
 import { t, tr } from '../i18n'
 import { useEffect, useState } from 'react'
-import type { Terminal } from '@conclave/protocol'
 import { addQuote } from '../chat-quotes'
-import { closeTerminal, openTerminal, selectTerminal, setTerminalMaximized, toggleTerminalPanel, useCore, useTerminalCommandsSupported, type CoreState } from '../core-store'
+import {
+  closeTerminal, openTerminal, selectTerminal, setTerminalMaximized, toggleTerminalPanel, useCore,
+  useTerminalCommandsSupported, type CoreState
+} from '../core-store'
 import { AgentIcon, CloseIcon, MaximizeIcon, PlusIcon, QuoteIcon, RestoreIcon } from './icons'
 import { SessionTerminal } from './SessionTerminal'
 import { terminalSelection } from './terminal-surface'
@@ -11,8 +14,7 @@ import { terminalSelection } from './terminal-surface'
 // user has open, a task's included.
 function quoteTarget(state: CoreState, terminal: Terminal | undefined): string | null {
   if (terminal?.conversationId) return terminal.conversationId
-  if (state.selectedConversationId) return state.selectedConversationId
-  return state.selectedId ? state.tasks[state.selectedId]?.conversationId ?? null : null
+  return state.selectedConversationId
 }
 
 // What the terminal shows, as text to quote: the spaces it pads each row with dropped.

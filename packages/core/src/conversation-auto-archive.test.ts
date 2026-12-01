@@ -4,22 +4,22 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ConversationAutoArchive } from './conversation-auto-archive'
-import { ConversationStore } from './conversation-store'
-import { TaskStore } from './task-store'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
+import { CoreDatabase } from './core-database'
 
 const DAY = 24 * 60 * 60_000
 
 describe('ConversationStore.idleSince', () => {
   let root: string
   let clock: number
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
 
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-auto-archive-'))
     const db = path.join(root, 'conclave.db')
     clock = 0
-    tasks = new TaskStore(db)
+    tasks = new CoreDatabase(db)
     store = new ConversationStore(db, () => clock)
   })
 
@@ -44,6 +44,26 @@ describe('ConversationStore.idleSince', () => {
     const active = store.create('claude', root, []).id
     expect(store.idleSince(5 * DAY)).toEqual([idle])
     expect(store.idleSince(11 * DAY)).toContain(active)
+  })
+
+  it('keeps step and routine messages available to their owners and out of free-chat maintenance', () => {
+    const db = tasks.database()
+    const runChat = store.create('claude',root,[])
+    const routine = store.create('claude',root,[],undefined,{},null,{id:'51b59d66-b193-4d2b-85b4-982208f26b36', title:'Daily'})
+    const free = store.create('claude',root,[])
+    db.exec(`INSERT INTO work_runs(id,space_id,workflow_id,request_id,status,data_json,created_at,updated_at)
+      VALUES ('run','default','workflow','maintenance-fixture','running','{}',1,2)`)
+    db.prepare(`INSERT INTO step_runs(id,run_id,space_id,step_key,attempt,status,host_node_id,conversation_id)
+      VALUES ('step','run','default','build',1,'running','local',?)`).run(runChat.id)
+    for (const chat of [runChat,routine,free]) {
+      const stage = store.startStage(chat.id,chat.agent,null,0)
+      store.addMessage({conversationId:chat.id,stageId:stage.id,role:'user',agent:chat.agent,text:'shared marker',eventKey:'message',complete:true})
+    }
+    expect(store.idleSince(DAY)).toEqual([free.id])
+    expect(store.searchMessages('marker')).toEqual([{conversationId:free.id,text:'shared marker'}])
+    expect(store.get(runChat.id)?.workflowManaged).toBe(true)
+    expect(store.messages(runChat.id)[0]?.text).toBe('shared marker')
+    expect(store.get(routine.id)?.routineId).toBe('51b59d66-b193-4d2b-85b4-982208f26b36')
   })
 
   it('counts taking a conversation out of the archive as activity', () => {
@@ -97,7 +117,7 @@ describe('ConversationStore.idleSince', () => {
     expect(msgs[1]?.text).toBe('short message')
   })
 
-  it('prunes finished routine runs in scheduled_runs older than cutoff', () => {
+  it('retains the original scheduled run history during conversation maintenance', () => {
     const rawDb = new DatabaseSync(path.join(root, 'conclave.db'))
     rawDb.exec(`
       INSERT INTO scheduled_runs (id, target, title, agent, position, status, routine_id, due_at, finished_at, created_at, updated_at)
@@ -107,9 +127,9 @@ describe('ConversationStore.idleSince', () => {
         ('run-3', '{}', 'Unfinished routine', 'claude', 3.0, 'running', 'routine-1', 9000, NULL, 9000, 9000);
     `)
 
-    expect(store.pruneFinishedRoutines(4000)).toBe(1)
+    expect(store.pruneArchivedMessages(4000)).toBe(0)
     const remaining = rawDb.prepare('SELECT id FROM scheduled_runs ORDER BY id').all() as Array<{ id: string }>
-    expect(remaining.map((r) => r.id)).toEqual(['run-2', 'run-3'])
+    expect(remaining.map((r) => r.id)).toEqual(['run-1', 'run-2', 'run-3'])
     rawDb.close()
   })
 })

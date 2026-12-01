@@ -9,7 +9,7 @@ import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
 import { ProjectRegistry } from '../../project-registry'
-import { TaskStore } from '../../task-store'
+import { CoreDatabase } from '../../core-database'
 import { PI_CONFIG_ENV, PI_EXTENSION_SOURCE } from './pi-extension'
 
 vi.mock('./pi-cli', async (original) => ({ ...await original<object>(), requirePi: vi.fn(async () => '/fake/pi'), piCatalog: vi.fn(async () => null) }))
@@ -17,7 +17,7 @@ const Frame = z.looseObject({ id: z.string().optional(), type: z.string(), messa
 const Spawn = z.object({ command: z.string(), args: z.array(z.string()), env: z.record(z.string(), z.string()) })
 const MODEL = { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', provider: 'anthropic', reasoning: true, input: ['text', 'image'], contextWindow: 200000 }
 let root: string
-let tasks: TaskStore
+let tasks: CoreDatabase
 let store: ConversationStore
 let projects: ProjectRegistry
 let service: ConversationService
@@ -27,7 +27,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'conclave-pi-conversation-'))
   const database = path.join(root, 'conclave.db')
-  tasks = new TaskStore(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
+  tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   mkdirSync(path.join(root, 'attachments'))
   daemon = fakeChatDaemon()
   service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')), (id) => ({ command: 'node', args: ['mcp', '--conversation', id] }))

@@ -1,7 +1,6 @@
 import path from 'node:path'
 import type { AgentKind, GitTarget, GitAction, GitResult, GitStatus, GitHistory, GitDetail, GitComparison, GitOutgoing, FileDiff } from '@conclave/protocol'
 import { checkGitOperation } from '@conclave/protocol'
-import type { TaskService } from './task-service'
 import type { ConversationService } from './conversation-service'
 import { git, gitOrNull } from './git-changes'
 import { projectHead } from './workspace'
@@ -24,25 +23,19 @@ const validBranchName = (dir: string) => async (name: string) => {
 
 export class GitService {
   private readonly locked = new Set<string>()
-  constructor(private readonly tasks: Pick<TaskService, 'get' | 'list' | 'isLaunching'>, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
+  constructor(private readonly bindings: { branches(): { repo: string; branch: string }[]; inUse(path: string): boolean }, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
 
   private directory(target: GitTarget): string {
-    if (target.kind === 'conversation') {
-      const conversation = this.conversations.get(target.id)
-      if (conversation.taskId) throw new Rejection('task-conversation', '请从任务的分支页管理 worktree。')
-      if (conversation.projectPaths.includes(target.project)) return target.project
-    } else {
-      const repo = this.tasks.get(target.id).repos.find((repo) => repo.path === target.project)
-      if (repo?.worktreePath) return repo.worktreePath
-      if (repo) throw new Rejection('git-no-worktree', '任务 worktree 不存在，请先开始执行任务。')
-    }
-    throw new Rejection('repo-not-found', '项目不属于这个任务或会话。')
+    if (target.kind !== 'conversation') throw new Rejection('task-retired')
+    const conversation = this.conversations.get(target.id)
+    if (!conversation.projectPaths.includes(target.project)) throw new Rejection('repo-not-found')
+    return target.project
   }
 
   // Who writes a message for a target's changes, and where they are: its own agent, in its folder.
   writer(target: GitTarget): { agent: AgentKind; dir: string } {
     const dir = this.directory(target)
-    const agent = target.kind === 'conversation' ? this.conversations.get(target.id).agent : this.tasks.get(target.id).agent
+    const agent = this.conversations.get(target.id).agent
     if (!agent) throw new Rejection('missing-agent')
     return { agent, dir }
   }
@@ -83,9 +76,7 @@ export class GitService {
   private async busy(dir: string): Promise<boolean> {
     const checkout = await checkoutKey(dir)
     if (!checkout) return false
-    for (const task of this.tasks.list()) {
-      if (this.tasks.isLaunching(task.id)) for (const repo of task.repos) if (await checkoutKey(repo.worktreePath ?? repo.path) === checkout) return true
-    }
+    if (this.bindings.inUse(dir)) return true
     for (const conversation of this.conversations.listAll()) {
       if (!conversation.starting && !this.conversations.isGitPending(conversation.id) && (!conversation.sessionId || conversation.chat?.turn === 'idle')) continue
       for (const project of conversation.projectPaths) if (await checkoutKey(project) === checkout) return true
@@ -95,10 +86,8 @@ export class GitService {
 
   private async protectedRefs(key: string): Promise<Set<string>> {
     const refs = new Set<string>()
-    for (const task of this.tasks.list()) {
-      for (const repo of task.repos) {
-        if (repo.branch && (await repositoryKey(repo.worktreePath ?? repo.path) ?? await repositoryKey(repo.path)) === key) refs.add(`refs/heads/${repo.branch}`)
-      }
+    for (const { repo, branch } of this.bindings.branches()) {
+      if (await repositoryKey(repo) === key) refs.add('refs/heads/' + branch)
     }
     return refs
   }
@@ -223,7 +212,6 @@ export class GitService {
       const status = await this.status(target)
       const blocker = checkGitOperation(target.kind, action, await this.busy(dir), status)
       if (blocker) throw new Rejection(blocker)
-      if (target.kind === 'task' && status.branch !== this.tasks.get(target.id).repos.find((repo) => repo.path === target.project)?.branch) throw new Rejection('git-task-branch', 'worktree 的实际分支与任务绑定不符，请先在终端修复。')
       const result = await this.perform(dir, key, status, action)
       const after = await projectHead(dir)
       const moved = ['switch', 'detach', 'merge', 'pull', 'continue', 'abort', 'resolve'].includes(action.kind) || (action.kind === 'update' && action.ref === `refs/heads/${status.branch}`) || (action.kind === 'create' && action.checkout) || (action.kind === 'rename' && action.ref === `refs/heads/${status.branch}`)
@@ -288,7 +276,7 @@ export class GitService {
       case 'delete': {
         const branch = branchAt(action.ref)
         await validName(branch.name)
-        if (branch.protected) throw new Rejection('git-protected', '任务绑定的分支不能重命名或删除。')
+        if (branch.protected) throw new Rejection('git-protected', '工作台记录引用的分支不能重命名或删除。')
         if (branch.worktree && (action.kind === 'delete' || path.resolve(branch.worktree) !== path.resolve(status.directory))) throw new Rejection('branch-elsewhere', '分支正在被 worktree 使用。')
         if (action.kind === 'rename') {
           if (branch.remote) throw new Rejection('git-operation-failed', '只支持重命名本地分支。')

@@ -4,13 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ConversationDeletion } from './conversation-deletion'
 import { ConversationStore } from './conversation-store'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 import type { NativeArtifact, NativeSession, NativeSessions } from './native-session'
 
 describe('native session artifact ownership', () => {
   let root: string
   let file: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   const session = (artifacts?: NativeArtifact[]): NativeSession => ({ id: 'shared', root: '/shared-history', locator: '/shared-history/shared.db', cwd: '/project', ...(artifacts ? { artifacts } : {}) })
   const scope = (account: string): NativeArtifact => ({ root: path.join(root, account, 'brain'), locator: path.join(root, account, 'brain', 'shared') })
@@ -18,7 +18,7 @@ describe('native session artifact ownership', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-native-artifacts-'))
     file = path.join(root, 'conclave.db')
-    tasks = new TaskStore(file)
+    tasks = new CoreDatabase(file)
     store = new ConversationStore(file)
   })
   afterEach(() => { store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })

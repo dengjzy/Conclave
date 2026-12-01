@@ -8,14 +8,14 @@ import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
 import { ProjectRegistry } from '../../project-registry'
-import { TaskStore } from '../../task-store'
+import { CoreDatabase } from '../../core-database'
 import { writePrivateJson } from '@conclave/protocol/node'
 
 vi.mock('./opencode-cli', async (original) => ({ ...await original<object>(), requireOpenCode: vi.fn(async () => '/fake/opencode'), opencodeCatalog: vi.fn(async () => null) }))
 const Frame = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional() })
 const configOptions = [{ id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'conclave-auto', name: 'conclave-auto' }, { value: 'plan', name: 'Plan' }, { value: 'conclave-readonly', name: 'conclave-readonly' }] }]
 let root: string
-let tasks: TaskStore
+let tasks: CoreDatabase
 let store: ConversationStore
 let projects: ProjectRegistry
 let service: ConversationService
@@ -26,7 +26,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'conclave-opencode-conversation-'))
   const database = path.join(root, 'conclave.db')
-  tasks = new TaskStore(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
+  tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   mkdirSync(path.join(root, 'attachments'))
   sessions = 0
   daemon = fakeChatDaemon()

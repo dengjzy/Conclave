@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentKind } from './task'
+import { AgentKind } from './agent'
 
 // How one agent's finished runs on tasks went, for one model (null: not known, as for a run whose
 // agent never reported one).

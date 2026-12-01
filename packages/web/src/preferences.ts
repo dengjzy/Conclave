@@ -1,9 +1,8 @@
-import { AgentKind, LanguagePreference, SpaceId } from '@conclave/protocol'
+import { AgentKind, LanguagePreference } from '@conclave/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { PALETTES } from './palettes'
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
-import { SetupProgress } from './setup-progress'
 
 export const MIN_FILE_TREE_WIDTH = 120
 export const MAX_FILE_TREE_WIDTH = 600
@@ -11,10 +10,8 @@ export const DEFAULT_FILE_TREE_WIDTH = 220
 export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status'] as const
 export const CONVERSATION_SORTS = ['recent', 'created', 'title'] as const
 export const CONVERSATION_DENSITIES = ['comfortable', 'compact'] as const
-export const TASK_SORTS = ['recent', 'created', 'title'] as const
 
-// This window's UI preferences. They shape how the desktop looks and behaves,
-// not what a task is, so they stay on this client instead of going to core.
+// This window keeps its own layout and conversation preferences.
 const Preferences = z.object({
   language: LanguagePreference.default('zh-CN').catch('zh-CN'),
   theme: z.enum(['system', 'light', 'dark']).default('light').catch('light'),
@@ -55,20 +52,13 @@ const Preferences = z.object({
   // The permission mode a plan is carried out in, as last picked; where the stage lacks it, auto,
   // then accepting edits.
   planRunMode: z.enum(['auto', 'acceptEdits', 'ask', 'bypass']).catch('auto'),
-  // Default permission mode across agents for new tasks and conversations; defaults to 'auto'.
+  // Default permission mode for new conversations; defaults to 'auto'.
   globalDefaultPermission: z.enum(['auto', 'acceptEdits', 'ask', 'plan', 'bypass']).catch('auto'),
   // Optional per-agent overrides for default permission mode.
   agentDefaultPermissions: z.partialRecord(AgentKind, z.string()).catch({}),
-  // Agents the user turned off: found here, but not offered for new tasks and conversations.
+  // Agents the user turned off: found here, but not offered for new conversations.
   // Every agent found is on until turned off.
   disabledAgents: z.array(AgentKind).catch([]),
-  // On, the browser panel appears with the agent's first tab; off, the page's card in the chat
-  // offers to open it and the browser works in the background.
-  openBrowserOnTab: z.boolean().catch(false),
-  // Set once Conclave has decided whether to show the guide at first launch, so it never comes up
-  // unasked again.
-  guideSeen: z.boolean().catch(false),
-  setup: SetupProgress,
   // On, the sidebar is put away and the panes take the whole window.
   sidebarHidden: z.boolean().catch(false),
   // As the user dragged it, before the cap a small window puts on it.
@@ -82,16 +72,10 @@ const Preferences = z.object({
   // column's share.
   splitPanes: z.array(z.string()).max(2).catch([]),
   splitLast: z.array(z.string()).max(2).catch([]),
-  splitRatio: z.number().min(0.25).max(0.75).catch(0.5),
-  // On, the task board has a column for cancelled tasks.
-  showAbandonedTasks: z.boolean().catch(false),
-  agendaViews: z.record(SpaceId, z.object({
-    mode: z.enum(['board', 'list']).optional(),
-    showAbandoned: z.boolean().optional(),
-    sort: z.enum(TASK_SORTS).optional()
+  spaceSplits: z.record(z.string(), z.object({
+    panes: z.array(z.string()).max(2), last: z.array(z.string()).max(2)
   })).catch({}),
-  // Creation order preserves the task list's original behavior.
-  taskSort: z.enum(TASK_SORTS).catch('created'),
+  splitRatio: z.number().min(0.25).max(0.75).catch(0.5),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitPushRejectedUpdate: z.enum(['ask', 'merge', 'rebase']).catch('ask'),
   conversationGroup: z.enum(CONVERSATION_GROUPS).catch('project'),
@@ -100,11 +84,8 @@ const Preferences = z.object({
   conversationSort: z.enum(CONVERSATION_SORTS).catch('recent'),
   // Compact, a conversation's row is its title alone; the rest is in the details its row shows on hover.
   conversationDensity: z.enum(CONVERSATION_DENSITIES).catch('comfortable'),
-  // Off, archived conversations and group chats stay out of the sidebar, found only by a search.
+  // Off, archived conversations stay out of the sidebar, found only by a search.
   showArchivedConversations: z.boolean().catch(false),
-  showArchivedDiscussions: z.boolean().catch(false),
-  // On, a group chat's first round shows its independent answers side by side, for comparing them.
-  discussionSideBySide: z.boolean().catch(true),
   // The model each agent does small jobs with (helpers, titles, commit messages), where
   // the user picked one; otherwise its cheapest.
   quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),

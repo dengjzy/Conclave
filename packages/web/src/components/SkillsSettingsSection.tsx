@@ -1,7 +1,9 @@
 import { t, tr } from '../i18n'
-import { useId, useRef, useState, type FormEvent } from 'react'
-import { AGENT_KINDS, agentDescriptor, knowledgeBaseSkillRefs, skillRepositoryUrl, type RecommendedSkillRepo, type SkillRepo, type SkillSearchResult } from '@conclave/protocol'
-import { useEffect } from 'react'
+import { useId, useRef, useState, useEffect, type FormEvent } from 'react'
+import {
+  AGENT_KINDS, agentDescriptor, skillRepositoryUrl, type SkillRepo, type RecommendedSkillRepo,
+  type SkillSearchResult
+} from '@conclave/protocol'
 import { perform, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup } from './SettingsControls'
@@ -122,7 +124,6 @@ export function SkillsSettingsSection() {
   const connected = useCore((s) => s.connection === 'connected')
   const searchSupported = useCore((s) => s.rpc?.features.includes('skills-search') ?? false)
   const managed = useCore((s) => s.rpc?.features.includes('skills-activation') ?? false)
-  const base = useCore((s) => s.chatSettings?.knowledgeBase ?? null)
   const repos = useCore((s) => s.skillRepos)
   const [recommended, setRecommended] = useState<RecommendedSkillRepo[] | null>(null)
   const [url, setUrl] = useState('')
@@ -159,7 +160,6 @@ export function SkillsSettingsSection() {
   const tabs = skillAddTabs({ recommended: suggested.length > 0, search: searchSupported })
   const active = tab === 'installed' ? 'installed' : activeSkillAddTab(tabs, tab)
   const current = repos.find((repo) => repo.id === managing)
-  const fallback = knowledgeBaseSkillRefs(base)
   const installedLabel = repos.length > 0 ? t('SkillsSettingsSection.installed', { value1: repos.length }) : t('InstalledAgentsSettings.installed')
   const visible = repos.filter((repo) => [repo.plugin?.name, repo.id, repo.url, ...repo.skills.flatMap((skill) => [skill.name, skill.description])].some((value) => value?.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())))
   const tabOptions = tabs.map((value) => ({
@@ -181,7 +181,7 @@ export function SkillsSettingsSection() {
           <div className="settings-list-toolbar"><input className="input" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('SkillsSettingsSection.filterInstalled')} aria-label={t('SkillsSettingsSection.filterInstalled')} /></div>
           <p className="settings-list-count" role="status">{t('SkillsSettingsSection.filteredCount', { count: visible.length, total: repos.length })}</p>
           <ul className="settings-project-list">
-            {visible.map((repo) => <SkillRepoSettings key={repo.id} repo={repo} managed={managed} fallback={fallback} onConfigure={() => onManage(repo.id)} />)}
+            {visible.map((repo) => <SkillRepoSettings key={repo.id} repo={repo} managed={managed} onConfigure={() => onManage(repo.id)} />)}
           </ul>
           {visible.length === 0 && <div className="settings-filter-empty"><p>{t('SkillsSettingsSection.noMatchingSkillsFound')}</p><button type="button" className="button ghost" onClick={() => setFilter('')}>{t('SidebarSearch.clear')}</button></div>}
           </>
@@ -211,7 +211,7 @@ export function SkillsSettingsSection() {
       <details className="settings-disclosure"><summary>{t('SkillsSettingsSection.activationHelp')}</summary>
         <p className="settings-note">{tr('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore', { value1: [takers.length > 0 && t('SkillsSettingsSection.supported', { value1: takers.join('、') }), others.length > 0 && t('SkillsSettingsSection.notSupportedYet', { value1: others.join('、') })].filter(Boolean).join('；') })}</p>
       </details>
-      {managed && current && <SkillActivationDialog key={current.id} repo={current} repos={repos} fallback={fallback} onClose={() => setManaging(null)} onManage={setManaging} />}
+      {managed && current && <SkillActivationDialog key={current.id} repo={current} repos={repos} onClose={() => setManaging(null)} onManage={setManaging} />}
     </div>
   )
 }

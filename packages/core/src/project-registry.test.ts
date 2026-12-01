@@ -3,18 +3,18 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ProjectRegistry } from './project-registry'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 describe('ProjectRegistry', () => {
   let dir: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let projects: ProjectRegistry
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-projects-'))
     const file = path.join(dir, 'conclave.db')
     // Creates the table the registry reads.
-    tasks = new TaskStore(file)
+    tasks = new CoreDatabase(file)
     let now = 1
     projects = new ProjectRegistry(file, () => now++)
   })

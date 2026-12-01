@@ -13,7 +13,7 @@ export const gemini: AgentAdapter = {
   kind: 'gemini',
   nativeSessions: geminiSessions(), maintenance: { packageName: '@google/gemini-cli' },
   createDriver: (stageId, options) => new AcpDriver(geminiDialect, stageId, options),
-  command: (launch) => ({ command: 'gemini', args: ['--acp', '--skip-trust', ...[...new Set([...launch.extraProjects, ...(launch.references ?? []), ...(launch.knowledgeBase ? [launch.knowledgeBase.path] : [])])].flatMap((dir) => ['--include-directories', dir])] }),
+  command: (launch) => ({ command: 'gemini', args: ['--acp', '--skip-trust', ...[...new Set([...launch.extraProjects, ...(launch.references ?? [])])].flatMap((dir) => ['--include-directories', dir])] }),
   permissionModes: Object.keys(geminiDialect.modes), fallbackMode: 'ask',
   // Gemini 0.66.0 streams history after acknowledging load, with no end marker (#29707).
   session: { preassignedId: false, folderBound: true, nativeFork: 'none', nativeResume: false },

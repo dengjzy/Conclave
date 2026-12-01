@@ -1,21 +1,23 @@
 #!/usr/bin/env node
-// A headless check that this checkout boots and answers: an isolated core, its own home and port,
-// no daemon and no agent. It is the gate that catches a change which compiles and passes unit
+// A headless check that this checkout boots and answers: an isolated core and daemon with their own home and port,
+// with no external agent. It is the gate that catches a change which compiles and passes unit
 // tests but cannot start — the failure mode a self-evolution loop produces most often.
 //
 //   pnpm self:smoke            (node --import tsx scripts/self-smoke.mjs)
 //   --keep                     leave the temp home and the core log for debugging
 //   --repo <path>              the checkout to start (default: this repository)
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PROTOCOL_VERSION } from '../packages/protocol/src/index.ts'
 
+import { sandboxEnvironment } from '../.agents/skills/verify-conclave/scripts/fixtures/sandbox-environment.mjs'
+
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions', 'workflow-runs-v2']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'usage-analytics', 'schedules', 'conversation-archive']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -69,14 +71,28 @@ async function main() {
   const port = await freePort()
   const home = await mkdtemp(path.join(os.tmpdir(), 'conclave-self-smoke-'))
   const output = []
+  const env = { ...sandboxEnvironment(home), CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1' }
+  await mkdir(env.HOME, { recursive: true, mode: 0o700 })
+  const daemon = spawn(process.execPath, ['--import', 'tsx', 'packages/daemon/src/main.ts'], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  daemon.stdout.on('data', data => output.push(String(data)))
+  daemon.stderr.on('data', data => output.push(String(data)))
   const child = spawn(process.execPath, ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(port), '--host', '127.0.0.1'], {
     cwd: repo,
-    env: { ...process.env, CONCLAVE_HOME: home, CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1' },
+    env,
     stdio: ['ignore', 'pipe', 'pipe']
   })
   child.stdout.on('data', (data) => output.push(String(data)))
   child.stderr.on('data', (data) => output.push(String(data)))
-  const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)))
+  const stop = async (proc) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return
+    const exited = new Promise(resolve => proc.once('exit', resolve))
+    proc.kill('SIGTERM')
+    await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))])
+    if (proc.exitCode === null && proc.signalCode === null) {
+      proc.kill('SIGKILL')
+      await exited
+    }
+  }
   let socket = null
   try {
     const started = await Promise.race([
@@ -99,7 +115,7 @@ async function main() {
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
 
-    const matter = await call('matters.save', { title: 'Phase A smoke', spaceId: 'default', stage: 'open' })
+    const matter = await call('matters.save', { title: 'Protocol smoke', spaceId: 'default', stage: 'open' })
     const definition = await call('workflows.save', {
       id: 'smoke-gate', spaceId: 'default', name: 'Smoke approval',
       steps: [{ key: 'approve', title: 'Approve', kind: 'gate', gate: { prompt: 'Ready?' } }]
@@ -111,25 +127,18 @@ async function main() {
     if (steps.length !== 1 || steps[0].stepKey !== 'approve') throw new Error('approval step missing')
     if (!(await call('nodes.list')).some(node => node.id === 'local')) throw new Error('local node missing')
 
-    const task = await call('tasks.create', { title: 'smoke', details: '', repos: [repo], agent: 'claude', dependsOn: [] })
-    const contract = await call('tasks.setContract', {
-      id: task.id,
-      contract: {
-        goal: 'smoke',
-        verification: { checks: [{ repo, command: 'true', timeoutMs: 5000, required: true }], baseline: [], criteria: [], human: [], unknowns: [] },
-        constraints: { maxAttempts: 1, maxWallClockMs: 60_000 },
-        risk: 'low',
-        autonomy: 'confirm'
+    const until = async (status) => {
+      for (let i = 0; i < 200; i++) {
+        if ((await call('runs.get', { id: workflowRun.id })).status === status) return
+        await new Promise((resolve) => setTimeout(resolve, 50))
       }
-    })
-    if (contract.verification.checks.length !== 1) throw new Error('the contract lost its check')
-    if (!contract.verification.trustedHash) throw new Error('the contract has no trust hash')
-    if ((await call('tasks.contract', { id: task.id })).verification.checks.length !== 1) throw new Error('the contract did not read back')
-    const flows = await call('flows.list', { taskId: task.id })
-    if (!Array.isArray(flows)) throw new Error('flows.list did not return a list')
-    await call('tasks.delete', { id: task.id })
-
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · flows · contract · workflow run`)
+      throw new Error('run did not reach ' + status)
+    }
+    await until('waiting_human')
+    await call('runs.approve', { stepRunId: steps[0].id })
+    await until('succeeded')
+    for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · idempotent run · approved gate`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)
@@ -137,9 +146,8 @@ async function main() {
     return 1
   } finally {
     socket?.close()
-    if (child.exitCode === null) child.kill('SIGTERM')
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000))])
-    if (child.exitCode === null) child.kill('SIGKILL')
+    await stop(child)
+    await stop(daemon)
     if (keep) console.error(`self-smoke: kept ${home} and its core log (pid ${child.pid})`)
     else await rm(home, { recursive: true, force: true })
   }

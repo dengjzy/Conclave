@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkCleanWorktree, ManagedWorktree, TASK_STATUSES, type Task } from './index'
+import { checkCleanWorktree, ManagedWorktree, TASK_STATUSES, type TaskStatus } from './index'
 
 type Prng = {
   next(): number
@@ -35,7 +35,7 @@ function runWithSeed(seed: number, label: string, body: (rng: Prng) => void): vo
 
 function randomWorktreeCase(rng: Prng, index: number): {
   worktree: ManagedWorktree
-  task: Pick<Task, 'status'> | null
+  task: { status: TaskStatus } | null
   modifiedCount: number
   untrackedCount: number
   hasUnmergedUniqueCommit: boolean

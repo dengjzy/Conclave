@@ -1,10 +1,12 @@
 import { t } from '../i18n'
-import { canReuseConversation, ChatPermissionMode, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation } from '@conclave/protocol'
-import { openBeside, openConversationDraft, perform, selectConversation, selectTask, showView, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
+import {
+  canReuseConversation, ChatPermissionMode, type AgentKind, type ChatReference, type ChatImage,
+  type ChatItem, type Conversation
+} from '@conclave/protocol'
+import { openBeside, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { proposeHandoff } from '../chat-handoff'
 import { agentLabel } from '../labels'
 import { offerDraft } from '../chat-drafts'
-import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { ArchiveIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, StopIcon, TrashIcon } from './icons'
@@ -17,18 +19,14 @@ import { askConfirm } from '../confirm-dialog'
 // Every way into a handoff ends in the conversation's composer, with the agent picked there (by
 // default the other one here), to be sent from it with whatever the user adds.
 export function beginHandoff(conversation: Conversation, agent?: AgentKind): void {
-  const state = useCore.getState()
-  const from = (conversation.taskId ? state.tasks[conversation.taskId]?.agent : null) ?? conversation.agent
+  const from = conversation.agent
   const target = agent ?? otherInstalledAgent(from, currentInstalledAgents())
   if (!target) {
     useCore.setState({ error: t('ConversationActions.onlyWasFoundOnThisComputerInstallAnother', { value1: agentLabel(from) }) })
     return
   }
   proposeHandoff(conversation.id, target)
-  if (conversation.taskId) {
-    selectTask(conversation.taskId)
-    showView('chat')
-  } else selectConversation(conversation.id)
+  selectConversation(conversation.id)
 }
 
 // A new conversation opens as a page its first message starts.
@@ -47,7 +45,7 @@ export async function newConversationFrom(conversation: Conversation): Promise<v
   const previous = useCore.getState().conversationDraftFrom
   if (previous) saveComposerDraft(previous.key, EMPTY_DRAFT)
   const key = `new-from:${crypto.randomUUID()}`
-  openConversationDraft(configuration.projectPaths, null, { key, title: conversation.title, configuration })
+  openConversationDraft(configuration.projectPaths, { key, title: conversation.title, configuration })
 }
 
 export function deferredStartSupported(): boolean {
@@ -86,6 +84,7 @@ export async function sendToNewConversation(conversation: Conversation, text: st
   const deferred = deferredStartSupported()
   const created = await perform((rpc) => rpc.call('conversations.create', {
     agent,
+    spaceId: conversation.spaceId ?? 'default',
     projectPaths,
     ...(deferred ? { deferStart: true } : {}),
     ...startOptions(),

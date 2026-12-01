@@ -1,10 +1,9 @@
 import { attentionCount, noticesBetween } from './attention'
-import { openUsageCard, selectConversation, selectTask, setRoutinesOpen, useCore } from './core-store'
+import { openUsageCard, selectConversation, useCore } from './core-store'
 import { canNotify, notify, onNotificationClick, setBadge } from './desktop-bridge'
 import { currentInstalledAgents } from './installed-agents'
 import { usePreferences } from './preferences'
 import { quotaNoticesBetween } from './quota-notices'
-import { routineNoticesBetween } from './routines'
 import { scheduleNoticesBetween } from './schedules'
 
 // Reads the store outside React so each change produces one notification.
@@ -13,7 +12,7 @@ export function startNotifications(): void {
   let prev = useCore.getState()
   let badge = -1
   useCore.subscribe((next) => {
-    if (next.conversations !== prev.conversations || next.tasks !== prev.tasks || next.unseen !== prev.unseen || next.routines !== prev.routines) {
+    if (next.conversations !== prev.conversations || next.unseen !== prev.unseen) {
       const count = attentionCount(next)
       if (count !== badge) {
         badge = count
@@ -27,9 +26,6 @@ export function startNotifications(): void {
     if (next.schedules !== prev.schedules && away) {
       scheduleNoticesBetween(prev.schedules, next.schedules).forEach(notify)
     }
-    if (next.routines !== prev.routines && away) {
-      routineNoticesBetween(prev.routines, next.routines).forEach(notify)
-    }
     // Advice seen while the window is in front counts as told: the usage bar shows it there.
     if (next.usage !== prev.usage && usePreferences.getState().quotaAdvice) {
       const notices = quotaNoticesBetween(prev.usage, next.usage, Date.now(), sentAdvice, currentInstalledAgents())
@@ -39,10 +35,8 @@ export function startNotifications(): void {
     prev = next
   })
   onNotificationClick((target) => {
-    if (target.kind === 'task') selectTask(target.id)
-    else if (target.kind === 'conversation') selectConversation(target.id)
-    else if (target.kind === 'usage') openUsageCard(target.agent)
-    else setRoutinesOpen(true, 'routines')
+    if (target.kind === 'conversation') selectConversation(target.id)
+    else openUsageCard(target.agent)
   })
 }
 

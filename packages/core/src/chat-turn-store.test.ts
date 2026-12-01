@@ -6,15 +6,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AttachmentStore } from './attachment-store'
 import { ChatTurnStore, summarizeTurns } from './chat-turn-store'
 import { ConversationService } from './conversation-service'
-import { ConversationStore } from './conversation-store'
+import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { ProjectRegistry } from './project-registry'
-import { TaskStore } from './task-store'
+import { CoreDatabase } from './core-database'
 
 describe('ChatTurnStore', () => {
   let root: string
   let database: string
-  let tasks: TaskStore
+  let tasks: CoreDatabase
   let store: ConversationStore
   let projects: ProjectRegistry
   let daemon: ReturnType<typeof fakeChatDaemon>
@@ -25,7 +25,7 @@ describe('ChatTurnStore', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'conclave-chat-turns-'))
     database = path.join(root, 'conclave.db')
-    tasks = new TaskStore(database)
+    tasks = new CoreDatabase(database)
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
     daemon = fakeChatDaemon()
@@ -101,7 +101,8 @@ describe('ChatTurnStore', () => {
   })
 
   it('leaves a task\'s chat out, which its task\'s runs account for', async () => {
-    const conversation = await conversations.startForTask({ id: 'task-1', title: 'Task chat', agent: 'claude' }, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    const conversation = store.create('claude', root, [root], undefined, {}, { id: 'task-1', title: 'History' })
+    await conversations.continue(conversation.id)
     await conversations.send(conversation.id, 'work')
     await settle()
     expect(turns.stats()).toEqual([])
