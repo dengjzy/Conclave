@@ -28,6 +28,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --config.registry=https://registry.npmjs.org/
       - run: pnpm build
+      - name: Recover an accepted worker job and streaming chat across a core restart
+        run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-reconnect.mjs "$RUNNER_TEMP/reconnect-evidence"
+      - name: Deliver peer artifacts through agent MCP processes
+        run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-peer.mjs "$RUNNER_TEMP/peer-evidence"
+      - name: Check Servo argument filters from a read-only workflow agent
+        run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-servo.mjs "$RUNNER_TEMP/servo-evidence"
       - name: Install browser and offline speech model
         run: |
           sudo apt-get update
@@ -45,6 +51,9 @@ jobs:
         with:
           name: workbench-capability-evidence
           path: |
+            ${{ runner.temp }}/reconnect-evidence/reconnect.json
+            ${{ runner.temp }}/peer-evidence/peer-run.json
+            ${{ runner.temp }}/servo-evidence/servo-results.json
             ${{ runner.temp }}/workbench-evidence/result.json
             ${{ runner.temp }}/workbench-evidence/*.png
             ${{ runner.temp }}/presentation-evidence/result.json

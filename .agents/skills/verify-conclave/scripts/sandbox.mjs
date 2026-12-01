@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, openSync } from 'node:fs'
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions']
+const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions', 'workflow-runs-v2']
 const DAEMON_PROTOCOL_VERSION = 3
 const MAX_SOCKET_PATH_BYTES = 100
 const START_TIMEOUT_MS = 60_000
@@ -197,6 +197,8 @@ async function writeFakeClaudeShim(scratchDir) {
   const shimPath = path.join(binDir, 'claude')
   const script = `#!/usr/bin/env node
 import readline from 'node:readline'
+import { existsSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 
 if (process.argv.includes('--version')) {
   console.log('2.1.282 (Claude Code)')
@@ -204,7 +206,7 @@ if (process.argv.includes('--version')) {
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
-let sessionId = 'fake-claude-session'
+const sessionId = crypto.randomUUID()
 let initialized = false
 
 function emit(obj) {
@@ -238,6 +240,34 @@ rl.on('line', (line) => {
   }
   if (frame.type === 'user') {
     const text = 'Fake Claude sandbox response.'
+    if (JSON.stringify(frame.message).includes('verify-workflow-reconnect')) {
+      const marker = flag => path.join(process.env.CONCLAVE_HOME, 'chat-reconnect-' + flag)
+      const stream = event => emit({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null })
+      const until = (flag, ready) => {
+        const timer = setInterval(() => {
+          if (!existsSync(marker(flag))) return
+          clearInterval(timer)
+          ready()
+        }, 25)
+      }
+      stream({ type: 'message_start', message: { id: 'reconnect' } })
+      stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
+      until('before', () => {
+        stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'before/' } })
+        until('gap', () => {
+          stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'gap/' } })
+          writeFileSync(marker('buffered'), '')
+          until('after', () => {
+            stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'after' } })
+            setTimeout(() => {
+              emit({ type: 'assistant', message: { id: 'reconnect', role: 'assistant', content: [{ type: 'text', text: 'before/gap/after' }] } })
+              emit({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, session_id: sessionId })
+            }, 80)
+          })
+        })
+      })
+      return
+    }
     emit({
       type: 'assistant',
       uuid: 'fake-msg-' + Date.now(),
@@ -314,6 +344,9 @@ async function cmdStart(flags) {
   const home = path.join(scratchDir, 'home')
   const sampleRepo = path.join(scratchDir, 'sample-repo')
   await mkdir(home, { recursive: true, mode: 0o700 })
+  if (typeof flags['history-fixture'] === 'string') {
+    for (const file of ['conclave.db', 'credentials.json']) await copyFile(path.join(flags['history-fixture'], file), path.join(home, file))
+  }
   await initSampleRepo(sampleRepo)
 
   const env = { ...process.env, CONCLAVE_HOME: home }
