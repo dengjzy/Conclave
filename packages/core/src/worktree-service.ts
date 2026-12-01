@@ -106,6 +106,8 @@ async function walkedSize(root: string): Promise<number | null> {
 export class WorktreeService {
   private readonly sizes = new Map<string, { bytes: number; at: number }>()
   private counting = false
+  private runUses: (dir: string) => boolean = () => false
+  setRunWorktreeUsage(active: (dir: string) => boolean): void { this.runUses = active }
   private gitRemoval: (<T>(dirs: readonly string[], run: () => Promise<T>) => Promise<T>) | null = null
   setGitRemoval(remove: <T>(dirs: readonly string[], run: () => Promise<T>) => Promise<T>): void { this.gitRemoval = remove }
 
@@ -155,6 +157,7 @@ export class WorktreeService {
 
   private async remove(worktree: ManagedWorktree, task: Task | null): Promise<WorktreeCleanResult> {
     try {
+      if (this.runUses(worktree.path)) throw new Rejection('worktree-in-use')
       if (task) await this.tasks.releaseAgent(task.id)
       // Without force: git refuses, again, a worktree that holds changes after all.
       await execFileAsync('git', ['-C', worktree.path, 'worktree', 'remove', worktree.path])
@@ -182,7 +185,7 @@ export class WorktreeService {
       const taskId = listing.get(folder.dir) ?? byShortId.get(folder.shortId) ?? null
       const real = taskId ? folder.dir : await realpath(folder.dir).catch(() => folder.dir)
       const conversation = taskId ? undefined : conversations.find((each) => each.projectPaths.includes(real))
-      const inUse = taskId !== null ? busy.has(taskId) : conversation?.chat?.turn === 'running'
+      const inUse = this.runUses(folder.dir) || (taskId !== null ? busy.has(taskId) : conversation?.chat?.turn === 'running')
       return { ...(await this.inspect(folder, taskId)), conversationId: conversation?.id ?? null, inUse }
     }))
   }

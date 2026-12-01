@@ -283,7 +283,7 @@ export class ZCodeAppServer implements ChatDriver {
     return [...cancels, this.command('stop', {})]
   }
 
-  logged(frame: unknown): unknown | null {
+  logged(frame: unknown, includeStreaming = false): unknown | null {
     const parsed = Frame.safeParse(frame)
     if (!parsed.success) return null
     const { id, method, params } = parsed.data
@@ -309,7 +309,7 @@ export class ZCodeAppServer implements ChatDriver {
         if (!topic) return null
         if (topic.payload.kind === 'snapshot') return { method, params: { kind: 'complete', topic: wire.topic, logicalFrameId: wire.logicalFrameId, frame: topic } }
         // Streamed text is covered by the row it completes.
-        const deltas = topic.payload.deltas.filter((delta) => DeltaOp.safeParse(delta).data?.op !== 'row.delta')
+        const deltas = includeStreaming ? topic.payload.deltas : topic.payload.deltas.filter((delta) => DeltaOp.safeParse(delta).data?.op !== 'row.delta')
         if (!deltas.length) return null
         return { method, params: { kind: 'complete', topic: wire.topic, logicalFrameId: wire.logicalFrameId, frame: { ...topic, payload: { kind: 'deltas', deltas } } } }
       }

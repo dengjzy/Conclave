@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { PROTOCOL_VERSION } from '../packages/protocol/src/index.ts'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions']
+const REQUIRED_FEATURES = ['flows', 'task-contracts', 'workbench-capability-runs', 'workbench-presentation', 'workbench-extensions', 'workflow-runs-v2']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -99,6 +99,18 @@ async function main() {
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
 
+    const matter = await call('matters.save', { title: 'Phase A smoke', spaceId: 'default', stage: 'open' })
+    const definition = await call('workflows.save', {
+      id: 'smoke-gate', spaceId: 'default', name: 'Smoke approval',
+      steps: [{ key: 'approve', title: 'Approve', kind: 'gate', gate: { prompt: 'Ready?' } }]
+    })
+    const request = { spaceId: matter.spaceId, matterId: matter.id, requestId: 'smoke', workflowId: definition.id }
+    const workflowRun = await call('runs.start', request)
+    if ((await call('runs.start', request)).id !== workflowRun.id) throw new Error('runs.start duplicated a request')
+    const steps = await call('runs.steps', { runId: workflowRun.id })
+    if (steps.length !== 1 || steps[0].stepKey !== 'approve') throw new Error('approval step missing')
+    if (!(await call('nodes.list')).some(node => node.id === 'local')) throw new Error('local node missing')
+
     const task = await call('tasks.create', { title: 'smoke', details: '', repos: [repo], agent: 'claude', dependsOn: [] })
     const contract = await call('tasks.setContract', {
       id: task.id,
@@ -117,7 +129,7 @@ async function main() {
     if (!Array.isArray(flows)) throw new Error('flows.list did not return a list')
     await call('tasks.delete', { id: task.id })
 
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · flows · contract`)
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · flows · contract · workflow run`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)

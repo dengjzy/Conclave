@@ -320,14 +320,18 @@ export class PiRpc implements ChatDriver {
     return [{ id: this.next('abort'), type: 'abort' }]
   }
 
-  logged(frame: unknown): unknown | null {
+  logged(frame: unknown, includeStreaming = false): unknown | null {
     const event = Event.safeParse(frame).data
     if (!event) return null
     const kept = this.kept.get(JSON.stringify(frame))
     this.kept.delete(JSON.stringify(frame))
     switch (event.type) {
       // Covered by the frames that complete them, or nothing the chat shows.
-      case 'message_update':
+      case 'message_update': {
+        const delta = includeStreaming && MessageUpdate.safeParse(frame).data?.assistantMessageEvent
+        if (!delta || (delta.type !== 'text_delta' && delta.type !== 'thinking_delta')) return null
+        return { type: 'message_update', assistantMessageEvent: { type: delta.type, contentIndex: delta.contentIndex, delta: delta.delta } }
+      }
       case 'tool_execution_update':
       case 'queue_update':
       case 'agent_start':

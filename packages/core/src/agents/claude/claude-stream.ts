@@ -397,6 +397,7 @@ export class ClaudeStream implements ChatDriver {
   // uuid: Claude's id for the turn's latest message, where a fork of the session can stop.
   private turn: { ref: string; assistant: string | null; resumed?: boolean; resumedBy?: BackgroundKind; uuid?: string } | null = null
   private turnsSeen = 0
+  private readonly frameTurns = new Map<string, string>()
   private resumes = 0
   // The CLI's background tasks still out, by task id: the call that started each, and its kind.
   private readonly backgroundTasks = new Map<string, { toolUseId: string | null; kind: BackgroundKind }>()
@@ -639,11 +640,24 @@ export class ClaudeStream implements ChatDriver {
     return request({ subtype: 'apply_flag_settings', settings: { effortLevel: value } })
   }
 
-  logged(frame: unknown): unknown | null {
+  logged(frame: unknown, includeStreaming = false): unknown | null {
     const head = Head.safeParse(frame)
     if (!head.success) return null
     switch (head.data.type) {
-      case 'stream_event':
+      case 'stream_event': {
+        if (!includeStreaming) return null
+        const stream = StreamFrame.safeParse(frame).data
+        if (!stream || stream.parent_tool_use_id) return null
+        const { type, index, message, content_block, delta } = stream.event
+        if (type === 'message_start' && message) return { type: 'stream_event', event: { type, message: { id: message.id } } }
+        if (type === 'content_block_start' && content_block?.type === 'text') {
+          return { type: 'stream_event', event: { type, index, content_block: { type: 'text', text: content_block.text ?? '' } } }
+        }
+        if (type === 'content_block_delta' && delta && ['text_delta', 'thinking_delta'].includes(delta.type)) {
+          return { type: 'stream_event', event: { type, index, delta: { type: delta.type, text: delta.text, thinking: delta.thinking } } }
+        }
+        return null
+      }
       case 'keep_alive':
         return null
       case 'rate_limit_event':
@@ -835,6 +849,7 @@ export class ClaudeStream implements ChatDriver {
       case 'user':
         return this.toolResults(frame, at)
       case 'result':
+        if (typeof head.data.uuid === 'string' && !this.ownsFrame(head.data.uuid)) return
         return this.result(frame, at)
       case 'control_request':
         return this.controlRequest(frame, at)
@@ -890,12 +905,20 @@ export class ClaudeStream implements ChatDriver {
     if (changed.success) this.commands = commandRows(changed.data.commands)
   }
 
+  // A resumed stream can repeat the previous prompt's messages after a peer was woken.
+  private ownsFrame(id: string): boolean {
+    const previous = this.frameTurns.get(id)
+    if (previous === undefined) this.frameTurns.set(id, this.turn?.ref ?? '')
+    return !this.turn?.ref.startsWith('peer:') || previous === undefined || previous === this.turn.ref
+  }
+
   private stream(frame: unknown, at: number): void {
     const parsed = StreamFrame.safeParse(frame)
     if (!parsed.success || parsed.data.parent_tool_use_id) return
     const { event } = parsed.data
     if (event.type === 'message_start') {
-      this.streamMessage = event.message?.id ?? null
+      const id = event.message?.id
+      this.streamMessage = id && this.ownsFrame(id) ? id : null
       return
     }
     // Only text streams into items. A tool card waits for its complete frame, which a replayed
@@ -923,9 +946,10 @@ export class ClaudeStream implements ChatDriver {
       return
     }
     const { id: message, content, usage, model } = parsed.data.message
+    const uuid = parsed.data.uuid
+    if (!this.ownsFrame(message) || (typeof uuid === 'string' && !this.ownsFrame(uuid))) return
     const named = new Map((parsed.data.tool_use_meta ?? []).flatMap((meta) =>
       meta.display_name ? [[meta.id, { name: meta.display_name, server: meta.server_display_name ?? null }] as const] : []))
-    const uuid = Reflect.get(parsed.data, 'uuid')
     if (this.turn && typeof uuid === 'string') this.turn.uuid = uuid
     // What the latest request sent is what the conversation now fills of the context.
     if (usage) {
@@ -1333,6 +1357,7 @@ export class ClaudeStream implements ChatDriver {
         return
       }
       this.items.put({ id: `u:${ref}`, kind: 'user', text, images: [...images] }, at)
+      this.streamMessage = null
       this.turn = { ref, assistant: null }
       this.turnsSeen++
       this.turnOutput = 0

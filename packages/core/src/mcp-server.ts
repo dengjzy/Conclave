@@ -2,8 +2,9 @@ import readline from 'node:readline'
 import { stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { connectRpc, coreUrl, isPreviewImage, PREVIEW_EXTENSIONS, SHOW_PREVIEW_TOOL, type Conversation, type RpcConnection } from '@conclave/protocol'
-import { readCoreEndpoint } from '@conclave/protocol/node'
+import { isPreviewImage, PREVIEW_EXTENSIONS, SHOW_PREVIEW_TOOL, type Conversation, type PeerBinding, type RpcConnection } from '@conclave/protocol'
+import { withMcpCore } from './mcp-core-connection'
+import { peerToolsOverCore } from './mcp-peer-tools'
 import { HISTORY_ARGUMENTS, HISTORY_TOOL_SPECS, historyToolsOverCore, type HistoryTools } from './mcp-history-tools'
 import { TERMINAL_ARGUMENTS, TERMINAL_TOOL_SPECS, terminalToolsOverCore, type TerminalTools } from './mcp-terminal-tools'
 
@@ -52,6 +53,7 @@ const PREVIEW_TOOL = {
 } as const
 
 export type McpTools = {
+  peer?: ReturnType<typeof peerToolsOverCore>
   planOnly?: boolean
   initialized?: () => Promise<void>
   // The client has its tools: an agent that loads the server alongside its session (OpenCode) can
@@ -91,7 +93,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, terminal, history, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, terminal, history, peer, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: PREVIEW_TOOL,
@@ -109,6 +111,20 @@ function toolTable({ preview, terminal, history, planOnly }: McpTools): ToolEntr
       }
     }
   ]
+  for (const tool of peer ?? []) {
+    const spec = { name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: 'input' }) }
+    entries.push({
+      spec,
+      run: async (raw) => {
+        try {
+          tool.input.parse(raw)
+          return textResult(JSON.stringify(await tool.call(raw)))
+        } catch (error) {
+          return textResult(describe(error), true)
+        }
+      }
+    })
+  }
   if (terminal) {
     for (const { kind, ...spec } of TERMINAL_TOOL_SPECS) {
       if (planOnly && !spec.annotations.readOnlyHint) continue
@@ -206,19 +222,8 @@ export function conversationToolLimits(conversation: Pick<Conversation, 'workspa
 // A server started for a conversation has the terminal tools, acting for that conversation alone;
 // one without has the preview tool alone. `history` adds the tools that read the user's history.
 // Each call connects anew, so a core restart between calls is harmless.
-export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, listed?: () => Promise<void>): Promise<void> {
-  const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
-    const endpoint = await readCoreEndpoint(home)
-    if (!endpoint) {
-      throw new Error('Conclave core 没有运行')
-    }
-    const rpc = await connectRpc(coreUrl(endpoint))
-    try {
-      return await work(rpc)
-    } finally {
-      rpc.close()
-    }
-  }
+export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, listed?: () => Promise<void>, peer?: PeerBinding): Promise<void> {
+  const withCore = <T>(work: (rpc: RpcConnection) => Promise<T>) => withMcpCore(home, work)
   const scope = conversationId ? await withCore(async (rpc) => {
     const conversation = await rpc.call('conversations.get', { id: conversationId })
     const automated = Boolean(conversation.taskId || conversation.parentConversationId || conversation.discussionId || conversation.squadRunId || conversation.routineId)
@@ -227,11 +232,14 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       automated
     }
   }) : null
+  const boundPeer = peer && peer.conversationId === conversationId &&
+    await withCore(rpc => rpc.call('peer.list', peer)).then(() => true, () => false)
   const handle = createMcpHandler({
     planOnly: planOnly || scope?.readOnly,
     initialized,
     ...(listed ? { listed } : {}),
     preview: checkPreviewFile,
+    ...(boundPeer && peer ? { peer: peerToolsOverCore(withCore, peer) } : {}),
     ...(conversationId ? {
       terminal: terminalToolsOverCore(withCore, conversationId)
     } : {}),

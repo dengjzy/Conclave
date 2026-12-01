@@ -151,9 +151,8 @@ export interface ChatDriver {
   optionResult?(frame: unknown): { pending: boolean; error: string | null }
   // The queued message, once the agent is ready and idle to take it.
   queuedToSend(): Omit<ChatQueued, 'held'> | null
-  // What of an incoming frame to keep in the log, or null for nothing: streamed deltas are
-  // covered by the frames that complete them.
-  logged(frame: unknown): unknown | null
+  // Compact transcripts use final messages. A live host also needs the prefix of an unfinished turn.
+  logged(frame: unknown, includeStreaming?: boolean): unknown | null
   // Messages seen since the last call.
   takeMessages(): StageMessage[]
   // What the agent reported about its limits since the last call. Only live frames carry it:

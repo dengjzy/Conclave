@@ -583,3 +583,13 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 - **验收**：按项目配置的测试命令在 worktree 里跑，结果放进检查器；合并分支
 - **SSH / WSL 执行宿主**：给 git、PTY 操作加上 `hostId`
 - **Windows**：有针对平台分支的单元测试，尚未做 Windows 实机验证，也没有 Windows CI；named pipe 没有设 ACL。
+
+## v2 Phase A 工作流
+
+v18 客户端通过 `system.hello` 的 `workflow-runs-v2` 能力发现新 RPC。事项用 `matters.*` 管理，`workbenchesV2.*` 保存空间的资源、阶段和工作流配置。`runs.start` 持久化工作流快照及每个 lane 的 StepRun。触发器复用同一入口，手动或 watcher 事件使用稳定事件 ID，排程使用到期时间去重。运行状态变化通过 `runs.changed` 广播，再用 `runs.steps` 与 `artifacts.list` 读取执行记录。Gate 保存审批时的具名输出摘要。
+
+节点传输、租约和不可变产物由 core 管理。HTTP Worker 把实例 ID、已接单 UUID 和关闭墓碑写入独立 SQLite 库。端点通过 `X-Conclave-Worker-Instance` 核对请求实例。启动方式为 `node --import tsx packages/core/src/mesh-worker-main.ts --node <node.json> --directory <worker-state>`，认证使用 `CONCLAVE_NODE_TOKEN`。工作流 Agent 的进程和 PTY 仍由 daemon 托管。启用 Peer Bus 后，MCP 工具绑定到具体 Run、StepRun、会话及 peerId。Outbox 按收件方串行投递，聊天日志中的 stage 和消息 ref 用于重连对账。
+
+SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon 通过固定的远端启动程序传入节点配置的工作目录和命令参数。在远端 Agent 中使用 Core MCP，需要远端能访问启动参数中的 MCP 文件、`core.json` 和其中的 RPC 地址。作为会话项目的路径需要在 Core 和宿主上均可见。Phase A 的 Git 工作树由 Core 在本机分配。使用本机 Agent 访问 SSH 台架时，只需在节点上部署台架服务。Servo 的只读工具与参数配置见[台架样板](../templates/nodes/servo-gui.json)。
+
+SQLite 第 72 版增量创建工作流表，并在同一事务中将各任务的历史会话和已复核转写导入终态历史 Run。每段会话和每次复核独立成 Run，保留原会话 ID 或转写内容。保留的 v18 表继续服务旧 UI、额度预测和续跑排程。验证步骤见[工作流运行卡片](../.agents/skills/verify-conclave/features/09-workflow-runs.md)。

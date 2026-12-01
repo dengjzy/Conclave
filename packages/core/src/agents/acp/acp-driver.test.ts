@@ -43,6 +43,24 @@ describe('ACP without a dialect of its own', () => {
     expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'plan'] })
   })
 
+  it('ignores a previous peer prompt reply while the next peer prompt awaits its own id', () => {
+    const driver = opened()
+    const send = (ref: string) => {
+      const {logged} = driver.send(ref)
+      driver.apply({dir: 'out', at: 1, frame: logged, ref})
+      return z.union([z.string(), z.number()]).parse(Request.parse(logged).id)
+    }
+    const complete = (id: string | number) => receive(driver, {id, result: {stopReason: 'end_turn'}})
+    const first = send('peer:first')
+    complete(first)
+    const next = send('peer:next')
+    complete(first)
+    expect(driver.activeTurnRef()).toBe('peer:next')
+    expect(driver.items.get('turn:peer:next')).toBeUndefined()
+    complete(next)
+    expect(driver.items.get('turn:peer:next')).toMatchObject({state: 'completed'})
+  })
+
   it('runs a turn: streamed reply, a command named by its kind, an approval, the end', () => {
     const driver = opened()
     const message = driver.send('hello')

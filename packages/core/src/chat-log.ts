@@ -6,9 +6,11 @@ import type { ChatRecord } from './chat-driver'
 
 const Level = z.enum(['info', 'warning', 'error']).catch('info')
 const Images = z.array(ChatImage).optional()
+const PeerTurn = z.object({ ref: z.string(), settled: z.boolean(), failed: z.boolean(), quota: z.boolean().optional() })
+export type PeerTurn = z.infer<typeof PeerTurn>
 const LogLine = z.discriminatedUnion('dir', [
   // end: the output offset just past this frame's line, so a restart knows where to pick up.
-  z.object({ dir: z.literal('in'), at: z.number(), frame: z.unknown(), end: z.number().optional() }),
+  z.object({ dir: z.literal('in'), at: z.number(), frame: z.unknown(), end: z.number().optional(), peerTurn: PeerTurn.optional() }),
   z.object({ dir: z.literal('out'), at: z.number(), frame: z.unknown(), ref: z.string().optional(), images: Images, references: z.array(ChatReference).optional() }),
   z.object({
     dir: z.literal('note'),
@@ -41,7 +43,7 @@ const LogLine = z.discriminatedUnion('dir', [
   })
 ])
 
-export type LoggedRecord = ChatRecord & { end?: number }
+export type LoggedRecord = ChatRecord & { end?: number; peerTurn?: PeerTurn }
 
 export function parseChatRecord(line: string): LoggedRecord | null {
   try {
@@ -63,11 +65,12 @@ export class ChatLog {
     return new ChatLog(path.join(sessionsRoot, conversationId, 'stages', `${stageId}.jsonl`))
   }
 
-  read(): { records: LoggedRecord[]; end: number } {
+  read(requireReadable = false): { records: LoggedRecord[]; end: number } {
     let text: string
     try {
       text = readFileSync(this.file, 'utf8')
-    } catch {
+    } catch (error) {
+      if (requireReadable && !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
       return { records: [], end: 0 }
     }
     const records = text.split('\n').flatMap((line) => {

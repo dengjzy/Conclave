@@ -1,4 +1,4 @@
-import type { ChatReference, AgentProfile, SkillRef, TurnCheckpoint } from '@conclave/protocol'
+import type { WorkbenchSpaceV2, ChatReference, AgentProfile, SkillRef, TurnCheckpoint } from '@conclave/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import type { CheckpointStore } from './checkpoint-store'
 import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
@@ -13,7 +13,7 @@ import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
 import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog } from './chat-catalog'
-import { ChatHost, type ChatStage } from './chat-host'
+import { ChatHost, type ChatStage, type PeerChatObserver, type PeerWriteGate } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
@@ -24,7 +24,7 @@ import { NATIVE_SESSION_LOG_ENV, ownedSessionLog, readOwnedNativeSessions, readS
 import { folderChanges, folderDiff, folderHead } from './conversation-changes'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
-import type { AgentMcpServer, McpServer } from './agent-command'
+import type { AgentCommand, AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchSnippet } from './conversation-search'
@@ -165,6 +165,20 @@ export class ConversationService {
   private callCleanup: ((id: string) => Promise<void>) | null = null
   setCallCleanup(cleanup: (id: string) => Promise<void>): void { this.callCleanup = cleanup }
   private squadGuard: ((conversation: Conversation) => void) | null = null
+  private peerChat?: PeerChatObserver
+
+  observePeerChat(observer: PeerChatObserver): void { this.peerChat = observer }
+
+  async sendPeer(id: string, text: string, ref: string, gate: PeerWriteGate): Promise<void> {
+    await this.serially(id, async () => {
+      const conversation = this.writable(id)
+      await this.gitGuard?.(conversation.projectPaths)
+      await this.continue(id)
+      this.writable(id)
+      await this.chats.sendPeer(id, text, ref, gate)
+    })
+  }
+
   setSquadGuard(guard: (conversation: Conversation) => void): void { this.squadGuard = guard }
 
   // Core's chat settings say; main hands them over before any stage starts.
@@ -281,6 +295,11 @@ export class ConversationService {
     }, sessionsRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
+      peer: {
+        tracks: (stage, ref) => this.peerChat?.tracks?.(stage, ref) ?? false,
+        turn: (stage, ref, settled, failed) => this.peerChat?.turn(stage, ref, settled, failed),
+        exit: (stage) => this.peerChat?.exit(stage)
+      },
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
       items: (conversationId, items) => {
         this.rememberMode(conversationId, items)
@@ -422,6 +441,15 @@ export class ConversationService {
   private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>) | null = null
   // The user's MCP servers an agent's start gets beside Conclave's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
+  private workflowLaunch?: (id: string) => {
+    servers: AgentMcpServer[]
+    command(command: AgentCommand): Pick<AgentCommand, 'command' | 'args'>
+  } | null
+  private workflowSpace?: (conversationId: string) => WorkbenchSpaceV2 | null
+  setWorkflowLaunch(provider: NonNullable<ConversationService['workflowLaunch']>, space?: NonNullable<ConversationService['workflowSpace']>): void {
+    this.workflowLaunch = provider
+    this.workflowSpace = space
+  }
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
@@ -440,7 +468,9 @@ export class ConversationService {
     this.workbenches = workbenches
   }
 
-  private resolveAccountFor(conversation: Pick<Conversation, 'agent' | 'spaceId' | 'preferredAccount'>, agent: AgentKind): string | undefined {
+  private resolveAccountFor(conversation: Pick<Conversation, 'id' | 'agent' | 'spaceId' | 'preferredAccount'>, agent: AgentKind): string | undefined {
+    const workflowSpace = this.workflowSpace?.(conversation.id)
+    if (workflowSpace) return workflowSpace.agentAccounts[agent]
     const fromSpace = this.workbenches?.defaultsFor(conversation.spaceId, agent).preferredAccount
     if (fromSpace) return fromSpace
     if (agent === conversation.agent && conversation.preferredAccount) return conversation.preferredAccount
@@ -736,7 +766,11 @@ export class ConversationService {
     }
     if (projectPaths.length > MAX_TASK_REPOS) throw new Rejection('too-many-projects')
     const inheritedSpaceId = start.spaceId ?? (start.parentId ? this.store.get(start.parentId)?.spaceId : undefined)
-    const spaceDefaults = inheritedSpaceId ? this.workbenches?.defaultsFor(inheritedSpaceId, agent) : null
+    const workflowSpace = this.workflowSpace?.(id)
+    const spaceDefaults = workflowSpace ? {
+      spaceId: workflowSpace.id, preferredAccount: workflowSpace.agentAccounts[agent] ?? null,
+      modelProvider: workflowSpace.modelProvider, mcpServers: workflowSpace.mcpServers
+    } : inheritedSpaceId ? this.workbenches?.defaultsFor(inheritedSpaceId, agent) : null
     const effectiveModelProvider = start.modelProvider ?? spaceDefaults?.modelProvider ?? undefined
     const effectiveMcpServers = start.mcpServers !== undefined
       ? start.mcpServers
@@ -1350,6 +1384,8 @@ export class ConversationService {
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
+    const workflowLaunch = this.workflowLaunch?.(id)
+    if (workflowLaunch) userMcp.push(...workflowLaunch.servers)
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
     const { launch } = adapterOf(agent)
     const agentStage = this.agentStage(id, stage)
@@ -1391,6 +1427,7 @@ export class ConversationService {
         if (prepared.args) command.args = [...command.args, ...prepared.args]
         if (prepared.env) env = { ...env, ...prepared.env }
       }
+      if (workflowLaunch) Object.assign(command, workflowLaunch.command(command))
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       const spawned = await agentCliAccess.use(agent, () => {
         if (account) this.accounts?.validateLaunch?.(agent, account.id)

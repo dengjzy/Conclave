@@ -14,6 +14,7 @@ Index of runtime verification Feature Cards under `.agents/skills/verify-conclav
 | [06-evolution-and-overview.md](06-evolution-and-overview.md) | `OverviewView` KPIs & stats pane, `SetupGuide` & `GuideView`, and verification that legacy `evolution` UI stays removed | `OverviewView.tsx`, `OverviewEntry.tsx`, `GuideView.tsx`, `SetupGuide.tsx`, `StatusBar.tsx`, `setup-controller.ts`, `setup-progress.ts` | `conversations.attentionSummaries`, `tasks.list` |
 | [07-workbench-capabilities.md](07-workbench-capabilities.md) | Template action, local/remote transcription, human review and recovery | `CapabilityRuns.tsx`, `TaskDetail.tsx` | `capabilities.*`, `capability_runs`, execution node |
 | [08-workbench-presentation.md](08-workbench-presentation.md) | Plugin workspace home, agenda, workflows and opt-in extension composition | `App.tsx`, `TaskBoard.tsx`, `RoutinesView.tsx`, `WorkbenchDialog.tsx` | `workbenches.*`, `plugins.*`, `capabilities.*` |
+| [09-workflow-runs.md](09-workflow-runs.md) | 事项、工作流、节点租约、Gate、Peer 投递与旧库迁移 | WebSocket RPC | 见下表 |
 
 ## Backend, Runtime & Verification Capabilities
 
@@ -36,6 +37,7 @@ All active features advertised in `system.hello` (`CORE_FEATURES` minus legacy e
 - **Git, Worktrees, Files & Terminals**: `worktrees`, `find-file`, `git-management`, `git-commit-branches`, `commit-message`, `git-commit-actions`, `file-editor`, `file-preview`, `git-update`, `git-push-target`, `git-favorites`, `project-files`, `project-star`, `project-config`, `project-config-edit`, `terminal-commands`, `agent-terminals`, `terminal-color-prompt`, `ports`, `keep-awake`
 - **Agents, Models, Usage & Automation**: `environment`, `agent-cli-installation`, `agent-cli-maintenance`, `acp-registry`, `model-providers`, `agent-accounts`, `usage-limit`, `agent-stats`, `small-model-stats`, `usage-analytics`, `schedules`, `schedule-images`, `routines`
 - **Plugins, Skills, Knowledge & MCP**: `plugins`, `plugin-recommendations`, `git-plugins`, `skills-library`, `skills-search`, `skills-activation`, `mcp-servers`, `knowledge-base`, `knowledge-base-kind`
+- **Workflows & Nodes**: `workflow-runs-v2`
 <!-- feature-map:active-features:end -->
 
 ## Source Path ↔ Feature Card Mapping
@@ -86,3 +88,4 @@ All active features advertised in `system.hello` (`CORE_FEATURES` minus legacy e
 | `packages/web/src/components/CapabilityRuns.tsx` | [07-workbench-capabilities.md](07-workbench-capabilities.md) |
 | `packages/web/src/components/WorkbenchHome.tsx`, `packages/web/src/components/WorkbenchWorkflows.tsx` | [08-workbench-presentation.md](08-workbench-presentation.md) |
 | `packages/web/src/workbench-presentation.ts` | [08-workbench-presentation.md](08-workbench-presentation.md) |
+| `packages/core/src/run-engine.ts`, `packages/core/src/node-mesh.ts`, `packages/core/src/peer-bus.ts`, `packages/core/src/workflow-history.ts` | [09-workflow-runs.md](09-workflow-runs.md) |

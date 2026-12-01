@@ -1,3 +1,5 @@
+import type { WorkflowServices } from './workflow-services'
+import { readArtifact, readWorkRun } from './run-records'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
@@ -96,8 +98,13 @@ export function createRpcHandlers(
   flows?: FlowService,
   workbenches?: WorkbenchStore,
   acpRegistry?: AcpRegistryService,
-  capabilityRuns?: CapabilityRuns
+  capabilityRuns?: CapabilityRuns,
+  workflowServices?: WorkflowServices
 ): RpcHandlers {
+  const v2 = (): WorkflowServices => {
+    if (!workflowServices) throw new Rejection('workflow-runs-unavailable')
+    return workflowServices
+  }
   const profileUnavailable = (): never => {
     throw new Rejection('profile-unavailable')
   }
@@ -215,6 +222,78 @@ export function createRpcHandlers(
     throw new Rejection('todos-unavailable')
   }
   return {
+    'nodes.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveNodeMcp(id, binding),
+    'resources.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveResourceMcp(id, binding),
+    'nodes.list': ({ spaceId }) =>
+      v2().mesh.list().filter(node => !spaceId || node.allowedSpaces === null || node.allowedSpaces.includes(spaceId)),
+    'nodes.get': ({ id }) => v2().mesh.get(id),
+    'nodes.save': input => v2().edit('node', () => v2().mesh.save(input)),
+    'nodes.delete': ({ id }) => {
+      v2().mesh.delete(id)
+      v2().changed('node', id)
+      return OK
+    },
+    'nodes.leases': ({ nodeId }) => v2().mesh.leases(nodeId),
+    'nodes.verifyLease': async ({ leaseId }) => {
+      const released = await v2().mesh.verifyLease(leaseId)
+      v2().changed('lease', leaseId)
+      return { released }
+    },
+    'nodes.forceReleaseLease': ({ leaseId, note }) => {
+      v2().mesh.forceReleaseLease(leaseId, note)
+      v2().changed('lease', leaseId)
+      return OK
+    },
+    'resources.list': ({ spaceId }) => v2().catalog.resources(spaceId),
+    'resources.get': ({ id }) => v2().catalog.resource(id),
+    'resources.save': input => v2().edit('resource', () => v2().catalog.saveResource(input)),
+    'resources.delete': ({ id }) => {
+      v2().remove('resource', id)
+      return OK
+    },
+    'matters.list': ({ spaceId }) => v2().catalog.matters(spaceId),
+    'matters.get': ({ id }) => v2().catalog.matter(id),
+    'matters.save': input => v2().edit('matter', () => v2().catalog.saveMatter(input)),
+    'matters.delete': ({ id }) => {
+      v2().remove('matter', id)
+      return OK
+    },
+    'workflows.list': ({ spaceId }) => v2().catalog.workflows(spaceId),
+    'workflows.get': ({ id }) => v2().catalog.workflow(id),
+    'workflows.save': input => v2().edit('workflow', () => v2().catalog.saveWorkflow(input)),
+    'workflows.delete': ({ id }) => {
+      v2().remove('workflow', id)
+      return OK
+    },
+    'workbenchesV2.list': () => v2().catalog.spaces(),
+    'workbenchesV2.save': input => v2().edit('space', () => v2().catalog.saveSpace(input)),
+    'workbenchesV2.delete': ({ id }) => {
+      v2().remove('space', id)
+      return OK
+    },
+    'triggers.list': ({ spaceId }) => v2().triggers.list(spaceId),
+    'triggers.get': ({ id }) => v2().triggers.get(id),
+    'triggers.save': input => v2().triggers.save(input),
+    'triggers.delete': ({ id }) => {
+      v2().triggers.remove(id)
+      return OK
+    },
+    'triggers.fire': ({ id, eventId }) => v2().triggers.fire(id, eventId),
+    'runs.start': input => v2().engine.start(input),
+    'runs.get': ({ id }) => readWorkRun(v2().catalog.db, id),
+    'runs.list': input => v2().catalog.runs(input),
+    'runs.steps': ({ runId }) => v2().catalog.steps(runId),
+    'runs.worktrees': ({ runId }) => v2().catalog.worktrees(runId),
+    'runs.approve': ({ stepRunId }) => v2().engine.approve(stepRunId),
+    'runs.retry': ({ stepRunId }) => v2().engine.retry(stepRunId),
+    'runs.verifyStep': ({ stepRunId, note, outcome }) => v2().engine.verifyStep(stepRunId, note, outcome),
+    'runs.setHumanPending': ({ stepRunId, pending }) => v2().engine.setHumanPending(stepRunId, pending),
+    'runs.cancel': ({ id }) => v2().engine.cancel(id),
+    'artifacts.get': ({ id }) => readArtifact(v2().catalog.db, id),
+    'artifacts.list': input => v2().catalog.artifacts(input),
+    'peer.list': input => v2().peers.list(input),
+    'peer.send': input => v2().peers.send(input),
+    'peer.done': input => v2().peers.done(input),
     'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
     'support.star': ({ identity }) => projectStar?.star(identity) ?? { ok: false, problem: 'unavailable' },
     'plugins.recommended': () => pluginService().recommended(),
@@ -271,7 +350,7 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive', 'evolution'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (!['workbenches', 'workbench-presentation'].includes(feature) || Boolean(workbenches)) && (feature !== 'workbench-extensions' || Boolean(workbenches && plugins)) && (feature !== 'workbench-capability-runs' || Boolean(capabilityRuns)) && (feature !== 'acp-registry' || Boolean(acpRegistry))) }),
+    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter((feature) => !['conversation-todos', 'todo-overview', 'ideas', 'browser', 'bookmarks', 'conversation-helper', 'agent-profiles', 'direct-agent-calls', 'squads', 'squad-leader-planning', 'discussions', 'discussion-summary-choice', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-archive', 'evolution'].includes(feature) && (feature !== 'project-star' || Boolean(projectStar)) && (!['plugins', 'plugin-recommendations', 'git-plugins'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (feature !== 'model-providers' || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'flows' || Boolean(flows)) && (!['workbenches', 'workbench-presentation'].includes(feature) || Boolean(workbenches)) && (feature !== 'workbench-extensions' || Boolean(workbenches && plugins)) && (feature !== 'workbench-capability-runs' || Boolean(capabilityRuns)) && (feature !== 'acp-registry' || Boolean(acpRegistry)) && (feature !== 'workflow-runs-v2' || Boolean(workflowServices))) }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),

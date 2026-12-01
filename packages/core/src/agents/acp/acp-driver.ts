@@ -480,7 +480,7 @@ export class AcpDriver implements ChatDriver {
     if (frame.id === undefined) return
     const id = keyOf(frame.id)
     const request = this.requests.get(id)
-    if (!request) return
+    if (!request || (request.method === 'session/prompt' && this.turn?.id !== id)) return
     this.requests.delete(id)
     this.initial.delete(id)
     if (request.method === this.dialect.models?.method) {

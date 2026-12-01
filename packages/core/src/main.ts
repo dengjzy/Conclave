@@ -1,3 +1,8 @@
+import { WorkflowCatalog } from './workflow-catalog'
+import { WorkflowServices } from './workflow-services'
+import { RunEngine } from './run-engine'
+import { PeerBus } from './peer-bus'
+import { NodeMesh } from './node-mesh'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -131,7 +136,7 @@ const wire = new WireLog(paths.sessions, (conversationId, stageId, entries) =>
 )
 
 // Built before the task service, which runs its chat tasks in it; each hands the other its events.
-const conversations = new ConversationService(
+const conversations: ConversationService = new ConversationService(
   conversationsStore, daemon, paths.sessions,
   (event) => {
     const watchers = (id: string) => [...(server?.connections ?? [])].filter((c) => c.watching.has(id))
@@ -179,7 +184,7 @@ const conversations = new ConversationService(
   projects,
   attachments,
   // Read at each agent start, so turning history off holds from the next start.
-  (id) => conclaveChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory }),
+  (id) => conclaveChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, peer: peers.binding(id) }),
   paths.worktrees,
   wire
 )
@@ -440,6 +445,15 @@ conversations.setSkillsProvider(async (agent, selected) => {
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
   return bundle ? { dir: bundle.dir } : null
 })
+const catalog = new WorkflowCatalog(sharedDb)
+const mesh = new NodeMesh(sharedDb, paths.home, { credential: key => credentials.get('node', key)?.payload.token })
+const runChanged = (runId: string) => server?.broadcast('runs.changed', { runId })
+const runEngine = new RunEngine(sharedDb, mesh, conversations, paths.home, runChanged)
+worktrees.setRunWorktreeUsage(dir => runEngine.usesWorktree(dir))
+const peers = new PeerBus(outbox, outboxWorker, conversations, paths.sessions, path.join(paths.home, 'peer-artifacts'), runChanged,
+  (stepRunId, reason) => runEngine.failPeerAttempt(stepRunId, reason))
+const workflowServices = new WorkflowServices(catalog, mesh, runEngine, peers,
+  (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }))
 const initialChatSettings = await chatSettings.load()
 conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
@@ -475,6 +489,8 @@ daemon.onConnect(() => {
     .then(async ({ sessions }) => {
       await cliMaintenance.reconcile(sessions)
       await conversations.reconcile(sessions, listedAt)
+      peers.recover()
+      runEngine.startScheduler()
       await conversations.recoverDeletions()
       conversations.recoverInitialMessages()
       await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
@@ -534,7 +550,7 @@ try {
     handlers: createRpcHandlers(service, conversations, projects, gitFavorites, daemon, usage, sources, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, workbenches, acpRegistry, capabilityRuns)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, new ProjectStar(sources), flows ?? undefined, workbenches, acpRegistry, capabilityRuns, workflowServices)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
@@ -559,6 +575,9 @@ try {
 }
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 capabilityRuns.recover()
+workflowServices.triggers.start()
+const peerTimer = setInterval(() => peers.sweep(), 1000)
+peerTimer.unref()
 daemon.start()
 await awake.start()
 refreshAwake()
@@ -596,6 +615,9 @@ async function shutdown(): Promise<void> {
     return
   }
   shuttingDown = true
+  clearInterval(peerTimer)
+  workflowServices.triggers.stop()
+  await runEngine.stopScheduler()
   conversations.closeInitialMessages()
   announcements.stop()
   await schedules.stop()

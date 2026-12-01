@@ -1,11 +1,11 @@
-import type { McpServer as UserMcpServer } from '@conclave/protocol'
+import type { PeerBinding, McpServer as UserMcpServer } from '@conclave/protocol'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { mcpCommand } from './mcp-command'
 
 // The tools every conversation has (showing a file the agent wrote, the browser), acting for this
 // one conversation, whose tabs are the only ones it reaches; and the user's history, where allowed.
-export function conclaveChatMcpServer(home: string, conversationId: string, { history = false }: { history?: boolean } = {}): McpServer {
-  return mcpCommand('--home', home, '--conversation', conversationId, ...(history ? ['--history'] : []))
+export function conclaveChatMcpServer(home: string, conversationId: string, { history = false, peer }: { history?: boolean; peer?: PeerBinding | null } = {}): McpServer {
+  return mcpCommand('--home', home, '--conversation', conversationId, ...(history ? ['--history'] : []), ...(peer ? ['--peer', JSON.stringify(peer)] : []))
 }
 
 // One of the user's MCP servers as an agent is handed it. Conclave's launcher (mcp-main --run) starts a

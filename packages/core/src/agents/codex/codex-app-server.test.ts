@@ -401,6 +401,28 @@ describe('CodexAppServer commands', () => {
     return { initialized, open }
   }
 
+  it('ignores stale turn/start replies and old turn notifications during a peer prompt', () => {
+    const driver = new CodexAppServer('stage', OPTIONS)
+    handshake(driver)
+    const send = (ref: string) => driver.apply({dir: 'out', at, frame: driver.send(ref).logged, ref})
+    const input = (frame: unknown) => driver.apply({dir: 'in', at, frame})
+    const done = (id: string) => input({method: 'turn/completed', params: {turn: {id, status: 'completed'}}})
+    send('peer:one')
+    input({id:'conclave-turn-1',result:{turn:{id:'old'}}})
+    done('old')
+    send('peer:two')
+    input({id:'conclave-turn-1',error:{code:-1,message:'retired'}})
+    input({method:'turn/started',params:{turn:{id:'old'}}})
+    input({method:'item/completed',params:{turnId:'old',item:{id:'late',type:'agentMessage',text:'old reply'}}})
+    done('old')
+    expect(driver.activeTurnRef()).toBe('peer:two')
+    expect(driver.items.get('m:late')).toBeUndefined()
+    expect(driver.items.get('turn:peer:two')).toBeUndefined()
+    input({id:'conclave-turn-2',result:{turn:{id:'current'}}})
+    done('current')
+    expect(driver.items.get('turn:peer:two')).toMatchObject({state:'completed',providerRef:'current'})
+  })
+
   // A thread in plan mode whose first turn ended with a plan.
   const planned = (options = OPTIONS) => {
     const driver = new CodexAppServer('stage-1', options)

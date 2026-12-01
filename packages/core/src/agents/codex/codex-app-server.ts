@@ -476,7 +476,8 @@ export class CodexAppServer implements ChatDriver {
   private startError: string | null = null
   private exited = false
   // steerable: started by a message; a review or a compaction takes none into it.
-  private turn: { ref: string; turnId: string | null; assistant: string | null; steerable?: boolean } | null = null
+  private readonly closedTurnIds = new Set<string>()
+  private turn: { ref: string; requestId: string; turnId: string | null; assistant: string | null; steerable?: boolean } | null = null
   // Messages sent into the running turn, by request, until Codex takes or refuses them: one taken
   // shows as sent then; one refused waits in the queue for the turn to end instead.
   private readonly steering = new Map<string, { text: string; images: ChatImage[]; ref: string }>()
@@ -801,7 +802,7 @@ export class CodexAppServer implements ChatDriver {
     return [{ id: `conclave-stop-${this.stops + 1}`, method: 'thread/backgroundTerminals/terminate', params: { threadId: this.threadId, processId } }]
   }
 
-  logged(frame: unknown): unknown | null {
+  logged(frame: unknown, includeStreaming = false): unknown | null {
     const parsed = Frame.safeParse(frame)
     if (!parsed.success) return null
     const { id, method } = parsed.data
@@ -811,6 +812,10 @@ export class CodexAppServer implements ChatDriver {
     // Of a subagent's thread, only how each turn ended and the files it may ask to change.
     if (this.childThread(method, parsed.data.params)) {
       return method === 'turn/completed' || (method === 'item/started' && ItemEvent.safeParse(parsed.data.params).data?.item.type === 'fileChange') ? frame : null
+    }
+    if (method === 'item/agentMessage/delta' && includeStreaming) {
+      const delta = Delta.safeParse(parsed.data.params).data
+      return delta ? { method, params: { itemId: delta.itemId, delta: delta.delta } } : null
     }
     if (method === 'thread/settings/updated') {
       const update = SettingsUpdated.safeParse(parsed.data.params)
@@ -1070,6 +1075,7 @@ export class CodexAppServer implements ChatDriver {
     } else if (method === 'skills/list') {
       if (!error) this.skills = this.skillEntries(frame.result)
     } else if (method && TURN_METHODS.has(method)) {
+      if (this.turn?.requestId !== String(frame.id)) return
       const turn = TurnEvent.safeParse(frame.result)
       if (turn.success && this.turn && !this.turn.turnId) this.turn.turnId = turn.data.turn.id
       if (error) this.endTurn('failed', error, null, at)
@@ -1104,6 +1110,10 @@ export class CodexAppServer implements ChatDriver {
   private notification(method: string, params: unknown, at: number): void {
     const child = this.childThread(method, params)
     if (child) return this.childNotification(child, method, params, at)
+    if (this.turn?.ref.startsWith('peer:') && (method.startsWith('turn/') || method.startsWith('item/'))) {
+      const named = TurnEvent.safeParse(params).data?.turn.id ?? z.looseObject({ turnId: z.string() }).safeParse(params).data?.turnId
+      if (named && (this.closedTurnIds.has(named) || (this.turn.turnId && this.turn.turnId !== named))) return
+    }
     switch (method) {
       case 'skills/changed':
         this.skillsRequested = false
@@ -1590,7 +1600,7 @@ export class CodexAppServer implements ChatDriver {
     const id = ref ?? `turn-${this.turns}`
     this.items.put({ id: `u:${id}`, kind: 'user', text, images: [...images] }, at)
     this.queue.sent(ref)
-    this.turn = { ref: id, turnId: null, assistant: null, steerable: frame.method === 'turn/start' }
+    this.turn = { ref: id, requestId: String(frame.id), turnId: null, assistant: null, steerable: frame.method === 'turn/start' }
     this.messages.push({ role: 'user', text: messageText(text, images), eventKey: `chat:${id}:user`, complete: false })
   }
 
@@ -1665,6 +1675,7 @@ export class CodexAppServer implements ChatDriver {
       if (pending.kind !== 'plan') this.resolve(requestId, 'cancelled', null, at)
     }
     const turn = this.turn
+    if (turn?.turnId) this.closedTurnIds.add(turn.turnId)
     const id = turn ? `turn:${turn.ref}` : `turn:result-${++this.results}`
     this.items.put({ id, kind: 'turn', state, error, durationMs, usage: this.turnUsage, ...(this.meteredRequests.length ? { metering: { models: this.meteredRequests, calls: this.meteredRequests.length, callsEstimated: true, reportedCostUsd: null } } : {}), providerRef: turn?.turnId ?? null }, at)
     if (limit) this.items.usageLimit(id, limit, at)

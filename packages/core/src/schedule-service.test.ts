@@ -14,7 +14,10 @@ import { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
-import { TaskStore } from './task-store'
+import { MIGRATIONS, TaskStore } from './task-store'
+import { applyLegacyMigrations } from './legacy-database'
+import { backfillWorkflowHistory } from './workflow-history'
+import { WorkflowCatalog } from './workflow-catalog'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 
@@ -605,6 +608,76 @@ describe('ScheduleService', () => {
       schedules.start()
       expect(statusOf(item)?.status).toBe('continued')
       expect(continues(id)).toHaveLength(1)
+    })
+
+    it('upgrades a v71 copy with two task chats, reviewed text and both quota resume targets', async () => {
+      await schedules.stop()
+      projects.close()
+      store.close()
+      const legacyFile = path.join(root, 'legacy.db')
+      const legacy = new DatabaseSync(legacyFile)
+      applyLegacyMigrations(legacy, MIGRATIONS.slice(0, 71))
+      database = legacyFile
+      store = new ConversationStore(database)
+      projects = new ProjectRegistry(database)
+      serve()
+      const first = await limitedChat(clock + HOUR)
+      const second = await limitedChat(clock + HOUR)
+      const converted = schedules.create({ kind: 'conversation', conversationId: second.id, text: 'finish the report' }, clock + HOUR)
+      expect(converted.target).toMatchObject({ kind: 'conversation', resumes: { stageId: second.item.stageId, itemId: second.item.id } })
+      const resume = schedules.list().find(row => row.target.kind === 'resume')!
+      await conversations.send(second.id, 'finish the report', [], false, false, `schedule:${converted.id}`)
+      await settle()
+      legacy.prepare("UPDATE scheduled_runs SET status='starting' WHERE id=?").run(converted.id)
+      const taskId = 'c4fe4652-67c9-460f-9921-90cd2cc46cee'
+      legacy.prepare("INSERT INTO tasks(id,title,status,created_at,updated_at) VALUES (?,'Meeting','done',1,3)").run(taskId)
+      legacy.prepare("UPDATE conversations SET task_id=? WHERE id IN (?,?)").run(taskId, first.id, second.id)
+      const segments = [{ startMs: 0, endMs: 30, text: 'Reviewed transcript.' }]
+      legacy.prepare(`INSERT INTO capability_runs(id,task_id,request_id,action_id,node_id,node_label,audio_hash,status,segments,created_at,reviewed_at)
+        VALUES ('49e6ef55-19d3-48c4-b3d9-e85209b56c45',?,'migration','transcribe','local','Local','hash','succeeded',?,2,3)`)
+        .run(taskId, JSON.stringify(segments))
+      await schedules.stop()
+      store.close()
+      projects.close()
+      database = path.join(root, 'upgrade-copy.db')
+      legacy.prepare('VACUUM INTO ?').run(database)
+      legacy.close()
+
+      tasks.close()
+      tasks = new TaskStore(database)
+      const rows = () => {
+        const catalog = new WorkflowCatalog(tasks.database())
+        const matter = catalog.matter(taskId)
+        return { matter, runs: catalog.runs({ spaceId: matter.spaceId, matterId: matter.id }).map(workRun => ({
+          workRun, steps: catalog.steps(workRun.id).map(step => ({ step, artifacts: catalog.artifacts({ spaceId: matter.spaceId, stepRunId: step.id }) }))
+        })) }
+      }
+      const imported = rows()
+      expect(imported.runs).toHaveLength(3)
+      const steps = imported.runs.flatMap(r => r.steps)
+      expect(steps.flatMap(({ step }) => step.conversationId ? [step.conversationId] : []).sort()).toEqual([first.id, second.id].sort())
+      expect(steps.flatMap(s => s.artifacts).find(a => a.kind === 'transcript')?.metadata.segments).toEqual(segments)
+      backfillWorkflowHistory(tasks.database())
+      tasks.close()
+      tasks = new TaskStore(database)
+      expect(rows()).toEqual(imported)
+      expect(tasks.database().prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+      store = new ConversationStore(database)
+      projects = new ProjectRegistry(database)
+      serve()
+      await conversations.reconcile((await daemon.request('list', {})).sessions)
+      schedules.start()
+      await due()
+      expect(userTexts(second.id).filter(text => text === 'finish the report')).toHaveLength(1)
+      expect(run(converted.id)?.status).toBe('started')
+      expect(run(resume.id)?.status).toBe('waiting')
+      clock += 2 * HOUR
+      await due()
+      await due()
+      expect(run(resume.id)).toMatchObject({ status: 'started', error: null })
+      expect(continues(first.id)).toHaveLength(1)
+      expect(userTexts(second.id).filter(text => text === 'finish the report')).toHaveLength(1)
     })
 
     it('only shows a limit a replayed log brings back from before it was seen', async () => {
