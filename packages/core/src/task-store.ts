@@ -1,3 +1,5 @@
+import { WORKFLOW_SCHEMA } from './workflow-schema'
+import { backfillWorkflowHistory } from './workflow-history'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { openSharedDatabase, runInTransaction } from './sqlite-transaction'
@@ -480,7 +482,8 @@ export const MIGRATIONS = [
      next_poll_at INTEGER
    );
    CREATE INDEX capability_runs_task ON capability_runs(task_id, created_at DESC);
-   CREATE INDEX capability_runs_poll ON capability_runs(next_poll_at) WHERE next_poll_at IS NOT NULL;`
+   CREATE INDEX capability_runs_poll ON capability_runs(next_poll_at) WHERE next_poll_at IS NOT NULL;`,
+  WORKFLOW_SCHEMA
 ]
 
 
@@ -670,6 +673,7 @@ export class TaskStore {
     MIGRATIONS.slice(version).forEach((sql, offset) => {
       this.transaction(() => {
         this.db.exec(sql)
+        if (sql === WORKFLOW_SCHEMA) backfillWorkflowHistory(this.db)
         this.db.exec(`PRAGMA user_version = ${version + offset + 1}`)
       })
     })
