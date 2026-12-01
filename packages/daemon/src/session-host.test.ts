@@ -17,7 +17,7 @@ vi.mock('node-pty', () => ({
 import { createSessionHost } from './session-host'
 
 describe('PTY output offsets', () => {
-  it('reports monotonic offsets and the bounded attach range', () => {
+  it('reports monotonic offsets and the bounded attach range', async () => {
     const events: DaemonEvent[] = []
     const host = createSessionHost((event) => events.push(event))
     const { sessionId } = host.handlers.spawn({ command: process.execPath, args: [], cwd: '/tmp', env: {}, cols: 80, rows: 24 })
@@ -36,6 +36,7 @@ describe('PTY output offsets', () => {
     expect(attached.io).toBe('pty')
     callbacks.exit({ exitCode: 7 })
     expect(host.handlers.attach({ sessionId }).exitCode).toBe(7)
+    await expect(host.handlers.write({ sessionId, data: 'late' })).rejects.toThrow('session-exited')
   })
 
   it('refuses a command it cannot find instead of reporting a silent exit', () => {
@@ -74,7 +75,7 @@ describe('pipe sessions', () => {
   it('passes stdin through and counts stdout offsets in characters', async () => {
     const { host, until, spawn, stdout } = pipeHost()
     const sessionId = spawn(`process.stdin.setEncoding('utf8'); process.stdin.on('data', (d) => process.stdout.write(d.toUpperCase()))`)
-    host.handlers.write({ sessionId, data: 'héllo\n' })
+    await host.handlers.write({ sessionId, data: 'héllo\n' })
     await until(() => stdout(sessionId).map((event) => event.data).join('') === 'HÉLLO\n')
     const chunks = stdout(sessionId)
     expect(chunks[0]?.offset).toBe(0)
@@ -97,16 +98,22 @@ describe('pipe sessions', () => {
     expect(events).toContainEqual({ event: 'stderr', sessionId, data: 'not signed in' })
     expect(events).toContainEqual({ event: 'exit', sessionId, exitCode: 3 })
     expect(host.handlers.attach({ sessionId })).toMatchObject({ exited: true, exitCode: 3, stderr: 'not signed in' })
+    await expect(host.handlers.write({ sessionId, data: 'late' })).rejects.toThrow('session-exited')
     host.handlers.release({ sessionId })
     expect(host.handlers.list({}).sessions.map((session) => session.sessionId)).not.toContain(sessionId)
   })
 
   it('survives writing to a child that closed its stdin', async () => {
-    const { host, until, spawn, exited } = pipeHost()
-    const sessionId = spawn(`process.stdin.destroy(); setTimeout(() => {}, 300)`)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    for (let i = 0; i < 20; i++) host.handlers.write({ sessionId, data: 'x'.repeat(64 * 1024) })
-    await until(() => exited(sessionId))
+    const { host, until, spawn, stdout, exited } = pipeHost()
+    const sessionId = spawn(`require('node:fs').closeSync(0); process.stdout.write('closed'); setTimeout(() => {}, 5000)`)
+    try {
+      await until(() => stdout(sessionId).length > 0)
+      await expect(host.handlers.write({ sessionId, data: 'x'.repeat(64 * 1024) })).rejects.toThrow('stdin-not-writable')
+      expect(host.handlers.attach({ sessionId }).exited).toBe(false)
+    } finally {
+      host.handlers.kill({ sessionId })
+      await until(() => exited(sessionId))
+    }
   })
 
   it.skipIf(process.platform === 'win32')('kills what the agent started along with it', async () => {

@@ -42,7 +42,14 @@ export function startPipe({ command, args, cwd, env }: DaemonParsedParams<'spawn
   return {
     get pid() { return child.exitCode === null && child.signalCode === null ? child.pid : undefined },
     write(data) {
-      if (!exited && child.stdin.writable) child.stdin.write(data)
+      if (exited || child.exitCode !== null || child.signalCode !== null) throw new Error('session-exited')
+      if (!child.stdin.writable) throw new Error('stdin-not-writable')
+      return new Promise<void>((resolve, reject) => {
+        child.stdin.write(data, error => {
+          if (error) reject(new Error('stdin-not-writable', { cause: error }))
+          else resolve()
+        })
+      })
     },
     resize() {},
     kill(force) {

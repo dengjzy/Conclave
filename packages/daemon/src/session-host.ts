@@ -23,7 +23,7 @@ const PIPE_STDERR_CHARS = 64 * 1024
 // A running process as the registry drives it, whether it sits behind a PTY or plain pipes.
 export type HostedProcess = {
   pid?: number
-  write(data: string): void
+  write(data: string): void | Promise<void>
   resize(cols: number, rows: number): void
   kill(force: boolean): void
 }
@@ -49,7 +49,7 @@ type Session = {
 }
 
 export type DaemonHandlers = {
-  [M in DaemonMethod]: (params: DaemonParsedParams<M>) => M extends 'portsList' | 'portsStop' ? Promise<DaemonResult<M>> : DaemonResult<M>
+  [M in DaemonMethod]: (params: DaemonParsedParams<M>) => M extends 'portsList' | 'portsStop' | 'write' ? Promise<DaemonResult<M>> : DaemonResult<M>
 }
 
 const NOT_STARTED: HostedProcess = { write() {}, resize() {}, kill() {} }
@@ -172,11 +172,10 @@ export function createSessionHost(emit: (event: DaemonEvent) => void, awake: Awa
       guard(launch.agent)
       return track('pipe', (events) => startPipe(launch, events), launch.agent, undefined, launch.env[PROCESS_OWNER_ENV])
     },
-    write({ sessionId, data }) {
+    async write({ sessionId, data }) {
       const session = getSession(sessionId)
-      if (session.exitCode === null) {
-        session.process.write(data)
-      }
+      if (session.exitCode !== null) throw new Error('session-exited')
+      await session.process.write(data)
       return { ok: true }
     },
     resize({ sessionId, cols, rows }) {
