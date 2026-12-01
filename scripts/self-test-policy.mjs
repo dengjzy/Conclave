@@ -312,6 +312,37 @@ export function evaluateTestPolicy(entries) {
   return { report, failures }
 }
 
+// A suite can be moved in one commit and completely rewritten in the next. A diff of
+// the endpoints alone then reports a deletion. Follow actual Git renames through history.
+export function testChanges(base, candidate, root = ROOT) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  const range = `${base}..${candidate}`
+  const specs = ['--', '*.test.ts', '*.test.tsx']
+  const lines = (text) => text.trimEnd().split('\n').filter(Boolean).map(line => line.split('\t'))
+  const changes = lines(git('diff', '--no-renames', '--name-status', range, ...specs))
+  const original = new Map(changes.filter(([status]) => status === 'D').map(([, file]) => [file, file]))
+  if (original.size) {
+    for (const [status, from, to] of lines(git('log', '--first-parent', '--reverse', '--format=', '--name-status', '--find-renames', range, ...specs))) {
+      const ancestor = original.get(from)
+      if (!ancestor) continue
+      if (status === 'D' || status.startsWith('R')) original.delete(from)
+      if (status.startsWith('R')) original.set(to, ancestor)
+    }
+  }
+  const added = new Set(changes.filter(([status]) => status === 'A').map(([, file]) => file))
+  const origins = new Set([...original].filter(([file]) => added.has(file)).map(([, old]) => old))
+  return changes.flatMap(([status, file]) => {
+    if (status === 'D' && origins.has(file)) return []
+    const from = status === 'A' ? original.get(file) : undefined
+    return [{
+      status: from ? 'R' : status,
+      file,
+      beforeText: status === 'A' && !from ? null : git('show', `${base}:${from ?? file}`),
+      afterText: status === 'D' ? null : git('show', `${candidate}:${file}`)
+    }]
+  })
+}
+
 function runCli() {
   const args = process.argv.slice(2)
   const option = (name) => {
@@ -326,27 +357,7 @@ function runCli() {
     process.exit(2)
   }
 
-  const git = (...argv) => execFileSync('git', argv, { cwd: ROOT, encoding: 'utf8' })
-  const readAt = (ref, file) => {
-    try {
-      return git('show', `${ref}:${file}`)
-    } catch {
-      return null
-    }
-  }
-
-  const changes = git('diff', '--name-status', `${base}..${candidate}`)
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => line.split('\t'))
-    .filter(([, file]) => file && (file.endsWith('.test.ts') || file.endsWith('.test.tsx')))
-
-  const entries = changes.map(([status, file, renamedFrom]) => ({
-    status,
-    file,
-    beforeText: status === 'A' ? null : readAt(base, status === 'R' ? renamedFrom : file),
-    afterText: status === 'D' ? null : readAt(candidate, file)
-  }))
+  const entries = testChanges(base, candidate)
 
   const { report, failures } = evaluateTestPolicy(entries)
 

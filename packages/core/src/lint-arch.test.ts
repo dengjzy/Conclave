@@ -42,6 +42,7 @@ type LintArchModule = {
 }
 
 type PolicyModule = {
+  testChanges(base: string, candidate: string, root: string): Array<{ status: string; file: string; beforeText: string | null; afterText: string | null }>
   evaluateTestPolicy(entries: Array<{
     status: string
     file: string
@@ -388,6 +389,30 @@ describe('platform test harness gates', () => {
       afterText: `import { expect, it } from 'vitest'\nit('ok', () => { expect(1).toBe(1) })\nit('more', () => { expect(2).toBe(2) })\n`
     }])
     expect(cleanEdit.failures).toEqual([])
+  })
+
+  it('follows a git move before a full rewrite and rejects an unmapped deletion', async () => {
+    const old = "it('before', () => expect(prepare()).toBeReady())\n"
+    const dir = await createSyntheticRepo({ 'old.test.ts': old, 'kept.test.ts': old + '// independent\n' })
+    const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
+    git('init', '--quiet')
+    git('config', 'user.name', 'Test')
+    git('config', 'user.email', 'test@localhost')
+    git('config', 'commit.gpgsign', 'false')
+    git('add', '.')
+    git('commit', '-qm', 'baseline')
+    const base = git('rev-parse', 'HEAD')
+    git('mv', 'old.test.ts', 'new.test.ts')
+    git('commit', '-qm', 'move')
+    await writeFile(path.join(dir, 'new.test.ts'), "it('after', () => restore())\n")
+    git('rm', 'kept.test.ts')
+    git('commit', '-qam', 'rewrite')
+    const { testChanges, evaluateTestPolicy } = await loadSelfTestPolicy()
+    const changes = testChanges(base, 'HEAD', dir)
+    expect(changes).toContainEqual({ status: 'R', file: 'new.test.ts', beforeText: old, afterText: "it('after', () => restore())\n" })
+    const { failures } = evaluateTestPolicy(changes)
+    expect(failures).toContain('kept.test.ts was deleted')
+    expect(failures.some(reason => reason.includes('zero expect/assert calls'))).toBe(true)
   })
 
   it('TestAuthorService instructs behavioral assertions and rejects plans with internal relative vi.mock or assertionless it blocks', async () => {
