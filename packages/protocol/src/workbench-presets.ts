@@ -12,12 +12,12 @@ export const WORKBENCH_PRESETS: readonly WorkbenchPreset[] = [
     fields: []
   },
   {
-    id: 'alos-fw',
-    name: 'ALOS FW 工作台',
-    stages: [{ key: 'intake', title: '待分析' }, { key: 'build', title: '开发' }, { key: 'verify', title: '验证' }, { key: 'done', title: '已交付' }],
+    id: 'engineering',
+    name: '工程研发工作台',
+    stages: [{ key: 'intake', title: '待分析' }, { key: 'build', title: '开发中' }, { key: 'verify', title: '验证中' }, { key: 'done', title: '已完成' }],
     fields: [
-      WorkbenchField.parse({ key: 'board', label: '主板', type: 'text' }),
-      WorkbenchField.parse({ key: 'firmware', label: '固件版本', type: 'text' })
+      WorkbenchField.parse({ key: 'environment', label: '目标环境', type: 'text' }),
+      WorkbenchField.parse({ key: 'version', label: '版本', type: 'text' })
     ]
   },
   {

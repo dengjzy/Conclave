@@ -1,4 +1,4 @@
-import { render, seedSpace, resource } from '../../test/workbench-fixture'
+import { render, seedSpace, resource, id, space } from '../../test/workbench-fixture'
 import { expect, it } from 'vitest'
 import { useCore } from '../core-store'
 import { ResourceSettings } from './WorkflowSettings'
@@ -43,4 +43,21 @@ it("offers creation with no inherited records after switching spaces", () => {
   expect(html).toContain("resource-list")
   expect(html).not.toContain("Release repo")
   expect(html).not.toContain("Delete")
+})
+
+it('offers default mounts from the active space and shared catalog', () => {
+  seedSpace()
+  useCore.setState({
+    spaces: [{ ...space, resourceIds: [resource.id] }],
+    resources: [
+      resource,
+      { ...resource, id: id(40), spaceId: null, label: 'Shared reference' },
+      { ...resource, id: id(41), spaceId: 'other', label: 'Private deployment' }
+    ]
+  })
+  const html = view()
+  expect(html).toContain('data-testid="resource-bindings"')
+  expect(html).toContain('checked=""')
+  expect(html).toContain('Shared reference')
+  expect(html).not.toContain('Private deployment')
 })

@@ -12,7 +12,7 @@ import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'usage-analytics', 'schedules', 'conversation-archive']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation']
 const DAEMON_PROTOCOL_VERSION = 3
 const MAX_SOCKET_PATH_BYTES = 100
 const START_TIMEOUT_MS = 60_000
@@ -290,7 +290,6 @@ rl.on('line', (line) => {
 `
   await writeFile(shimPath, script, { mode: 0o755 })
   await chmod(shimPath, 0o755)
-  return { binDir, configDir }
 }
 
 async function initSampleRepo(sampleRepo) {
@@ -324,14 +323,54 @@ async function waitFor(fn, timeoutMs, label) {
   throw new Error(`${label} timed out after ${timeoutMs}ms${lastError ? `: ${lastError.message}` : ''}`)
 }
 
+function processEnvironment({ home, scratchDir, fakeAgents, fakePi }) {
+  const env = sandboxEnvironment(home)
+  if (fakeAgents || fakePi) env.PATH = path.join(scratchDir, 'bin') + path.delimiter + (env.PATH ?? '')
+  if (fakeAgents) env.CLAUDE_CONFIG_DIR = path.join(scratchDir, 'claude-config')
+  return env
+}
+
+async function startCore(sandbox, outDir, env = processEnvironment(sandbox)) {
+  const { repoRoot, home, port, fixtureQuota } = sandbox
+  const log = openSync(path.join(outDir, 'core.log'), 'a')
+  const proc = spawn(
+    process.execPath,
+    ['--import', 'tsx', ...(fixtureQuota ? ['--import', new URL('./fixtures/quota-responses.mjs', import.meta.url).href] : []),
+      'packages/core/src/main.ts', '--host', '127.0.0.1', '--port', String(port)],
+    {
+      cwd: repoRoot,
+      env: { ...env, CONCLAVE_HOST: '127.0.0.1', CONCLAVE_PORT: String(port) },
+      detached: true,
+      stdio: ['ignore', log, log]
+    }
+  )
+  proc.unref()
+  closeSync(log)
+  try {
+    const endpoint = await waitFor(async () => {
+      if (proc.exitCode !== null) throw new Error(`core exited early (${proc.exitCode})`)
+      const parsed = JSON.parse(await readFile(path.join(home, 'core.json'), 'utf8'))
+      if (parsed.pid !== proc.pid || !parsed.token || parsed.port !== port) return false
+      const res = await fetch(`http://127.0.0.1:${port}/conclave`, { signal: AbortSignal.timeout(1500) }).catch(() => null)
+      return res?.ok ? parsed : false
+    }, START_TIMEOUT_MS, 'core HTTP and core.json ready')
+    return { corePid: proc.pid, token: endpoint.token }
+  } catch (error) {
+    if (proc.pid) await killPid(proc.pid)
+    throw error
+  }
+}
+
 async function cmdStart(flags) {
   const outArg = flags.out
   if (typeof outArg !== 'string' || !outArg) {
-    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents]')
+    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi]')
   }
   const repoRoot = typeof flags.repo === 'string' ? path.resolve(flags.repo) : DEFAULT_REPO_ROOT
   const outDir = path.resolve(outArg)
   const fakeAgents = Boolean(flags['fake-agents'])
+  const fakePi = Boolean(flags['fake-pi'])
+  const fixtureQuota = Boolean(flags['fixture-quota'])
 
   const webDist = path.join(repoRoot, 'packages/web/dist/index.html')
   const dshRuntime = path.join(repoRoot, 'packages/dsh-runtime/dist/runtime.tgz')
@@ -351,21 +390,20 @@ async function cmdStart(flags) {
   }
   await initSampleRepo(sampleRepo)
 
-  const env = sandboxEnvironment(home)
+  const env = processEnvironment({ home, scratchDir, fakeAgents, fakePi })
   await mkdir(env.HOME, { recursive: true, mode: 0o700 })
-  if (fakeAgents) {
-    const { binDir, configDir } = await writeFakeClaudeShim(scratchDir)
-    env.PATH = `${binDir}${path.delimiter}${process.env.PATH ?? ''}`
-    env.CLAUDE_CONFIG_DIR = configDir
+  if (fakeAgents) await writeFakeClaudeShim(scratchDir)
+  if (fakePi) {
+    const binDir = path.join(scratchDir, 'bin')
+    await mkdir(binDir, { recursive: true })
+    await writeFile(path.join(binDir, 'pi'), await readFile(new URL('./fixtures/fake-pi.mjs', import.meta.url)), { mode: 0o755 })
   }
 
   const daemonSocket = daemonSocketPath(home)
   const port = await freePort()
   const daemonLogFd = openSync(path.join(outDir, 'daemon.log'), 'a')
-  const coreLogFd = openSync(path.join(outDir, 'core.log'), 'a')
-
   let daemonProc = null
-  let coreProc = null
+  let corePid = null
   try {
     daemonProc = spawn(process.execPath, ['--import', 'tsx', 'packages/daemon/src/main.ts'], {
       cwd: repoRoot,
@@ -382,63 +420,60 @@ async function cmdStart(flags) {
       return res.ok
     }, START_TIMEOUT_MS, 'daemon socket ready')
 
-    coreProc = spawn(
-      process.execPath,
-      ['--import', 'tsx', ...(flags['fixture-quota'] ? ['--import', new URL('./fixtures/quota-responses.mjs', import.meta.url).href] : []),
-        'packages/core/src/main.ts', '--host', '127.0.0.1', '--port', String(port)],
-      {
-        cwd: repoRoot,
-        env: {
-          ...env,
-          CONCLAVE_HOST: '127.0.0.1',
-          CONCLAVE_PORT: String(port)
-        },
-        detached: true,
-        stdio: ['ignore', coreLogFd, coreLogFd]
-      }
-    )
-    coreProc.unref()
-    closeSync(coreLogFd)
-
-    const coreEndpointPath = path.join(home, 'core.json')
-    const ready = await waitFor(async () => {
-      if (coreProc.exitCode !== null) throw new Error(`core exited early (${coreProc.exitCode})`)
-      if (!existsSync(coreEndpointPath)) return false
-      const res = await fetch(`http://127.0.0.1:${port}/conclave`, { signal: AbortSignal.timeout(1500) }).catch(() => null)
-      if (!res || res.status !== 200) return false
-      try {
-        const parsed = JSON.parse(await readFile(coreEndpointPath, 'utf8'))
-        return parsed?.token && parsed?.port ? parsed : false
-      } catch {
-        return false
-      }
-    }, START_TIMEOUT_MS, 'core HTTP and core.json ready')
-
+    const started = await startCore({ home, repoRoot, port, fixtureQuota }, outDir, env)
+    corePid = started.corePid
     const info = {
       scratchDir,
       home,
       sampleRepo,
-      port: ready.port,
-      token: ready.token,
-      url: `http://127.0.0.1:${ready.port}/conclave?token=${ready.token}`,
-      wsUrl: `ws://127.0.0.1:${ready.port}/?token=${ready.token}`,
+      port,
+      token: started.token,
+      url: `http://127.0.0.1:${port}/conclave?token=${started.token}`,
+      wsUrl: `ws://127.0.0.1:${port}/?token=${started.token}`,
       daemonSocket,
       daemonPid: daemonProc.pid,
-      corePid: coreProc.pid,
+      corePid,
       fakeAgents,
+      fakePi,
+      fixtureQuota,
       repoRoot,
       startedAt: new Date().toISOString()
     }
-    await writeFile(path.join(outDir, 'sandbox.json'), `${JSON.stringify(info, null, 2)}\n`)
+    await writeFile(path.join(outDir, 'sandbox.json'), `${JSON.stringify(info, null, 2)}\n`, { mode: 0o600 })
     console.log(JSON.stringify(info, null, 2))
   } catch (err) {
     try { closeSync(daemonLogFd) } catch {}
-    try { closeSync(coreLogFd) } catch {}
-    if (coreProc?.pid) await killPid(coreProc.pid)
+    if (corePid) await killPid(corePid)
     if (daemonProc?.pid) await killPid(daemonProc.pid)
     await rm(scratchDir, { recursive: true, force: true }).catch(() => {})
     throw err
   }
+}
+
+async function cmdResumeCore(flags) {
+  if (typeof flags.sandbox !== 'string') throw new Error('Usage: sandbox.mjs resume-core --sandbox <evidence-dir>/sandbox.json')
+  const file = path.resolve(flags.sandbox)
+  const sandbox = JSON.parse(await readFile(file, 'utf8'))
+  const scratch = path.resolve(sandbox.scratchDir)
+  if (!path.basename(scratch).startsWith('conclave-sandbox-') || path.dirname(scratch) !== path.resolve(os.tmpdir()) || sandbox.home !== path.join(scratch, 'home')) {
+    throw new Error('Expected an isolated sandbox descriptor')
+  }
+  try {
+    await fetch(`http://127.0.0.1:${sandbox.port}/conclave`, { signal: AbortSignal.timeout(1500) })
+    throw new Error('Existing sandbox Core port is still serving')
+  } catch (error) {
+    if (error.cause?.code !== 'ECONNREFUSED') throw error
+  }
+  const daemon = await probeDaemonSocket(sandbox.daemonSocket)
+  if (!daemon.ok) throw new Error('Expected a running sandbox daemon')
+  const { corePid, token } = await startCore(sandbox, path.dirname(file))
+  if (token !== sandbox.token) {
+    await killPid(corePid)
+    throw new Error('Sandbox core unexpectedly changed its token')
+  }
+  const updated = { ...sandbox, corePid }
+  await writeFile(file, `${JSON.stringify(updated, null, 2)}\n`, { mode: 0o600 })
+  console.log(JSON.stringify(updated, null, 2))
 }
 
 async function cmdDoctor(flags) {
@@ -517,7 +552,8 @@ function snapshotGitWorktrees(sampleRepo) {
   try {
     const list = execFileSync('git', ['-C', sampleRepo, 'worktree', 'list'], { encoding: 'utf8' })
     const porcelain = execFileSync('git', ['-C', sampleRepo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
-    return { exists: true, list: list.trim(), porcelain: porcelain.trim() }
+    const status = execFileSync('git', ['-C', sampleRepo, 'status', '--porcelain'], { encoding: 'utf8' })
+    return { exists: true, list: list.trim(), porcelain: porcelain.trim(), status: status.trimEnd() }
   } catch (err) {
     return { exists: true, error: err instanceof Error ? err.message : String(err) }
   }
@@ -570,12 +606,14 @@ async function main() {
   const { command, flags } = parseArgs(process.argv.slice(2))
   if (command === 'start') {
     await cmdStart(flags)
+  } else if (command === 'resume-core') {
+    await cmdResumeCore(flags)
   } else if (command === 'doctor') {
     await cmdDoctor(flags)
   } else if (command === 'stop') {
     await cmdStop(flags)
   } else {
-    console.error('Usage: sandbox.mjs <start|doctor|stop> [options]')
+    console.error('Usage: sandbox.mjs <start|resume-core|doctor|stop> [options]')
     process.exit(1)
   }
 }

@@ -8,6 +8,10 @@ export const Terminal = z.object({
   cwd: z.string(),
   title: z.string(),
   createdAt: z.number(),
+  nodeId: z.string().optional(),
+  remoteId: z.string().uuid().optional(),
+  nodeOffline: z.boolean().optional(),
+  spaceId: z.string().optional(),
   // A terminal an agent opened to run a command: the conversation it belongs to, the command, and
   // once the command ends, its exit code; it stays until the user closes it. User-started CLI
   // installers have a command without a conversation. Interactive shells have neither.

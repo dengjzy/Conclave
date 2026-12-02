@@ -10,6 +10,11 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+const bundled = existsSync(path.join(ROOT, 'runtime/node'))
+
+function serverArgs(component) {
+  return bundled ? [`packages/${component}/dist/main.mjs`] : ['--import', 'tsx', `packages/${component}/src/main.ts`]
+}
 
 function conclaveHome() {
   return process.env.CONCLAVE_HOME ? path.resolve(process.env.CONCLAVE_HOME) : path.join(os.homedir(), '.conclave')
@@ -107,14 +112,16 @@ async function startServer(args) {
   else if (process.env.PORT) targetPort = Number(process.env.PORT)
 
   // The source launcher bypasses core's package script, which normally builds this asset.
-  const dshRuntime = path.join(ROOT, 'packages/dsh-runtime/dist/runtime.tgz')
+  const dshRuntime = path.join(ROOT, bundled ? 'packages/core/dist/plugins/dsh/runtime.tgz' : 'packages/dsh-runtime/dist/runtime.tgz')
   if (!existsSync(dshRuntime)) {
+    if (bundled) throw new Error('Conclave 节点归档缺少 DeepSeek Harness 运行时，请重新解压。')
     console.log('[conclave] 未检测到 DeepSeek Harness 运行时，正在构建...')
     execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-plugins.mjs')], { cwd: ROOT, stdio: 'inherit' })
   }
 
   const webDist = path.join(ROOT, 'packages/web/dist/index.html')
   if (!existsSync(webDist)) {
+    if (bundled) throw new Error('Conclave 节点归档缺少 Web 静态资源，请重新解压。')
     console.log('[conclave] 未检测到 Web 编译资源，正在执行首次生产构建...')
     execSync('pnpm --filter @conclave/web run build', { cwd: ROOT, stdio: 'inherit' })
   }
@@ -124,7 +131,7 @@ async function startServer(args) {
     const daemonLive = await probeSocket(paths.daemonSocket)
     if (!daemonLive) {
       console.log('[conclave] 正在拉起 Conclave 守护进程 (Daemon)...')
-      const daemonProc = spawn(process.execPath, ['--import', 'tsx', 'packages/daemon/src/main.ts'], {
+      const daemonProc = spawn(process.execPath, serverArgs('daemon'), {
         cwd: ROOT,
         detached: true,
         stdio: 'ignore'
@@ -151,12 +158,13 @@ async function startServer(args) {
   }
 
   console.log(`[conclave] 正在启动 Conclave Core (端口: ${targetPort}, 监听: ${targetHost})...`)
-  const coreArgs = ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(targetPort), '--host', targetHost]
+  const coreArgs = [...serverArgs('core'), '--port', String(targetPort), '--host', targetHost]
   const coreProc = spawn(process.execPath, coreArgs, {
     cwd: ROOT,
     stdio: 'inherit',
     env: {
       ...process.env,
+      ...(bundled ? { CONCLAVE_MCP_JS: path.join(ROOT, 'packages/core/dist/mcp-main.mjs') } : {}),
       CONCLAVE_PORT: String(targetPort),
       CONCLAVE_HOST: targetHost
     }
@@ -239,8 +247,8 @@ async function checkStatus() {
   if (endpoint && isPidAlive(endpoint.pid)) {
     console.log(`  状态: 🟢 运行中 (PID: ${endpoint.pid})`)
     console.log(`  端口: ${endpoint.port}`)
-    console.log(`  Local:   http://127.0.0.1:${endpoint.port}/conclave?token=${endpoint.token}`)
-    if (lanIp) {
+    console.log(`  Local:   http://127.0.0.1:${endpoint.port}/conclave${bundled ? '' : `?token=${endpoint.token}`}`)
+    if (lanIp && !bundled) {
       console.log(`  Network: http://${lanIp}:${endpoint.port}/conclave?token=${endpoint.token}`)
     }
   } else {
@@ -256,7 +264,7 @@ async function checkStatus() {
 async function runDoctor() {
   console.log('\n=== Conclave Agent 连通性健康自检 (Doctor) ===\n')
   try {
-    execSync(`node --import tsx scripts/run-doctor.mjs`, { cwd: ROOT, stdio: 'inherit' })
+    execFileSync(process.execPath, bundled ? ['scripts/run-doctor.mjs'] : ['--import', 'tsx', 'scripts/run-doctor.mjs'], { cwd: ROOT, stdio: 'inherit' })
   } catch (err) {
     console.error('[conclave] 执行体检时出错:', err.message)
   }
@@ -274,6 +282,10 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   stop      优雅停止运行中的 Conclave 进程
   status    检查 Conclave 守护进程、内核状态与访问地址
   doctor    运行本地 Agent 连通性与健康体检 (Smoke Test)
+  node-pack [--out FILE]                   打包 Linux x86-64 节点 (源码工作树)
+  zero-gcc [ARCHIVE]                       隔离检查归档的 Core、Daemon 和 PTY
+  node-pair ID LABEL URL                   从标准输入读取 Token 并配对 Core 节点
+  node-pi-provider NODE_ID NAME URL MODEL [--space SPACE_ID]  从标准输入读取 API Key 并探测 Pi 模型路线
   help      显示此帮助信息
 
 选项:
@@ -302,6 +314,27 @@ async function main() {
     case 'test':
       await runDoctor()
       break
+    case 'node-pack': {
+      if (bundled) throw new Error('请从源码工作树打包节点。')
+      const { packNode } = await import('../scripts/pack-node.mjs')
+      await packNode(args.slice(1))
+      break
+    }
+    case 'zero-gcc': {
+      const { zeroGcc } = await import('../scripts/zero-gcc.mjs')
+      await zeroGcc(args.slice(1))
+      break
+    }
+    case 'node-pair': {
+      const { pairNode } = await import('../scripts/node-pair.mjs')
+      await pairNode(conclaveHome(), args.slice(1))
+      break
+    }
+    case 'node-pi-provider': {
+      const { pairPiProvider } = await import('../scripts/node-pair.mjs')
+      await pairPiProvider(conclaveHome(), args.slice(1))
+      break
+    }
     case '--version':
     case '-v':
     case 'version':

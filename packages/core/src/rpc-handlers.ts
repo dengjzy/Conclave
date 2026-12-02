@@ -1,3 +1,5 @@
+import { isCoreNode, type CoreNodeFederation } from './core-node-federation'
+import { checkNodeHealth } from './node-health'
 import type { WorkflowServices } from './workflow-services'
 import { readArtifact, readWorkRun } from './run-records'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
@@ -6,7 +8,8 @@ import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { boundBranches } from './worktree-bindings'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { CORE_FEATURES, PROTOCOL_VERSION, type ChatItem } from '@conclave/protocol'
+import { randomUUID } from 'node:crypto'
+import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, spaceIdOf, type ChatItem, type Conversation, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -18,7 +21,7 @@ import { ConversationFiles, fileScope } from './conversation-files'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { PluginService } from './plugin-service'
-import type { RpcHandlers } from './rpc-server'
+import type { Connection, RpcHandlers } from './rpc-server'
 import type { UsageLimitResumes } from './usage-limit-resume'
 import { readableUsage, type UsageService } from './usage-service'
 import type { ConversationService } from './conversation-service'
@@ -49,6 +52,10 @@ import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { AcpRegistryService } from './acp-registry'
+
+type ConversationMutation = 'conversations.setAdditionalProjects' | 'conversations.rename' |
+  'conversations.setPinned' | 'conversations.setArchived' | 'conversations.continue' |
+  'conversations.handoff' | 'conversations.submit' | 'conversations.stop'
 
 const OK = { ok: true } as const
 
@@ -84,7 +91,8 @@ export function createRpcHandlers(
   analytics?: UsageAnalytics,
   automation?: UsageAutomation,
   acpRegistry?: AcpRegistryService,
-  workflowServices?: WorkflowServices
+  workflowServices?: WorkflowServices,
+  federation?: CoreNodeFederation
 ): RpcHandlers {
   const v2 = (): WorkflowServices => {
     if (!workflowServices) throw new Rejection('workflow-runs-unavailable')
@@ -167,8 +175,44 @@ export function createRpcHandlers(
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
     return plugins
   }
+  const target = (scope: { nodeId?: string; spaceId?: string }, connection: Connection) => {
+    if (scope.nodeId && scope.nodeId !== 'local' && !federation) throw new Rejection('node-federation-unavailable')
+    const node = federation?.target(scope, connection)
+    if (node) v2().catalog.requireSpace(scope.spaceId ?? DEFAULT_SPACE_ID)
+    return node
+  }
+  const convRoute = (id: string, connection: Connection) =>
+    connection.federated ? undefined : federation?.routes.get('conversation', id)
+  const termRoute = (id: string, connection: Connection) =>
+    connection.federated ? undefined : federation?.routes.get('terminal', id)
+  const routed = <M extends RpcMethod>(method: M, input: { id: string }, connection: Connection,
+    local: () => RpcResult<M> | Promise<RpcResult<M>>) => {
+    const route = convRoute(input.id, connection)
+    return route && federation ? federation.onRoute(route, method, { ...input, id: route.remoteId }) : local()
+  }
+  const updateRemote = async <M extends ConversationMutation>(method: M, input: RpcParsedParams<M> & { id: string }, connection: Connection,
+    local: () => Promise<Conversation>) => {
+    const route = convRoute(input.id, connection)
+    if (!route || !federation) return local()
+    const fresh = await federation.onRoute(route, method, { ...input, id: route.remoteId })
+    return federation.saveConversation(route.nodeId, route.spaceId, fresh)
+  }
+  const inspect = async ({ id }: RpcParsedParams<'nodes.inspect'>) => {
+    const node = v2().mesh.get(id)
+    if (isCoreNode(node)) {
+      if (!federation) throw new Rejection('node-federation-unavailable')
+      return federation.inspect(node)
+    }
+    const result = await v2().mesh.testConnection(id)
+    v2().changed('node', id)
+    return result
+  }
   const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
     'workflow-runs-v2': Boolean(workflowServices),
+    'node-connection-test': Boolean(workflowServices),
+    'core-node-federation': Boolean(federation),
+    'workflow-completion-stage': Boolean(workflowServices),
+    'workbench-stage-semantics': Boolean(workflowServices),
     plugins: Boolean(plugins),
     'plugin-recommendations': Boolean(plugins),
     'git-plugins': Boolean(plugins),
@@ -185,10 +229,19 @@ export function createRpcHandlers(
     'nodes.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveNodeMcp(id, binding),
     'resources.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveResourceMcp(id, binding),
     'nodes.list': ({ spaceId }) =>
-      v2().mesh.list().filter(node => !spaceId || node.allowedSpaces === null || node.allowedSpaces.includes(spaceId)),
-    'nodes.get': ({ id }) => v2().mesh.get(id),
-    'nodes.save': input => v2().edit('node', () => v2().mesh.save(input)),
+      v2().mesh.list().filter(node => !spaceId || node.allowedSpaces === null || node.allowedSpaces.includes(spaceId))
+        .map(node => federation?.describe(node) ?? node),
+    'nodes.get': ({ id }) => {
+      const node = v2().mesh.get(id)
+      return federation?.describe(node) ?? node
+    },
+    'nodes.testConnection': inspect,
+    'nodes.inspect': inspect,
+    'nodes.save': ({ token, ...node }) => federation
+      ? federation.save(node, token)
+      : v2().edit('node', () => v2().mesh.save(node)),
     'nodes.delete': ({ id }) => {
+      if (federation) return federation.remove(id)
       v2().mesh.delete(id)
       v2().changed('node', id)
       return OK
@@ -309,17 +362,60 @@ export function createRpcHandlers(
     'mcpServers.probe': ({ name }) => mcpServerStore().probe(name),
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
-    'sessionImports.list': async () => ({ sessions: await imports().list() }),
-    'sessionImports.import': async ({ sessions }) => ({ conversations: await imports().import(sessions) }),
+    'sessionImports.list': async (scope, connection) => {
+      const node = target(scope, connection)
+      if (!node || !federation) {
+        const sessions = await imports().list()
+        return { sessions: scope.spaceId
+          ? sessions.filter(session => !session.conversationId || spaceIdOf(conversations.get(session.conversationId)) === scope.spaceId)
+          : sessions }
+      }
+      const { sessions } = await federation.onNode(node, 'sessionImports.list', {})
+      const spaceId = scope.spaceId ?? DEFAULT_SPACE_ID
+      return { sessions: sessions.flatMap(session => {
+        const route = session.conversationId && federation.routes.remote('conversation', node.id, session.conversationId)
+        if (route && route.spaceId !== spaceId) return []
+        return [{ ...session, conversationId: route ? route.id : null, status: route ? session.status : 'new' }]
+      }) }
+    },
+    'sessionImports.import': async ({ nodeId, spaceId, sessions }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) return { conversations: await imports().import(sessions, spaceId) }
+      const result = await federation.onNode(node, 'sessionImports.import', { sessions })
+      const remote = result.conversations.map(conversation => federation.saveConversation(node.id, spaceId, conversation))
+      return { conversations: remote }
+    },
     'sessionImports.delete': async ({ agent, sessionId }) => {
       await imports().deleteSessionSource(agent, sessionId)
       return OK
     },
-    'sessionImports.sync': async ({ conversationId }) => ({ synced: await imports().sync(conversationId) }),
-    'modelProviders.list': () => modelProviderStore().list(),
-    'modelProviders.save': (input) => modelProviderStore().save(input),
-    'modelProviders.remove': async ({ id }) => { await modelProviderStore().remove(id); return OK },
-    'modelProviders.probe': ({ id }) => modelProviderStore().probe(id),
+    'sessionImports.sync': async ({ conversationId, nodeId, spaceId }, connection) => {
+      const route = convRoute(conversationId, connection)
+      if (route && federation) {
+        if ((nodeId && nodeId !== route.nodeId) || (spaceId && spaceId !== route.spaceId)) throw new Rejection('node-space-mismatch')
+        return federation.onRoute(route, 'sessionImports.sync', { conversationId: route.remoteId })
+      }
+      if (target({ nodeId, spaceId }, connection)) throw new Rejection('conversation-not-found')
+      return { synced: await imports().sync(conversationId) }
+    },
+    'modelProviders.list': (scope, connection) => {
+      const node = target(scope, connection)
+      return node && federation ? federation.onNode(node, 'modelProviders.list', {}) : modelProviderStore().list()
+    },
+    'modelProviders.save': ({ nodeId, spaceId, ...input }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      return node && federation ? federation.onNode(node, 'modelProviders.save', input) : modelProviderStore().save(input)
+    },
+    'modelProviders.remove': async ({ id, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (node && federation) return federation.onNode(node, 'modelProviders.remove', { id })
+      await modelProviderStore().remove(id)
+      return OK
+    },
+    'modelProviders.probe': ({ id, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      return node && federation ? federation.onNode(node, 'modelProviders.probe', { id }) : modelProviderStore().probe(id)
+    },
     'accounts.list': () => accountStore().list(),
     'accounts.add': ({ agent, label }) => accountStore().add(agent, label),
     'accounts.login': ({ agent, id }) => accountStore().login(agent, id),
@@ -358,6 +454,7 @@ export function createRpcHandlers(
     'system.upgradeAgentCli': ({ agent }) => maintenance().upgrade(agent),
     'system.upgradeAllAgentClis': ({ agents }) => maintenance().upgradeAll(agents),
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
+    'system.nodeHealth': () => checkNodeHealth(sessions),
     'system.environment': ({ refresh }) => environment.check(refresh ?? false),
     'agent.smokeTest': ({ agent }) => runAgentSmokeTest(agent, environment),
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
@@ -443,54 +540,148 @@ export function createRpcHandlers(
         return { valid: false, exists: false, isDirectory: false, isGit: false }
       }
     },
-    'conversations.list': ({ includeTasks, includeSquads, includeDelegates }) => conversations.list(includeTasks, includeSquads, includeDelegates),
-    'conversations.get': ({ id }) => conversations.get(id),
-    'conversations.configuration': ({ id }) => conversations.configuration(id),
-    'conversations.helper': ({ id }) => conversations.helper(id),
-    'conversations.create': ({ agent, projectPaths, allowBypass, ...options }) =>
-      conversations.create(agent, projectPaths, allowBypass, options),
-    'conversations.chatCatalog': ({ agent, modelProvider }) => conversations.chatCatalog(agent, modelProvider),
-    'conversations.translate': ({ id, text, to, model }) => translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id)),
-    'conversations.setAdditionalProjects': ({ id, projectPaths }) => conversations.setAdditionalProjects(id, projectPaths),
-    'conversations.rename': ({ id, title }) => conversations.rename(id, title),
-    'conversations.setPinned': ({ id, pinned }) => conversations.setPinned(id, pinned),
-    'conversations.setArchived': ({ id, archived }) => conversations.setArchived(id, archived),
-    'conversations.continue': ({ id, allowBypass }) => userActed(id, () => conversations.continue(id, allowBypass)),
-    'conversations.handoff': ({ id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references }) => conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references }),
-    'conversations.fork': ({ id, stageId, itemId, agent, context }) => conversations.fork(id, stageId, itemId, { agent, context }),
-    'conversations.setOption': async ({ id, option, value }) => { await conversations.setOption(id, option, value); return OK },
-    'conversations.send': ({ id, text, images, queue, steer, ref, references }) => userActed(id, async () => { await conversations.send(id, text, images, queue, steer, ref, references); return OK }),
-    'conversations.submit': ({ id, ...message }) => userActed(id, () => conversations.submit(id, message)),
-    'conversations.cancelQueued': ({ id, ref }) => { conversations.cancelQueued(id, ref); return OK },
-    'conversations.sendQueued': ({ id, ref, now }) => userActed(id, async () => { await conversations.sendQueued(id, ref, now); return OK }),
-    'conversations.setUsageLimitAutoContinue': ({ id, stageId, itemId, autoContinue }) => {
-      limits.setAutoContinue(id, stageId, itemId, autoContinue)
-      return OK
+    'conversations.list': ({ includeTasks, includeSquads, includeDelegates, nodeId, spaceId }, connection) => {
+      if (nodeId && nodeId !== 'local') target({ nodeId, spaceId }, connection)
+      const native = !nodeId || nodeId === 'local' ? conversations.list(includeTasks, includeSquads, includeDelegates)
+        .filter(conversation => !spaceId || spaceIdOf(conversation) === spaceId) : []
+      const remote = nodeId === 'local' || connection.federated ? [] : federation?.conversations({ nodeId, spaceId }) ?? []
+      return [...native, ...remote].sort((a, b) => b.updatedAt - a.updatedAt)
     },
-    'conversations.retryUsageLimit': async ({ id, stageId, itemId }) => { await limits.retry(id, stageId, itemId); return OK },
-    'conversations.retryTurn': async ({ id, stageId, itemId }) => { await conversations.retryTurn(id, stageId, itemId); return OK },
-    'conversations.interrupt': async ({ id }) => {
-      await conversations.interrupt(id)
-      return OK
+    'conversations.get': ({ id }, connection) => {
+      const route = convRoute(id, connection)
+      return route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id)
     },
-    'conversations.stopBackground': async ({ id, itemId }) => { await conversations.stopBackground(id, itemId); return OK },
-    'conversations.respond': async ({ id, requestId, ...answer }) => { conversations.attend(id); await conversations.respond(id, requestId, answer); return OK },
+    'conversations.configuration': (input, connection) => routed('conversations.configuration', input, connection, () => conversations.configuration(input.id)),
+    'conversations.helper': ({ id }, connection) => convRoute(id, connection) ? null : conversations.helper(id),
+    'conversations.create': async ({ agent, projectPaths, allowBypass, nodeId, spaceId, ...options }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
+      if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
+      const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options })
+      return federation.saveConversation(node.id, spaceId, remote)
+    },
+    'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      return node && federation
+        ? federation.onNode(node, 'conversations.chatCatalog', { agent, modelProvider })
+        : conversations.chatCatalog(agent, modelProvider)
+    },
+    'conversations.translate': (input, connection) => routed('conversations.translate', input, connection, () => {
+      const { id, text, to, model } = input
+      return translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id))
+    }),
+    'conversations.setAdditionalProjects': (input, connection) => updateRemote('conversations.setAdditionalProjects', input, connection, async () => conversations.setAdditionalProjects(input.id, input.projectPaths)),
+    'conversations.rename': (input, connection) => updateRemote('conversations.rename', input, connection, async () => conversations.rename(input.id, input.title)),
+    'conversations.setPinned': (input, connection) => updateRemote('conversations.setPinned', input, connection, async () => conversations.setPinned(input.id, input.pinned)),
+    'conversations.setArchived': (input, connection) => updateRemote('conversations.setArchived', input, connection, async () => conversations.setArchived(input.id, input.archived)),
+    'conversations.continue': (input, connection) => updateRemote('conversations.continue', input, connection, () => userActed(input.id, () => conversations.continue(input.id, input.allowBypass))),
+    'conversations.handoff': async (input, connection) => {
+      const { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, nodeId, modelProvider, projectPaths } = input
+      const route = convRoute(id, connection)
+      const current = route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id)
+      const destination = nodeId ?? route?.nodeId ?? 'local'
+      const spaceId = spaceIdOf(current)
+      if (destination === (route?.nodeId ?? 'local') && modelProvider === undefined) {
+        return updateRemote('conversations.handoff', { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references }, connection, () =>
+          conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references }))
+      }
+      const node = target({ nodeId: destination, spaceId }, connection)
+      if (current.workflowManaged || current.taskId || current.workspaceReadOnly) throw new Rejection('read-only-workspace')
+      if (current.starting || (current.chat && current.chat.turn !== 'idle')) {
+        if (!stopRunning) throw new Rejection('conversation-running')
+      }
+      if (stopRunning && current.sessionId) await routed('conversations.stop', { id }, connection, () => conversations.stop(id))
+      const transcript = (await routed('conversations.messages', { id }, connection, async () => conversations.messages(id)))
+        .slice(-16).map(message => `${message.role}: ${message.text.slice(0, 2400)}`).join('\n\n')
+      const text = ['Continue this conversation using the context below.', current.title, note, transcript].filter(Boolean).join('\n\n')
+      const paths = projectPaths ?? (destination === (route?.nodeId ?? 'local') ? current.projectPaths : [])
+      const options = { deferStart: true, permissionMode: permissionMode ?? undefined, model: model ?? undefined, effort: effort ?? undefined, modelProvider }
+      const ref = randomUUID()
+      if (node && federation) {
+        const created = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options })
+        const mapped = federation.saveConversation(node.id, spaceId, created)
+        const started = await federation.onNode(node, 'conversations.submit', { id: created.id, ref, text })
+        return federation.saveConversation(node.id, mapped.spaceId, started)
+      }
+      const created = await conversations.create(agent, paths, allowBypass, { ...options, spaceId })
+      return conversations.submit(created.id, { ref, text })
+    },
+    'conversations.fork': async (input, connection) => {
+      const { id, stageId, itemId, agent, context } = input
+      const route = convRoute(id, connection)
+      if (!route || !federation) return conversations.fork(id, stageId, itemId, { agent, context })
+      const remote = await federation.onRoute(route, 'conversations.fork', { ...input, id: route.remoteId })
+      return federation.saveConversation(route.nodeId, route.spaceId, remote)
+    },
+    'conversations.setOption': (input, connection) => routed('conversations.setOption', input, connection, async () => {
+      await conversations.setOption(input.id, input.option, input.value)
+      return OK
+    }),
+    'conversations.send': (input, connection) => {
+      const { id, text, images, queue, steer, ref, references } = input
+      if (images?.length && convRoute(id, connection)) throw new Rejection('node-remote-attachment-unsupported')
+      return routed('conversations.send', input, connection, () => userActed(id, async () => {
+        await conversations.send(id, text, images, queue, steer, ref, references)
+        return OK
+      }))
+    },
+    'conversations.submit': (input, connection) => {
+      const { id, ...message } = input
+      if (message.images?.length && convRoute(id, connection)) throw new Rejection('node-remote-attachment-unsupported')
+      return updateRemote('conversations.submit', input, connection, () => userActed(id, () => conversations.submit(id, message)))
+    },
+    'conversations.cancelQueued': (input, connection) => routed('conversations.cancelQueued', input, connection, () => { conversations.cancelQueued(input.id, input.ref); return OK }),
+    'conversations.sendQueued': (input, connection) => routed('conversations.sendQueued', input, connection, () => userActed(input.id, async () => { await conversations.sendQueued(input.id, input.ref, input.now); return OK })),
+    'conversations.setUsageLimitAutoContinue': (input, connection) => routed('conversations.setUsageLimitAutoContinue', input, connection, () => {
+      limits.setAutoContinue(input.id, input.stageId, input.itemId, input.autoContinue)
+      return OK
+    }),
+    'conversations.retryUsageLimit': (input, connection) => routed('conversations.retryUsageLimit', input, connection, async () => { await limits.retry(input.id, input.stageId, input.itemId); return OK }),
+    'conversations.retryTurn': (input, connection) => routed('conversations.retryTurn', input, connection, async () => { await conversations.retryTurn(input.id, input.stageId, input.itemId); return OK }),
+    'conversations.interrupt': (input, connection) => routed('conversations.interrupt', input, connection, async () => { await conversations.interrupt(input.id); return OK }),
+    'conversations.stopBackground': (input, connection) => routed('conversations.stopBackground', input, connection, async () => { await conversations.stopBackground(input.id, input.itemId); return OK }),
+    'conversations.respond': (input, connection) => routed('conversations.respond', input, connection, async () => {
+      const { id, requestId, ...answer } = input
+      conversations.attend(id)
+      await conversations.respond(id, requestId, answer)
+      return OK
+    }),
     // Read after subscribing, so an item that changes in between reaches the client either way.
     'conversations.watchChat': ({ id }, connection) => {
+      const route = convRoute(id, connection)
+      if (route && federation) return federation.watch(route, connection)
       connection.watching.add(id)
       void sessionImports?.sync(id).catch(() => {})
       return page(conversations.chatPage(id))
     },
-    'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
-    'conversations.chatItems': ({ id, before }) => page(conversations.chatPage(id, before)),
+    'conversations.unwatchChat': ({ id }, connection) => {
+      const route = convRoute(id, connection)
+      if (route && federation) federation.unwatch(route, connection)
+      else connection.watching.delete(id)
+      return OK
+    },
+    'conversations.chatItems': (input, connection) => {
+      const route = convRoute(input.id, connection)
+      if (route && federation?.isOffline(route)) return { items: [], before: null }
+      return routed('conversations.chatItems', input, connection, () => page(conversations.chatPage(input.id, input.before)))
+    },
     // Any idle time will do: Infinity is past every agent's last activity.
     'conversations.releaseIdle': async () => ({ released: await conversations.releaseIdle(Infinity) }),
-    'conversations.stop': ({ id }) => userActed(id, () => conversations.stop(id)),
-    'conversations.delete': async ({ id }) => { await conversations.delete(id); return OK },
-    'conversations.messages': ({ id }) => conversations.messages(id),
-    'conversations.stages': ({ id }) => conversations.stages(id),
-    'conversations.branches': ({ id }) => conversations.branches(id),
-    'conversations.branchOptions': ({ id }) => conversations.branchOptions(id),
+    'conversations.stop': (input, connection) => updateRemote('conversations.stop', input, connection, () => userActed(input.id, () => conversations.stop(input.id))),
+    'conversations.delete': async ({ id }, connection) => {
+      const route = convRoute(id, connection)
+      if (route && federation) {
+        await federation.onRoute(route, 'conversations.delete', { id: route.remoteId })
+        if (federation.routes.get('conversation', id)) federation.forget(route)
+      } else await conversations.delete(id)
+      return OK
+    },
+    'conversations.messages': async (input, connection) => (await routed('conversations.messages', input, connection, () => conversations.messages(input.id)))
+      .map(message => ({ ...message, conversationId: input.id })),
+    'conversations.stages': async (input, connection) => (await routed('conversations.stages', input, connection, () => conversations.stages(input.id)))
+      .map(stage => ({ ...stage, conversationId: input.id })),
+    'conversations.branches': (input, connection) => routed('conversations.branches', input, connection, () => conversations.branches(input.id)),
+    'conversations.branchOptions': (input, connection) => routed('conversations.branchOptions', input, connection, () => conversations.branchOptions(input.id)),
     'projects.branches': ({ path }) => conversations.projectBranchOptions(path),
     'conversations.switchBranch': async ({ id, project, ref }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'switch', ref }); return conversations.get(id) },
     'conversations.createBranch': async ({ id, project, name }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'create', name, ref: 'HEAD', checkout: true }); return conversations.get(id) },
@@ -521,8 +712,17 @@ export function createRpcHandlers(
     }),
     'ports.list': () => ports.list(),
     'ports.stop': async (ref) => { await ports.stop(ref); return OK },
-    'terminals.list': () => terminals.list(),
-    'terminals.open': ({ cwd, colorPrompt }) => terminals.open(cwd, colorPrompt),
+    'terminals.list': (scope, connection) => {
+      if (scope.nodeId && scope.nodeId !== 'local') target(scope, connection)
+      const local = !scope.nodeId || scope.nodeId === 'local' ? terminals.list() : []
+      return scope.nodeId === 'local' || connection.federated ? local : [...local, ...(federation?.terminals(scope) ?? [])]
+    },
+    'terminals.open': async ({ cwd, colorPrompt, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) return terminals.open(cwd, colorPrompt)
+      const terminal = await federation.onNode(node, 'terminals.open', { cwd, colorPrompt })
+      return federation.saveTerminal(node.id, spaceId, terminal)
+    },
     'terminals.run': ({ conversationId, command, cwd }) => {
       if (conversations.get(conversationId).workspaceReadOnly) throw new Rejection('read-only-workspace')
       return agentTerminals.run(conversationId, command, cwd)
@@ -532,8 +732,12 @@ export function createRpcHandlers(
       await terminals.stop(conversationId, id)
       return OK
     },
-    'terminals.close': async ({ id }) => {
-      await terminals.kill(id)
+    'terminals.close': async ({ id }, connection) => {
+      const route = termRoute(id, connection)
+      if (route && federation) {
+        await federation.onRoute(route, 'terminals.close', { id: route.remoteId })
+        if (federation.routes.get('terminal', id)) federation.forget(route)
+      } else await terminals.kill(id)
       return OK
     },
     'terminalCommands.list': () => terminalCommands.list(),
@@ -549,6 +753,8 @@ export function createRpcHandlers(
       return OK
     },
     'sessions.attach': async ({ sessionId, fromOffset }, connection) => {
+      const route = termRoute(sessionId, connection)
+      if (route && federation) return federation.attach(route, { sessionId, fromOffset }, connection)
       connection.attached.add(sessionId)
       try {
         const { buffer, bufferStart, endOffset, exited, io } = await sessions.request('attach', { sessionId })
@@ -562,17 +768,23 @@ export function createRpcHandlers(
       }
     },
     'sessions.detach': ({ sessionId }, connection) => {
-      connection.attached.delete(sessionId)
+      const route = termRoute(sessionId, connection)
+      if (route && federation) federation.detach(route, connection)
+      else connection.attached.delete(sessionId)
       return OK
     },
     // Keystrokes go to the terminal panel's shells only: anything else the daemon runs is an agent
     // or the browser, reading JSON on its stdin.
-    'sessions.write': async ({ sessionId, data }) => {
+    'sessions.write': async ({ sessionId, data }, connection) => {
+      const route = termRoute(sessionId, connection)
+      if (route && federation) return federation.onRoute(route, 'sessions.write', { sessionId: federation.routes.remoteSessionId(route), data })
       if (!terminals.owns(sessionId)) throw new Rejection('chat-session', 'this session runs in chat mode')
       await sessions.request('write', { sessionId, data })
       return OK
     },
-    'sessions.resize': async ({ sessionId, cols, rows }) => {
+    'sessions.resize': async ({ sessionId, cols, rows }, connection) => {
+      const route = termRoute(sessionId, connection)
+      if (route && federation) return federation.onRoute(route, 'sessions.resize', { sessionId: federation.routes.remoteSessionId(route), cols, rows })
       if (!terminals.owns(sessionId)) return OK
       await sessions.request('resize', { sessionId, cols, rows })
       return OK

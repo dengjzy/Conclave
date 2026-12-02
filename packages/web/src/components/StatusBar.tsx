@@ -1,8 +1,8 @@
-import { localized, t, tr } from '../i18n'
+import { localized, t } from '../i18n'
 import { useState } from 'react'
 import { setAwakeMode, setSchedulesOpen, setSettingsOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, type ConnectionState } from '../core-store'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
-import { CheckIcon, ClockIcon, CoffeeIcon, FolderIcon, GearIcon, PortsIcon, PulseIcon, TerminalIcon } from './icons'
+import { CheckIcon, ClockIcon, CoffeeIcon, FolderIcon, GearIcon, PortsIcon, TerminalIcon } from './icons'
 import { usePorts } from '../port-state'
 import { UsageBar } from './UsageBar'
 import { openRuns } from '../schedules'
@@ -47,7 +47,7 @@ function SettingsButton() {
       aria-label={t('StatusBar.settings')}
       aria-pressed={open}
       data-tooltip={t('StatusBar.settings_1935', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })}
-      data-tooltip-side="top"
+      data-tooltip-side="top-end"
       onClick={() => setSettingsOpen(!open)}
     >
       <GearIcon />
@@ -68,6 +68,7 @@ function FilesButton() {
       onClick={toggleFilesPanel}
     >
       <FolderIcon />
+      <span className="statusbar-label">{t('FilesPanel.files')}</span>
     </button>
   )
 }
@@ -86,7 +87,8 @@ function TerminalButton() {
       onClick={() => void toggleTerminalPanel()}
     >
       <TerminalIcon />
-      {count > 0 && <span className="count">{count}</span>}
+      <span className="statusbar-label">{t('SettingsPage.terminal')}</span>
+      <span className="statusbar-count">({count})</span>
     </button>
   )
 }
@@ -96,7 +98,21 @@ function PortsButton() {
   const open = useCore((s) => s.portsPanelOpen)
   const count = usePorts((s) => s.list.ports.length)
   if (!supported) return null
-  return <button type="button" className="tool-button statusbar-ports" aria-label={t('PortsPanel.ports')} aria-pressed={open} data-tooltip={open ? t('PortsPanel.hidePorts') : t('StatusBar.manageDevelopmentServicePorts')} data-tooltip-side="top-end" onClick={togglePortsPanel}><PortsIcon />{count > 0 && <span className="count">{count}</span>}</button>
+  return (
+    <button
+      type="button"
+      className="tool-button statusbar-ports"
+      aria-label={t('PortsPanel.ports')}
+      aria-pressed={open}
+      data-tooltip={open ? t('PortsPanel.hidePorts') : t('StatusBar.manageDevelopmentServicePorts')}
+      data-tooltip-side="top-end"
+      onClick={togglePortsPanel}
+    >
+      <PortsIcon />
+      <span className="statusbar-label">{t('PortsPanel.ports')}</span>
+      {count > 0 && <span className="statusbar-count">({count})</span>}
+    </button>
+  )
 }
 
 const AWAKE_LABEL = localized(() => ({ on: t('SettingsPage.always'), auto: t('SettingsPage.whileAgentsWorkOrSchedulesArePending'), off: t('BackdropPicker.close') } as const))
@@ -125,6 +141,7 @@ function AwakeButton() {
         onClick={() => setOpen((value) => !value)}
       >
         <CoffeeIcon />
+        <span className="statusbar-label">{t('StatusBar.awake')}</span>
         {status.active && <span className="awake-dot" aria-hidden="true" />}
       </button>
       {open && (
@@ -157,39 +174,32 @@ function ScheduleButton() {
     <button
       type="button"
       className="tool-button statusbar-schedules"
+      aria-label={[t('StatusBar.schedules', { waiting }), failed > 0 && t('StatusBar.failedToStart', { failed })].filter(Boolean).join(' ')}
       aria-pressed={open}
       data-tooltip={t('StatusBar.manageScheduledTasksAndConversations')}
       data-tooltip-side="top-end"
       onClick={() => setSchedulesOpen(!open)}
     >
       <ClockIcon />
-      <span>{waiting > 0 ? t('StatusBar.schedules', { waiting: waiting }) : t('OverviewView.schedules')}</span>
-      {failed > 0 && <span className="statusbar-schedules-failed">{tr('StatusBar.failedToStart', { failed: failed })}</span>}
+      <span className="statusbar-label">{t('StatusBar.scheduleLabel')}</span>
+      {waiting > 0 && <span className="statusbar-count">({waiting})</span>}
+      {failed > 0 && <span className="statusbar-schedules-failed" title={t('StatusBar.failedToStart', { failed })}>!</span>}
     </button>
   )
 }
 
-function NodeButton() {
-  const nodes = useCore(s => s.nodes)
-  if (!nodes.length) return null
-  const count = nodes.filter(node => node.status === 'online').length
-  return <button className="tool-button statusbar-nodes" aria-label={t('WorkflowSettings.nodes')} title={t('WorkflowSettings.nodes')} onClick={() => setSettingsOpen(true, 'nodes')}>
-    <PulseIcon /><span>{count}/{nodes.length}</span>
-  </button>
-}
-
 export function StatusBar() {
+  const dockOpen = useCore(s => s.terminalPanelOpen || s.filesPanelOpen || s.portsPanelOpen)
   return (
-    <footer className="statusbar">
-      <SettingsButton />
+    <footer className="statusbar" data-dock-open={dockOpen || undefined}>
       <ConnectionStatus />
-      <NodeButton />
-      <UsageBar />
-      <ScheduleButton />
-      <PortsButton />
-      <FilesButton />
       <TerminalButton />
+      <FilesButton />
+      <PortsButton />
+      <ScheduleButton />
       <AwakeButton />
+      <UsageBar />
+      <SettingsButton />
     </footer>
   )
 }

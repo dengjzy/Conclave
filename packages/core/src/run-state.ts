@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { schedulingSteps, stepPrerequisitesReady } from './run-records'
+import { readWorkRun, schedulingSteps, stepPrerequisitesReady } from './run-records'
 import { runInTransaction } from './sqlite-transaction'
 
 export const executableRun = "('running','waiting_peer','waiting_node','waiting_human')"
@@ -97,12 +97,24 @@ export function recomputeStepAndRunState(db: DatabaseSync, runId: string, stepRu
     ].find((state) => states.has(state))
     const currentKey = steps.find((step) => step.status !== 'succeeded')?.stepKey ?? steps.at(-1)?.stepKey ?? null
     if (status && (status !== run.status || run.current_step_key !== currentKey)) {
+      const now = Date.now()
       db.prepare('UPDATE work_runs SET status=?,current_step_key=?,updated_at=? WHERE id=?').run(
         status,
         currentKey,
-        Date.now(),
+        now,
         runId
       )
+      if (status === 'succeeded') {
+        const { workflowSnapshot, matterId, spaceId } = readWorkRun(db, runId)
+        const target = workflowSnapshot.onSuccessStage
+        if (target && matterId) {
+          db.prepare(`UPDATE matters SET stage=?, updated_at=?, data_json=json_set(data_json,'$.stage',?,'$.updatedAt',?)
+            WHERE id=? AND space_id=? AND archived_at IS NULL AND EXISTS
+            (SELECT 1 FROM workbench_spaces_v2 w, json_each(w.data_json,'$.stages') stage
+             WHERE w.id=matters.space_id AND json_extract(stage.value,'$.key')=?)`)
+            .run(target, now, target, now, matterId, spaceId, target)
+        }
+      }
     }
     revokeUnwritten(db, runId)
   })

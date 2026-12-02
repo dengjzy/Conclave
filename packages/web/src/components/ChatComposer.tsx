@@ -19,7 +19,7 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { stripTrailingEmptyListItem } from './chat-list-continuation'
 import { ChatOptionsBar } from './ChatOptionsBar'
 import { RouteBadge } from './RouteBadge'
-import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, useComposerHandoff } from './ChatHandoff'
+import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, HandoffNodePicker, HandoffProviderPicker, useComposerHandoff } from './ChatHandoff'
 import { ChevronDownIcon, ClockIcon, CloseIcon, EnterIcon, PencilIcon, StopIcon } from './icons'
 import { ScheduleSendButton } from './ScheduleSendButton'
 import { ChatMessageRelay } from './chat-message-relay'
@@ -200,7 +200,9 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const { text } = value
   const [busy, setBusy] = useState(false)
   const quotes = useQuotes(id)
-  const imagesSupported = useChatImagesSupported()
+  const remote = Boolean(conversation.nodeId && conversation.nodeId !== 'local')
+  const offline = Boolean(conversation.nodeOffline)
+  const imagesSupported = useChatImagesSupported() && !remote
   const optionsSupported = useChatOptionsSupported()
   const schedulesSupported = useSchedulesSupported()
   const scheduleImagesSupported = useScheduleImagesSupported()
@@ -234,7 +236,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const initialPending = initialMessage && initialMessage.phase !== 'uncertain'
   const starting = Boolean(conversation.starting) || (stopped && busy) || Boolean(initialPending)
   const initialHint = initialPending ? initialMessage.phase === 'failed' ? t('ChatComposer.retryTheFirstMessageAboveFirst') : initialMessage.phase === 'accepted' ? t('ChatComposer.firstMessageAccepted') : initialMessage.phase === 'sending' ? t('ChatComposer.sendingFirstMessage') : t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null
-  const canTake = (idle || queueable || stopped) && !busy && !starting && !surface.sendBlocker && !conversation.delegation?.writing && attached.uploading === 0
+  const canTake = !offline && (idle || queueable || stopped) && !busy && !starting && !surface.sendBlocker && !conversation.delegation?.writing && attached.uploading === 0
   const canSend = canTake && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   // What the agent guesses comes next, as Claude Code shows it: grey in the empty input, Tab or →
   // takes it, typing anything else puts it away for good.
@@ -247,8 +249,8 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const canSteer = !handingOff && queueable && steerable && canSend
   // Not held by this conversation's turn: the new one runs beside it.
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact
-  const canSendNew = reusable && !handingOff && !busy && !starting && attached.uploading === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
-  const canSchedule = !handingOff && schedulesSupported && agentDescriptor(conversation.agent).capabilities.unattended && !conversation.routineId && !conversation.helperOf
+  const canSendNew = !offline && reusable && !handingOff && !busy && !starting && attached.uploading === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
+  const canSchedule = !remote && !handingOff && schedulesSupported && agentDescriptor(conversation.agent).capabilities.unattended && !conversation.routineId && !conversation.helperOf
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const scheduleCommand = useMemo((): CommandEntry | null => canSchedule ? ({
     source: 'conclave',
@@ -285,8 +287,8 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     value,
     setText,
     setValue,
-    roots: conversation.projectPaths,
-    cwd: conversation.workspacePath,
+    roots: remote ? [] : conversation.projectPaths,
+    cwd: remote ? null : conversation.workspacePath,
     agent: conversation.agent,
     onSchedule: canSchedule ? () => setScheduleOpen(true) : undefined
   })
@@ -324,7 +326,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
       return
     }
     setBusy(true)
-    const images = attached.images
+    const images = imagesSupported ? attached.images : []
     // Getting ready resolves once the agent can take it; if that fails, the text stays to try again.
     const ready = await surface.prepareSend(stopped)
     const relay = ready && (!queueable || steer) ? beginRelay(composed, images.map((image) => image.id), mentionMenu.inputProps.input.current?.contentDOM ?? null) : null
@@ -355,7 +357,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     const composed = quoting ? composeMessage(quotes, clean) : clean
     if (!canSendNew || (composed === '' && attached.images.length === 0)) return
     setBusy(true)
-    const went = await sendToNewConversation(conversation, composed, attached.images, messageReferences(writtenMessage, composed))
+    const went = await sendToNewConversation(conversation, composed, imagesSupported ? attached.images : [], messageReferences(writtenMessage, composed))
     setBusy(false)
     if (!went) return
     setText('')
@@ -436,9 +438,9 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
         aria-label={t('ChatComposer.messageToAgent')}
         {...commandMenu.inputProps}
         {...mentionMenu.inputProps}
-        readOnly={starting}
+        readOnly={starting || offline}
         autoFocus={compact}
-        placeholder={compact ? t('ChatComposer.askHelper') :
+        placeholder={offline ? t('Nodes.offlineHistory') : compact ? t('ChatComposer.askHelper') :
           handingOff ? t('ChatComposer.handOffToAddInstructionsOrPressEnter', { value1: agentLabel(handingOff) })
           : surface.sendBlocker ?? initialHint ?? suggestion ?? (idle || stopped ? t('ChatComposer.messageAgentEnterToSendShiftEnterFor', { value1: commandEntries.length > 0 ? t('ChatComposer.forCommands') : '', value2: mentionsSupported ? t('ChatComposer.toReferenceFiles') : '' })
             : workingPlaceholder({ awaiting: turn === 'awaiting', queueable, steerable }))
@@ -449,6 +451,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
         }}
         onPasteCapture={imagesSupported ? attached.handlers.onPaste : undefined}
         onKeyDownCapture={(event) => {
+          if (offline) return
           if (commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return
           if (handingOff && (steersMessage(event) || sendsMessage(event))) {
             event.preventDefault()
@@ -474,13 +477,15 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
       <div className="chat-options">
         {imagesSupported && <ChatAddMenu disabled={starting} onAdd={attached.add} />}
-        {!compact && handoff.targets.length > 0 && <HandoffAgentPicker conversationId={id} handoff={handoff} disabled={busy || starting} />}
-        {!compact && !handoff.target && <RouteBadge conversation={conversation} locked />}
+        {!compact && <HandoffNodePicker handoff={handoff} disabled={busy || starting || offline} />}
+        {!compact && (handoff.targets.length > 0 || handoff.target) && <HandoffAgentPicker handoff={handoff} disabled={busy || starting || offline} />}
+        {!compact && <HandoffProviderPicker handoff={handoff} disabled={busy || starting || offline} />}
+        {!compact && !remote && !handoff.target && <RouteBadge conversation={conversation} locked />}
         {handingOff ? (
           <>
             <HandoffModePicker conversationId={id} handoff={handoff} />
             <span className="chat-dock-spacer" />
-            <HandoffModelPicker conversationId={id} agent={handingOff} />
+            <HandoffModelPicker conversationId={id} catalog={handoff.target?.catalog} />
           </>
         ) : optionsSupported ? <ChatOptionsBar compact={compact} conversation={conversation} state={state} /> : null}
         {suggestion && (
@@ -526,7 +531,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
         ) : (
           <SendCard rows={sendRows} note={initialHint ?? (starting ? t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null)}>
             {working ? (
-              <button type="button" className="chat-input-button" data-stop aria-label={t('ChatComposer.interruptThisTurnEsc')} onClick={interrupt}>
+              <button type="button" className="chat-input-button" data-stop disabled={offline} aria-label={t('ChatComposer.interruptThisTurnEsc')} onClick={interrupt}>
                 <StopIcon />
               </button>
             ) : (

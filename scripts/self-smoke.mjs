@@ -17,7 +17,7 @@ import { PROTOCOL_VERSION } from '../packages/protocol/src/index.ts'
 import { sandboxEnvironment } from '../.agents/skills/verify-conclave/scripts/fixtures/sandbox-environment.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'usage-analytics', 'schedules', 'conversation-archive']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -115,9 +115,14 @@ async function main() {
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
 
+    const space = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
+    const stages = space.stages.map(stage => stage.key === 'done' ? { ...stage, semantic: 'done' } : stage)
+    await call('workbenchesV2.save', { ...space, stages })
+    const storedSpace = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
+    if (!storedSpace.stages.some(stage => stage.key === 'done' && stage.semantic === 'done')) throw new Error('stage semantic missing')
     const matter = await call('matters.save', { title: 'Protocol smoke', spaceId: 'default', stage: 'open' })
     const definition = await call('workflows.save', {
-      id: 'smoke-gate', spaceId: 'default', name: 'Smoke approval',
+      id: 'smoke-gate', spaceId: 'default', name: 'Smoke approval', onSuccessStage: 'done',
       steps: [{ key: 'approve', title: 'Approve', kind: 'gate', gate: { prompt: 'Ready?' } }]
     })
     const request = { spaceId: matter.spaceId, matterId: matter.id, requestId: 'smoke', workflowId: definition.id }
@@ -126,6 +131,14 @@ async function main() {
     const steps = await call('runs.steps', { runId: workflowRun.id })
     if (steps.length !== 1 || steps[0].stepKey !== 'approve') throw new Error('approval step missing')
     if (!(await call('nodes.list')).some(node => node.id === 'local')) throw new Error('local node missing')
+    const health = await fetch(`http://127.0.0.1:${endpoint.port}/health`, { headers: { Authorization: `Bearer ${endpoint.token}` } })
+    if (!health.ok || !(await health.json()).ok) throw new Error('Core health check failed')
+    const nodeHealth = await call('system.nodeHealth')
+    if (!nodeHealth.daemon || !nodeHealth.pty) throw new Error('daemon PTY check failed')
+    const checkedNode = await call('nodes.testConnection', { id: 'local' })
+    const storedNode = await call('nodes.get', { id: 'local' })
+    if (checkedNode.status !== 'online' || checkedNode.lastSeenAt == null || storedNode.lastSeenAt !== checkedNode.lastSeenAt)
+      throw new Error('local node connectivity check failed')
 
     const until = async (status) => {
       for (let i = 0; i < 200; i++) {
@@ -137,8 +150,9 @@ async function main() {
     await until('waiting_human')
     await call('runs.approve', { stepRunId: steps[0].id })
     await until('succeeded')
+    if ((await call('matters.get', { id: matter.id })).stage !== 'done') throw new Error('successful workflow did not advance its matter')
     for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · idempotent run · approved gate`)
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · idempotent run · approved gate · completed matter`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)

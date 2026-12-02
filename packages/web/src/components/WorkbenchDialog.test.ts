@@ -31,7 +31,7 @@ describe('WorkbenchDialog', () => {
   it('opens a validated form with all three presets', () => {
     const html = render()
     expect(html).toContain('space-save')
-    expect(html).toContain('ALOS FW 工作台')
+    expect(html).toContain('工程研发工作台')
     expect(html).toContain('自媒体创作工作台')
     expect(html).toContain('通用工作台')
   })

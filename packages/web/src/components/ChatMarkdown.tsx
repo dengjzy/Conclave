@@ -21,7 +21,7 @@ import { conversationReferenceId } from '@conclave/protocol'
 import { ConversationReferenceLink } from './ConversationReferenceLink'
 
 // The folders a conversation works in, the primary first: where a file a reply names is looked for.
-export const ChatRoots = createContext<readonly string[]>([])
+export const ChatRoots = createContext<readonly string[] | null>([])
 
 // Files open in the chat inspector; outside a chat, or on older cores, they are revealed.
 function FileLink({ reference, code = true, children }: { reference: FileReference; code?: boolean; children: ReactNode }) {
@@ -29,6 +29,7 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
   const searchable = useFindFileSupported()
   const scope = useChatFiles()
   const supported = useFilePreviewSupported()
+  if (!roots) return code ? <code>{children}</code> : <>{children}</>
   const candidates = fileCandidates(reference.path, roots)
   if ((!canRevealFile() && !(scope && supported)) || candidates.length === 0) return code ? <code>{children}</code> : <>{children}</>
   const reveal = async () => {
@@ -58,8 +59,8 @@ export type LocalImage = { path: string; src: string }
 
 // An image file a reply names, read through main's preview protocol: one with an absolute path, or
 // a relative one under the conversation's primary folder, where the agent works.
-function localImage(target: LinkTarget | null, roots: readonly string[]): LocalImage | null {
-  if (target?.kind !== 'file' || !isImagePath(target.path) || !canRevealFile()) return null
+function localImage(target: LinkTarget | null, roots: readonly string[] | null): LocalImage | null {
+  if (!roots || target?.kind !== 'file' || !isImagePath(target.path) || !canRevealFile()) return null
   const [path] = fileCandidates(target.path, roots)
   return path && isAbsolutePath(path) ? { path, src: previewUrl(path) } : null
 }

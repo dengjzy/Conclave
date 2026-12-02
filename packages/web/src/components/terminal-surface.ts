@@ -38,13 +38,13 @@ export function terminalSelection(sessionId: string): string {
   return shown.get(sessionId)?.getSelection() ?? ''
 }
 
-export function createTerminalSurface(element: HTMLElement, rpc: RpcConnection, sessionId: string | null) {
+export function createTerminalSurface(element: HTMLElement, rpc: RpcConnection, sessionId: string | null, readOnly = false) {
   const preferences = usePreferences.getState()
   const term = new Terminal({
     fontSize: preferences.terminalFontSize,
     fontFamily: codeFontStack(preferences.codeFontFamily, preferences.codeCjkFontFamily),
     lineHeight: preferences.terminalLineHeight,
-    cursorBlink: Boolean(sessionId), theme: terminalTheme()
+    cursorBlink: Boolean(sessionId) && !readOnly, disableStdin: readOnly, theme: terminalTheme()
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
@@ -52,7 +52,7 @@ export function createTerminalSurface(element: HTMLElement, rpc: RpcConnection, 
   fit.fit()
   if (sessionId) shown.set(sessionId, term)
   const sendSize = () => {
-    if (sessionId) void rpc.call('sessions.resize', { sessionId, cols: term.cols, rows: term.rows }).catch(() => {})
+    if (sessionId && !readOnly) void rpc.call('sessions.resize', { sessionId, cols: term.cols, rows: term.rows }).catch(() => {})
   }
   const stopTheming = onThemeChange(() => { term.options.theme = terminalTheme() })
   const observer = new ResizeObserver(() => { fit.fit(); sendSize() })

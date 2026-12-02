@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Node, NodeLease } from './execution-node'
+import { Node, NodeInspection, NodeLease } from './execution-node'
 import { Artifact } from './artifact'
 import { Matter } from './matter'
 import { Resource } from './resource'
@@ -26,7 +26,8 @@ export const WorkflowSpaceInput = WorkbenchSpaceV2.omit({ createdAt: true, updat
 export const WorkRunStart = space.extend({
   matterId: Matter.shape.id.nullable().optional(),
   workflowId: WorkflowDefinition.shape.id,
-  requestId: z.string().min(1).max(240)
+  requestId: z.string().min(1).max(240),
+  targetNodeId: Node.shape.id.optional()
 })
 
 export const WorkflowMcpBinding = z.object({ runId: WorkRun.shape.id, stepRunId: StepRun.shape.id })
@@ -47,7 +48,9 @@ export const workflowRpcMethods = {
   'resources.delete': { params: id, result: ok },
   'nodes.list': { params: z.object({ spaceId: SpaceId.optional() }), result: z.array(Node) },
   'nodes.get': { params: node, result: Node },
-  'nodes.save': { params: Node, result: Node },
+  'nodes.testConnection': { params: node, result: NodeInspection },
+  'nodes.inspect': { params: node, result: NodeInspection },
+  'nodes.save': { params: Node.omit({ hasCredential: true }).extend({ token: z.string().trim().min(1).max(1024).optional() }), result: Node },
   'nodes.delete': { params: node, result: ok },
   'nodes.leases': { params: z.object({ nodeId: Node.shape.id.optional() }), result: z.array(NodeLease) },
   'nodes.verifyLease': {

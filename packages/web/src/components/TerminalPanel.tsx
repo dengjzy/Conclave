@@ -3,12 +3,13 @@ import { t, tr } from '../i18n'
 import { useEffect, useState } from 'react'
 import { addQuote } from '../chat-quotes'
 import {
-  closeTerminal, openTerminal, selectTerminal, setTerminalMaximized, toggleTerminalPanel, useCore,
+  closeTerminal, openTerminal, selectTerminal, setTerminalMaximized, toggleTerminalPanel, useActiveSpace, useCore,
   useTerminalCommandsSupported, type CoreState
 } from '../core-store'
 import { AgentIcon, CloseIcon, MaximizeIcon, PlusIcon, QuoteIcon, RestoreIcon } from './icons'
 import { SessionTerminal } from './SessionTerminal'
 import { terminalSelection } from './terminal-surface'
+import { localNodeLabel, useCoreNodes, useNodeLabel } from '../workspace-nodes'
 
 // Where a passage of the terminal goes: the conversation whose agent runs it, else the chat the
 // user has open, a task's included.
@@ -56,7 +57,8 @@ function QuoteSelection({ terminal, dismiss }: { terminal: Terminal; dismiss: ()
 // Finite commands show how they ended; agent terminals also show whose they are.
 function TabLabel({ terminal }: { terminal: Terminal }) {
   const owner = useCore((s) => (terminal.conversationId ? s.conversations[terminal.conversationId] : undefined))
-  if (!terminal.command) return <>{terminal.title}</>
+  const node = useNodeLabel(terminal.nodeId)
+  if (!terminal.command) return <>{terminal.nodeId && terminal.nodeId !== 'local' ? `${node} · ` : ''}{terminal.title}</>
   const failed = terminal.exited && terminal.exitCode !== 0
   return (
     <>
@@ -83,6 +85,13 @@ export function TerminalPanel() {
   const maximized = useCore((s) => s.terminalMaximized)
   const commandsSupported = useTerminalCommandsSupported()
   const conversations = useCore((s) => s.conversations)
+  const nodes = useCoreNodes(false)
+  const { space } = useActiveSpace()
+  const contextNode = useCore(s => s.selectedConversationId ? s.conversations[s.selectedConversationId]?.nodeId : undefined)
+  const [choice, setChoice] = useState<{ spaceId: string; nodeId: string }>()
+  const target = (choice?.spaceId === space.id ? choice.nodeId : contextNode) ?? 'local'
+  const targetNode = nodes.find(node => node.id === target)
+  const ready = target === 'local' || targetNode?.status === 'online'
   const active = terminals.find((terminal) => terminal.id === activeId) ?? terminals.at(-1)
   return (
     <aside className="side-panel terminal-panel" aria-label={t('SettingsPage.terminal')} data-maximized={maximized || undefined}>
@@ -106,7 +115,12 @@ export function TerminalPanel() {
               </div>
             ))}
           </div>
-          <button type="button" className="tool-button terminal-tab-add" aria-label={t('TerminalPanel.newTerminal')} data-tooltip={t('TerminalPanel.newTerminal')} onClick={() => void openTerminal()}>
+          {(nodes.length > 0 || target !== 'local') && <select className="input node-picker terminal-node-picker" aria-label={t('Nodes.terminalTarget')} data-testid="terminal-node" value={target} onChange={event => setChoice({ spaceId: space.id, nodeId: event.target.value })}>
+            <option value="local">{localNodeLabel()}</option>
+            {target !== 'local' && !targetNode && <option value={target} disabled>{target}</option>}
+            {nodes.map(node => <option key={node.id} value={node.id} disabled={node.status !== 'online'}>{node.label}</option>)}
+          </select>}
+          <button type="button" className="tool-button terminal-tab-add" aria-label={t('TerminalPanel.newTerminal')} data-tooltip={t('TerminalPanel.newTerminal')} disabled={!ready} onClick={() => void openTerminal(undefined, target)}>
             <PlusIcon />
           </button>
         </div>
@@ -123,9 +137,10 @@ export function TerminalPanel() {
           <CloseIcon />
         </button>
       </header>
+      {active?.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
       <div className="terminal-panel-body">
         {active ? (
-          <SessionTerminal key={active.sessionId} sessionId={active.sessionId} selectionAction={(dismiss) => <QuoteSelection terminal={active} dismiss={dismiss} />} />
+          <SessionTerminal key={active.sessionId} sessionId={active.sessionId} readOnly={active.nodeOffline} selectionAction={(dismiss) => <QuoteSelection terminal={active} dismiss={dismiss} />} />
         ) : (
           <p className="inspector-empty muted">{t('InstalledAgentsSettings.openingTerminal')}</p>
         )}

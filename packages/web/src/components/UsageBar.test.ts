@@ -81,19 +81,27 @@ describe('monetary balances', () => {
     expect(html).not.toContain('%')
   })
 
-  it('keeps each source and currency separate alongside existing quota windows', () => {
-    useCore.setState({ usage: { dsh: { ...reading('dsh'),
-      windows: [{ kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: null }],
+  it('summarizes the tightest window and keeps both windows and currency balances in the card', () => {
+    const mixed: AgentUsage = { ...reading('dsh'),
+      windows: [
+        { kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: null },
+        { kind: 'weekly', model: null, usedPercent: 32, windowMinutes: 10_080, resetsAt: null }
+      ],
       balances: [balance(), balance({ id: 'international', name: 'International', currency: 'USD', total: 0.0012 })]
-    } } })
+    }
+    useCore.setState({ usage: { dsh: mixed } })
     const html = render()
-    expect(html).toContain('DeepSeek 余额 ¥15.25')
-    expect(html).toContain('International 余额 $0.0012')
-    expect(html).toContain('5h 20%')
-    expect(html.match(/class="usage-balance"/g)).toHaveLength(2)
+    expect(html).toContain('本周 32%')
+    expect(html).not.toContain('5h 20%')
+    const card = renderCard(mixed)
+    expect(card).toContain('5h')
+    expect(card).toContain('本周')
+    expect(card).toContain('DeepSeek (CNY)')
+    expect(card).toContain('International (USD)')
+    expect(card).toContain('余额 ¥15.25')
+    expect(card).toContain('余额 $0.0012')
     usePreferences.setState({ usageDisplay: 'remaining' })
-    expect(render()).toContain('5h 剩 80%')
-    expect(render()).toContain('DeepSeek 余额 ¥15.25')
+    expect(render()).toContain('本周 剩 68%')
   })
 
   it('retains the last balance and its timestamp when refresh fails', () => {

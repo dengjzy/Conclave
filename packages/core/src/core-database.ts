@@ -484,7 +484,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 73): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 74): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -498,7 +498,7 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 73): void {
       if (sql === WORKFLOW_SCHEMA) backfillWorkflowHistory(db)
       db.exec(`PRAGMA user_version = ${++version}`)
     }
-    if (target === 73 && version < 73) {
+    if (target >= 73 && version < 73) {
       db.exec('PRAGMA defer_foreign_keys = ON')
       backfillWorkflowHistory(db)
       // Retired delegation records can supply the only link to a child chat.
@@ -510,7 +510,20 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 73): void {
       archiveLegacyTables(db)
       db.exec('CREATE INDEX IF NOT EXISTS idx_step_runs_conversation ON step_runs(conversation_id) WHERE conversation_id IS NOT NULL')
       db.exec('PRAGMA user_version = 73')
+      version = 73
     }
+    if (target >= 74 && version < 74) db.exec(`CREATE TABLE IF NOT EXISTS federated_routes (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('conversation', 'terminal')),
+      node_id TEXT NOT NULL,
+      remote_id TEXT NOT NULL,
+      space_id TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      chat_json TEXT,
+      UNIQUE (kind, node_id, remote_id)
+    );
+    CREATE INDEX IF NOT EXISTS federated_pty_sessions ON federated_routes (node_id, json_extract(state_json, '$.sessionId')) WHERE kind='terminal';
+    PRAGMA user_version = 74`)
   })
 }
 

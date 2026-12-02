@@ -207,14 +207,19 @@ describe('mesh execution worker', () => {
     expect(mesh.acquire(b.runId, b.stepId)).toBe(false)
     const submit = { nodeId: node.id, capabilityId: capability.id, params, inputDigests: {} }
     await mesh.execute(a.stepId, submit)
-    const afterRestart = new NodeMesh(db, home, { credential: () => 'test-token' })
+    const runChanged = vi.fn()
+    const afterRestart = new NodeMesh(db, home, { credential: () => 'test-token', runChanged })
     const id = db.prepare('SELECT external_run_id FROM step_runs WHERE id=?').get(a.stepId)?.external_run_id
     expect(typeof id).toBe('string')
     expect(await (await call('PUT', '/runs/' + id, input)).json()).toMatchObject({ status: 'running' })
     await writeFile(path.join(home, 'idle.json'), JSON.stringify({ idle: true, dutBusy: false, spiHeld: false }))
     expect(await afterRestart.close(a.stepId)).toBe(false)
     expect((await afterRestart.recover(a.stepId)).status).toBe('running')
+    expect(() => afterRestart.unverifyStep(randomUUID(), 'interrupted')).toThrow('step-run-not-found')
+    expect(runChanged).not.toHaveBeenCalled()
     afterRestart.unverifyStep(a.stepId, 'interrupted')
+    afterRestart.unverifyStep(a.stepId, 'interrupted')
+    expect(runChanged.mock.calls).toEqual([[a.runId]])
     const lease = afterRestart.leases(node.id)[0]!
     expect(() => mesh.delete(node.id)).toThrow('node-has-lease')
     expect(() => mesh.save({ ...node, leaseMode: 'shared' })).toThrow('node-has-lease')
@@ -226,6 +231,7 @@ describe('mesh execution worker', () => {
     expect(afterRestart.acquire(b.runId, b.stepId)).toBe(false)
     await writeFile(path.join(home, 'idle.json'), JSON.stringify({ idle: true, dutBusy: false, spiHeld: false }))
     expect(await afterRestart.verifyLease(lease.id)).toBe(true)
+    expect(runChanged.mock.calls).toEqual([[a.runId], [a.runId]])
     expect(afterRestart.leases(node.id)[0]?.verifyNote).toBe('external-job-closed-and-node-idle')
     expect(afterRestart.acquire(b.runId, b.stepId)).toBe(true)
     expect(await readFile(params.counter, 'utf8')).toBe('start\n')
@@ -363,4 +369,19 @@ it('sends SSH agent commands as an argv payload to a fixed launcher', () => {
   const payload = remote.slice(fixed.length)
   expect(payload).toMatch(/^[a-zA-Z0-9_-]+$/)
   expect(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))).toEqual({ argv, cwd })
+})
+
+it('persists reachability from a credentialed worker health check without starting a job', async () => {
+  const { node, url } = await workerFixture()
+  const checked = await mesh.testConnection(node.id)
+  expect(checked.status).toBe('online')
+  expect(checked.lastSeenAt).toBeGreaterThan(0)
+  expect(mesh.get(node.id)).toEqual(checked)
+  expect(mesh.leases(node.id)).toEqual([])
+
+  mesh.save({ ...node, transport: { kind: 'http', url } })
+  expect((await mesh.testConnection(node.id)).status).toBe('degraded')
+  await new Promise<void>((resolve) => server?.close(() => resolve()))
+  server = undefined
+  expect((await mesh.testConnection(node.id)).status).toBe('offline')
 })

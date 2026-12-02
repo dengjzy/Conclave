@@ -3,14 +3,10 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import { setPreference, usePreferences } from '../preferences'
 import { clampSidebarWidth, DEFAULT_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, SIDEBAR_WIDTH_STEP, sidebarMaxWidth } from '../sidebar-width'
 
-// The lists down the window's left. Its right edge drags to resize it between the limits in
-// sidebar-width.ts, the arrow keys nudge it, and a double-click puts it back. While dragging only
-// this element re-renders (the lists come in as children); the width is saved on release.
-export function Sidebar({ hidden, drawer, onDrawerClose, onItemSelect, children }: {
+export function Sidebar({ hidden, drawer, onDrawerClose, children }: {
   hidden: boolean
   drawer?: boolean
   onDrawerClose?: () => void
-  onItemSelect?: () => void
   children: ReactNode
 }) {
   const saved = usePreferences((p) => p.sidebarWidth)
@@ -22,6 +18,13 @@ export function Sidebar({ hidden, drawer, onDrawerClose, onItemSelect, children 
   const dragging = dragged !== null
   // What shows: a small window caps the saved width (styles.css does the same as it resizes).
   const shown = clampSidebarWidth(width, window.innerWidth)
+
+  useEffect(() => {
+    if (!drawer) return
+    const opener = document.activeElement
+    sidebar.current?.querySelector<HTMLElement>('button')?.focus()
+    return () => { if (opener instanceof HTMLElement && opener.isConnected) opener.focus() }
+  }, [drawer])
 
   useEffect(() => {
     if (!dragging) {
@@ -63,16 +66,25 @@ export function Sidebar({ hidden, drawer, onDrawerClose, onItemSelect, children 
       ref={sidebar}
       className="sidebar"
       hidden={hidden && !drawer}
+      role={drawer ? 'dialog' : 'complementary'}
+      aria-label={drawer ? t('MobileNav.menu') : t('TopBar.conversations')}
+      aria-modal={drawer || undefined}
       data-drawer={drawer ? 'open' : undefined}
       style={{ '--sidebar-width': `${width}px` }}
-      onClickCapture={(e) => {
-        if (e.target instanceof Element && e.target.closest('[data-sidebar-destination], .conversation-row[data-conversation-id], .sidebar-add')) {
-          if (drawer && onDrawerClose) {
-            onDrawerClose()
-          }
-          if (onItemSelect) {
-            onItemSelect()
-          }
+      onClick={(e) => {
+        if (drawer && e.target instanceof Element && e.target.closest('[data-sidebar-destination], .conversation-row[data-conversation-id], .sidebar-add')) {
+          onDrawerClose?.()
+        }
+      }}
+      onKeyDown={e => {
+        if (!drawer || e.key !== 'Tab') return
+        const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, [tabindex="0"]')]
+          .filter(item => item.tabIndex >= 0 && item.getClientRects().length > 0)
+        const edge = e.shiftKey ? items[0] : items.at(-1)
+        if (edge && document.activeElement === edge) {
+          e.preventDefault()
+          const next = e.shiftKey ? items.at(-1) : items[0]
+          next?.focus()
         }
       }}
     >

@@ -10,7 +10,7 @@ import { ConversationStore } from './conversation-store'
 import { ProjectRegistry } from './project-registry'
 import { parseWireReplayFixture, wireReplayDaemon } from './wire-replay'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Matter, Node, WorkflowDefinition } from '@conclave/protocol'
+import { Matter, Node, WorkbenchSpaceV2, WorkflowDefinition } from '@conclave/protocol'
 import { RunEngine } from './run-engine'
 import { NodeMesh } from './node-mesh'
 import { createMeshWorkerServer, MeshWorker } from './mesh-worker'
@@ -36,6 +36,7 @@ function setup() {
     const unused = () => {
       throw new Error('unexpected-chat-call')
     }
+    const runChanged = vi.fn()
     const engine = new RunEngine(
       db,
       mesh,
@@ -50,9 +51,10 @@ function setup() {
         chatPage: unused,
         sentRef: unused
       },
-      home
+      home,
+      runChanged
     )
-    return { db, engine, mesh, catalog: new WorkflowCatalog(db) }
+    return { db, engine, mesh, runChanged, catalog: new WorkflowCatalog(db) }
   }
   return { home, open, ...open() }
 }
@@ -94,7 +96,7 @@ function buildFlow(build: string[], flashParams: Record<string, unknown>, report
 
 describe('workflow engine', () => {
   it('recovers a lost PUT receipt, keeps a competing run off the board, and dispatches a report from the verified result', async () => {
-    const { home, open, db, mesh, engine, catalog } = setup()
+    const { home, open, db, mesh, engine, catalog, runChanged } = setup()
     const file = (name: string) => path.join(home, name)
     const script = file('capability.cjs')
     writeFileSync(
@@ -183,7 +185,9 @@ console.log(JSON.stringify({outputs:[{outputName:mode==='build'?'fw_image':'test
       }
       return response
     })
+    runChanged.mockClear()
     await engine.tick()
+    expect(runChanged).toHaveBeenCalledWith(other.id)
     expect(dropped).toBe(true)
     expect(step(other.id, 'flash')).toMatchObject({ status: 'waiting_node', leaseNodeIds: ['board'], startedAt: null })
     engine.setHumanPending(step(other.id, 'flash').id, true)
@@ -544,4 +548,68 @@ console.log(JSON.stringify({outputs:[{outputName:mode==='build'?'fw_image':'test
       approvedGateDigests: {}
     })
   })
+
+  it('routes runs to the space defaultNodeId and allows explicit per-run targetNodeId switching', () => {
+    const { db, mesh, catalog, engine } = setup()
+    mesh.save(Node.parse({ id: 'remote-a', label: 'Remote A', transport: { kind: 'ssh', host: 'a.local' }, supportsAgentHost: true }))
+    mesh.save(Node.parse({ id: 'remote-b', label: 'Remote B', transport: { kind: 'ssh', host: 'b.local' }, supportsAgentHost: true, leaseMode: 'exclusive' }))
+    catalog.saveSpace(WorkbenchSpaceV2.parse({ id: 'default', name: 'General', defaultNodeId: 'remote-a', createdAt: 0, updatedAt: 0 }))
+    catalog.saveWorkflow(WorkflowDefinition.parse({
+      id: 'switchable',
+      spaceId: 'default',
+      name: 'Switchable',
+      steps: [{ kind: 'agent', key: 'work', title: 'Work', agent: {} }]
+    }))
+
+    const byDefault = engine.start({ spaceId: 'default', workflowId: 'switchable', requestId: 'req-default' })
+    expect(currentSteps(db, byDefault.id)[0]).toMatchObject({ hostNodeId: 'remote-a', leaseNodeIds: [] })
+
+    const explicit = engine.start({ spaceId: 'default', workflowId: 'switchable', requestId: 'req-b', targetNodeId: 'remote-b' })
+    expect(currentSteps(db, explicit.id)[0]).toMatchObject({ hostNodeId: 'remote-b', leaseNodeIds: ['remote-b'] })
+    expect(engine.start({ spaceId: 'default', workflowId: 'switchable', requestId: 'req-b', targetNodeId: 'remote-b' }).id).toBe(explicit.id)
+    expect(() => engine.start({ spaceId: 'default', workflowId: 'switchable', requestId: 'req-b', targetNodeId: 'remote-a' })).toThrow('run-request-conflict')
+
+    catalog.saveWorkflow(WorkflowDefinition.parse({
+      id: 'mixed', name: 'Review across hosts', steps: [{
+        kind: 'parallel', key: 'team', title: 'Team',
+        lanes: [{ key: 'dev', title: 'Develop', agent: { hostNodeId: 'local' } },
+          { key: 'reviewer', title: 'Review', agent: { hostNodeId: 'remote-b' } }]
+      }]
+    }))
+    const mixed = engine.start({ spaceId: 'default', workflowId: 'mixed', requestId: 'mixed-hosts' })
+    expect(currentSteps(db, mixed.id).map(lane => [lane.laneKey, lane.hostNodeId])).toEqual([
+      ['dev', 'local'], ['reviewer', 'remote-b']
+    ])
+  })
+})
+
+it('restores the completion rule from the run snapshot and moves its matter only after the final Gate', async () => {
+  const { db, catalog, engine, open } = setup()
+  const space = catalog.saveSpace(WorkbenchSpaceV2.parse({
+    id: 'delivery', name: 'Delivery', createdAt: 0, updatedAt: 0,
+    stages: [{ key: 'check', title: 'Checking', semantic: 'review' }, { key: 'ship', title: 'Shipped', semantic: 'done' }]
+  }))
+  const matter = catalog.saveMatter(Matter.parse({
+    id: randomUUID(), spaceId: space.id, title: 'Release', stage: 'check', createdAt: 0, updatedAt: 0
+  }))
+  const workflow = catalog.saveWorkflow(WorkflowDefinition.parse({
+    id: 'ship', name: 'Ship', spaceId: space.id, onSuccessStage: 'ship',
+    steps: [{ key: 'review', title: 'Review', kind: 'gate', gate: { prompt: 'Ship?' } }]
+  }))
+  const input = { requestId: 'ship-once', workflowId: workflow.id, matterId: matter.id, spaceId: space.id }
+  const run = engine.start(input)
+  await engine.tick()
+  expect(catalog.matter(matter.id).stage).toBe('check')
+  catalog.saveWorkflow({ ...workflow, onSuccessStage: undefined })
+  db.close()
+  const recovered = open()
+  cleanups.push(() => recovered.db.close())
+  expect(recovered.catalog.spaces().find(row => row.id === space.id)?.stages).toEqual(space.stages)
+  const [gate] = recovered.catalog.steps(run.id)
+  recovered.engine.approve(gate!.id)
+  expect(recovered.catalog.matter(matter.id)).toMatchObject({ title: matter.title, stage: 'ship' })
+  expect(recovered.engine.start(input)).toMatchObject({ id: run.id, status: 'succeeded' })
+  recovered.catalog.saveMatter({ ...matter, stage: 'check' })
+  expect(() => recovered.engine.approve(gate!.id)).toThrow('gate-not-awaiting-approval')
+  expect(recovered.catalog.matter(matter.id).stage).toBe('check')
 })

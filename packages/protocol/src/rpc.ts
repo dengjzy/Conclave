@@ -6,6 +6,7 @@ import { GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, 
 import { AgentKind } from './agent'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES } from './attachments'
 import { PluginId, PluginInfo, PluginInstallSource, PluginVersion, RecommendedPlugin } from './plugin'
+import { Node } from './execution-node'
 import { SpaceId } from './workbench'
 import { TurnCheckpoint } from './checkpoint'
 import { AcpInstalledAgent, AcpRegistryEntry } from './acp-registry'
@@ -39,6 +40,7 @@ import { AgentSmokeTestResult } from './agent-smoke-test'
 // Bump only for breaking changes; additive optional fields keep the version.
 export const PROTOCOL_VERSION = 19
 
+const NodeScope = z.object({ nodeId: Node.shape.id.optional(), spaceId: SpaceId.optional() })
 const SessionRef = z.object({ sessionId: z.string().min(1) })
 const Ok = z.object({ ok: z.literal(true) })
 const AccountRef = z.object({ agent: AgentKind, id: AgentAccountId })
@@ -63,7 +65,7 @@ export const CORE_FEATURES = [
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
-  'mcp-servers', 'workflow-runs-v2'
+  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation
@@ -110,6 +112,7 @@ export const rpcMethods = {
       features: z.array(z.string()).optional()
     })
   },
+  'system.nodeHealth': { params: z.object({}), result: z.object({ daemon: z.boolean(), pty: z.boolean() }) },
   'system.awakeStatus': { params: z.object({}), result: ComputerAwakeStatus },
   // Each takes the conversation whose folders the files belong to, or the folders themselves
   // (feature project-files); one of the two.
@@ -151,16 +154,16 @@ export const rpcMethods = {
   'mcpServers.import': { params: z.object({ items: z.array(McpImportItem).min(1).max(64), agents: z.array(AgentKind) }), result: z.array(McpServer) },
   // Sessions Claude Code and Codex ran outside Conclave, newest first; importing one again brings in
   // what it added since.
-  'sessionImports.list': { params: z.object({}), result: z.object({ sessions: z.array(ExternalSession) }) },
-  'sessionImports.import': { params: z.object({ sessions: z.array(ExternalSessionRef).min(1).max(100) }), result: z.object({ conversations: z.array(Conversation) }) },
+  'sessionImports.list': { params: NodeScope, result: z.object({ sessions: z.array(ExternalSession) }) },
+  'sessionImports.import': { params: NodeScope.extend({ sessions: z.array(ExternalSessionRef).min(1).max(100) }), result: z.object({ conversations: z.array(Conversation) }) },
   'sessionImports.delete': { params: z.object({ agent: AgentKind, sessionId: z.string() }), result: Ok },
-  'sessionImports.sync': { params: z.object({ conversationId: z.string() }), result: z.object({ synced: z.boolean() }) },
-  'modelProviders.list': { params: z.object({}), result: z.array(ModelProvider) },
+  'sessionImports.sync': { params: NodeScope.extend({ conversationId: z.string() }), result: z.object({ synced: z.boolean() }) },
+  'modelProviders.list': { params: NodeScope, result: z.array(ModelProvider) },
   // Adds a provider (id null) or replaces one, from the next start of each agent on it.
-  'modelProviders.save': { params: ModelProviderInput, result: ModelProvider },
-  'modelProviders.remove': { params: z.object({ id: ModelProviderId }), result: Ok },
+  'modelProviders.save': { params: ModelProviderInput.extend(NodeScope.shape), result: ModelProvider },
+  'modelProviders.remove': { params: NodeScope.extend({ id: ModelProviderId }), result: Ok },
   // One small request per endpoint and model, as an agent would send it.
-  'modelProviders.probe': { params: z.object({ id: ModelProviderId }), result: ModelProviderProbe },
+  'modelProviders.probe': { params: NodeScope.extend({ id: ModelProviderId }), result: ModelProviderProbe },
   'accounts.list': { params: z.object({}), result: AgentAccounts },
   // Adds an account and signs it in, in a terminal (terminals.*) the user follows; the account is
   // there, signed out, until the sign-in ends well.
@@ -210,7 +213,7 @@ export const rpcMethods = {
   'debug.wireUsage': { params: z.object({}), result: WireUsage },
   // Deletes every wire log; what is left, which a stage still writing may already have added to.
   'debug.clearWire': { params: z.object({}), result: WireUsage },
-  'conversations.list': { params: z.object({ includeTasks: z.boolean().optional(), includeSquads: z.boolean().optional(), includeDelegates: z.boolean().optional() }), result: z.array(Conversation) },
+  'conversations.list': { params: NodeScope.extend({ includeTasks: z.boolean().optional(), includeSquads: z.boolean().optional(), includeDelegates: z.boolean().optional() }), result: z.array(Conversation) },
   'conversations.get': { params: ConversationRef, result: Conversation },
   'conversations.configuration': { params: ConversationRef, result: ConversationConfiguration },
   // A parent's helper, reached here because list and search exclude it. Needs conversation-helper.
@@ -238,15 +241,15 @@ export const rpcMethods = {
       agentPreset: z.string().trim().min(1).max(100).optional(),
       // The model provider it runs on (Conversation.modelProvider), which must serve the agent; a
       // helper runs on its parent's. Needs model-providers.
-      modelProvider: ModelProviderId.optional(),
-      spaceId: SpaceId.optional()
+      modelProvider: ModelProviderId.nullable().optional(),
+      ...NodeScope.shape
     }),
     result: Conversation
   },
   // What the agent offers a new chat: the models its latest chat stage listed, or, when it never
   // ran one, what it lists when asked; on a model provider, that provider's. null when it cannot
   // be asked.
-  'conversations.chatCatalog': { params: z.object({ agent: AgentKind, modelProvider: ModelProviderId.optional() }), result: ChatCatalog.nullable() },
+  'conversations.chatCatalog': { params: NodeScope.extend({ agent: AgentKind, modelProvider: ModelProviderId.optional() }), result: ChatCatalog.nullable() },
   // A reply of the conversation's put into another language by its own agent, on the smallest model
   // it has, in a one-off request with no tools that is kept nowhere. Needs translate.
   // model: the one the user picked for translating with this agent; without it, quickModel's.
@@ -265,7 +268,7 @@ export const rpcMethods = {
   'conversations.setArchived': { params: ConversationRef.extend({ archived: z.boolean() }), result: Conversation },
   'conversations.continue': { params: ConversationRef.extend({ allowBypass: AllowBypass }), result: Conversation },
   'conversations.handoff': {
-    params: ConversationRef.extend({ agent: AgentKind, note: z.string().max(10000), stopRunning: z.boolean(), allowBypass: AllowBypass }).extend(HandoffOptions.shape),
+    params: ConversationRef.extend({ agent: AgentKind, note: z.string().max(10000), stopRunning: z.boolean(), allowBypass: AllowBypass, nodeId: Node.shape.id.optional(), modelProvider: ModelProviderId.nullable().optional(), projectPaths: z.array(z.string().trim().min(1)).max(MAX_CONVERSATION_PROJECTS).optional() }).extend(HandoffOptions.shape),
     result: Conversation
   },
   // A new conversation holding the chat up to a message: through the turn an agent's message
@@ -419,9 +422,9 @@ export const rpcMethods = {
   // Shells in the app's own terminal panel; their output flows through sessions.*.
   'ports.list': { params: z.object({}), result: PortList },
   'ports.stop': { params: PortRef, result: Ok },
-  'terminals.list': { params: z.object({}), result: z.array(Terminal) },
+  'terminals.list': { params: NodeScope, result: z.array(Terminal) },
   // colorPrompt: a zsh whose prompt the user never set gets one in colour, with the git branch.
-  'terminals.open': { params: z.object({ cwd: z.string().optional(), colorPrompt: z.boolean().optional() }), result: Terminal },
+  'terminals.open': { params: NodeScope.extend({ cwd: z.string().optional(), colorPrompt: z.boolean().optional() }), result: Terminal },
   'terminals.close': { params: z.object({ id: z.string().uuid() }), result: Ok },
   // An agent's own terminals, called by Conclave's MCP server for the conversation it serves: run a
   // command in a new tab the user sees, read the end of what it printed, stop it. A conversation
@@ -548,6 +551,7 @@ export const rpcNotifications = {
   'conversations.changed': z.object({ conversation: Conversation }),
   'conversations.deleted': ConversationRef,
   // Items added or changed, newest revision each; only to connections watching the conversation.
+  'conversations.chatReplay': ChatPage.extend({ conversationId: z.string() }),
   'conversations.chatItems': z.object({ conversationId: z.string(), items: ChatItemList }),
   // Text streamed onto an assistant or reasoning item the client already holds. Item ids are
   // unique within a stage only; an older core leaves the stage out.

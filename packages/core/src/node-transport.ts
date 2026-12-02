@@ -89,6 +89,7 @@ export function nodeCommand(
       return sshLaunch(transport, remote)
     }
     case 'http':
+    case 'core':
       throw new Error('node-command-requires-process-transport')
   }
 }

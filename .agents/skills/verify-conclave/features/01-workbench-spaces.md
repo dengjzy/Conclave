@@ -1,7 +1,16 @@
 # 01 · Workbench spaces
 
-Create two spaces from the switcher. Templates supply editable stages and fields. Alt+1–9 switches spaces. Add a Matter, free conversation, resource and node to each space. Confirm the sidebar, board and scoped settings only show their own entries. Reload each selection and reopen settings to confirm the persisted configuration.
+Open the top-bar workbench switcher and create two spaces with different presets. Open **Configure current workbench** in the switcher to edit the first space’s name, stage order, stage semantics and custom fields in **Stages & fields**. Save, reload and verify both the board column and the reopened form. Check that deleting a disposable space asks for confirmation, supports cancellation, and returns to the default space after confirmation.
 
-Open a second free conversation in the first space using the sidebar’s “Open in right split pane” action. After F5, confirm both transcripts, their left–right order and the focused pane. At 390 pixels wide, switch to the second space through the mobile drawer and check that both conversations from the first space are hidden. Switch back, reopen the saved pair, and close one pane to return to a single conversation.
+Use **Matters**, **Free conversations** and **Nodes & runs** to check the active space’s records. The node switcher lists only admitted nodes. Open its configuration action, check the space’s workflows, triggers and database resource, then switch spaces and repeat after F5. Alt+1–9 also switches spaces.
 
-Run `workflow-web.py` as described in [the verification skill](../SKILL.md). Inspect `split-restored.png`, `mobile-space-switcher.png`, both space screenshots, `result.json` and the conversations grouped by space in `db-and-git-snapshot.json`.
+In **Free conversations**, open a second chat through the list’s right-split action. Check both titles, transcripts, order and focused pane after F5. At 390×720, use the menu to switch spaces, verify isolation and return to the saved pair. Closing one pane restores a single chat. The send control clears the tool capsule in both layouts.
+
+Run the following commands after building the client.
+
+```sh
+/usr/bin/python3 .agents/skills/verify-conclave/scripts/workflow-web.py --out /tmp/conclave-stage2-web
+/usr/bin/python3 .agents/skills/verify-conclave/scripts/workspace-shell.py --out /tmp/conclave-stage2-shell
+```
+
+Inspect `split-restored.png`, `mobile-space-switcher.png`, `mobile-context-drawer.png`, `space-1.png`, `space-2.png` and `db-and-git-snapshot.json` in the workflow evidence directory. Both journeys save `workspace-drawer.png` at 1440×900. The workflow screenshot shows the saved Local/SSH assignment and Peer Bus after F5. At 1440×1200, `workspace-drawer-full.png` also shows the Gate and success stage.

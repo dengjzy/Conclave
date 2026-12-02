@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { MODEL_PROVIDER_PRESETS, type AgentKind } from '@conclave/protocol'
+import { MODEL_PROVIDER_PRESETS, type AgentKind, type ModelProvider } from '@conclave/protocol'
 import { setSettingsOpen, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { servingProviders } from '../model-provider-choice'
@@ -7,15 +7,18 @@ import { ChatPicker, type PickerSize } from './ChatPicker'
 
 // Where a new conversation or task's agent runs: its own account, or one of the user's model
 // providers that serves it. Shown only where there is a provider to pick; '' is the own account.
-export function ProviderPicker({ agent, value, onChange, disabled = false, placement, size }: {
+export function ProviderPicker({ agent, value, onChange, disabled = false, placement, size, providers: scopedProviders, manage = true }: {
   agent: AgentKind
   value: string | null
   onChange: (providerId: string | null) => void
   disabled?: boolean
   placement?: 'above' | 'below'
   size?: PickerSize
+  providers?: ModelProvider[]
+  manage?: boolean
 }) {
-  const providers = servingProviders(useCore((s) => s.modelProviders), agent)
+  const local = useCore((s) => s.modelProviders)
+  const providers = servingProviders(scopedProviders ?? local, agent)
   if (providers.length === 0) return null
   const picked = providers.some((provider) => provider.id === value) ? value : null
   return (
@@ -35,9 +38,9 @@ export function ProviderPicker({ agent, value, onChange, disabled = false, place
         }))
       ]}
       onChange={(next) => onChange(next || null)}
-      footer={(close) => (
+      footer={manage ? (close) => (
         <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); setSettingsOpen(true, 'model-providers') }}>{t('ProviderPicker.manage')}</button>
-      )}
+      ) : undefined}
     />
   )
 }

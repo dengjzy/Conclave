@@ -1,6 +1,7 @@
 import { space, seedSpace, render } from '../test/workbench-fixture'
 import { expect, it } from 'vitest'
 import { setLocale } from './i18n'
+import { TopBar } from './components/TopBar'
 import { MatterBoard } from './components/MatterBoard'
 import { runStatusText } from './matter-board'
 
@@ -8,7 +9,8 @@ it("localizes board entry actions in English", () => {
   seedSpace()
   setLocale('en')
   const board = render(MatterBoard, {})
-  expect(board).toContain('New matter')
+  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('New matter')
+  expect(board).toContain('All matters')
   expect(board).toContain('New conversation')
 })
 
@@ -16,7 +18,8 @@ it("localizes board entry actions in Chinese", () => {
   seedSpace()
   setLocale('zh-CN')
   const board = render(MatterBoard, {})
-  expect(board).toContain('新建事项')
+  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('新建事项')
+  expect(board).toContain('全部事项')
   expect(board).toContain('新会话')
 })
 

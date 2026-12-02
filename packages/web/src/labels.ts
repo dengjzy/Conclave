@@ -6,6 +6,21 @@ export function agentLabel(kind: AgentKind): string {
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'node-offline': t('Nodes.offlineHistory'),
+  'node-protocol-incompatible': t('Nodes.incompatible'),
+  'node-credential-unavailable': t('Nodes.credentialMissing'),
+  'node-credential-write-failed': t('Nodes.credentialWriteFailed'),
+  'node-rpc-timeout': t('Nodes.connectionTimedOut'),
+  'node-rpc-failed': t('Nodes.connectionFailed'),
+  'node-invalid-response': t('Nodes.connectionFailed'),
+  'node-not-core': t('Nodes.connectionUnavailable'),
+  'node-federation-unavailable': t('Nodes.connectionUnavailable'),
+  'nested-node-federation': t('Nodes.connectionUnavailable'),
+  'node-not-in-space': t('Nodes.outsideSpace'),
+  'node-space-mismatch': t('Nodes.outsideSpace'),
+  'node-space-forbidden': t('Nodes.outsideSpace'),
+  'node-remote-attachment-unsupported': t('Nodes.attachmentsUnavailable'),
+  'node-remote-helper-unsupported': t('Nodes.helpersUnavailable'),
   'squad-leader-read-only': t('squad.leaderReadOnly'),
   'squad-developer-required': t('squad.developerRequired'),
   'squad-member-duplicate': t('squad.memberDuplicate'),

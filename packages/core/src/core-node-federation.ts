@@ -1,0 +1,457 @@
+import { DEFAULT_SPACE_ID, rpcNotifications, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
+import type { CredentialStore } from './credential-store'
+import { CoreNodeClient } from './core-node-client'
+import { FederatedRoutes, type FederatedRoute } from './federated-routes'
+import type { NodeRegistry } from './node-registry'
+import { Rejection } from './rejection'
+import type { Connection } from './rpc-server'
+
+type Scope = { nodeId?: string; spaceId?: string }
+type TerminalChunk = { data: string; offset: number }
+type RoutedNode = Node & { transport: Extract<Node['transport'], { kind: 'core' }> }
+export function isCoreNode(node: Node): node is RoutedNode { return node.transport.kind === 'core' }
+function key(node: RoutedNode): string { return `${node.id}/${node.transport.credentialKey ?? node.id}` }
+
+export class CoreNodeFederation {
+  private readonly clients = new Map<string, CoreNodeClient>()
+  private readonly terminalOffsets = new Map<string, number>()
+  private readonly terminalReplays = new Map<string, TerminalChunk[]>()
+  private readonly observedConnections = new WeakSet<Connection>()
+  private readonly reconnect = setInterval(() => this.refresh(), 1_500)
+  private readonly chatWrites = new Map<string, { page: RpcResult<'conversations.watchChat'>; timer: NodeJS.Timeout }>()
+  private edits: Promise<unknown> = Promise.resolve()
+
+  constructor(
+    private readonly nodes: NodeRegistry,
+    readonly routes: FederatedRoutes,
+    private readonly credentials: CredentialStore,
+    private readonly nodeChanged: (id: string) => void,
+    private readonly setStatus: (node: Node, status: Node['status']) => void,
+    private readonly connections: () => Iterable<Connection>,
+    private readonly nativeTerminals: () => Terminal[]
+  ) { this.reconnect.unref() }
+
+  describe(node: Node): Node {
+    return isCoreNode(node) ? { ...node, hasCredential: Boolean(this.token(node)) } : node
+  }
+
+  private token(node: RoutedNode): string | undefined {
+    const payload = this.credentials.get('core-node', key(node))?.payload
+    return payload?.url === node.transport.url ? payload.token : undefined
+  }
+
+  save(node: Node, token: string | undefined): Promise<Node> {
+    const edit = this.edits.then(async () => {
+      const previous = this.nodes.list().find(entry => entry.id === node.id)
+      if (token && !isCoreNode(node)) throw new Rejection('node-not-core')
+      const connectionChanged = Boolean(token || !previous || JSON.stringify(previous.transport) !== JSON.stringify(node.transport))
+      const saved = this.nodes.save(isCoreNode(node)
+        ? { ...node, status: connectionChanged ? 'unknown' : previous?.status ?? 'unknown', lastSeenAt: previous?.lastSeenAt ?? null }
+        : node)
+      try {
+        if (isCoreNode(saved) && token) {
+          await this.credentials.set('core-node', key(saved), {
+            kind: 'bearer', payload: { token, url: saved.transport.url }, account: null, updatedAt: Date.now()
+          })
+        }
+      } catch {
+        if (previous) this.nodes.save(previous)
+        else this.nodes.delete(node.id)
+        throw new Rejection('node-credential-write-failed')
+      }
+      if (previous && isCoreNode(previous) && (!isCoreNode(saved) || key(previous) !== key(saved) || !this.token(saved))) {
+        await this.credentials.delete('core-node', key(previous))
+      }
+      if (connectionChanged) this.drop(node.id)
+      this.nodeChanged(node.id)
+      return this.describe(saved)
+    })
+    this.edits = edit.catch(() => {})
+    return edit
+  }
+
+  remove(id: string): Promise<{ ok: true }> {
+    const edit = this.edits.then(async () => {
+      const node = this.nodes.get(id)
+      this.nodes.delete(id)
+      this.drop(id)
+      if (isCoreNode(node)) await this.credentials.delete('core-node', key(node))
+      this.nodeChanged(id)
+      return { ok: true } as const
+    })
+    this.edits = edit.catch(() => {})
+    return edit
+  }
+
+  async inspect(node: RoutedNode): Promise<NodeInspection> {
+    const client = this.client(node)
+    const hello = await client?.connect().catch(() => null)
+    if (!hello || !client) {
+      this.status(node, 'offline')
+      return this.describe(this.nodes.get(node.id))
+    }
+
+    const compatible = client.compatible
+    const [health, environment, checks, modelProviders] = await Promise.all([
+      client.health().catch(() => false),
+      compatible ? client.call('system.environment', { refresh: true }).catch(() => null) : null,
+      compatible ? client.call('system.nodeHealth', {}).catch(() => null) : null,
+      compatible ? client.call('modelProviders.list', {}).catch(() => []) : []
+    ])
+    this.status(node, health && compatible && checks?.pty && environment ? 'online' : 'degraded')
+    return {
+      ...this.describe(this.nodes.get(node.id)),
+      core: {
+        serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, compatible, environment,
+        daemon: checks?.daemon ?? false, pty: checks?.pty ?? false, modelProviders
+      }
+    }
+  }
+
+  target({ nodeId, spaceId }: Scope, connection: Connection): RoutedNode | undefined {
+    if (!nodeId || nodeId === 'local') return undefined
+    if (connection.federated) throw new Rejection('nested-node-federation')
+    const node = this.nodes.get(nodeId)
+    if (!isCoreNode(node)) throw new Rejection('node-not-core')
+    this.admit(node, spaceId ?? DEFAULT_SPACE_ID)
+    return node
+  }
+
+  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown): Promise<RpcResult<M>> {
+    const client = this.client(node)
+    if (!client) throw new Rejection('node-credential-unavailable')
+    return client.call(method, params)
+  }
+
+  async onRoute<M extends RpcMethod>(route: FederatedRoute, method: M, params: unknown): Promise<RpcResult<M>> {
+    const node = this.nodes.list().find(entry => entry.id === route.nodeId)
+    if (!node || !isCoreNode(node)) throw new Rejection('node-offline')
+    this.admit(node, route.spaceId)
+    return this.onNode(node, method, params)
+  }
+
+  isOffline(route: FederatedRoute): boolean {
+    return !this.clients.get(route.nodeId)?.compatible
+  }
+
+  conversations(scope: Scope): Conversation[] {
+    return this.visible(this.routes.all('conversation'), scope).map(route => this.routes.conversation(route, this.isOffline(route)))
+  }
+
+  terminals(scope: Scope): Terminal[] {
+    return this.visible(this.routes.all('terminal'), scope).map(route => this.routes.terminal(route, this.isOffline(route)))
+  }
+
+  saveConversation(nodeId: string, spaceId: string | undefined, remote: Conversation): Conversation {
+    const route = this.routes.remember('conversation', nodeId, spaceId ?? DEFAULT_SPACE_ID, remote)
+    const conversation = this.routes.conversation(route, this.isOffline(route))
+    this.emit('conversations.changed', { conversation })
+    return conversation
+  }
+
+  saveTerminal(nodeId: string, spaceId: string | undefined, remote: Terminal): Terminal {
+    const route = this.routes.remember('terminal', nodeId, spaceId ?? DEFAULT_SPACE_ID, remote)
+    this.emitTerminals()
+    return this.routes.terminal(route, this.isOffline(route))
+  }
+
+  forget(route: FederatedRoute): void {
+    this.routes.forget(route)
+    this.terminalOffsets.delete(route.id)
+    this.resetChatWrite(route.id)
+    if (route.kind === 'terminal') this.emitTerminals()
+    else this.emit('conversations.deleted', { id: route.id })
+  }
+
+  async watch(route: FederatedRoute, connection: Connection): Promise<RpcResult<'conversations.watchChat'>> {
+    this.observe(connection)
+    connection.watching.add(route.id)
+    if (this.isOffline(route)) return this.cachedChat(route)
+    try {
+      const page = await this.onRoute(route, 'conversations.watchChat', { id: route.remoteId })
+      this.resetChatWrite(route.id)
+      this.routes.saveChat(route.id, page)
+      return page
+    } catch (error) {
+      if (this.isOffline(route)) return this.cachedChat(route)
+      connection.watching.delete(route.id)
+      throw error
+    }
+  }
+
+  cachedChat(route: FederatedRoute): RpcResult<'conversations.watchChat'> {
+    return { ...this.chat(route), before: null }
+  }
+
+  unwatch(route: FederatedRoute, connection: Connection): void {
+    connection.watching.delete(route.id)
+    if (!this.isOffline(route) && ![...this.connections()].some(each => each.watching.has(route.id))) {
+      void this.onRoute(route, 'conversations.unwatchChat', { id: route.remoteId }).catch(() => {})
+    }
+  }
+
+  async attach(route: FederatedRoute, params: RpcParsedParams<'sessions.attach'>, connection: Connection) {
+    this.observe(connection)
+    connection.attached.add(route.id)
+    const empty = { buffer: '', bufferStart: 0, endOffset: 0, exited: false }
+    if (this.isOffline(route)) return empty
+    try {
+      const attached = await this.onRoute(route, 'sessions.attach', { ...params, sessionId: this.routes.remoteSessionId(route) })
+      this.terminalOffsets.set(route.id, Math.max(this.terminalOffsets.get(route.id) ?? 0, attached.endOffset))
+      return attached
+    } catch (error) {
+      if (this.isOffline(route)) return empty
+      connection.attached.delete(route.id)
+      throw error
+    }
+  }
+
+  detach(route: FederatedRoute, connection: Connection): void {
+    connection.attached.delete(route.id)
+    if (!this.isOffline(route) && ![...this.connections()].some(each => each.attached.has(route.id))) {
+      void this.onRoute(route, 'sessions.detach', { sessionId: this.routes.remoteSessionId(route) }).catch(() => {})
+      this.terminalOffsets.delete(route.id)
+    }
+  }
+
+  private observe(connection: Connection): void {
+    if (this.observedConnections.has(connection)) return
+    this.observedConnections.add(connection)
+    connection.onClose(() => {
+      for (const id of connection.watching) {
+        const route = this.routes.get('conversation', id)
+        if (route) this.unwatch(route, connection)
+      }
+      for (const id of connection.attached) {
+        const route = this.routes.get('terminal', id)
+        if (route) this.detach(route, connection)
+      }
+    })
+  }
+
+  close(): void {
+    clearInterval(this.reconnect)
+    for (const id of this.clients.keys()) this.drop(id)
+    for (const [id, { page }] of this.chatWrites) {
+      this.routes.saveChat(id, page)
+      this.resetChatWrite(id)
+    }
+  }
+
+  emitTerminals(): void {
+    this.emit('terminals.changed', { terminals: [...this.nativeTerminals(), ...this.terminals({})] })
+  }
+
+  private admit(node: Node, spaceId: string): void {
+    if (node.allowedSpaces !== null && !node.allowedSpaces.includes(spaceId)) throw new Rejection('node-not-in-space')
+  }
+
+  private visible(routes: FederatedRoute[], scope: Scope): FederatedRoute[] {
+    const nodes = new Map(this.nodes.list().filter(isCoreNode).map(node => [node.id, node]))
+    return routes.filter(route => {
+      if ((scope.spaceId && route.spaceId !== scope.spaceId) || (scope.nodeId && route.nodeId !== scope.nodeId)) return false
+      const node = nodes.get(route.nodeId)
+      return !node || node.allowedSpaces === null || node.allowedSpaces.includes(route.spaceId)
+    })
+  }
+
+  private refresh(): void {
+    for (const node of this.nodes.list().filter(isCoreNode)) {
+      const client = this.client(node)
+      if (!client) continue
+      client.heartbeat()
+      void client.connect().catch(() => this.status(node, 'offline'))
+    }
+  }
+
+  private status(node: Node, status: Node['status']): void {
+    const current = this.nodes.list().find(entry => entry.id === node.id)
+    if (!current || current.status === status || JSON.stringify(current.transport) !== JSON.stringify(node.transport)) return
+    this.setStatus(current, status)
+    this.nodeChanged(node.id)
+  }
+
+  private client(node: RoutedNode): CoreNodeClient | undefined {
+    const token = this.token(node)
+    if (!token) return undefined
+    const existing = this.clients.get(node.id)
+    if (existing) return existing
+    const client = new CoreNodeClient(node.transport.url, token, online => {
+      if (this.clients.get(node.id) !== client) return
+      this.status(node, online ? (client.compatible ? 'online' : 'degraded') : 'offline')
+      if (online && client.compatible) void this.reconcile(node, client)
+      else this.pushOffline(node.id)
+    }, (method, params) => {
+      if (this.clients.get(node.id) === client) this.receive(node.id, method, params)
+    })
+    this.clients.set(node.id, client)
+    return client
+  }
+
+  private drop(id: string): void {
+    const client = this.clients.get(id)
+    this.clients.delete(id)
+    client?.close()
+    this.pushOffline(id)
+  }
+
+  private pushOffline(nodeId: string): void {
+    for (const conversation of this.conversations({ nodeId })) {
+      this.emit('conversations.changed', { conversation })
+    }
+    this.emitTerminals()
+  }
+
+  private emit<N extends RpcNotificationName>(name: N, params: RpcNotificationParams<N>, watching?: string, attached?: string): void {
+    for (const connection of this.connections()) {
+      if (connection.federated || (watching && !connection.watching.has(watching)) || (attached && !connection.attached.has(attached))) continue
+      connection.notify(name, params)
+    }
+  }
+
+  private async reconcile(node: RoutedNode, client: CoreNodeClient): Promise<void> {
+    const knownTerminals = this.visible(this.routes.all('terminal'), { nodeId: node.id })
+    const [conversations, terminals] = await Promise.all([
+      client.call('conversations.list', {}).catch(() => null),
+      client.call('terminals.list', {}).catch(() => null)
+    ])
+    if (this.clients.get(node.id) !== client || !client.compatible) return
+    if (terminals) this.syncTerminals(node.id, terminals, knownTerminals)
+    const byId = new Map(conversations?.map(conversation => [conversation.id, conversation]))
+    for (const route of this.visible(this.routes.all('conversation'), { nodeId: node.id })) {
+      const fresh = byId.get(route.remoteId)
+      if (fresh) this.saveConversation(node.id, route.spaceId, fresh)
+      if ([...this.connections()].some(connection => connection.watching.has(route.id))) {
+        void client.call('conversations.watchChat', { id: route.remoteId }).then(page => {
+          if (this.clients.get(node.id) !== client || !client.compatible) return
+          this.resetChatWrite(route.id)
+          this.routes.saveChat(route.id, page)
+          this.emit('conversations.chatReplay', { conversationId: route.id, ...page }, route.id)
+        }).catch(() => {})
+      }
+    }
+    for (const route of this.visible(this.routes.all('terminal'), { nodeId: node.id })) {
+      if (![...this.connections()].some(connection => connection.attached.has(route.id))) continue
+      const fromOffset = this.terminalOffsets.get(route.id)
+      const queued: TerminalChunk[] = []
+      this.terminalReplays.set(route.id, queued)
+      void client.call('sessions.attach', { sessionId: this.routes.remoteSessionId(route), fromOffset }).then(attached => {
+        if (this.clients.get(node.id) === client && client.compatible) this.terminalData(route.id, attached.buffer, attached.bufferStart)
+      }).catch(() => {}).finally(() => {
+        if (this.terminalReplays.get(route.id) !== queued) return
+        this.terminalReplays.delete(route.id)
+        for (const chunk of queued) this.terminalData(route.id, chunk.data, chunk.offset)
+      })
+    }
+  }
+
+  private syncTerminals(nodeId: string, terminals: Terminal[], known = this.visible(this.routes.all('terminal'), { nodeId })): void {
+    const byId = new Map(terminals.map(terminal => [terminal.id, terminal]))
+    for (const route of known) {
+      if (!this.routes.get('terminal', route.id)) continue
+      const fresh = byId.get(route.remoteId)
+      if (fresh) this.routes.remember('terminal', nodeId, route.spaceId, fresh)
+      else {
+        this.routes.forget(route)
+        this.terminalOffsets.delete(route.id)
+      }
+    }
+    this.emitTerminals()
+  }
+
+  private receive(nodeId: string, method: string, params: unknown): void {
+    if (method === 'conversations.changed') {
+      const changed = rpcNotifications['conversations.changed'].safeParse(params)
+      if (!changed.success) return
+      const existing = this.routes.remote('conversation', nodeId, changed.data.conversation.id)
+      if (existing) this.saveConversation(nodeId, existing.spaceId, changed.data.conversation)
+    }
+    if (method === 'conversations.deleted') {
+      const deleted = rpcNotifications['conversations.deleted'].safeParse(params)
+      if (!deleted.success) return
+      const existing = this.routes.remote('conversation', nodeId, deleted.data.id)
+      if (existing) this.forget(existing)
+    }
+    if (method === 'conversations.chatItems' || method === 'conversations.chatDelta') this.chatEvent(nodeId, method, params)
+    if (method === 'terminals.changed') {
+      const changed = rpcNotifications['terminals.changed'].safeParse(params)
+      if (changed.success) this.syncTerminals(nodeId, changed.data.terminals)
+    }
+    if (method === 'sessions.data') {
+      const data = rpcNotifications['sessions.data'].safeParse(params)
+      if (!data.success) return
+      const route = this.routes.terminalSession(nodeId, data.data.sessionId)
+      if (!route) return
+      const queued = this.terminalReplays.get(route.id)
+      if (queued) queued.push(data.data)
+      else this.terminalData(route.id, data.data.data, data.data.offset)
+    }
+    if (method === 'sessions.exit') {
+      const exit = rpcNotifications['sessions.exit'].safeParse(params)
+      if (!exit.success) return
+      const route = this.routes.terminalSession(nodeId, exit.data.sessionId)
+      if (route) this.emit(method, { sessionId: route.id, exitCode: exit.data.exitCode }, undefined, route.id)
+    }
+  }
+
+  private terminalData(id: string, data: string, offset: number): void {
+    const end = offset + data.length
+    const start = Math.max(offset, this.terminalOffsets.get(id) ?? offset)
+    if (end <= start) return
+    this.terminalOffsets.set(id, end)
+    this.emit('sessions.data', { sessionId: id, data: data.slice(start - offset), offset: start }, undefined, id)
+  }
+
+  private chat(route: FederatedRoute): RpcResult<'conversations.watchChat'> {
+    return this.chatWrites.get(route.id)?.page ?? this.routes.chat(route)
+  }
+
+  private resetChatWrite(id: string): void {
+    clearTimeout(this.chatWrites.get(id)?.timer)
+    this.chatWrites.delete(id)
+  }
+
+  private chatEvent(nodeId: string, method: 'conversations.chatItems' | 'conversations.chatDelta', params: unknown): void {
+    if (method === 'conversations.chatItems') {
+      const items = rpcNotifications[method].safeParse(params)
+      if (!items.success) return
+      const route = this.routes.remote('conversation', nodeId, items.data.conversationId)
+      if (!route) return
+      const page = this.chat(route)
+      const itemKey = (item: ChatItem) => JSON.stringify([item.stageId, item.id])
+      const merged = new Map(page.items.map(item => [itemKey(item), item]))
+      for (const item of items.data.items) {
+        const key = itemKey(item)
+        if ((merged.get(key)?.revision ?? -1) <= item.revision) merged.set(key, item)
+      }
+      page.items = [...merged.values()]
+      this.emit(method, { ...items.data, conversationId: route.id }, route.id)
+      this.queueChat(route.id, page)
+    } else {
+      const delta = rpcNotifications[method].safeParse(params)
+      if (!delta.success) return
+      const route = this.routes.remote('conversation', nodeId, delta.data.conversationId)
+      if (!route) return
+      const page = this.chat(route)
+      const { itemId, stageId, append } = delta.data
+      page.items = page.items.map(item => item.id === itemId && (!stageId || item.stageId === stageId) &&
+        (item.kind === 'assistant' || item.kind === 'reasoning') ? { ...item, text: item.text + append } : item)
+      this.emit(method, { ...delta.data, conversationId: route.id }, route.id)
+      this.queueChat(route.id, page)
+    }
+  }
+
+  private queueChat(id: string, page: RpcResult<'conversations.watchChat'>): void {
+    const queued = this.chatWrites.get(id)
+    if (queued) queued.page = page
+    else {
+      const timer = setTimeout(() => {
+        const pending = this.chatWrites.get(id)
+        if (pending) this.routes.saveChat(id, pending.page)
+        this.resetChatWrite(id)
+      }, 200)
+      timer.unref()
+      this.chatWrites.set(id, { page, timer })
+    }
+  }
+}

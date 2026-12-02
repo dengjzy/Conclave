@@ -116,6 +116,7 @@ it('requires a valid workspace filter for collection RPCs', () => {
 it('serializes a repeatable start tied to the matter and workflow', () => {
   const start = { matterId: id, spaceId: 'lab', workflowId: 'review', requestId: 'first-start' }
   expect(rpcSchemas['runs.start'].params.parse(start)).toEqual(start)
+  expect(rpcSchemas['runs.start'].params.parse({ ...start, targetNodeId: 'ssh-worker-1' }).targetNodeId).toBe('ssh-worker-1')
   expect(rpcSchemas['runs.start'].params.safeParse({ ...start, requestId: '' }).success).toBe(false)
   expect(rpcSchemas['runs.start'].params.safeParse({ ...start, matterId: 'missing' }).success).toBe(false)
   expect(rpcSchemas['runs.start'].params.safeParse({ ...start, workflowId: '../review' }).success).toBe(false)

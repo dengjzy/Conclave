@@ -636,7 +636,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string; spaceId?: string; mcpServers?: readonly string[] | null; readOnly?: boolean; referencePaths?: readonly string[] } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string | null; spaceId?: string; mcpServers?: readonly string[] | null; readOnly?: boolean; referencePaths?: readonly string[] } = {},
     id: string = randomUUID()
   ): Promise<Conversation> {
     this.deletion.requireWritable(id)
@@ -672,7 +672,7 @@ export class ConversationService {
       spaceId: workflowSpace.id, preferredAccount: workflowSpace.agentAccounts[agent] ?? null,
       modelProvider: workflowSpace.modelProvider, mcpServers: workflowSpace.mcpServers
     } : this.workbenches?.defaultsFor(start.spaceId, agent)
-    const effectiveModelProvider = start.modelProvider ?? spaceDefaults?.modelProvider ?? undefined
+    const effectiveModelProvider = start.modelProvider === null ? undefined : start.modelProvider ?? spaceDefaults?.modelProvider ?? undefined
     const effectiveMcpServers = start.mcpServers !== undefined
       ? start.mcpServers
       : (spaceDefaults?.mcpServers !== null && spaceDefaults?.mcpServers !== undefined ? spaceDefaults.mcpServers : undefined)

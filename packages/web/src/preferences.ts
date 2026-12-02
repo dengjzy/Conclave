@@ -89,6 +89,8 @@ const Preferences = z.object({
   // The model each agent does small jobs with (helpers, titles, commit messages), where
   // the user picked one; otherwise its cheapest.
   quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // Preferred board vs dense list layout on the workspace home.
+  matterView: z.enum(['board', 'list']).catch('board'),
   // Currently active workbench space ID (work, side-project, or default).
   activeSpaceId: z.string().min(1).max(64).catch('default')
 })

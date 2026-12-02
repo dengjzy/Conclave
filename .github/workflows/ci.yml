@@ -28,6 +28,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --config.registry=https://registry.npmjs.org/
       - run: pnpm build
+      - name: Pack and start a Linux node without compilers
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/conclave-node-linux-x64.tar.gz"
+          node ./bin/conclave.mjs node-pack --out "$archive"
+          node ./bin/conclave.mjs zero-gcc "$archive" | tee "$RUNNER_TEMP/zero-gcc.log"
+      - name: Verify federation over real Core and Daemon processes
+        run: node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs "$RUNNER_TEMP/federation-rpc-evidence"
       - name: Recover an accepted worker job and streaming chat across a core restart
         run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-reconnect.mjs "$RUNNER_TEMP/reconnect-evidence"
       - name: Deliver peer artifacts through agent MCP processes
@@ -39,8 +47,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/conclave-venv"
           "$RUNNER_TEMP/conclave-venv/bin/pip" install playwright==1.60.0
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
-      - name: Exercise the v19 workbench against an isolated core and daemon
+      - name: Exercise the workspace shell on desktop and mobile
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workspace-shell.py --out "$RUNNER_TEMP/shell-evidence"'
+      - name: Exercise workspace drawer, Gate, Peer Bus and persistent space configuration
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workflow-web.py --out "$RUNNER_TEMP/web-evidence"'
+      - name: Exercise pairing, remote PTY and Pi, project imports and space isolation
+        run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Save journey evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -50,10 +62,32 @@ jobs:
             ${{ runner.temp }}/reconnect-evidence/reconnect.json
             ${{ runner.temp }}/peer-evidence/peer-run.json
             ${{ runner.temp }}/servo-evidence/servo-results.json
+            ${{ runner.temp }}/shell-evidence/doctor.json
+            ${{ runner.temp }}/shell-evidence/failure.txt
+            ${{ runner.temp }}/shell-evidence/result.json
+            ${{ runner.temp }}/shell-evidence/browser-errors.json
+            ${{ runner.temp }}/shell-evidence/db-and-git-snapshot.json
+            ${{ runner.temp }}/shell-evidence/*.png
+            ${{ runner.temp }}/web-evidence/git-diff.patch
+            ${{ runner.temp }}/web-evidence/doctor.json
+            ${{ runner.temp }}/web-evidence/failure.txt
             ${{ runner.temp }}/web-evidence/result.json
             ${{ runner.temp }}/web-evidence/browser-errors.json
             ${{ runner.temp }}/web-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/web-evidence/*.png
+            ${{ runner.temp }}/zero-gcc.log
+            ${{ runner.temp }}/federation-rpc-evidence/rpc-result.json
+            ${{ runner.temp }}/federation-rpc-evidence/provider-requests.json
+            ${{ runner.temp }}/federation-rpc-evidence/*/doctor.json
+            ${{ runner.temp }}/federation-rpc-evidence/*/db-and-git-snapshot.json
+            ${{ runner.temp }}/federation-web-evidence/browser-errors.json
+            ${{ runner.temp }}/federation-web-evidence/browser-result.json
+            ${{ runner.temp }}/federation-web-evidence/failure.txt
+            ${{ runner.temp }}/federation-web-evidence/provider-requests.json
+            ${{ runner.temp }}/federation-web-evidence/readback.json
+            ${{ runner.temp }}/federation-web-evidence/*/doctor.json
+            ${{ runner.temp }}/federation-web-evidence/*/db-and-git-snapshot.json
+            ${{ runner.temp }}/federation-web-evidence/*.png
 
   check:
     name: ${{ matrix.name }}

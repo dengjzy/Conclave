@@ -72,11 +72,15 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 ## 2. 空间、事项与工作流
 
-客户端与 core 一起升级至协议 19。客户端严格核对握手版本，daemon 仍使用协议 3。空间配置、阶段和自定义字段经 `workbenchesV2.*` 保存。侧栏切换空间后按空间 ID 重新加载事项、资源、工作流和节点，自由会话沿用 `conversations.space_id`。默认首页展示当前阶段的事项看板和节点健康状态。选择事项可编辑字段、触发工作流、操作 Gate、查看产物或打开步骤会话。自由会话支持分屏、归档和搜索。
+客户端与 core 一起升级至协议 19。客户端严格核对握手版本，daemon 仍使用协议 3。空间配置、阶段和自定义字段经 `workbenchesV2.*` 保存。顶栏切换空间后按空间 ID 重新加载事项、资源、工作流和节点，自由会话沿用 `conversations.space_id`。顶栏提供事项、自由会话、节点与运行三个入口。默认看板按工作台阶段分列，可筛选待审批事项并直接批准当前 Gate。选择事项可编辑字段、启动工作流、查看产物或打开步骤会话。自由会话视图独立显示会话列表，支持分屏、归档和搜索。
+
+顶栏节点菜单通过 `workbenchesV2.save` 保存工作台默认节点。节点与运行视图和上下文配置抽屉共用节点与租约管理表单。声明 `node-connection-test` 能力的 core 通过 `nodes.testConnection` 测试连接并保存结果。多节点工作流保留各分支的宿主（包括 Local）。单节点工作流可在启动时指定本次执行节点。运行队列订阅 `runs.changed`，租约进入待核查或被放行时也会刷新。工具胶囊提供终端、文件、端口、调度、防休眠、额度和全局设置入口。
 
 `WorkflowCatalog` 持久化空间、Matter、Resource 和工作流定义。`runs.start` 按请求 ID 去重，保存不可变的工作流快照。RunEngine 调度 agent、parallel、exec 和 gate 步骤。每次尝试独立保存 StepRun、执行节点、租约、会话和具名输出。审批保存输入摘要，后续执行使用同一版本。Peer Bus 经 MCP 在步骤之间投递消息。前端收到 `runs.changed` 后按 Run 读取最新步骤与投递状态。
 
-设置中可管理节点、共享或独占租约、数据库连接器、工作流和触发器。数据库资源可指定 MCP 服务、只读规则或同步命令。手动、定时与文件监听触发器使用同一运行引擎。用量预测、社区重置公告和预约仍由原有用量与排程服务负责。
+顶栏齿轮、工作台切换菜单、看板和节点菜单打开当前空间的 `WorkspaceDrawer`。工作流与节点页可编辑并行分支的节点和 Agent、Peer Bus、Gate 与触发器。阶段与字段页和新建工作台向导共享表单。支持 `workbench-stage-semantics` 的 core 会保存阶段的可选 `semantic`（pending、running、review、done、custom）。支持 `workflow-completion-stage` 的 core 识别工作流的可选 `onSuccessStage`，运行成功后按执行快照将事项移入该阶段。旧工作流和旧空间的可选字段可以缺省。
+
+资源与数据库页管理本空间的目录、数据库 URI、节点、MCP 服务与只读规则。手动、定时与文件监听触发器使用同一运行引擎。工具胶囊的齿轮、Ctrl+, 和抽屉的全局偏好入口打开全局设置。Agent、账号、模型商、MCP、Skills、插件、权限、并发、会话命令与导入、外观和调试都在全局配置。用量预测、社区重置公告和预约由用量与排程服务负责。
 
 ### 从协议 18 升级
 
@@ -463,6 +467,14 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 节点传输、租约和不可变产物由 core 管理。HTTP Worker 把实例 ID、已接单 UUID 和关闭墓碑写入独立 SQLite 库。端点通过 `X-Conclave-Worker-Instance` 核对请求实例。启动方式为 `node --import tsx packages/core/src/mesh-worker-main.ts --node <node.json> --directory <worker-state>`，认证使用 `CONCLAVE_NODE_TOKEN`。工作流 Agent 的进程和 PTY 仍由 daemon 托管。启用 Peer Bus 后，MCP 工具绑定到具体 Run、StepRun、会话及 peerId。Outbox 按收件方串行投递，聊天日志中的 stage 和消息 ref 用于重连对账。
 
-SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon 通过固定的远端启动程序传入节点配置的工作目录和命令参数。在远端 Agent 中使用 Core MCP，需要远端能访问启动参数中的 MCP 文件、`core.json` 和其中的 RPC 地址。作为会话项目的路径需要在 Core 和宿主上均可见。Git 工作树由 core 在本机分配。使用本机 Agent 访问 SSH 台架时，只需在节点上部署台架服务。Servo 的只读工具与参数配置见[台架样板](../templates/nodes/servo-gui.json)。
+SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon 通过固定的远端启动程序传入节点配置的工作目录和命令参数。在远端 Agent 中使用 Core MCP，需要远端能访问启动参数中的 MCP 文件、`core.json` 和其中的 RPC 地址。作为会话项目的路径需要在 Core 和宿主上均可见。Git 工作树由 core 在本机分配。使用本机 Agent 访问远程台架服务时，只需在节点上部署对应服务。按参数过滤只读工具的配置见[远程节点样板](../templates/nodes/servo-gui.json)。
 
-浏览器、Peer、Servo 与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。
+### Core 联邦节点
+
+`core-node-federation` 在协议 19 上附加 `core` 传输及节点作用域。主 Core 的 `CoreNodeClient` 通过 Bearer 认证访问副 Core 的 WebSocket 和 `/health`。`nodes.inspect` 同时核对协议、CLI 环境、daemon 和实起 PTY，以及副节点的模型路线。`sshTarget` 记录部署位置，连接走配置的 HTTP(S) 或 WS(S) 地址。Ubuntu 服务可绑定环回地址，由 SSH 本地转发提供入口。配对 Token 保存在主节点的 `credentials.json`，模型 API Key 由副节点自己的凭据库落盘。节点 RPC 仅返回凭据配置状态。
+
+自由会话和交互终端在主 Core 的 `federated_routes` 表保存公开 ID、节点、远端 ID 和所属工作台空间。进程与原生会话存档仍由副节点托管。主 Core 重连后用远端快照更新映射，恢复聊天订阅和终端数据流。副节点离线时，客户端仍可查看已缓存的聊天页。跨节点移交在同一工作台空间创建目标会话，通过首条消息发送近期上下文与备注。节点页按副节点属地目录分组外部会话，导入和增量同步也在副节点执行。工作流的 SSH 执行和 HTTP Worker 继续使用各自的传输。
+
+Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解压自检、用户服务和配对命令见 [工作台与节点](WORKBENCH-NODES.md)。
+
+浏览器、Peer、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。

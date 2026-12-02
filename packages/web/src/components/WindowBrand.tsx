@@ -8,8 +8,7 @@ export function toggleSidebar(): void {
   setPreference('sidebarHidden', !usePreferences.getState().sidebarHidden)
 }
 
-// Keep the sidebar switch in place whether the sidebar is shown or hidden.
-export function WindowBrand() {
+export function ConversationSidebarToggle() {
   const hidden = usePreferences((s) => s.sidebarHidden)
 
   useEffect(() => {
@@ -26,19 +25,15 @@ export function WindowBrand() {
 
   const label = hidden ? t('WindowBrand.expandSidebar') : t('WindowBrand.collapseSidebar')
   return (
-    <div className="window-brand">
-      <span className="window-brand-name">Conclave</span>
-      <button
-        type="button"
-        className="icon-button window-brand-toggle"
-        aria-label={label}
-        aria-pressed={!hidden}
-        data-tooltip={`${label}（${PRIMARY_KEY_LABEL}B）`}
-        data-tooltip-align="start"
-        onClick={toggleSidebar}
-      >
-        <SidebarIcon />
-      </button>
-    </div>
+    <button
+      type="button"
+      className="icon-button topbar-sidebar-toggle"
+      aria-label={label}
+      aria-pressed={!hidden}
+      title={`${label} (${PRIMARY_KEY_LABEL}B)`}
+      onClick={toggleSidebar}
+    >
+      <SidebarIcon />
+    </button>
   )
 }

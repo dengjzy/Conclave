@@ -1,0 +1,85 @@
+.workspace-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(720px, 100vw);
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--border-2);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+.workspace-drawer[open] { animation: workspace-slide-in var(--duration-normal) var(--ease-standard); }
+.workspace-drawer::backdrop {
+  background: color-mix(in srgb, var(--bg) 46%, var(--fill-2));
+  backdrop-filter: saturate(0.8);
+}
+.workspace-drawer-frame { height: 100%; display: flex; flex-direction: column; min-width: 0; }
+.workspace-drawer-header {
+  flex: none;
+  padding: var(--space-5) var(--space-6) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.workspace-drawer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.workspace-drawer-heading h2 { font-size: 1.125rem; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+.workspace-title-dot { font-family: var(--mono); }
+.workspace-drawer-close { flex: none; }
+.workspace-drawer-close kbd { font: inherit; color: var(--text-3); }
+.workspace-drawer-navigation, .workspace-drawer-navigation [role=tablist] { display: inline-flex; align-items: stretch; }
+.workspace-drawer-navigation {
+  max-width: 100%;
+  padding: calc(var(--space-1) / 2);
+  background: var(--fill-2);
+  border-radius: var(--radius);
+}
+.workspace-drawer-navigation button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
+  background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-muted);
+  padding: var(--space-2) var(--space-3); font: inherit; font-size: 0.875rem; line-height: 1.2; cursor: pointer;
+}
+.workspace-drawer-navigation button:hover { color: var(--text); }
+.workspace-drawer-navigation [aria-selected=true] { color: var(--text); font-weight: 600; background: var(--surface); box-shadow: var(--shadow); }
+.workspace-drawer-navigation svg { width: 0.85em; height: 0.85em; flex: none; }
+.workspace-drawer-content {
+  flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--space-5) var(--space-6) max(var(--space-6), env(safe-area-inset-bottom));
+}
+.workspace-drawer-content .workflow-settings-group {
+  padding: var(--space-4); margin: 0 0 var(--space-5);
+  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+}
+.workspace-drawer-content .workflow-settings-group > header h3 { margin: 0; }
+.workspace-drawer-content .workflow-settings-group > header { margin-bottom: var(--space-3); }
+.workspace-drawer-content .workflow-settings-group > header > button {
+  color: var(--accent); background: transparent; border-color: transparent; padding-inline: var(--space-2);
+}
+.workspace-drawer-content .workbench-form footer { bottom: calc(-1 * var(--space-6)); align-items: center; }
+.workspace-drawer-content .workbench-form footer [role=status] { color: var(--text-muted); }
+.workbench-form .workbench-delete { color: var(--danger); margin-inline-end: auto; }
+.workspace-drawer-error { margin: var(--space-2) var(--space-6); color: var(--danger); overflow-wrap: anywhere; }
+.workbench-builder-row:has(.workbench-stage-semantic) { grid-template-columns: minmax(0, 1fr) minmax(80px, 0.4fr) auto; }
+.workbench-row-actions[draggable=true] { cursor: grab; }
+.board-config-footer { margin-block-start: var(--space-6); }
+.board-config-footer .link-button { color: var(--text-muted); }
+@keyframes workspace-slide-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .workspace-drawer[open] { animation: none; } }
+@media (max-width: 540px) {
+  .workspace-drawer { border: 0; }
+  .workspace-drawer-header, .workspace-drawer-content { padding-inline: var(--space-3); }
+  .workspace-drawer-navigation { display: flex; }
+  .workspace-drawer-navigation [role=tablist] { flex: 3; }
+  .workspace-drawer-navigation button { flex: 1; padding-inline: var(--space-1); font-size: 0.8125rem; }
+  .workspace-drawer-content .workflow-settings-group { padding: var(--space-3); }
+  .workspace-drawer-close kbd { display: none; }
+}

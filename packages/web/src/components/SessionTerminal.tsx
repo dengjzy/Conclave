@@ -10,7 +10,7 @@ type Picked = { x: number; y: number }
 
 // selectionAction: shown by a passage just selected with the mouse, until it is cleared, the view
 // scrolls or the user types; dismiss puts it away.
-export function SessionTerminal({ sessionId, selectionAction }: { sessionId: string; selectionAction?: (dismiss: () => void) => ReactNode }) {
+export function SessionTerminal({ sessionId, selectionAction, readOnly = false }: { sessionId: string; selectionAction?: (dismiss: () => void) => ReactNode; readOnly?: boolean }) {
   const container = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const rpc = useCore((s) => s.rpc)
@@ -22,7 +22,7 @@ export function SessionTerminal({ sessionId, selectionAction }: { sessionId: str
     if (!element || !rpc) {
       return
     }
-    const surface = createTerminalSurface(element, rpc, sessionId)
+    const surface = createTerminalSurface(element, rpc, sessionId, readOnly)
     const { term, sendSize } = surface
     // Opened by the user, so keystrokes should reach the shell at once.
     term.focus()
@@ -61,7 +61,7 @@ export function SessionTerminal({ sessionId, selectionAction }: { sessionId: str
           term.write(t('SessionTerminal.2mSessionEnded0m'))
           return
         }
-        sendSize()
+        if (!readOnly) sendSize()
       })
       .catch((error: unknown) => {
         term.write(t('SessionTerminal.cannotConnectToSession', { value1: error instanceof Error ? error.message : String(error) }))
@@ -69,7 +69,7 @@ export function SessionTerminal({ sessionId, selectionAction }: { sessionId: str
 
     const input = term.onData((data) => {
       setPicked(null)
-      void rpc.call('sessions.write', { sessionId, data }).catch(ignore)
+      if (!readOnly) void rpc.call('sessions.write', { sessionId, data }).catch(ignore)
     })
     // Read once the mouse is up, when xterm has settled the selection; a click that cleared it shows nothing.
     const released = (event: MouseEvent) => {
@@ -94,7 +94,7 @@ export function SessionTerminal({ sessionId, selectionAction }: { sessionId: str
       surface.dispose()
       void rpc.call('sessions.detach', { sessionId }).catch(ignore)
     }
-  }, [rpc, sessionId])
+  }, [rpc, sessionId, readOnly])
 
   // FitAddon sizes rows from the host's box and ignores its padding, so the
   // padding and background live on a frame around a padding-free host.

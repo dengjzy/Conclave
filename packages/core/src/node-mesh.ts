@@ -38,7 +38,7 @@ export type MeshCommand = {
   inputDigests: Record<string, string>
   verifiedInputs?: Array<{ path: string; digest: string }>
 }
-type Options = { credential?: (key: string) => string | undefined }
+type Options = { credential?: (key: string) => string | undefined; runChanged?: (runId: string) => void }
 const running: MeshReceipt = { status: 'running', outputs: [] }
 const uncertain: MeshReceipt = { status: 'waiting_verification', outputs: [] }
 
@@ -48,7 +48,7 @@ export class NodeMesh extends NodeRegistry {
     private readonly home: string,
     private readonly options: Options = {}
   ) {
-    super(db)
+    super(db, options.runChanged)
   }
 
   private authorizedAgent(binding: WorkflowMcpBinding) {
@@ -178,6 +178,32 @@ export class NodeMesh extends NodeRegistry {
       redirect: 'error'
     })
   }
+  async testConnection(id: string): Promise<Node> {
+    const node = this.get(id)
+    let status: Node['status'] = 'online'
+    try {
+      if (node.transport.kind === 'http') {
+        const response = await this.request(node, 'health')
+        if (!response.ok || !WorkerIdentity.safeParse(await response.json().catch(() => null)).success) status = 'degraded'
+      } else if (node.transport.kind !== 'local') {
+        await commandBytes(node, ['true'], '', 10_000)
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'node-credential-unavailable') throw error
+      status = 'offline'
+    }
+    this.setConnectionStatus(node, status)
+    return this.get(id)
+  }
+
+  setConnectionStatus(node: Node, status: Node['status']): void {
+    // A probe of the old address may finish after an operator edits the node.
+    const now = Date.now()
+    const result = this.db.prepare(`UPDATE nodes SET status=?, last_seen_at=CASE WHEN ?='offline' THEN last_seen_at ELSE ? END,
+      updated_at=? WHERE id=? AND transport_json=?`).run(status, status, now, now, node.id, JSON.stringify(node.transport))
+    if (!result.changes) throw new Rejection('node-changed')
+  }
+
   async execute(stepRunId: string, invocation: MeshCommand): Promise<MeshReceipt> {
     const node = this.get(invocation.nodeId)
     this.admit(node, String(this.step(stepRunId).space_id))
@@ -377,11 +403,7 @@ export class NodeMesh extends NodeRegistry {
         )
       } else return false
       if (!idleProbeMatches(probe.requiredEquals, body)) return false
-      return runInTransaction(this.db, () => {
-        if (this.lease(id).status !== 'unverified') return false
-        this.forceReleaseLease(id, 'external-job-closed-and-node-idle')
-        return true
-      })
+      return this.forceReleaseLease(id, 'external-job-closed-and-node-idle', true)
     } catch {
       return false
     }

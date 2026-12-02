@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { connectRpc } from '../../../../packages/protocol/src/client.ts'
+import { providerName } from './fixtures/federation-model.mjs'
+import { externalFile, externalSession, otherSpace, remoteNode, runWithFederation, saveOtherSpace, writeJson } from './fixtures/federation-sandbox.mjs'
+
+const evidence = path.resolve(process.argv[2] ?? await mkdtemp(path.join(os.tmpdir(), 'conclave-federation-web-')))
+const python = process.argv[3] ?? 'python3'
+const driver = fileURLToPath(new URL('./federation-web.py', import.meta.url))
+const prompt = 'Verify the Ubuntu federated workbench'
+const followup = 'Confirm our second remote turn'
+const handoff = 'Continue the verified Ubuntu session locally'
+const json = async (pathname) => JSON.parse(await readFile(pathname, 'utf8'))
+let ids
+
+await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) => {
+  const primary = await connectRpc(a.wsUrl)
+  const secondary = await connectRpc(b.wsUrl)
+  try {
+    await saveOtherSpace(primary)
+    // Fixture setup stays on the secondary. The browser pairs it and only connects to the primary.
+    const provider = await secondary.call('modelProviders.save', endpoint.provider)
+    const terminalProof = path.join(b.sampleRepo, 'federation-terminal-proof.txt')
+    const config = {
+      url: a.url, primaryPort: a.port, otherSpace: otherSpace.name, remoteNode, externalSession, externalProject,
+      remote: { url: new URL(b.url).origin, token: b.token }, providerName, terminalProof, prompt, followup, handoff,
+      externalTranscript: externalFile(b, 'fixture')
+    }
+    await new Promise((resolve, reject) => {
+      const process = spawn(python, [driver, '--out', evidence], { stdio: ['pipe', 'inherit', 'inherit'] })
+      process.once('error', reject)
+      process.stdin.once('error', reject)
+      process.once('exit', (code, signal) => {
+        if (code === 0) resolve()
+        else reject(new Error(`Playwright journey exited with ${code ?? signal}`))
+      })
+      process.stdin.end(JSON.stringify(config))
+    })
+    assert.equal((await readFile(terminalProof, 'utf8')).trim(), 'FEDERATION-42')
+    const nodes = await primary.call('nodes.list', { spaceId: 'default' })
+    const paired = nodes.find((node) => node.label === remoteNode)
+    assert.ok(paired?.hasCredential)
+    assert.ok(!(await primary.call('nodes.list', { spaceId: otherSpace.id })).some((node) => node.id === paired.id))
+    const scope = { nodeId: paired.id, spaceId: 'default' }
+    const conversations = await primary.call('conversations.list', scope)
+    const session = (await primary.call('sessionImports.list', scope)).sessions.find((item) => item.sessionId === externalSession.id)
+    assert.equal(session.status, 'imported')
+    const imported = conversations.find(({ id }) => id === session.conversationId)
+    const draft = conversations.find((conversation) => conversation.modelProvider === provider.id)
+    assert.ok(imported?.remoteId && draft?.remoteId)
+    const transcript = await primary.call('conversations.watchChat', { id: draft.id })
+    for (const text of [prompt, followup]) {
+      assert.ok(transcript.items.some((item) => item.kind === 'assistant' && item.text === 'Remote Pi: ' + text))
+      assert.ok(endpoint.requests.some((request) => request.stream && request.prompt === text))
+    }
+    const importedChat = await primary.call('conversations.watchChat', { id: imported.id })
+    assert.ok(importedChat.items.some((item) => item.kind === 'assistant' && item.text === externalSession.update))
+    const local = (await primary.call('conversations.list', { nodeId: 'local', spaceId: 'default' })).find((item) => item.agent === 'pi')
+    assert.ok(local?.id)
+    const localTranscript = await primary.call('conversations.watchChat', { id: local.id })
+    assert.ok(localTranscript.items.some((item) => item.kind === 'assistant' && item.text.includes(handoff) && item.text.includes(followup)))
+    assert.ok(!(await primary.call('conversations.list', { spaceId: otherSpace.id })).some(({ id }) => id === draft.id || id === imported.id))
+    const terminals = await primary.call('terminals.list', scope)
+    const terminal = terminals.find((item) => item.nodeId === paired.id)
+    assert.ok(terminal?.remoteId)
+    const remoteTerminal = (await secondary.call('terminals.list', {})).find(({ id }) => id === terminal.remoteId)
+    assert.ok(remoteTerminal)
+    ids = {
+      nodeId: paired.id, providerId: provider.id, importedId: imported.remoteId, chatId: draft.remoteId,
+      terminalId: remoteTerminal.id, terminalSession: remoteTerminal.sessionId, handoffId: local.id
+    }
+  } finally {
+    primary.close()
+    secondary.close()
+  }
+})
+
+const primary = await json(path.join(evidence, 'primary', 'db-and-git-snapshot.json'))
+const secondary = await json(path.join(evidence, 'secondary', 'db-and-git-snapshot.json'))
+assert.ok(primary.database.tables.federated_routes.rows.some((row) => JSON.stringify(row).includes(ids.chatId)))
+assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === ids.handoffId))
+assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === ids.chatId))
+assert.ok(secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === ids.importedId))
+assert.ok(secondary.database.tables.terminals.rows.some((row) => row.id === ids.terminalId))
+assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === ids.terminalSession && session.io === 'pty' && !session.exited))
+await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...ids })
+console.log('federation-web: passed · two live cores · pairing · directory import and sync · xterm · Pi route and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)

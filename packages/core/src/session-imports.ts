@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { AGENT_KINDS, type AgentKind, type Conversation, type ExternalSession, type ExternalSessionRef } from '@conclave/protocol'
+import { AGENT_KINDS, spaceIdOf, type AgentKind, type Conversation, type ExternalSession, type ExternalSessionRef } from '@conclave/protocol'
 import type { Transcript, TranscriptSource, TranscriptSummary } from './agent-transcripts'
 import { adapterOf } from './agents'
 import type { ConversationService } from './conversation-service'
@@ -68,8 +68,8 @@ export class SessionImports {
   }
 
   // One at a time: two imports of the same session must not both make a conversation.
-  import(refs: readonly ExternalSessionRef[]): Promise<Conversation[]> {
-    const run = this.queue.catch(() => {}).then(() => this.importNow(refs))
+  import(refs: readonly ExternalSessionRef[], spaceId?: string): Promise<Conversation[]> {
+    const run = this.queue.catch(() => {}).then(() => this.importNow(refs, spaceId))
     this.queue = run
     return run
   }
@@ -136,7 +136,7 @@ export class SessionImports {
     }
   }
 
-  private async importNow(refs: readonly ExternalSessionRef[]): Promise<Conversation[]> {
+  private async importNow(refs: readonly ExternalSessionRef[], spaceId?: string): Promise<Conversation[]> {
     const found = await this.scan()
     const done: Conversation[] = []
     for (const ref of refs) {
@@ -147,11 +147,12 @@ export class SessionImports {
       if (!summary || !origin) throw new Rejection('session-not-found', '找不到这个会话')
       if (!(await isDirectory(summary.cwd))) throw new Rejection('invalid-workspace', `会话所在的目录已不存在：${summary.cwd}`)
       const record = this.imports().get(`${summary.agent}:${summary.sessionId}`)
+      if (record && spaceId && spaceIdOf(this.conversations.get(record.conversationId)) !== spaceId) throw new Rejection('space-mismatch')
       const transcript = await origin.transcripts.read(summary.file)
       const through = transcript.entries.reduce((max, entry) => Math.max(max, entry.at), record?.importedThrough ?? 0)
       let conversation: Conversation
       if (!record) {
-        const created = await this.conversations.create(summary.agent, [summary.cwd], undefined, { deferStart: true })
+        const created = await this.conversations.create(summary.agent, [summary.cwd], undefined, { deferStart: true, spaceId })
         conversation = this.conversations.importStage(created.id, summary.agent, summary.sessionId, transcript, { text: summary.title, locked: summary.named })
       } else {
         const added = this.since(transcript, record)

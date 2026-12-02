@@ -1,7 +1,7 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
-import { closeConversationDraft, perform, selectConversation, setSettingsOpen, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
+import { AGENT_KINDS, agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
+import { closeConversationDraft, perform, selectConversation, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
@@ -30,8 +30,9 @@ import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-draft
 import { agentCatalogScope } from '../agent-models'
 import { catalogKey, providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
+import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeProviders } from '../workspace-nodes'
 
-function ResumableDraftHint({ sessions, projectPaths }: { sessions: readonly ExternalSession[] | null; projectPaths: readonly string[] }) {
+function ResumableDraftHint({ sessions, projectPaths, nodeId }: { sessions: readonly ExternalSession[] | null; projectPaths: readonly string[]; nodeId?: string }) {
   if (!sessions) return null
   const matched = sessions.filter((s) => s.status === 'new' && s.problem === null && (projectPaths.length === 0 || projectPaths.some((p) => p === s.cwd || s.cwd.startsWith(p + '/') || p.startsWith(s.cwd + '/'))))
   const target = matched[0] ?? (projectPaths.length === 0 ? sessions.find((s) => s.status === 'new' && s.problem === null) : null)
@@ -39,10 +40,10 @@ function ResumableDraftHint({ sessions, projectPaths }: { sessions: readonly Ext
   return (
     <div className="conversation-draft-resumable-hint">
       <span className="muted">{t('ResumableSessions.title')}：</span>
-      <button type="button" className="link-button" onClick={() => void resumeSession(target)}>
+      <button type="button" className="link-button" onClick={() => void resumeSession(target, nodeId)}>
         {target.title || target.sessionId}（{agentLabel(target.agent)}）
       </button>
-      <button type="button" className="link-button muted" onClick={() => setSettingsOpen(true, 'session-import')}>
+      <button type="button" className="link-button muted" onClick={() => showProjectSessions(nodeId)}>
         {t('ResumableSessions.viewAll')}
       </button>
     </div>
@@ -54,18 +55,29 @@ function ResumableDraftHint({ sessions, projectPaths }: { sessions: readonly Ext
 // Opened on an inbox issue, it looks into that issue: the agent reads it first, in a mode that only
 // reads and plans unless another is picked, and the message is what the user adds, if anything.
 export function ConversationDraft() {
-  const installed = useInstalledAgents()
-  const recommendation = useRecommendation(installed)
+  const localAgents = useInstalledAgents()
   const from = useCore((s) => s.conversationDraftFrom)
+  const target = useCore(s => s.conversationDraftTarget)
   const { space } = useActiveSpace()
+  const nodes = useCoreNodes(false).filter(node => node.supportsAgentHost)
+  const [nodeId, setNodeId] = useState(target?.nodeId ?? 'local')
+  const remote = nodeId === 'local' ? undefined : nodeId
+  const node = nodes.find(entry => entry.id === nodeId)
+  const { inspection } = useNodeInspection(remote)
+  const remoteEnvironment = inspection?.core?.environment
+  const installed = remote && remoteEnvironment ? AGENT_KINDS.filter(kind => remoteEnvironment.checks.some(check => check.tool === kind && check.status !== 'missing')) : remote ? AGENT_KINDS : localAgents
+  const recommendation = useRecommendation(localAgents)
   const initial = from?.configuration
   const composerId = from?.key ?? `new-conversation:${space.id}`
   const defaultAgentKind = initial?.agent ?? space.defaultAgent ?? defaultAgent(Object.values(useCore.getState().conversations).filter(item => (item.spaceId ?? 'default') === space.id))
-  const [agent, setAgent] = useState<AgentKind | null>(() => defaultAgentKind ?? null)
+  const [pickedAgent, setAgent] = useState<AgentKind | null>(() => target?.agent ?? defaultAgentKind ?? null)
+  const agent = remote && (!pickedAgent || !installed.includes(pickedAgent)) ? installed[0] ?? null : pickedAgent
   // Asked for again while the page is open (another project's ＋), it takes the new ones.
   const requested = useCore((s) => s.conversationDraftProjects)
-  const [projectPaths, setProjectPaths] = useState<string[]>(() => [...(requested?.paths ?? space.projectPaths)])
-  useEffect(() => { if (requested) setProjectPaths([...requested.paths]) }, [requested])
+  const [localPaths, setProjectPaths] = useState<string[]>(() => [...(requested?.paths ?? space.projectPaths)])
+  const [remoteDirectory, setRemoteDirectory] = useState(() => target ? requested?.paths[0] ?? '' : '')
+  useEffect(() => { if (requested && !target) setProjectPaths([...requested.paths]) }, [requested, target])
+  const projectPaths = remote ? (remoteDirectory.trim() ? [remoteDirectory.trim()] : []) : localPaths
   const [worktree, setWorktree] = useState(false)
   const [draft] = useState(() => composerDraft(composerId))
   const { value, setText, setValue } = useMentionedText({ text: draft.text, mentions: draft.mentions })
@@ -84,14 +96,14 @@ export function ConversationDraft() {
     [initial.agent]: { model: initial.model ?? undefined, effort: initial.effort ?? undefined }
   } : {})
   // The model provider picked, for whichever agent it serves; null is the agent's own account.
-  const [providerId, setProviderId] = useState<string | null>(() => initial?.modelProvider ?? space.modelProvider ?? null)
-  const providers = useCore((s) => s.modelProviders)
+  const [providerId, setProviderId] = useState<string | null>(() => target?.provider ?? initial?.modelProvider ?? (remote ? null : space.modelProvider ?? null))
+  const { providers } = useNodeProviders(remote)
   const accounts = useCore((s) => s.accounts)
   const environment = useCore((s) => s.environment)
   const providerOf = (kind: AgentKind | null) => providerFor(providers, providerId, kind)
   const keyFor = (kind: AgentKind) => {
     const chosenProvider = providerOf(kind)
-    return catalogKey(kind, chosenProvider, chosenProvider ? null : agentCatalogScope(kind, accounts, environment))
+    return `${nodeId}:${catalogKey(kind, chosenProvider, chosenProvider ? null : agentCatalogScope(kind, remote ? null : accounts, remote ? remoteEnvironment ?? null : environment))}`
   }
   // Each agent's models (a provider's where it runs on one), asked for once it is picked; absent
   // while asking, null when core cannot say.
@@ -99,15 +111,15 @@ export function ConversationDraft() {
   const rpc = useCore((s) => s.rpc)
   const deferStart = rpc?.features.includes('deferred-conversation-start') ?? false
   const optionsSupported = useChatOptionsSupported()
-  const imagesSupported = useChatImagesSupported()
+  const imagesSupported = useChatImagesSupported() && !remote
   const sessionImportSupported = useSessionImportSupported()
-  const externalSessions = useExternalSessionsWhen(sessionImportSupported)
+  const externalSessions = useExternalSessionsWhen(sessionImportSupported && (!remote || node?.status === 'online'), remote)
   const worktreesSupported = useConversationWorktreesSupported()
-  const inWorktree = worktree && worktreesSupported && projectPaths.length > 0
+  const inWorktree = !remote && worktree && worktreesSupported && projectPaths.length > 0
   // The primary project's branch: where its worktree starts, or what it is switched to; null keeps
   // the one checked out. Picked again for each primary.
   const startBranchSupported = useStartBranchSupported()
-  const primary = startBranchSupported ? (projectPaths[0] ?? null) : null
+  const primary = !remote && startBranchSupported ? (projectPaths[0] ?? null) : null
   const branches = useProjectBranches(primary)
   const [branch, setBranch] = useState<string | null>(null)
   useEffect(() => setBranch(null), [primary])
@@ -118,7 +130,7 @@ export function ConversationDraft() {
   const typeface = useChatTypeface()
   const schedulesSupported = useSchedulesSupported()
   const scheduleImagesSupported = useScheduleImagesSupported()
-  const canSchedule = agent !== null && schedulesSupported && Boolean(agentDescriptor(agent).capabilities.unattended)
+  const canSchedule = !remote && agent !== null && schedulesSupported && Boolean(agentDescriptor(agent).capabilities.unattended)
   const [scheduleOpen, setScheduleOpen] = useState(false)
   // Only the user's own commands: the agent has not started to say what it takes.
   const chatCommands = useCore((s) => s.chatCommands)
@@ -151,8 +163,8 @@ export function ConversationDraft() {
     value,
     setText,
     setValue,
-    roots: projectPaths,
-    cwd: projectPaths[0] ?? null,
+    roots: remote ? [] : projectPaths,
+    cwd: remote ? null : projectPaths[0] ?? null,
     agent,
     onSchedule: canSchedule ? () => setScheduleOpen(true) : undefined
   })
@@ -163,13 +175,13 @@ export function ConversationDraft() {
   const provider = providerOf(agent)
   const key = agent ? keyFor(agent) : null
   useEffect(() => {
-    if (!agent || !key || !rpc || !optionsSupported || key in catalogs) return
+    if (!agent || !key || !rpc || !optionsSupported || key in catalogs || (remote && node?.status !== 'online')) return
     let current = true
     const settle = (catalog: ChatCatalog | null) => current && setCatalogs((known) => ({ ...known, [key]: catalog }))
     // Not through perform: an older core without the method just offers no models.
-    rpc.call('conversations.chatCatalog', { agent, ...(provider ? { modelProvider: provider.id } : {}) }).then(settle, () => settle(null))
+    rpc.call('conversations.chatCatalog', { agent, ...(remote ? { nodeId: remote, spaceId: space.id } : {}), ...(provider ? { modelProvider: provider.id } : {}) }).then(settle, () => settle(null))
     return () => { current = false }
-  }, [agent, key, provider, rpc, optionsSupported, catalogs])
+  }, [agent, key, provider, rpc, optionsSupported, catalogs, remote, node?.status, space.id])
 
   const catalog = key ? catalogs[key] : null
   const pick = (agent ? picks[agent] : undefined) ?? {}
@@ -186,7 +198,7 @@ export function ConversationDraft() {
   const chosenPreset = agent ? presets[agent] : undefined
   const preset = agentPresets ? (chosenPreset && agentPresets.options.some((opt) => opt.id === chosenPreset) ? chosenPreset : agentPresets.defaultPreset) : null
   const settingsLoading = Boolean(initial && agent && optionsSupported && catalog === undefined)
-  const canSend = !busy && !settingsLoading && attached.uploading === 0 && agent !== null && (text.trim() !== '' || attached.images.length > 0)
+  const canSend = !busy && !settingsLoading && (!remote || node?.status === 'online') && attached.uploading === 0 && agent !== null && (text.trim() !== '' || (imagesSupported && attached.images.length > 0))
   // The model a start would run, as quota windows name models; unknown until its catalog is in.
   const modelFor = (kind: AgentKind) => {
     const models = catalogs[keyFor(kind)]?.models ?? []
@@ -202,8 +214,8 @@ export function ConversationDraft() {
     ...(provider ? { modelProvider: provider.id } : {})
   }
   // A start on a provider spends its plan, not the agent's own quota.
-  const quotaAllows = (kind: AgentKind) => providerOf(kind) !== null || confirmQuota(kind, modelFor(kind))
-  const where = { spaceId: space.id, projectPaths, ...(inWorktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
+  const quotaAllows = (kind: AgentKind) => Boolean(remote) || providerOf(kind) !== null || confirmQuota(kind, modelFor(kind))
+  const where = { spaceId: space.id, projectPaths, ...(remote ? { nodeId: remote } : {}), ...(inWorktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
   // The page is how a chat start begins, as settings choose; a terminal start has its dialog.
   const create = (allowSchedule = false) => {
     if (!agent || (!allowSchedule && !quotaAllows(agent))) return Promise.resolve(null)
@@ -248,7 +260,7 @@ export function ConversationDraft() {
     setBusy(true)
     const created = await create()
     if (created) {
-      if (await openWithFirstMessage(created, written.trim(), attached.images, deferStart, messageReferences(writtenMessage, written.trim()))) saveComposerDraft(composerId, EMPTY_DRAFT)
+      if (await openWithFirstMessage(created, written.trim(), imagesSupported ? attached.images : [], deferStart, messageReferences(writtenMessage, written.trim()))) saveComposerDraft(composerId, EMPTY_DRAFT)
       return
     }
     setBusy(false)
@@ -266,7 +278,7 @@ export function ConversationDraft() {
           <div className="chat-list chat-draft">
             <div className="chat-draft-start">
               <h2 className="chat-draft-title">{from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart')}</h2>
-              <div className="chat-draft-agents" role="radiogroup" aria-label="agent">
+              <div className="chat-draft-agents" role="radiogroup" aria-label={t('WorkflowSettings.agentPick')}>
                 {installed.map((kind) => {
                   const isSelected = agent === kind
                   return (
@@ -281,7 +293,7 @@ export function ConversationDraft() {
                       >
                         <AgentIcon agent={kind} />
                         <span>{agentLabel(kind)}</span>
-                        {providerOf(kind) ? <span className="chat-draft-agent-provider">{providerOf(kind)?.name}</span> : (
+                        {providerOf(kind) ? <span className="chat-draft-agent-provider">{providerOf(kind)?.name}</span> : !remote && (
                           <>
                             {recommendation?.agent === kind && <RecommendedMark recommendation={recommendation} />}
                             <AgentQuotaHint agent={kind} model={modelFor(kind)} />
@@ -298,13 +310,14 @@ export function ConversationDraft() {
               <OtherProjectsHint agent={agent} projectCount={projectPaths.length} />
               {<ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
               {sessionImportSupported && (
-                <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} />
+                <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} nodeId={remote} />
               )}
             </div>
           </div>
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">
-              <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />
+              {remote ? <input className="input mono draft-remote-directory" aria-label={t('Nodes.remoteDirectory')} placeholder={t('Nodes.remoteDirectory')} value={remoteDirectory} disabled={busy} onChange={event => setRemoteDirectory(event.target.value)} />
+                : <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />}
               {branches.options?.git && (
                 <DraftBranchPicker
                   options={branches.options}
@@ -315,7 +328,7 @@ export function ConversationDraft() {
                   onPick={setBranch}
                 />
               )}
-              {projectPaths.length > 0 && worktreesSupported && (
+              {!remote && projectPaths.length > 0 && worktreesSupported && (
                 <label
                   className="chat-draft-worktree"
                   data-tooltip-side="top"
@@ -352,12 +365,24 @@ export function ConversationDraft() {
               />
               <div className="chat-options">
                 {imagesSupported && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
+                {(nodes.length > 0 || remote) && <select className="input node-picker composer-node-picker" aria-label={t('Nodes.target')} data-testid="draft-node" value={nodeId} disabled={busy} onChange={event => {
+                  const next = event.target.value
+                  setNodeId(next)
+                  setRemoteDirectory('')
+                  setAgent(defaultAgentKind ?? null)
+                  setProviderId(next === 'local' ? initial?.modelProvider ?? space.modelProvider ?? null : null)
+                  setPicks({})
+                }}>
+                  <option value="local">{localNodeLabel()}</option>
+                  {remote && !node && <option value={remote} disabled>{remote}</option>}
+                  {nodes.map(entry => <option key={entry.id} value={entry.id} disabled={entry.status !== 'online'}>{entry.label + (entry.status === 'online' ? '' : ' · ' + t(`Matter.node${entry.status}`))}</option>)}
+                </select>}
                 {agent && (
-                  <ProviderPicker agent={agent} value={providerId} disabled={busy} onChange={(next) => {
+                  <span data-testid="draft-provider" className="draft-provider-picker"><ProviderPicker agent={agent} value={providerId} disabled={busy} providers={providers} manage={!remote} onChange={(next) => {
                     // Models differ between accounts, so what was picked for the old one goes.
                     setProviderId(next)
                     setPicks({})
-                  }} />
+                  }} /></span>
                 )}
                 {agent && optionsSupported && (
                   <>

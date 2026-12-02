@@ -1,3 +1,5 @@
+import { CoreNodeFederation } from './core-node-federation'
+import { FederatedRoutes } from './federated-routes'
 import { migrateCoreDatabase } from './core-database'
 import { WorkflowCatalog } from './workflow-catalog'
 import { WorkflowServices } from './workflow-services'
@@ -243,7 +245,12 @@ const automation = new UsageAutomation(paths.database, {
 })
 // Speaks for the scheduler on the usage-limit cards; built after it, called only once runs change.
 const limits = new UsageLimitResumes(schedules, conversations, standingUsage, notifyChatItems, Date.now, (agent, spent) => accounts.switchFrom(agent, spent, usage.list(), Date.now()))
-const terminals = new TerminalService(paths.database, daemon, (list) => server?.broadcast('terminals.changed', { terminals: list }), Date.now, new ShellPrompt(path.join(paths.home, 'shell')))
+const terminals = new TerminalService(paths.database, daemon, (list) => {
+  for (const connection of server?.connections ?? []) {
+    if (connection.federated) connection.notify('terminals.changed', { terminals: list })
+  }
+  federation.emitTerminals()
+}, Date.now, new ShellPrompt(path.join(paths.home, 'shell')))
 
 conversations.setNativeDeletion({
   adapter: (agent) => adapterOf(agent).nativeSessions,
@@ -330,14 +337,17 @@ conversations.setSkillsProvider(async (agent, selected) => {
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
   return bundle ? { dir: bundle.dir } : null
 })
-const mesh = new NodeMesh(sharedDb, paths.home, { credential: key => credentials.get('node', key)?.payload.token })
 const runChanged = (runId: string) => server?.broadcast('runs.changed', { runId })
+const mesh = new NodeMesh(sharedDb, paths.home, { credential: key => credentials.get('node', key)?.payload.token, runChanged })
 const runEngine = new RunEngine(sharedDb, mesh, conversations, paths.home, runChanged)
 worktrees.setRunWorktreeUsage(dir => runEngine.usesWorktree(dir))
 const peers = new PeerBus(outbox, outboxWorker, conversations, paths.sessions, path.join(paths.home, 'peer-artifacts'), runChanged,
   (stepRunId, reason) => runEngine.failPeerAttempt(stepRunId, reason))
 const workflowServices = new WorkflowServices(catalog, mesh, runEngine, peers,
   (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }))
+const federation = new CoreNodeFederation(mesh, new FederatedRoutes(sharedDb), credentials,
+  id => workflowServices.changed('node', id), (node, status) => mesh.setConnectionStatus(node, status),
+  () => server?.connections ?? [], () => terminals.list())
 const initialChatSettings = await chatSettings.load()
 conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
@@ -432,7 +442,7 @@ try {
     handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, workflowServices)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, workflowServices, federation)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
@@ -477,11 +487,11 @@ wire.prune()
 setInterval(() => wire.prune(), 6 * 60 * 60_000).unref()
 const lan = (await import('./rpc-server')).getLanIp()
 console.log(`[conclave-core] listening on ${targetHost}:${server.port} (home ${paths.home})`)
-console.log(`[conclave-core] Local:   http://127.0.0.1:${server.port}/conclave?token=${token}`)
+console.log(`[conclave-core] Local:   http://127.0.0.1:${server.port}/conclave`)
 if (lan && (targetHost === '0.0.0.0' || targetHost === lan)) {
-  console.log(`[conclave-core] Network: http://${lan}:${server.port}/conclave?token=${token}`)
+  console.log(`[conclave-core] Network: http://${lan}:${server.port}/conclave`)
 }
-console.log(`[conclave-core] Dev UI:  http://127.0.0.1:5173/?port=${server.port}&token=${token}`)
+console.log(`[conclave-core] Dev UI:  http://127.0.0.1:5173/?port=${server.port}`)
 
 let shuttingDown = false
 async function shutdown(): Promise<void> {
@@ -503,6 +513,7 @@ async function shutdown(): Promise<void> {
   await plugins.close()
   awake?.stop()
   cliMaintenance.close()
+  federation.close()
   daemon.stop()
   await server?.close()
   await removeCoreEndpoint(process.pid)

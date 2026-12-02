@@ -1,10 +1,11 @@
 import { getLocale, localized, t } from '../i18n'
 import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, type AgentKind, type ChatContextUse, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@conclave/protocol'
-import { perform, useCore } from '../core-store'
+import { perform } from '../core-store'
 import { usePreferences } from '../preferences'
 import { useAgentCatalog } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { ChatModelPicker, ChatPicker, type PickerOption } from './ChatPicker'
+import { useNodeProviders } from '../workspace-nodes'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
@@ -100,9 +101,9 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
   const { id, agent, chatOptions: next } = conversation
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly)
   const running = conversation.sessionId !== null
-  const providers = useCore((s) => s.modelProviders)
+  const { providers } = useNodeProviders(conversation.nodeId)
   const chosenProvider = providerFor(providers, conversation.modelProvider, agent)
-  const catalog = useAgentCatalog(agent, true, chosenProvider)
+  const catalog = useAgentCatalog(agent, !conversation.nodeOffline, chosenProvider, conversation.nodeId)
 
   // Verify if state belongs to this agent
   const stateMatchesAgent = Boolean(
@@ -116,7 +117,7 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
 
   // An older core takes options only from a running agent.
   if (!running && !next && !catalog) return null
-  const idle = !running || conversation.chat?.turn === 'idle'
+  const idle = !conversation.nodeOffline && (!running || conversation.chat?.turn === 'idle')
   const set = (option: ChatOption, value: string) => void perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
 
   // Prefer live stage state while running; otherwise prefer fresh catalog over prior stage state.
@@ -161,7 +162,7 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
           placeholder={t('ChatHandoff.permissionMode')}
           options={modeOptions(agent, modes, offered).map((option) => conversation.workspaceReadOnly ? { ...option, label: conversation.squadRunId || conversation.profile ? t('ChatOptionsBar.readOnly') : t('ChatOptionsBar.readOnlyCoordination') } : option)}
           tone={modeTone(permissionMode)}
-          disabled={managed || (!descriptor.capabilities.optionsWhileBusy && !idle)}
+          disabled={managed || Boolean(conversation.nodeOffline) || (!descriptor.capabilities.optionsWhileBusy && !idle)}
           title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? undefined}
           onChange={(mode) => set('permissionMode', mode)}
         />
@@ -172,7 +173,7 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
           value={currentPreset}
           placeholder={t('ChatOptionsBar.agentPreset')}
           options={presets.options.map((opt) => ({ value: opt.id, label: opt.label, description: opt.description ?? null }))}
-          disabled={managed || (!descriptor.capabilities.optionsWhileBusy && !idle)}
+          disabled={managed || Boolean(conversation.nodeOffline) || (!descriptor.capabilities.optionsWhileBusy && !idle)}
           title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? undefined}
           onChange={(preset) => set('agentPreset', preset)}
         />

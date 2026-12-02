@@ -8,6 +8,7 @@ import {
   WorkerReceipt,
   WorkbenchSpaceV2,
   WorkflowDefinition,
+  workflowHostNodes,
   type WorkRun,
   type StepRun,
   type WorkflowStepSpec,
@@ -44,13 +45,40 @@ import {
 import { matterResourceIds, workspaceForStep } from './run-workspace'
 
 const terminal = (status: WorkRun['status']) => status === 'succeeded' || status === 'failed' || status === 'cancelled'
+function readTargetNode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const parsed: unknown = JSON.parse(raw)
+  return parsed !== null && typeof parsed === 'object' && 'targetNodeId' in parsed && typeof parsed.targetNodeId === 'string'
+    ? parsed.targetNodeId
+    : null
+}
+
 type StartRun = {
   spaceId: string
   matterId?: string | null
   workflowId: string
   requestId: string
   triggerId?: string | null
+  targetNodeId?: string
 }
+
+function resolveWorkflowHost(def: WorkflowDefinition, targetHost: string): WorkflowDefinition {
+  return {
+    ...def,
+    steps: def.steps.map((step) => {
+      if (step.kind === 'agent') return { ...step, agent: { ...step.agent, hostNodeId: targetHost } }
+      if (step.kind === 'parallel') {
+        return {
+          ...step,
+          lanes: step.lanes.map((lane) => ({ ...lane, agent: { ...lane.agent, hostNodeId: targetHost } }))
+        }
+      }
+      if (step.kind === 'exec') return { ...step, exec: { ...step.exec, nodeId: targetHost } }
+      return step
+    })
+  }
+}
+
 type EngineChat = Pick<
   ConversationService,
   'setWorkflowLaunch' | 'get' | 'create' | 'submit' | 'send' | 'continue' | 'stop' | 'chatPage' | 'sentRef'
@@ -83,7 +111,7 @@ export class RunEngine {
         const agent = agentOf(definitionOf(run, step), step.laneKey)
         if (!agent) return null
         const host = mesh.get(step.hostNodeId)
-        if (!host.supportsAgentHost) throw new Rejection('unsupported-agent-host')
+        if (!host.supportsAgentHost || host.transport.kind === 'core') throw new Rejection('unsupported-agent-host')
         const readOnly = agent.permissionMode === 'readOnly' || agent.permissionMode === 'plan'
         const servers = [
           ...mesh.agentServers(agent.mcpNodeIds, readOnly, run.spaceId, { runId: run.id, stepRunId: step.id }),
@@ -140,25 +168,38 @@ export class RunEngine {
 
   start(input: StartRun): WorkRun {
     const run = runInTransaction(this.db, () => {
-      const existing = this.db.prepare('SELECT id FROM work_runs WHERE request_id=?').get(input.requestId)
+      const existing = this.db.prepare('SELECT id, data_json FROM work_runs WHERE request_id=?').get(input.requestId)
       if (existing) {
         const prior = readWorkRun(this.db, String(existing.id))
+        const priorTarget = readTargetNode(existing.data_json)
         if (
           prior.spaceId !== input.spaceId ||
           prior.workflowId !== input.workflowId ||
           prior.matterId !== (input.matterId ?? null) ||
-          prior.triggerId !== (input.triggerId ?? null)
+          prior.triggerId !== (input.triggerId ?? null) ||
+          (priorTarget !== null || input.targetNodeId !== undefined) && priorTarget !== (input.targetNodeId ?? null)
         )
           throw new Rejection('run-request-conflict')
         return prior
       }
-      if (!this.db.prepare('SELECT 1 FROM workbench_spaces_v2 WHERE id=?').get(input.spaceId))
-        throw new Rejection('space-not-found')
+      const spaceRow = this.db.prepare('SELECT data_json FROM workbench_spaces_v2 WHERE id=?').get(input.spaceId)
+      if (!spaceRow) throw new Rejection('space-not-found')
+      const space = WorkbenchSpaceV2.parse(JSON.parse(String(spaceRow.data_json)))
       const row = this.db
         .prepare('SELECT definition_json FROM workflows WHERE id=? AND (space_id IS NULL OR space_id=?)')
         .get(input.workflowId, input.spaceId)
       if (!row) throw new Rejection('workflow-not-found')
-      const def = WorkflowDefinition.parse(JSON.parse(String(row.definition_json)))
+      const rawDef = WorkflowDefinition.parse(JSON.parse(String(row.definition_json)))
+      const spaceDefault = this.mesh.get(space.defaultNodeId)
+      const targetHost = input.targetNodeId ?? (spaceDefault.transport.kind !== 'core' && spaceDefault.id !== 'local' ? spaceDefault.id : undefined)
+      if (targetHost) {
+        const entry = this.mesh.get(targetHost)
+        if (entry.allowedSpaces && !entry.allowedSpaces.includes(space.id)) throw new Rejection('node-not-in-space')
+      }
+      const hosts = workflowHostNodes(rawDef)
+      const def = targetHost && hosts.length === 1 && (input.targetNodeId || hosts[0] === 'local')
+        ? resolveWorkflowHost(rawDef, targetHost)
+        : rawDef
       const id = randomUUID()
       const now = Date.now()
       this.db
@@ -175,7 +216,7 @@ export class RunEngine {
           input.triggerId ?? null,
           def.steps[0]!.key,
           def.peerPolicy?.maxHops ?? 12,
-          JSON.stringify({ workflowSnapshot: def }),
+          JSON.stringify({ workflowSnapshot: def, ...(input.targetNodeId ? { targetNodeId: input.targetNodeId } : {}) }),
           now,
           now
         )
@@ -195,6 +236,7 @@ export class RunEngine {
     const exec = def.kind === 'exec' ? def.exec : undefined
     const host = agent?.hostNodeId ?? exec?.nodeId ?? 'local'
     const node = this.mesh.get(host)
+    if (node.transport.kind === 'core') throw new Rejection('unsupported-agent-host')
     const leases = new Set([...(agent?.leaseNodeIds ?? []), ...(agent?.mcpNodeIds ?? [])])
     if ((def.kind !== 'gate' && node.leaseMode === 'exclusive') || exec?.requiresLease) leases.add(host)
     for (const id of new Set([host, ...leases])) {
@@ -541,7 +583,10 @@ export class RunEngine {
       recomputeStepAndRunState(this.db, run.id, step.id)
       return ok
     })
-    if (!acquired) return
+    if (!acquired) {
+      if (step.status !== 'waiting_node' && readStepRun(this.db, step.id).status === 'waiting_node') this.changed(run.id)
+      return
+    }
     const agent = agentOf(def, step.laneKey)
     if (step.startedAt !== null && agent) {
       await this.observeAgent(run, step)

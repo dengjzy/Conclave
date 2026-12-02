@@ -1,6 +1,6 @@
 import { wire, seedSpace, id, space, matter, run, workflow, resource, node, lease, trigger } from '../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { refreshSpace, switchSpace, useCore } from './core-store'
+import { refreshSpace, saveWorkbench, switchSpace, useCore } from './core-store'
 
 type Catalog = ReturnType<typeof useCore.getState>
 const catalog = { matters: [matter], runs: [run], workflows: [workflow], resources: [resource], nodes: [node], leases: [lease], triggers: [trigger] }
@@ -248,9 +248,15 @@ it('filters leases belonging to runs outside this space', async () => {
   seedSpace()
   const client = wire()
   const reading = refreshSpace()
-  reply(client, { leases: [lease, { ...lease, id: id(30), runId: id(29) }] })
+  reply(client, { leases: [
+    lease,
+    { ...lease, id: id(30), runId: id(29), status: 'unverified' },
+    { ...lease, id: id(31), runId: id(29), status: 'released' },
+    { ...lease, id: id(32), runId: id(29), nodeId: 'private' }
+  ] })
   await reading
   expect(useCore.getState().leases).toEqual([lease])
+  expect(useCore.getState().nodeOccupancy).toEqual({ [node.id]: 2 })
   expect(useCore.getState().runs).toEqual([run])
   expect(useCore.getState().workflowRevision).toBe(1)
 })
@@ -301,4 +307,20 @@ it('does not resurrect the first space after switching away', async () => {
   expect(useCore.getState().matters).toEqual([])
   expect(useCore.getState().nodes).toEqual([])
   expect(next.sent[0]?.params).toEqual({ spaceId: 'other' })
+})
+
+it('applies overlapping drawer saves to the latest acknowledged workbench', async () => {
+  seedSpace()
+  const client = wire()
+  const nodeChange = saveWorkbench(space.id, { defaultNodeId: node.id })
+  const fieldChange = saveWorkbench(space.id, { name: 'Release desk' })
+  expect(client.sent.filter(row => row.method === 'workbenchesV2.save')).toHaveLength(1)
+  const updated = { ...space, defaultNodeId: node.id, updatedAt: 2 }
+  client.respond('workbenchesV2.save', updated)
+  await nodeChange
+  const second = client.sent.filter(row => row.method === 'workbenchesV2.save').at(1)
+  expect(second?.params).toMatchObject({ id: space.id, defaultNodeId: node.id, name: 'Release desk', stages: space.stages })
+  client.respond('workbenchesV2.save', { ...updated, name: 'Release desk', updatedAt: 3 })
+  await fieldChange
+  expect(useCore.getState().spaces[0]).toMatchObject({ defaultNodeId: node.id, name: 'Release desk' })
 })

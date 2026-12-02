@@ -239,7 +239,7 @@ function GitRepository({ target, updatedAt, refresh }: { target: GitTarget; upda
         <strong>{status.operation === 'merge' ? t('GitInspector.mergeIsUnfinished') : status.rebase ? t('GitInspector.rebaseIsUnfinished') : t('GitInspector.anotherGitOperationIsUnfinishedResolveItIn')}</strong>
         {status.conflicts.map((file) => <ConflictRow key={file} target={target} directory={status.directory} file={file} disabled={disabled} resolve={() => void run({ kind: 'resolve', file })} />)}
         <div className="git-toolbar">
-          <button className="button" onClick={() => void openTerminal(status.directory)}>{t('GitInspector.openTerminal')}</button>
+          <button className="button" onClick={() => void openTerminal(status.directory, 'local')}>{t('GitInspector.openTerminal')}</button>
           {(status.operation === 'merge' || status.rebase) && <>
             <button className="button" disabled={disabled || status.conflicts.length > 0} onClick={() => void run({ kind: 'continue' })}>{status.rebase ? t('GitInspector.continueRebase') : t('GitInspector.finishMerge')}</button>
             <button className="button" disabled={disabled} onClick={() => setDialog({ kind: 'abort' })}>{status.rebase ? t('GitInspector.abortRebase') : t('GitInspector.abortMerge')}</button>

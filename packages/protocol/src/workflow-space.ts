@@ -3,8 +3,11 @@ import { WorkbenchField, WorkbenchSpace } from './workbench'
 import { CalendarSchedule } from './calendar-schedule'
 import { WorkflowDefinition } from './workflow'
 
+export const StageSemantic = z.enum(['pending', 'running', 'review', 'done', 'custom'])
+export type StageSemantic = z.infer<typeof StageSemantic>
+
 export const WorkbenchSpaceV2 = WorkbenchSpace.extend({
-  stages: z.array(z.object({ key: z.string().min(1), title: z.string().min(1) })).default([]),
+  stages: z.array(z.object({ key: z.string().min(1), title: z.string().min(1), semantic: StageSemantic.optional() })).default([]),
   fields: z.array(WorkbenchField).default([]),
   resourceIds: z.array(z.string().uuid()).default([]),
   defaultNodeId: z.string().default('local'),

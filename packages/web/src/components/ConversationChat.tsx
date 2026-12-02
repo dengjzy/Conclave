@@ -893,7 +893,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   )
   const shorten = useMemo(() => pathShortener(roots), [roots, getLocale()])
   // A reply's shell blocks run in this conversation's own terminal tab, in its folder.
-  const runScope = useMemo(() => ({ key: conversation.id, cwd: conversation.workspacePath }), [conversation.id, conversation.workspacePath, getLocale()])
+  const runScope = useMemo(() => ({ key: conversation.id, cwd: conversation.workspacePath, nodeId: conversation.nodeId }), [conversation.id, conversation.workspacePath, conversation.nodeId, getLocale()])
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   // What kind of step the turn is at, and what it has out in the background (subagents, and
   // commands run there), for the working line; the step itself shows in the conversation, just above it.
@@ -921,7 +921,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const since = useMemo(() => items.findLast((item) => item.kind === 'user')?.at ?? null, [items, getLocale()])
   const beginRelay = useMessageRelay(view, list, items, id)
   const lastUserKey = blocks.findLast((block) => userItem(block) !== null)?.key
-  const fileScope = useMemo(() => ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, getLocale()])
+  const fileScope = useMemo(() => conversation.nodeId ? null : ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, conversation.nodeId, getLocale()])
   const contextMenu = useChatContextMenu(list, fileScope)
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id])
   return (
@@ -931,7 +931,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <ChatAgent.Provider value={agentInfo}>
     <ChatPaths.Provider value={shorten}>
     <StopBackground.Provider value={stopBackground}>
-    <ChatRoots.Provider value={roots}>
+    <ChatRoots.Provider value={fileScope ? roots : null}>
     <ChatFilesContext.Provider value={fileScope}>
     <ChatRunScope.Provider value={runScope}>
     <Thoughts.Provider value={thoughts}>

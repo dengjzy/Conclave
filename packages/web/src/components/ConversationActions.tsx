@@ -45,7 +45,7 @@ export async function newConversationFrom(conversation: Conversation): Promise<v
   const previous = useCore.getState().conversationDraftFrom
   if (previous) saveComposerDraft(previous.key, EMPTY_DRAFT)
   const key = `new-from:${crypto.randomUUID()}`
-  openConversationDraft(configuration.projectPaths, { key, title: conversation.title, configuration })
+  openConversationDraft(configuration.projectPaths, { key, title: conversation.title, configuration }, conversation.nodeId)
 }
 
 export function deferredStartSupported(): boolean {
@@ -78,13 +78,14 @@ export async function sendToNewConversation(conversation: Conversation, text: st
   if (!configuration) return false
   const { agent, projectPaths, modelProvider, model, effort } = configuration
   // A start on a provider spends its plan, not the agent's own quota.
-  if (!modelProvider && !confirmQuota(agent)) return false
+  if (!conversation.nodeId && !modelProvider && !confirmQuota(agent)) return false
   const options = useCore.getState().rpc?.features.includes('chat-options') ?? false
   const mode = ChatPermissionMode.safeParse(configuration.permissionMode)
   const deferred = deferredStartSupported()
   const created = await perform((rpc) => rpc.call('conversations.create', {
     agent,
     spaceId: conversation.spaceId ?? 'default',
+    ...(conversation.nodeId ? { nodeId: conversation.nodeId } : {}),
     projectPaths,
     ...(deferred ? { deferStart: true } : {}),
     ...startOptions(),
@@ -110,8 +111,8 @@ export function startOptions(): { allowBypass?: boolean } {
 }
 
 export function continueConversation(id: string) {
-  const agent = useCore.getState().conversations[id]?.agent
-  if (agent && !confirmQuota(agent)) return Promise.resolve(null)
+  const chat = useCore.getState().conversations[id]
+  if (chat && !chat.nodeId && !confirmQuota(chat.agent)) return Promise.resolve(null)
   return perform((rpc) => rpc.call('conversations.continue', { id, ...startOptions() }))
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { activeAccount, DEFAULT_ACCOUNT, type AgentAccounts, type AgentKind, type ChatCatalog, type ChatModel, type Environment, type ModelProvider } from '@conclave/protocol'
-import { useCore } from './core-store'
+import { useActiveSpace, useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
 
 // A model and effort picked for an agent to start in; absent is its default.
@@ -18,22 +18,23 @@ export function agentCatalogScope(agent: AgentKind, accounts: AgentAccounts | nu
 
 // The models an agent offers, or a model provider offers it, asked of core once each while the caller
 // is shown: undefined while the answer is on its way, null when there is none.
-export function useAgentCatalog(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null): ChatCatalog | null | undefined {
+export function useAgentCatalog(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, nodeId?: string): ChatCatalog | null | undefined {
   const rpc = useCore((s) => s.rpc)
+  const { space } = useActiveSpace()
   const accounts = useCore((s) => s.accounts)
   const environment = useCore((s) => s.environment)
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const scope = agent && !provider ? agentCatalogScope(agent, accounts, environment) : null
-  const key = agent ? catalogKey(agent, provider, scope) : null
+  const key = agent ? `${space.id}:${nodeId ?? 'local'}:${catalogKey(agent, provider, scope)}` : null
   useEffect(() => {
     if (!agent || !key || !rpc || !enabled || key in catalogs) return
     let current = true
     const settle = (catalog: ChatCatalog | null) => {
       if (current) setCatalogs((known) => ({ ...known, [key]: catalog }))
     }
-    rpc.call('conversations.chatCatalog', { agent, ...(provider ? { modelProvider: provider.id } : {}) }).then(settle, () => settle(null))
+    rpc.call('conversations.chatCatalog', { agent, ...(nodeId ? { nodeId, spaceId: space.id } : {}), ...(provider ? { modelProvider: provider.id } : {}) }).then(settle, () => settle(null))
     return () => { current = false }
-  }, [agent, key, provider, rpc, enabled, catalogs])
+  }, [agent, key, provider, rpc, enabled, catalogs, nodeId, space.id])
   return key ? catalogs[key] : null
 }
 

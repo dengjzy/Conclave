@@ -4,7 +4,7 @@ import { mergeCliStatuses } from './agent-cli-state'
 import { t } from './i18n'
 import {
   accountsSupported, activeAccount, isHelper, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
-  coreUrl, spaceIdOf, WorkbenchSpaceV2, type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
+  coreUrl, spaceIdOf, WorkbenchSpaceV2, WorkflowSpaceInput, type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
   type ModelProvider, type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
@@ -17,7 +17,7 @@ import { create } from 'zustand'
 import {
   canSplit, closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes
 } from './conversation-split'
-import { receiveChatDelta, receiveChatItems } from './chat-state'
+import { receiveChatDelta, receiveChatItems, setChatPage } from './chat-state'
 import { fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
 import { usePreferences } from './preferences'
 import { resolveCoreEndpoint } from './core-endpoint'
@@ -29,7 +29,8 @@ import { filterConversationsForSpace } from './workbench-filter'
 import { replaySummaryChanges } from './attention-summaries'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
-export type Section = 'matters' | 'conversations'
+export type Section = 'matters' | 'conversations' | 'nodes'
+export type WorkspaceDrawerSection = 'workflow' | 'space' | 'resources'
 
 const initialSpace = WorkbenchSpaceV2.parse({ id: 'default', name: '通用工作台', createdAt: 0, updatedAt: 0 })
 const emptySpaceData = {
@@ -38,6 +39,9 @@ const emptySpaceData = {
 }
 
 export type CoreState = typeof emptySpaceData & {
+  nodeOccupancy: Record<string, number>
+  workspaceDrawerOpen: boolean
+  workspaceDrawerSection: WorkspaceDrawerSection
   spaces: WorkbenchSpaceV2[]
   selectedMatterId: string | null
   newMatterOpen: boolean
@@ -54,6 +58,8 @@ export type CoreState = typeof emptySpaceData & {
   conversationDraftKey: string
   conversationDraftProjects: { paths: readonly string[] } | null
   conversationDraftFrom: { key: string; title: string; configuration: ConversationConfiguration } | null
+  conversationDraftTarget: { nodeId: string; agent?: AgentKind; provider?: string } | null
+  projectSessionNodeId: string | null
   conversationInspectorOpen: boolean
   conversationInspectorTab: InspectorTab
   conversationPlan: string | null
@@ -101,6 +107,8 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftKey: 'blank',
   conversationDraftProjects: null,
   conversationDraftFrom: null,
+  conversationDraftTarget: null,
+  projectSessionNodeId: null,
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
   conversationPlan: null,
@@ -136,6 +144,9 @@ export const useCore = create<CoreState>()(() => ({
   mcpServers: [],
   modelProviders: [],
   ...emptySpaceData,
+  nodeOccupancy: {},
+  workspaceDrawerOpen: false,
+  workspaceDrawerSection: 'workflow',
   spaces: [initialSpace],
   selectedMatterId: null,
   newMatterOpen: false,
@@ -151,6 +162,30 @@ useCore.subscribe((next, previous) => {
 
 export function selectMatter(id: string | null) {
   useCore.setState({ selectedMatterId: id, section: 'matters', settingsOpen: false, newMatterOpen: false, selectedConversationId: null, conversationDraft: false, inspectorFile: null })
+}
+
+export function setSection(section: Section): void {
+  if (section === 'matters') {
+    selectMatter(null)
+    return
+  }
+  const state = useCore.getState()
+  if (section === 'conversations') {
+    if (state.section === section && (state.selectedConversationId || state.conversationDraft)) {
+      setSettingsOpen(false)
+      return
+    }
+    const spaceId = activeSpaceSnapshot().space.id
+    const available = Object.values(state.conversations).filter(chat =>
+      splitPartner(chat, spaceId) && chat.deletion?.state !== 'running')
+    const leftPane = savedPanes()?.[0]
+    const first = available.find(chat => chat.id === leftPane)
+      ?? available.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    if (first) selectConversation(first.id)
+    else openNewConversationDraft()
+    return
+  }
+  useCore.setState({ section, settingsOpen: false, selectedMatterId: null, selectedConversationId: null, conversationDraft: false, inspectorFile: null })
 }
 
 export function setNewMatterOpen(open: boolean) {
@@ -230,10 +265,16 @@ function activeAmong(id: string | null, terminals: readonly Terminal[]): string 
   return terminals.some((terminal) => terminal.id === id) ? id : terminals.at(-1)?.id ?? null
 }
 
-export async function openTerminal(cwd = contextFolder(useCore.getState())): Promise<Terminal | null> {
+export async function openTerminal(cwd?: string, nodeId?: string): Promise<Terminal | null> {
+  const terminalNode = nodeId ?? currentRemoteNode()
+  const spaceId = activeSpaceSnapshot().space.id
   const colorPrompt = useCore.getState().rpc?.features.includes('terminal-color-prompt') ? { colorPrompt: usePreferences.getState().colorPrompt } : {}
-  const terminal = await perform((rpc) => rpc.call('terminals.open', { cwd, ...colorPrompt }))
-  if (terminal) {
+  const terminal = await perform((rpc) => rpc.call('terminals.open', {
+    cwd: cwd ?? (!terminalNode || terminalNode === 'local' ? contextFolder(useCore.getState()) : undefined),
+    ...colorPrompt,
+    ...(rpc.features.includes('core-node-federation') ? { nodeId: terminalNode, spaceId } : {})
+  }))
+  if (terminal && activeSpaceSnapshot().space.id === spaceId) {
     useCore.setState((s) => ({
       terminals: s.terminals.some((each) => each.id === terminal.id) ? s.terminals : [...s.terminals, terminal],
       activeTerminalId: terminal.id,
@@ -241,6 +282,15 @@ export async function openTerminal(cwd = contextFolder(useCore.getState())): Pro
     }))
   }
   return terminal
+}
+
+function currentRemoteNode(): string | undefined {
+  const s = useCore.getState()
+  return s.selectedConversationId ? s.conversations[s.selectedConversationId]?.nodeId : undefined
+}
+
+function visibleTerminals(terminals: Terminal[], spaceId = activeSpaceSnapshot().space.id): Terminal[] {
+  return terminals.filter(terminal => !terminal.spaceId || terminal.spaceId === spaceId)
 }
 
 export async function refreshAgentCli(agent?: AgentKind, refresh = false): Promise<void> {
@@ -342,9 +392,10 @@ export function toggleFilesPanel(): void {
 
 export function filesContext(s: CoreState): { key: string; scope: FileScope | null } {
   if (s.settingsOpen) return { key: 'settings', scope: null }
+  if (s.section === 'nodes') return { key: 'nodes', scope: null }
   if (s.section === 'conversations') {
     const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
-    return { key: `conversation:${s.selectedConversationId ?? ''}`, scope: conversation ? { conversationId: conversation.id, roots: conversation.projectPaths } : null }
+    return { key: `conversation:${s.selectedConversationId ?? ''}`, scope: conversation && !conversation.nodeId ? { conversationId: conversation.id, roots: conversation.projectPaths } : null }
   }
   const matter = s.matters.find(row => row.id === s.selectedMatterId)
   const roots = s.resources.filter(resource => matter?.resourceIds.includes(resource.id) && resource.nodeId === 'local' &&
@@ -508,14 +559,23 @@ export async function refreshSpace() {
   const sequence = ++loadSequence
   const spaceId = activeSpaceSnapshot().space.id
   try {
-    const [matters, runs, workflows, resources, nodes, leases, triggers] = await Promise.all([
+    const [matters, runs, workflows, resources, nodes, leases, triggers, terminals] = await Promise.all([
       rpc.call('matters.list', { spaceId }), rpc.call('runs.list', { spaceId }), rpc.call('workflows.list', { spaceId }),
       rpc.call('resources.list', { spaceId }), rpc.call('nodes.list', { spaceId }), rpc.call('nodes.leases', {}),
-      rpc.call('triggers.list', { spaceId })
+      rpc.call('triggers.list', { spaceId }),
+      rpc.features.includes('core-node-federation') ? rpc.call('terminals.list', { spaceId }).catch(() => null) : null
     ])
     if (sequence !== loadSequence || rpc !== useCore.getState().rpc || activeSpaceSnapshot().space.id !== spaceId) return
+    const occupancy = new Map(nodes.map(node => [node.id, 0]))
+    const runIds = new Set(runs.map(run => run.id))
+    for (const lease of leases) {
+      const count = occupancy.get(lease.nodeId)
+      if (count !== undefined && lease.status !== 'released') occupancy.set(lease.nodeId, count + 1)
+    }
     useCore.setState(s => ({
-      matters, runs, workflows, resources, nodes, leases: leases.filter(lease => runs.some(run => run.id === lease.runId)), triggers,
+      matters, runs, workflows, resources, nodes, triggers,
+      ...(terminals ? { terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals) } : {}),
+      nodeOccupancy: Object.fromEntries(occupancy), leases: leases.filter(lease => runIds.has(lease.runId)),
       selectedMatterId: matters.some(row => row.id === s.selectedMatterId) ? s.selectedMatterId : null,
       workflowRevision: s.workflowRevision + 1
     }))
@@ -527,7 +587,14 @@ export async function refreshSpace() {
 function resetSpace() {
   ++loadSequence
   selectMatter(null)
-  useCore.setState({ ...emptySpaceData, workbenchDialogOpen: false, editingSpaceId: null, conversationDraftProjects: null, conversationDraftFrom: null, filesFolders: null })
+  useCore.setState(s => {
+    const terminals = visibleTerminals(s.terminals)
+    return {
+      ...emptySpaceData, nodeOccupancy: {}, workbenchDialogOpen: false, editingSpaceId: null, workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', conversationDraftProjects: null, conversationDraftFrom: null, conversationDraftTarget: null, projectSessionNodeId: null, filesFolders: null,
+      terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals),
+      ...(terminals.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
+    }
+  })
   void refreshSpace()
 }
 
@@ -546,18 +613,52 @@ export function switchSpace(spaceId: string) {
   usePreferences.setState({ activeSpaceId: spaceId, splitPanes: next?.panes ?? [], splitLast: next?.last ?? [], spaceSplits })
 }
 
+const workbenchWrites = new Map<string, Promise<WorkbenchSpaceV2 | null>>()
+
+export async function saveWorkbench(id: string, patch: Partial<RpcParams<'workbenchesV2.save'>>) {
+  const write = async () => {
+    const current = useCore.getState().spaces.find(space => space.id === id)
+    const saved = await perform(rpc => rpc.call('workbenchesV2.save', WorkflowSpaceInput.parse({ ...current, ...patch, id })))
+    if (saved) useCore.setState(s => ({
+      spaces: s.spaces.some(space => space.id === id)
+        ? s.spaces.map(space => space.id === id && space.updatedAt <= saved.updatedAt ? saved : space)
+        : [...s.spaces, saved]
+    }))
+    return saved
+  }
+  // The RPC replaces a whole workbench. Apply each form's patch to the latest acknowledged row.
+  const prior = workbenchWrites.get(id)
+  const pending = prior ? prior.then(write) : write()
+  workbenchWrites.set(id, pending)
+  try { return await pending } finally {
+    if (workbenchWrites.get(id) === pending) workbenchWrites.delete(id)
+  }
+}
+
 export function openWorkbenchDialog(spaceId: string | null = null): void {
   dismissError()
-  useCore.setState({ workbenchDialogOpen: true, editingSpaceId: spaceId })
+  useCore.setState({ workbenchDialogOpen: true, editingSpaceId: spaceId, workspaceDrawerOpen: false })
+}
+
+export function openWorkspaceDrawer(section: WorkspaceDrawerSection | 'fields' = 'workflow'): void {
+  useCore.setState({ workspaceDrawerOpen: true, workspaceDrawerSection: section === 'fields' ? 'space' : section, settingsOpen: false, settingsSection: null, workbenchDialogOpen: false, editingSpaceId: activeSpaceSnapshot().space.id, error: null })
+}
+
+export function closeWorkspaceDrawer(): void {
+  useCore.setState({ workspaceDrawerOpen: false, editingSpaceId: null })
 }
 
 export function closeWorkbenchDialog(): void {
-  useCore.setState({ workbenchDialogOpen: false, editingSpaceId: null })
+  useCore.setState({ workbenchDialogOpen: false, workspaceDrawerOpen: false, editingSpaceId: null })
 }
 
-export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null): void {
+export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null, nodeId?: string, agent?: AgentKind, provider?: string): void {
   const paths = projects ?? activeSpaceSnapshot().space.projectPaths
-  useCore.setState({ selectedConversationId: null, selectedMatterId: null, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: paths.length ? { paths: [...paths] } : null, conversationDraftFrom: from })
+  useCore.setState({ selectedConversationId: null, selectedMatterId: null, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: { paths: [...paths] }, conversationDraftFrom: from, conversationDraftTarget: nodeId ? { nodeId, agent, provider } : null })
+}
+
+export function showProjectSessions(nodeId = 'local'): void {
+  useCore.setState({ section: 'nodes', settingsOpen: false, selectedMatterId: null, selectedConversationId: null, conversationDraft: false, inspectorFile: null, projectSessionNodeId: nodeId })
 }
 
 export function conversationDraftVisible(state: Pick<CoreState, 'section' | 'conversationDraft' | 'selectedConversationId' | 'settingsOpen'>): boolean {
@@ -583,7 +684,11 @@ export function useConversationArchiveSupported(): boolean {
 }
 
 export function setSettingsOpen(open: boolean, section: string | null = null): void {
-  useCore.setState({ settingsOpen: open, settingsSection: section })
+  if (open && (section === 'nodes' || section === 'workflows' || section === 'resources')) {
+    openWorkspaceDrawer(section === 'resources' ? 'resources' : 'workflow')
+    return
+  }
+  useCore.setState({ settingsOpen: open, settingsSection: section, ...(open && { workspaceDrawerOpen: false, editingSpaceId: null }) })
 }
 export function setSchedulesOpen(open: boolean): void { setSettingsOpen(open, 'schedules') }
 export function useSchedulesOpen(): boolean { return useCore(s => s.settingsOpen && s.settingsSection === 'schedules') }
@@ -828,18 +933,24 @@ async function withProjectTrust<T>(rpc: RpcConnection, action: (rpc: RpcConnecti
   }
 }
 
-// Split partners are shared preferences. The foreground pane belongs to this browser tab.
-function rememberSplitOnReload(): string | null {
-  const key = 'conclave.splitFocus'
+// Focus belongs to the browser tab. Core keeps the remote conversation and terminal alive.
+function rememberFocusOnReload() {
+  const chatKey = 'conclave.splitFocus'
+  const terminalKey = 'conclave.remoteTerminal'
   window.addEventListener('pagehide', () => {
     const state = useCore.getState()
-    const focus = !state.settingsOpen && visiblePanes(state) ? state.selectedConversationId : null
+    const activeChat = state.selectedConversationId ? state.conversations[state.selectedConversationId] : undefined
+    const focus = !state.settingsOpen && (visiblePanes(state) || activeChat?.nodeId) ? state.selectedConversationId : null
+    const terminal = state.terminalPanelOpen ? state.terminals.find(each => each.id === state.activeTerminalId && each.nodeId) : undefined
     try {
-      if (focus) sessionStorage.setItem(key, focus)
-      else sessionStorage.removeItem(key)
+      if (focus) sessionStorage.setItem(chatKey, focus)
+      else sessionStorage.removeItem(chatKey)
+      if (terminal) sessionStorage.setItem(terminalKey, terminal.id)
+      else sessionStorage.removeItem(terminalKey)
     } catch { /* Browsers with storage disabled still support in-memory splits. */ }
   })
-  try { return sessionStorage.getItem(key) } catch { return null }
+  try { return { chat: sessionStorage.getItem(chatKey), terminal: sessionStorage.getItem(terminalKey) } }
+  catch { return { chat: null, terminal: null } }
 }
 
 const RETRY_MS = 1000
@@ -847,7 +958,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // One loop for the app's lifetime; survives core restarts (new port and token).
 export function startCoreConnection(): void {
-  let splitFocus = rememberSplitOnReload()
+  const focus = rememberFocusOnReload()
   void (async () => {
     for (;;) {
       const endpoint = await resolveCoreEndpoint()
@@ -892,6 +1003,7 @@ export function startCoreConnection(): void {
         })
         rpc.on('conversations.chatItems', ({ conversationId, items }) => receiveChatItems(conversationId, items))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
+        rpc.on('conversations.chatReplay', ({ conversationId, items, before }) => setChatPage(conversationId, { items, before }))
         rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         rpc.on('system.chatSettingsChanged', ({ settings }) => useCore.setState({ chatSettings: settings }))
         rpc.on('system.agentCliChanged', ({ status }) => useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, [status]) })))
@@ -905,13 +1017,14 @@ export function startCoreConnection(): void {
           ...withUsage(s.accountUsage.filter((entry) => !accountsSupported(entry.agent) || accounts.accounts.some((each) => each.agent === entry.agent && each.id === usageAccount(entry))), accounts)
         })))
         // The last shell exiting puts the panel away, as closing the last tab would.
-        rpc.on('terminals.changed', ({ terminals }) =>
+        rpc.on('terminals.changed', ({ terminals: all }) => {
+          const terminals = visibleTerminals(all)
           useCore.setState((s) => ({
             terminals,
             activeTerminalId: activeAmong(s.activeTerminalId, terminals),
             ...(terminals.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
           }))
-        )
+        })
         rpc.on('terminalCommands.changed', ({ commands }) => useCore.setState({ terminalCommands: commands }))
         rpc.on('chatCommands.changed', ({ commands }) => useCore.setState({ chatCommands: commands }))
         rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
@@ -939,7 +1052,7 @@ export function startCoreConnection(): void {
         const conversations = await rpc.call('conversations.list', { includeTasks: true })
         const usage = await rpc.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] }).catch(() => null)
         const modelProviders = rpc.features.includes('model-providers') ? await rpc.call('modelProviders.list', {}) : []
-        const terminals = await rpc.call('terminals.list', {}).catch(() => [])
+        const terminals = visibleTerminals(await rpc.call('terminals.list', rpc.features.includes('core-node-federation') ? { spaceId: activeSpaceSnapshot().space.id } : {}).catch(() => []))
         const terminalCommands = rpc.features.includes('terminal-commands') ? await rpc.call('terminalCommands.list', {}).catch(() => []) : []
         if (rpc.features.includes('keep-awake')) void rpc.call('system.awakeStatus', {}).then((awake) => useCore.setState({ awake })).catch(() => {})
         if (rpc.features.includes('prompt-suggestions')) void rpc.call('system.chatSettings', {}).then((chatSettings) => useCore.setState({ chatSettings })).catch(() => {})
@@ -956,16 +1069,21 @@ export function startCoreConnection(): void {
           accounts, ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
           modelProviders, terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
         }))
-        if (splitFocus) {
+        if (focus.chat) {
           const state = useCore.getState()
           const panes = savedPanes()
           const spaceId = activeSpaceSnapshot().space.id
-          if (panes?.includes(splitFocus) && panes.every(id => splitPartner(state.conversations[id], spaceId)) &&
-              state.section === 'matters' && !state.selectedMatterId && !state.settingsOpen && !state.newMatterOpen && !state.workbenchDialogOpen) {
-            selectConversation(splitFocus)
+          const chat = state.conversations[focus.chat]
+          const remote = chat?.nodeId && spaceIdOf(chat) === spaceId && !chat.workflowManaged
+          const split = panes?.includes(focus.chat) && panes.every(id => splitPartner(state.conversations[id], spaceId))
+          if ((split || remote) &&
+              state.section === 'matters' && !state.selectedMatterId && !state.settingsOpen && !state.newMatterOpen && !state.workbenchDialogOpen && !state.workspaceDrawerOpen) {
+            selectConversation(focus.chat)
           }
-          splitFocus = null
+          focus.chat = null
         }
+        if (focus.terminal && terminals.some(terminal => terminal.id === focus.terminal)) showTerminal(focus.terminal)
+        focus.terminal = null
         initialized = true
         conversationChanges.clear()
         await refreshSpace()

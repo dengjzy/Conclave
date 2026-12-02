@@ -1,4 +1,5 @@
-import { render, seedSpace, space, matter, run, trigger, resource, workflow, id } from '../../test/workbench-fixture'
+import { WorkflowDefinition } from '@conclave/protocol'
+import { render, seedSpace, space, node, matter, run, trigger, resource, workflow, id } from '../../test/workbench-fixture'
 import { expect, it } from 'vitest'
 import { useCore } from '../core-store'
 import { MatterDetail } from './MatterDetail'
@@ -116,4 +117,32 @@ it("renders canonical select option values and localized labels", () => {
   expect(html).toContain("Firmware")
   expect(html).toContain("value=\"fw\"")
   expect(html).toContain("Draft")
+})
+
+it("exposes run-node-select and warns when linked resources live on another node", () => {
+  seedSpace()
+  useCore.setState({
+    spaces: [{ ...space, defaultNodeId: 'remote-1' }],
+    nodes: [
+      { id: 'local', label: 'Local', transport: { kind: 'local' }, leaseMode: 'shared', maxConcurrency: 4, supportsAgentHost: true, allowedSpaces: null, sharedMountRoot: null, capabilities: [], mcpServices: [], idleProbe: null, status: 'online', lastSeenAt: null },
+      { id: 'remote-1', label: 'Remote GPU', transport: { kind: 'ssh', host: 'gpu.local' }, leaseMode: 'shared', maxConcurrency: 4, supportsAgentHost: true, allowedSpaces: [space.id], sharedMountRoot: null, capabilities: [], mcpServices: [], idleProbe: null, status: 'online', lastSeenAt: null }
+    ],
+    matters: [{ ...matter, resourceIds: [resource.id] }]
+  })
+  const html = view()
+  expect(html).toContain('run-node-select')
+  expect(html).toContain('Remote GPU')
+  expect(html).toContain('Local')
+  expect(html).toContain('role="note"')
+})
+
+it('offers the configured remote host when the workbench default is local', () => {
+  seedSpace()
+  useCore.setState({
+    nodes: [{ ...node, id: 'local', label: 'Local' }, node],
+    workflows: [WorkflowDefinition.parse({
+      ...workflow, steps: [{ kind: 'agent', key: 'run', title: 'Run', agent: { hostNodeId: node.id } }]
+    })]
+  })
+  expect(view()).toContain('<option value="' + node.id + '" selected="">')
 })

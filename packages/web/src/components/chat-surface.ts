@@ -58,10 +58,10 @@ export function conversationSurface(conversation: Conversation, handoff: ((agent
       if (found) showInspectorFile('conversation', conversation.id, found.project, found.file, edit)
     },
     inProject: (path) => insideProjects(path, conversation.workspacePath, conversation.projectPaths),
-    changes: conversation.projectPaths.length > 0 ? { kind: 'conversation', id: conversation.id } : null,
+    changes: !conversation.nodeId && conversation.projectPaths.length > 0 ? { kind: 'conversation', id: conversation.id } : null,
     changesHint: t('chatSurface.uncommittedProjectChangesMayIncludeYourOwnClick'),
     prepareSend: async (stopped) => !stopped || Boolean(await continueConversation(conversation.id)),
-    sendBlocker: null,
+    sendBlocker: conversation.nodeOffline ? t('Nodes.offlineHistory') : null,
     savePlan: null,
     planNote: () => null,
     handoff,

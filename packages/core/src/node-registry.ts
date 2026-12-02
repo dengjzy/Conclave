@@ -43,7 +43,7 @@ const unpackLease = (row: Row) =>
 const ttl = 120_000
 
 export class NodeRegistry {
-  constructor(protected readonly db: DatabaseSync) {
+  constructor(protected readonly db: DatabaseSync, private readonly runChanged?: (runId: string) => void) {
     if (!db.prepare("SELECT id FROM nodes WHERE id='local'").get()) {
       this.save(
         Node.parse({
@@ -209,28 +209,34 @@ export class NodeRegistry {
       recomputeStepAndRunState(this.db, String(this.step(stepRunId).run_id), stepRunId)
     })
   }
+  private markUnverified(stepRunId: string, note: string) {
+    const runId = String(this.step(stepRunId).run_id)
+    const leases = this.db
+      .prepare("UPDATE node_leases SET status='unverified',verify_note=? WHERE step_run_id=? AND status='active'")
+      .run(note, stepRunId)
+    const step = this.db.prepare('UPDATE step_runs SET node_verification_pending=1 WHERE id=? AND node_verification_pending=0').run(stepRunId)
+    if (!step.changes && !leases.changes) return
+    recomputeStepAndRunState(this.db, runId, stepRunId)
+    return runId
+  }
   unverifyStep(stepRunId: string, note: string) {
-    runInTransaction(this.db, () => {
-      this.db
-        .prepare("UPDATE node_leases SET status='unverified',verify_note=? WHERE step_run_id=? AND status='active'")
-        .run(note, stepRunId)
-      this.db.prepare('UPDATE step_runs SET node_verification_pending=1 WHERE id=?').run(stepRunId)
-      recomputeStepAndRunState(this.db, String(this.step(stepRunId).run_id), stepRunId)
-    })
+    const changed = runInTransaction(this.db, () => this.markUnverified(stepRunId, note))
+    if (changed) this.runChanged?.(changed)
   }
   expire() {
-    runInTransaction(this.db, () => {
+    const changed = runInTransaction(this.db, () => {
       const rows = this.db
         .prepare("SELECT DISTINCT step_run_id FROM node_leases WHERE status='active' AND expires_at<=?")
         .all(Date.now())
-      for (const row of rows) this.unverifyStep(String(row.step_run_id), 'lease-expired')
+      return new Set(rows.map(row => this.markUnverified(String(row.step_run_id), 'lease-expired')))
     })
+    for (const runId of changed) if (runId) this.runChanged?.(runId)
   }
-  forceReleaseLease(id: string, note: string) {
+  forceReleaseLease(id: string, note: string, onlyIfUnverified = false) {
     if (!note.trim()) throw new Rejection('lease-release-note-required')
-    runInTransaction(this.db, () => {
+    const changed = runInTransaction(this.db, () => {
       const lease = this.lease(id)
-      if (lease.status === 'released') return
+      if (lease.status === 'released' || (onlyIfUnverified && lease.status !== 'unverified')) return
       this.db
         .prepare("UPDATE node_leases SET status='released',released_at=?,verify_note=? WHERE id=?")
         .run(Date.now(), note.slice(0, 1000), id)
@@ -240,6 +246,9 @@ export class NodeRegistry {
         this.db.prepare('UPDATE step_runs SET node_verification_pending=0 WHERE id=?').run(lease.stepRunId)
       }
       recomputeStepAndRunState(this.db, lease.runId, lease.stepRunId)
+      return lease.runId
     })
+    if (changed) this.runChanged?.(changed)
+    return Boolean(changed)
   }
 }

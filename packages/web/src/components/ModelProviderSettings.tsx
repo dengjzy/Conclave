@@ -1,12 +1,13 @@
-import { probeProvider, useProviderProbes } from '../provider-probes'
+import { probeProvider, providerProbeKey, useProviderProbes } from '../provider-probes'
 import { getLocale, t } from '../i18n'
 import { useLayoutEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   AGENT_KINDS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, providerUrlProblem, providerWireFor,
   type AgentKind, type ModelProvider, type ModelProviderInput, type ModelProviderPreset, type ModelProviderPresetId, type ModelProviderProbe, type ProviderModel, type ProviderWire
 } from '@conclave/protocol'
-import { perform, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
+import { perform, setSettingsOpen, useAccountsSupported, useActiveSpace, useCore } from '../core-store'
 import { agentLabel } from '../labels'
+import { useNodeProviders } from '../workspace-nodes'
 import { Segmented } from './SettingsControls'
 import { PRESET_VENDOR } from '../provider-vendors'
 import { SettingsEmptyState } from './SettingsEmptyState'
@@ -116,7 +117,7 @@ function VerifiedBadge({ preset }: { preset: ModelProviderPresetId }) {
   return <span className="provider-badge" data-verified={verified}>{verified ? t('ModelProviderSettings.verified') : t('ModelProviderSettings.unverified')}</span>
 }
 
-function ProviderForm({ initial, onDone }: { initial: Draft; onDone: (saved: string | null) => void }) {
+function ProviderForm({ initial, scope, onDone }: { initial: Draft; scope?: { nodeId: string; spaceId: string }; onDone: (saved: ModelProvider | null) => void }) {
   const [draft, setDraft] = useState(initial)
   const [saving, setSaving] = useState(false)
   const authId = useId()
@@ -146,9 +147,9 @@ function ProviderForm({ initial, onDone }: { initial: Draft; onDone: (saved: str
     event?.preventDefault()
     if (!ready || saving) return
     setSaving(true)
-    const saved = await perform((rpc) => rpc.call('modelProviders.save', inputOf(draft)))
+    const saved = await perform((rpc) => rpc.call('modelProviders.save', { ...inputOf(draft), ...scope }))
     setSaving(false)
-    if (saved) onDone(saved.id)
+    if (saved) onDone(saved)
   }
 
   return (
@@ -283,13 +284,13 @@ function ProbeResult({ probe }: { probe: ModelProviderProbe | 'running' }) {
   )
 }
 
-function ProviderRow({ provider, probe, onProbe, onEdit }: { provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; onProbe: () => void; onEdit: () => void }) {
+function ProviderRow({ provider, probe, onProbe, onEdit, onRemove }: { provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; onProbe: () => void; onEdit: () => void; onRemove: () => Promise<void> }) {
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
   const preset = provider.preset === 'custom' ? null : provider.preset
   const remove = async () => {
     setBusy(true)
-    try { await perform((rpc) => rpc.call('modelProviders.remove', { id: provider.id })) } finally { setBusy(false) }
+    try { await onRemove() } finally { setBusy(false) }
   }
   return (
     <article className="provider-entry">
@@ -326,15 +327,19 @@ function ProviderRow({ provider, probe, onProbe, onEdit }: { provider: ModelProv
 
 // Third-party coding plans an agent can be started on in place of its own account. Nothing goes into
 // the agents' own configuration; the key stays in Conclave's credentials.
-export function ModelProviderSettings() {
+export function ModelProviderSettings({ nodeId, onChange }: { nodeId?: string; onChange?: () => void } = {}) {
   const connected = useCore((s) => s.connection === 'connected')
-  const providers = useCore((s) => s.modelProviders)
+  const { space } = useActiveSpace()
+  const { providers, refresh } = useNodeProviders(nodeId)
+  const scope = nodeId ? { nodeId, spaceId: space.id } : undefined
   const [draft, setDraft] = useState<Draft | null>(null)
   const accountsSupported = useAccountsSupported()
   const probes = useProviderProbes((state) => state.probes)
+  const update = () => { refresh(); onChange?.() }
+  const test = (provider: ModelProvider) => void probeProvider(provider.id, scope ? { ...scope, provider } : undefined)
 
   if (!connected) return <SettingsEmptyState icon={<CloudIcon />} title={t('SettingsPage.providersDisconnected')}>{t('ChatCommandSettings.connectToConclaveCoreToView')}</SettingsEmptyState>
-  if (draft) return <ProviderForm key={draft.id ?? 'new'} initial={draft} onDone={(saved) => { setDraft(null); if (saved) void probeProvider(saved) }} />
+  if (draft) return <ProviderForm key={draft.id ?? 'new'} initial={draft} scope={scope} onDone={(saved) => { setDraft(null); if (saved) { update(); test(saved) } }} />
   return (
     <div className="provider-settings">
       {providers.length === 0 ? <>
@@ -350,10 +355,14 @@ export function ModelProviderSettings() {
           </button>)}
           <p className="settings-note">{t('ModelProviderSettings.unverifiedHint')}</p>
         </div>
-        <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}</h3><p>{t('SettingsPage.providerAccountHint')}</p>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>
+        {!scope && <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}</h3><p>{t('SettingsPage.providerAccountHint')}</p>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>}
       </> : <>
         <div className="settings-section-toolbar"><p>{t('ModelProviderSettings.intro')}</p><button type="button" className="button primary" onClick={() => setDraft(draftOfPreset(MODEL_PROVIDER_PRESET_IDS[0]))}><PlusIcon />{t('ModelProviderSettings.add')}</button></div>
-        {providers.map((provider) => <ProviderRow key={provider.id} provider={provider} probe={probes[provider.id]?.revision === provider.revision ? probes[provider.id]?.result : undefined} onProbe={() => void probeProvider(provider.id)} onEdit={() => setDraft(draftOf(provider))} />)}
+        {providers.map((provider) => {
+          const probe = probes[providerProbeKey(provider.id, nodeId, space.id)]
+          return <ProviderRow key={provider.id} provider={provider} probe={probe?.revision === provider.revision ? probe.result : undefined} onProbe={() => test(provider)} onEdit={() => setDraft(draftOf(provider))}
+            onRemove={async () => { if (await perform(rpc => rpc.call('modelProviders.remove', { id: provider.id, ...scope }))) update() }} />
+        })}
       </>}
     </div>
   )

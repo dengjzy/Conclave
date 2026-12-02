@@ -1,5 +1,13 @@
 import { z } from 'zod'
 import { McpToolFilterRule } from './resource'
+import { Environment } from './environment'
+import { ModelProvider } from './model-provider'
+
+export const CoreNodeUrl = z.string().url().refine((value) => {
+  const url = new URL(value)
+  return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) &&
+    !url.username && !url.password && !url.search && !url.hash
+}, 'Core URL must be an HTTP or WebSocket endpoint without credentials')
 
 export const NodeTransport = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local') }),
@@ -15,6 +23,18 @@ export const NodeTransport = z.discriminatedUnion('kind', [
     kind: z.literal('http'),
     url: z.string().url(),
     credentialKey: z.string().min(1).optional()
+  }),
+  z.object({
+    kind: z.literal('core'),
+    url: CoreNodeUrl,
+    credentialKey: z.string().min(1).optional(),
+    sshTarget: z.object({
+      host: z.string().trim().min(1).max(255),
+      user: z.string().trim().min(1).max(120).optional(),
+      port: z.number().int().min(1).max(65535).optional(),
+      identityFile: z.string().optional(),
+      remoteHome: z.string().optional()
+    }).optional()
   }),
   z.object({
     kind: z.literal('custom_command'),
@@ -73,8 +93,21 @@ export const Node = z.object({
   mcpServices: z.array(NodeMcpService).default([]),
   idleProbe: NodeIdleProbe.nullable().default(null),
   status: z.enum(['unknown', 'online', 'offline', 'degraded']).default('unknown'),
+  hasCredential: z.boolean().optional(),
   lastSeenAt: z.number().nullable().default(null)
 })
+
+export const NodeCoreInspection = z.object({
+  serverVersion: z.string(),
+  protocolVersion: z.number().int(),
+  compatible: z.boolean(),
+  environment: Environment.nullable(),
+  daemon: z.boolean(),
+  pty: z.boolean(),
+  modelProviders: z.array(ModelProvider)
+})
+export const NodeInspection = Node.extend({ core: NodeCoreInspection.optional() })
+export type NodeInspection = z.infer<typeof NodeInspection>
 
 export const NodeLeaseStatus = z.enum(['active', 'unverified', 'released'])
 

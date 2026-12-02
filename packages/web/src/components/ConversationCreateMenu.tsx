@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { openNewConversationDraft, setSettingsOpen, useSessionImportSupported } from '../core-store'
+import { openNewConversationDraft, showProjectSessions, useSessionImportSupported } from '../core-store'
 import { t } from '../i18n'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { PlusIcon } from './icons'
@@ -30,7 +30,7 @@ export function ConversationCreateMenu({ projects, className = 'icon-button task
     ><PlusIcon /></button>
     {at && <ContextMenu at={at} align="end" trigger={button.current} label={t('ConversationDraft.newConversation')} onClose={close}>
       <MenuItem label={t('ConversationModes.single')} onSelect={() => { close(); openNewConversationDraft(projects) }} />
-      {sessionImportSupported && <MenuItem label={t('SettingsPage.sessionImport')} onSelect={() => { close(); setSettingsOpen(true, 'session-import') }} />}
+      {sessionImportSupported && <MenuItem label={t('Nodes.projectSessions')} onSelect={() => { close(); showProjectSessions() }} />}
     </ContextMenu>}
   </>
 }

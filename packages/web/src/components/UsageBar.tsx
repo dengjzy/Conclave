@@ -296,9 +296,10 @@ export function UsageCard({ usage, accounts, accountLabel, now, advice, alternat
       id={id}
       ref={cardRef}
       role="dialog"
+      tabIndex={-1}
       aria-label={t('UsageBar.usageQuota', { value1: agentLabel(usage.agent) })}
       className="usage-card"
-      style={{ left, bottom, width: CARD_WIDTH }}
+      style={{ left, bottom, width: CARD_WIDTH, maxHeight: Math.max(0, anchor.top - 14) }}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
       onFocusCapture={onEnter}
@@ -385,13 +386,14 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
   // Worth a mark on the status bar: quota about to go unused, or running out early.
   const nudge = advice.find((item) => item.kind === 'use-more' || item.kind === 'slow-down')
   const windows = inlineWindows(usage.windows)
-  // The meter follows the numbers beside it, so a model's cap moves it once it is shown.
   const tightest = tightestWindow(windows)
+  const balance = usage.balances?.[0]
   const cardId = useId()
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [pinned, setPinned] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [spending, setSpending] = useState<Spending | null>(null)
+  const cardOpen = anchor !== null
   // Asking, waiting or failed: the card stays put however the pointer wanders.
   const holding = spending !== null && spending.phase !== 'done'
   const trigger = useRef<HTMLButtonElement>(null)
@@ -435,7 +437,11 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
     if (!anchor) setSpending((spending) => (spending?.phase === 'pending' ? spending : null))
   }, [anchor])
   useEffect(() => {
-    if (!anchor) return
+    if (!cardOpen) return
+    const group = trigger.current?.parentElement
+    const reposition = () => {
+      if (trigger.current) setAnchor(trigger.current.getBoundingClientRect())
+    }
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && !trigger.current?.contains(event.target) && !card.current?.contains(event.target)) close()
     }
@@ -447,18 +453,23 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', reposition)
+    group?.addEventListener('scroll', reposition)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', reposition)
+      group?.removeEventListener('scroll', reposition)
     }
-  }, [anchor, close])
+  }, [cardOpen, close])
   useEffect(() => {
-    if (pinned) card.current?.querySelector('button')?.focus()
+    if (pinned) card.current?.focus({ preventScroll: true })
   }, [pinned])
   // A quota notification clicked: open this card as a click on it would.
   useEffect(() => {
     if (!requested || !trigger.current) return
     clearTimeout(timer.current)
+    trigger.current.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     setAnchor(trigger.current.getBoundingClientRect())
     setPinned(true)
     openUsageCard(null)
@@ -471,7 +482,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
         className="usage-segment"
         data-stale={usage.status === 'error' || undefined}
         aria-haspopup="dialog"
-        aria-expanded={anchor !== null}
+        aria-expanded={cardOpen}
         aria-controls={anchor ? cardId : undefined}
         onMouseEnter={(event) => show(event.currentTarget, CARD_DELAY_MS)}
         onMouseLeave={hide}
@@ -484,35 +495,28 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
           }
         }}
       >
-        {/* Just the mark: the card that opens on hover leads with the full name. */}
         <span className="usage-agent" role="img" aria-label={agentLabel(usage.agent)}>
           <AgentIcon agent={usage.agent} />
         </span>
-        {accountLabel && <span className="usage-account">{accountLabel}</span>}
         {tightest && (
-          <span className="usage-meter" data-level={usageLevel(tightest.usedPercent)} aria-hidden="true">
-            <span style={{ width: `${shownPercent(tightest, display)}%` }} />
-          </span>
+          <>
+            <span className="usage-window" data-level={usageLevel(tightest.usedPercent)}>
+              {windowLabel(tightest)} {percentText(tightest, display)}
+            </span>
+            <span className="usage-meter" data-level={usageLevel(tightest.usedPercent)} aria-hidden="true">
+              <span style={{ width: `${shownPercent(tightest, display)}%` }} />
+            </span>
+          </>
         )}
-        {windows.map((window, index) => (
-          <span key={`${window.kind}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
-            {index > 0 && <span className="usage-separator">·</span>}
-            {windowLabel(window)} {percentText(window, display)}
-          </span>
-        ))}
-        {usage.balances?.map((balance, index) => (
-          <span key={`${balance.id}-${balance.currency}`} className="usage-balance">
-            {(index > 0 || windows.length > 0) && <span className="usage-separator">·</span>}
-            {usage.balances && usage.balances.length > 1 && `${balance.name} `}
+        {!tightest && balance && (
+          <span className="usage-balance">
             {t('UsageBar.balanceRemaining', { value1: formatBalance(balance.total, balance.currency) })}
             {!balance.available && <span className="usage-stale" role="img" aria-label={t('UsageBar.balanceUnavailable')}> ⚠</span>}
           </span>
-        ))}
-        {usage.resetCredits && usage.resetCredits.available > 0 && (
-          <span className="usage-credits" data-soon={expiresSoon(usage.resetCredits.credits[0]?.expiresAt ?? null, now) || undefined}>{tr('UsageBar.resetCards_2190', { value1: usage.resetCredits.available })}</span>
         )}
-        {usage.globalResets?.upcoming && <span className="usage-global-soon">{t('UsageBar.resettingSoon')}</span>}
-        {nudge && <span className="usage-advice-dot" data-kind={nudge.kind} role="img" aria-label={t('UsageBar.quotaAdviceAvailable')} />}
+        {usage.globalResets?.upcoming
+          ? <span className="usage-advice-dot" role="img" aria-label={t('UsageBar.resettingSoon')} />
+          : nudge && <span className="usage-advice-dot" data-kind={nudge.kind} role="img" aria-label={t('UsageBar.quotaAdviceAvailable')} />}
         {usage.status === 'error' && (
           <span className="usage-stale" role="img" aria-label={errorText(usage)}>
             ⚠
@@ -559,13 +563,13 @@ export function UsageBar() {
   const selected = known.filter((entry) => !hidden.includes(entry.agent))
   if (known.length > 0 && selected.length === 0) return null
   const shown = selected.filter((entry) => entry.status !== 'signed-out')
+  const hint = known.length === 0 ? t('UsageBar.loadingUsageQuota') : shown.length === 0
+    ? t('UsageBar.noSignInDetectedForUsageQuotaAppears', { value1: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(selected.map((entry) => agentLabel(entry.agent))) })
+    : undefined
 
   return (
-    <div className="statusbar-group" aria-label={t('UsageBar.agentUsageQuota')}>
-      {known.length === 0 && <span className="statusbar-hint">{t('UsageBar.loadingUsageQuota')}</span>}
-      {known.length > 0 && shown.length === 0 && (
-        <span className="statusbar-hint">{tr('UsageBar.noSignInDetectedForUsageQuotaAppears', { value1: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(selected.map((entry) => agentLabel(entry.agent))) })}</span>
-      )}
+    <div className="statusbar-group" role="group" aria-label={t('UsageBar.agentUsageQuota')}>
+      {hint && <span className="statusbar-hint" title={hint} aria-label={hint}>{t('SettingsPage.quota')} —</span>}
       {shown.map((entry) => (
         <UsageSegment key={entry.agent} usage={entry} now={now} />
       ))}

@@ -19,6 +19,8 @@ import { DEFAULT_SIDE_PANEL_RATIO } from './side-panel-size'
 import { TitleEditor } from './TitleEditor'
 import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-drag'
 import { canReuseConversation, type AgentKind, type Conversation } from '@conclave/protocol'
+import { useHandoffReceipts } from '../chat-handoff'
+import { useNodeLabel } from '../workspace-nodes'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -32,6 +34,12 @@ function ForkOrigin({ id }: { id: string }) {
   )
 }
 
+function HandoffOrigin({ id }: { id: string }) {
+  const source = useCore(state => state.conversations[id])
+  const label = useNodeLabel(source?.nodeId)
+  return source && <button type="button" className="link-button muted conversation-origin" title={source.title} onClick={() => selectConversation(id)}>{t('Nodes.handoffSource', { node: label })}</button>
+}
+
 export function useConversationPanel(conversation: Conversation | undefined) {
   const id = conversation?.id ?? ''
   const plans = usePlans(id)
@@ -39,7 +47,7 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   // A managed workspace is Conclave's own scratch folder: nothing of the user's to compare, but the
   // inspector still shows the agent's plans.
   const inspectable = (conversation?.projectPaths.length ?? 0) > 0
-  const hasPanel = Boolean(conversation)
+  const hasPanel = Boolean(conversation && !conversation.nodeId)
   const hint = inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : t('ConversationView.inspector')
   return { hasPanel, wire, hint }
 }
@@ -48,6 +56,8 @@ export function useConversationPanel(conversation: Conversation | undefined) {
 // says which and closes the column rather than the conversation. A split's inspector is its own.
 export function ConversationView({ id, pane, onClose }: { id: string; onClose?: () => void; pane?: ConversationPane & { onClose: () => void } }) {
   const conversation = useCore((state) => state.conversations[id])
+  const nodeLabel = useNodeLabel(conversation?.nodeId)
+  const handoffOrigin = useHandoffReceipts(state => state[id])
   // Stable, so the chat's surface is not rebuilt on every render.
   const openHandoff = useCallback((agent?: AgentKind) => {
     const current = useCore.getState().conversations[id]
@@ -110,14 +120,16 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
           ? <TitleEditor title={conversation.title} label={t('ConversationList.conversationTitle')} onSave={rename} onDone={() => setRenaming(false)} />
           : <button type="button" className="terminal-view-title conversation-title" title={t('ConversationView.clickToRename', { value1: conversation.title })} disabled={busy} onClick={() => setRenaming(true)}>{conversation.title}</button>}
         <span className="muted">{agentLabel(conversation.agent)}</span>
+        {conversation.nodeId && conversation.nodeId !== 'local' && <span className="node-badge" data-testid="conversation-node">{nodeLabel}</span>}
         <RouteBadge conversation={conversation} />
         <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(conversation.projectPaths)}</span>
-        <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />
+        {!conversation.nodeId && <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />}
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
         {conversation.parentConversationId && <button type="button" className="link-button" onClick={() => selectConversation(conversation.parentConversationId ?? null)}>{t('AgentProfiles.parent')}</button>}
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}
+        {handoffOrigin && <HandoffOrigin id={handoffOrigin} />}
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
       </div>
       <div className="toolbar">
@@ -140,6 +152,7 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
           : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => selectMatter(null))}><CloseIcon /></button>}
       </div>
     </header>
+    {conversation.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
     <div className="terminal-body">
       <ConversationChat conversation={conversation} onHandoff={conversation.workflowManaged || conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff} />
       {!pane && hasPanel && inspectorOpen && <ConversationInspector conversation={conversation} widthRatio={panelRatio} onWidthRatioChange={setPanelRatio} wire={wire} />}

@@ -1,6 +1,6 @@
 import { seedSpace, space, chat, matter, node, resource, wire, id } from '../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { useCore, selectMatter, selectConversation, setSettingsOpen, openConversationDraft, closeConversationDraft, openNewConversationDraft, conversationDraftVisible, filesContext, filesScope, showFilesPanel, showInspectorFile, showConversationChanges, showConversationPlan, openWorkbenchDialog, closeWorkbenchDialog, setSchedulesOpen, setNewMatterOpen, switchSpace, openBeside, closeSplitPane, toggleSplit, openUsageCard, installAgentCli } from './core-store'
+import { useCore, selectMatter, selectConversation, setSection, openWorkspaceDrawer, closeWorkspaceDrawer, setSettingsOpen, openConversationDraft, closeConversationDraft, openNewConversationDraft, conversationDraftVisible, filesContext, filesScope, showFilesPanel, showInspectorFile, showConversationChanges, showConversationPlan, openWorkbenchDialog, closeWorkbenchDialog, setSchedulesOpen, setNewMatterOpen, switchSpace, openBeside, closeSplitPane, toggleSplit, openUsageCard, installAgentCli } from './core-store'
 import { usePreferences } from './preferences'
 import { conversationSurface } from './components/chat-surface'
 
@@ -309,4 +309,46 @@ it('clears old selections when a synchronized browser preference changes spaces'
   expect(state().runs).toEqual([])
   expect(state().triggers).toEqual([])
   expect(state().resources).toEqual([])
+})
+
+it('opens a space conversation from the nodes hub and keeps the focused conversation on a second click', () => {
+  seedSpace()
+  const other = { ...chat, id: id(79), spaceId: 'other', updatedAt: chat.updatedAt + 1 }
+  useCore.setState({ conversations: { [chat.id]: chat, [other.id]: other } })
+  selectMatter(matter.id)
+  setSection('nodes')
+  expect(filesContext(state())).toEqual({ key: 'nodes', scope: null })
+  expect(state().selectedMatterId).toBeNull()
+  setSection('conversations')
+  expect(state().selectedConversationId).toBe(chat.id)
+  openConversationDraft(['/sample'])
+  const key = state().conversationDraftKey
+  setSection('conversations')
+  expect(state().conversationDraftKey).toBe(key)
+  expect(conversationDraftVisible(state())).toBe(true)
+})
+
+it('resets the workspace configuration target when switching spaces', () => {
+  seedSpace()
+  openWorkspaceDrawer('resources')
+  expect(state()).toMatchObject({ workspaceDrawerOpen: true, workspaceDrawerSection: 'resources', editingSpaceId: space.id })
+  closeWorkspaceDrawer()
+  expect(state().workspaceDrawerOpen).toBe(false)
+  openWorkspaceDrawer('fields')
+  switchSpace('private')
+  expect(state()).toMatchObject({ workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', editingSpaceId: null })
+})
+
+it('routes legacy settings sections to the current workbench and returns to the selected matter', () => {
+  seedSpace()
+  selectMatter(matter.id)
+  for (const [link, target] of [['nodes', 'workflow'], ['resources', 'resources'], ['workflows', 'workflow']]) {
+    setSettingsOpen(true, link)
+    expect(state()).toMatchObject({ settingsOpen: false, workspaceDrawerOpen: true, workspaceDrawerSection: target, editingSpaceId: space.id })
+    expect(state().selectedMatterId).toBe(matter.id)
+  }
+  setSettingsOpen(true, 'agents')
+  expect(state()).toMatchObject({ settingsOpen: true, workspaceDrawerOpen: false, settingsSection: 'agents' })
+  setSettingsOpen(false)
+  expect(state().selectedMatterId).toBe(matter.id)
 })

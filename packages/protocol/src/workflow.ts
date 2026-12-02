@@ -104,6 +104,7 @@ export const WorkflowDefinition = z
     name: z.string().trim().min(1).max(80),
     description: z.string().max(400).default(''),
     peerPolicy: PeerPolicy.optional(),
+    onSuccessStage: z.string().trim().min(1).optional(),
     steps: z.array(WorkflowStepSpec).min(1).max(20),
     updatedAt: z.number().optional()
   })
@@ -234,3 +235,14 @@ export type WorkflowExecSpec = z.infer<typeof WorkflowExecSpec>
 export type WorkflowStepSpec = z.infer<typeof WorkflowStepSpec>
 export type PeerPolicy = z.infer<typeof PeerPolicy>
 export type WorkflowDefinition = z.infer<typeof WorkflowDefinition>
+
+export function workflowHostNodes(workflow?: WorkflowDefinition): string[] {
+  if (!workflow) return []
+  const hosts = new Set<string>()
+  for (const step of workflow.steps) {
+    if (step.kind === 'agent') hosts.add(step.agent.hostNodeId)
+    else if (step.kind === 'parallel') for (const lane of step.lanes) hosts.add(lane.agent.hostNodeId)
+    else if (step.kind === 'exec') hosts.add(step.exec.nodeId)
+  }
+  return [...hosts]
+}

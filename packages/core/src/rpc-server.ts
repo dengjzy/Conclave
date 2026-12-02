@@ -21,6 +21,7 @@ import {
 import { Rejection } from './rejection'
 
 export type Connection = {
+  readonly federated?: boolean
   readonly attached: Set<string>
   readonly watching: Set<string>
   readonly browsing: Set<string>
@@ -45,11 +46,19 @@ export type RpcServer = {
   close(): Promise<void>
 }
 
-function tokenMatches(url: string | undefined, token: string): boolean {
-  const given = new URL(url ?? '/', 'ws://localhost').searchParams.get('token') ?? ''
+function secretMatches(given: string, token: string): boolean {
   const a = Buffer.from(given)
   const b = Buffer.from(token)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+function tokenMatches(url: string | undefined, token: string): boolean {
+  return secretMatches(new URL(url ?? '/', 'ws://localhost').searchParams.get('token') ?? '', token)
+}
+
+function bearerMatches(req: IncomingMessage, token: string): boolean {
+  const authorization = req.headers.authorization ?? ''
+  return authorization.startsWith('Bearer ') && secretMatches(authorization.slice(7), token)
 }
 
 function errorFrame(id: number | null, code: number, message: string, reason?: string): string {
@@ -144,6 +153,12 @@ export function startRpcServer(options: {
   async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
     const pathname = parsedUrl.pathname
+    if (pathname === '/health') {
+      const ok = bearerMatches(req, token)
+      res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ ok }))
+      return
+    }
     const isLoopback = req.socket.remoteAddress === '127.0.0.1' || req.socket.remoteAddress === '::1' || req.socket.remoteAddress === '::ffff:127.0.0.1'
     const cookieHeader = req.headers.cookie
     const hasValidCookie = Boolean(cookieHeader && cookieHeader.includes(`conclave_token=${token}`))
@@ -207,7 +222,7 @@ export function startRpcServer(options: {
         res.end(content)
       } catch {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-        res.end(`<!DOCTYPE html><html><head><title>Conclave Core</title></head><body><h1>Conclave Core Running</h1><p>Web dist not built yet. Run <code>pnpm --filter @conclave/web build</code> or run Vite dev server at <a href="http://127.0.0.1:5173/?port=${serverPort}&token=${token}">http://127.0.0.1:5173/?port=${serverPort}&token=${token}</a>.</p></body></html>`)
+        res.end(`<!DOCTYPE html><html><head><title>Conclave Core</title></head><body><h1>Conclave Core Running</h1><p>Web dist not built yet. Run <code>pnpm --filter @conclave/web build</code> or run Vite dev server at <a href="http://127.0.0.1:5173/?port=${serverPort}">http://127.0.0.1:5173/?port=${serverPort}</a>.</p></body></html>`)
       }
     }
   }
@@ -220,6 +235,9 @@ export function startRpcServer(options: {
     server: httpServer,
     maxPayload: 4 * 1024 * 1024,
     verifyClient: ({ req }: { req: IncomingMessage }) => {
+      if (req.headers['x-conclave-federation'] !== undefined || req.headers.authorization !== undefined) {
+        return bearerMatches(req, token)
+      }
       if (tokenMatches(req.url, token)) return true
       const cookieHeader = req.headers.cookie
       if (cookieHeader && cookieHeader.includes(`conclave_token=${token}`)) return true
@@ -238,7 +256,7 @@ export function startRpcServer(options: {
     }
   })
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, req) => {
     const send = (frame: string) => {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(frame)
@@ -246,6 +264,7 @@ export function startRpcServer(options: {
     }
     const closeListeners = new Set<() => void>()
     const connection: Connection = {
+      federated: req.headers['x-conclave-federation'] === '1',
       attached: new Set(),
       watching: new Set(),
       wiring: new Set(),
@@ -276,9 +295,9 @@ export function startRpcServer(options: {
       serverPort = port
       const lanIp = getLanIp()
       console.log(`Conclave Core listening on ${targetHost}:${port}`)
-      console.log(`  ➜  Local:   http://127.0.0.1:${port}/conclave?token=${token}`)
+      console.log(`  ➜  Local:   http://127.0.0.1:${port}/conclave`)
       if (lanIp && (targetHost === '0.0.0.0' || targetHost === lanIp)) {
-        console.log(`  ➜  Network: http://${lanIp}:${port}/conclave?token=${token}`)
+        console.log(`  ➜  Network: http://${lanIp}:${port}/conclave`)
       }
       resolve({
         host: targetHost,

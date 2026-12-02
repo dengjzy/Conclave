@@ -21,8 +21,8 @@ function verifyPreset(id: string) {
 it('starts the general workspace with editable stages', () => {
   expect(verifyPreset('general').stages.map((s) => s.key)).toEqual(['todo', 'doing', 'done'])
 })
-it('persists the hardware workspace board and firmware fields', () => {
-  expect(verifyPreset('alos-fw').fields.map((f) => f.key)).toEqual(['board', 'firmware'])
+it('persists the engineering workspace environment and version fields', () => {
+  expect(verifyPreset('engineering').fields.map((f) => f.key)).toEqual(['environment', 'version'])
 })
 it('persists the editorial workspace publishing fields', () => {
   expect(verifyPreset('content-studio').fields.map((f) => f.key)).toEqual(['channel', 'url'])

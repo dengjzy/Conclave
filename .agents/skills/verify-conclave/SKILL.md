@@ -36,19 +36,31 @@ node .agents/skills/verify-conclave/scripts/sandbox.mjs doctor --sandbox /tmp/co
 1. `daemonPid` and `corePid` are alive (`kill -0`).
 2. `daemon-v3.sock` accepts connections and responds to DaemonProtocol `info`.
 3. `GET http://127.0.0.1:<port>/conclave` returns HTTP `200` containing `#root`.
-4. WebSocket `system.hello` matches `PROTOCOL_VERSION` (`packages/protocol/src/rpc.ts`) and includes required features `workflow-runs-v2`, `usage-analytics`, `schedules` and `conversation-archive`.
+4. WebSocket `system.hello` matches `PROTOCOL_VERSION` (`packages/protocol/src/rpc.ts`) and includes required features `workflow-runs-v2`, `node-connection-test`, `workflow-completion-stage`, `workbench-stage-semantics`, `usage-analytics`, `schedules`, `conversation-archive` and `core-node-federation`.
 
 Exit code `0` means healthy; non-zero fails fast with diagnostic JSON.
 
 ## Drive
 
-Run the v19 browser journey with a local Playwright Chromium installation. It starts and stops its own sandbox, watches the browser before first navigation, exercises both spaces, approves the Gate and verifies SQLite after reload.
+Run both browser journeys with local Playwright Chromium. Each starts and stops its own sandbox and records browser errors from before initial navigation. The workflow journey exercises both spaces, context forms, Peer Bus, Gate approvals and SQLite/Git/daemon readback. The shell journey checks desktop and mobile navigation, split chats and the node run queue.
 
 ```bash
 /usr/bin/python3 .agents/skills/verify-conclave/scripts/workflow-web.py --out /tmp/conclave-web-evidence
+/usr/bin/python3 .agents/skills/verify-conclave/scripts/workspace-shell.py --out /tmp/conclave-shell-evidence
 ```
 
 On a new profile the Matter board opens in the default space. The locale follows the browser and the saved language preference.
+
+## Core federation
+
+Run the [two-node journey](features/10-core-node-federation.md) against the same build. Each command creates a primary and a secondary sandbox with separate Core, daemon, profile and database directories. The fake Pi CLI reaches a local OpenAI-compatible fixture and the browser pairs the nodes through the built client.
+
+```bash
+node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs /tmp/conclave-federation-rpc
+node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs /tmp/conclave-federation-web /usr/bin/python3
+```
+
+The RPC driver kills each sandbox Core in turn and restarts it with the sandbox descriptor. `resume-core --sandbox <evidence-dir>/sandbox.json` expects an existing daemon and a Core port that refuses connections. Both journeys clean up the two sandboxes and keep their evidence. The browser records only the primary WebSocket port and rejects frames that return the pairing token.
 
 ## Evidence
 

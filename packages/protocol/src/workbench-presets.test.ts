@@ -8,8 +8,8 @@ it('creates independent spaces from the generic preset', () => {
   expect(preset?.id).toBe('general')
 })
 
-it('exposes editable firmware and publishing fields on separate presets', () => {
-  expect(WORKBENCH_PRESETS.find(p => p.id === 'alos-fw')?.fields.map(f => f.key)).toEqual(['board','firmware'])
+it('exposes editable engineering and publishing fields on separate presets', () => {
+  expect(WORKBENCH_PRESETS.find(p => p.id === 'engineering')?.fields.map(f => f.key)).toEqual(['environment', 'version'])
   expect(WORKBENCH_PRESETS.find(p => p.id === 'content-studio')?.fields.map(f => f.key)).toEqual(['channel','url'])
 })
 

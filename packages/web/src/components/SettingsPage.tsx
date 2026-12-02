@@ -52,7 +52,6 @@ import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './Settin
 import { SupportSettings } from './SupportSettings'
 import { ProjectConfigDialog, projectConfigSummary } from './ProjectConfigDialog'
 import { AppearanceSettings } from './AppearanceSettings'
-import { NodeSettings, ResourceSettings, WorkflowSettings } from './WorkflowSettings'
 import { SchedulesPanel } from './SchedulesPanel'
 import { DashboardPanel } from './DashboardPanel'
 import './settings-page.css'
@@ -511,13 +510,6 @@ const SECTIONS: readonly Section[] = localized(() => ([
     Body: AgentSettings,
     grouped: true
   },
-  ...[
-    { id: 'nodes', title: t('WorkflowSettings.nodes'), Body: NodeSettings, Icon: PulseIcon },
-    { id: 'resources', title: t('WorkflowSettings.resources'), Body: ResourceSettings, Icon: FolderIcon },
-    { id: 'workflows', title: t('WorkflowSettings.workflows'), Body: WorkflowSettings, Icon: BoltIcon },
-    { id: 'schedules', title: t('WorkflowSettings.schedules'), Body: SchedulesPanel, Icon: BellIcon },
-    { id: 'history', title: t('WorkflowSettings.history'), Body: DashboardPanel, Icon: GaugeIcon }
-  ].map((section) => ({ ...section, group: t('WorkflowSettings.workspace'), description: '', keywords: [], grouped: true as const })),
   {
     id: 'projects',
     group: t('ChatMentionMenu.project'),
@@ -592,6 +584,28 @@ const CHAT_COMMANDS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
+const SCHEDULES_SECTION: Section = localized(() => ({
+  id: 'schedules',
+  group: t('sidebar.conversations'),
+  title: t('WorkflowSettings.schedules'),
+  description: t('WorkflowSettings.schedulesDesc'),
+  keywords: [t('WorkflowSettings.schedules'), 'schedule', 'resume', 'quota', '定时', '预约', '续跑', '额度', '队列'],
+  Icon: BellIcon,
+  Body: SchedulesPanel,
+  grouped: true
+}))
+
+const HISTORY_SECTION: Section = localized(() => ({
+  id: 'history',
+  group: t('SettingsPage.interface'),
+  title: t('WorkflowSettings.history'),
+  description: t('WorkflowSettings.historyDesc'),
+  keywords: [t('WorkflowSettings.history'), 'history', 'usage', 'token', 'stats', '统计', '用量', '历史'],
+  Icon: GaugeIcon,
+  Body: DashboardPanel,
+  grouped: true
+}))
+
 // On a core with a skills library: the Agent Skills it installs for agents; it opens 扩展.
 const SKILLS_SECTION: Section = localized(() => ({
   id: 'skills',
@@ -628,12 +642,11 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-// On a core that reads them: sessions the agents ran in a terminal, taken in as conversations; it follows 聊天命令.
 const SESSION_IMPORT_SECTION: Section = localized(() => ({
   id: 'session-import',
   group: t('sidebar.conversations'),
-  title: t('SettingsPage.sessionImport'),
-  description: t('SettingsPage.sessionImportDescription'),
+  title: t('Nodes.sessionCleanup'),
+  description: t('Nodes.sessionCleanupDescription'),
   keywords: [t('SettingsPage.sessionImport'), t('SettingsPage.import'), t('BrowserPanel.conversation'), t('SettingsPage.terminal'), 'import', 'session', 'resume', 'terminal', 'cli', ...AGENT_KINDS],
   Icon: DownloadIcon,
   Body: SessionImportSettings
@@ -679,7 +692,7 @@ function matches(section: Section, needle: string): boolean {
 
 export function SettingsPage() {
   const locale = useLocale((state) => state.locale)
-  const content = useRef<HTMLElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const skills = useSkillsSupported()
   const mcp = useMcpServersSupported()
@@ -693,11 +706,17 @@ export function SettingsPage() {
   const sections = useMemo(() => {
     const information = SECTIONS.filter((section) => section.id === 'support' || section.id === 'about')
     const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (section.id !== 'notifications' || canNotify()))
-      .flatMap((section) => (section.id === 'agents' ? [
-        section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(run ? [RUN_SECTION] : []), ...(permissions ? [PERMISSIONS_SECTION] : []),
-        CONVERSATION_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : []),
-        ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : [])
-      ] : [section]))
+      .flatMap((section) => {
+        if (section.id === 'usage') return [section, HISTORY_SECTION]
+        if (section.id === 'agents') {
+          return [
+            section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(run ? [RUN_SECTION] : []), ...(permissions ? [PERMISSIONS_SECTION] : []),
+            CONVERSATION_SECTION, SCHEDULES_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : []),
+            ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : [])
+          ]
+        }
+        return [section]
+      })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
   }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, permissions, locale])
   const activeId = useCore((state) => state.settingsSection) ?? SECTIONS[0]?.id ?? ''
@@ -711,11 +730,11 @@ export function SettingsPage() {
   useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [active?.id])
 
   return (
-    <div className="settings">
+    <div className="settings" data-testid="global-settings">
       <aside className="settings-nav" aria-label={t('SettingsPage.settingsCategories')}>
         <div className="settings-nav-top">
-          <h1>{t('StatusBar.settings')}</h1>
-          <button type="button" className="settings-back" onClick={() => setSettingsOpen(false)}>{tr('SettingsPage.back', { value1: <ArrowLeftIcon /> })}</button>
+          <button type="button" className="settings-back icon-button" aria-label={t('SettingsPage.back', { value1: '' })} onClick={() => setSettingsOpen(false)}><ArrowLeftIcon /></button>
+          <h1>{t('SettingsPage.globalPreferences')}</h1>
         </div>
         <div className="settings-search">
           <SearchIcon />
@@ -750,10 +769,9 @@ export function SettingsPage() {
             </div>
           ))}
         </nav>
-        <footer className="settings-nav-footer"><span>Conclave</span><span>v{packageJson.version}</span></footer>
       </aside>
 
-      <main className="settings-content" ref={content}>
+      <div className="settings-content" ref={content}>
         <div className="settings-inner" data-section={active?.id}>
           {active ? (
             <section aria-labelledby={`settings-${active.id}`}>
@@ -771,7 +789,7 @@ export function SettingsPage() {
             <div className="settings-none" role="status"><SearchIcon /><p>{tr('SettingsPage.noSettingsFoundFor', { value1: query.trim() })}</p><button type="button" className="button" onClick={() => setQuery('')}>{t('SettingsPage.clearSearch')}</button></div>
           )}
         </div>
-      </main>
+      </div>
     </div>
   )
 }

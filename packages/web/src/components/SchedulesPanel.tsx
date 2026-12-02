@@ -55,7 +55,7 @@ function OpenRow({ run, index, count, now, onMove }: { run: ScheduledRun; index:
       <span className="schedule-actions">
         <button type="button" className="tool-button" aria-label={t('SchedulesPanel.moveEarlier')} data-tooltip={t('SchedulesPanel.moveEarlier')} disabled={index === 0} onClick={() => onMove(index, index - 1)}><ArrowUpIcon /></button>
         <button type="button" className="tool-button" aria-label={t('SchedulesPanel.moveLater')} data-tooltip={t('SchedulesPanel.moveLater')} disabled={index === count - 1} onClick={() => onMove(index, index + 1)}><ArrowDownIcon /></button>
-        {waiting && run.target.kind !== 'resume' && !(run.target.kind === 'task' && run.target.afterDependencies) && <Reschedule run={run} />}
+        {waiting && run.target.kind !== 'resume' && <Reschedule run={run} />}
         {waiting && (
           <button
             type="button"

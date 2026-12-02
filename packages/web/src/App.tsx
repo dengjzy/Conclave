@@ -1,11 +1,10 @@
 import type { UtilityPanelKind } from './utility-panel-order'
-import { conversationDraftVisible, focusSplitPane, selectMatter, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
-import { MatterBoard, NewMatterDialog, SidebarMatters } from './components/MatterBoard'
+import { conversationDraftVisible, focusSplitPane, openNewConversationDraft, selectMatter, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
+import { MatterBoard, NewMatterDialog } from './components/MatterBoard'
 import { MatterDetail } from './components/MatterDetail'
 import './matter-workspace.css'
 import { t, useLocale } from './i18n'
 import { useEffect, useState } from 'react'
-import { ArrowLeftIcon, SidebarIcon } from './components/icons'
 import { SettingsPage } from './components/SettingsPage'
 import { ProjectTrustDialog } from './components/ProjectTrustDialog'
 import { ConfirmDialog } from './components/ConfirmDialog'
@@ -18,9 +17,10 @@ import { StatusBar } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { FileQuickOpen } from './components/FileQuickOpen'
-import { WindowBrand } from './components/WindowBrand'
+import { MobileDrawerNav, TopBar } from './components/TopBar'
+import { NodesHubView } from './components/NodesHubView'
 import { ErrorToast } from './components/ErrorToast'
-import { WorkbenchSwitcher } from './components/WorkbenchSwitcher'
+import { WorkspaceDrawer } from './components/WorkspaceDrawer'
 import { WorkbenchDialog } from './components/WorkbenchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
@@ -32,16 +32,23 @@ function inTerminal(event: KeyboardEvent): boolean {
 export function App() {
   useLocale((state) => state.locale)
   usePortPolling()
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  useEffect(() => {
+    const mobile = window.matchMedia('(max-width: 900px)')
+    const close = () => setMobileDrawerOpen(false)
+    mobile.addEventListener('change', close)
+    return () => mobile.removeEventListener('change', close)
+  }, [])
   const activeSpaceId = usePreferences(s => s.activeSpaceId)
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
   const splitPanes = useSplitPanes()
-  const conversationDraft = useCore((s) => s.conversationDraft)
   const showingDraft = useCore(conversationDraftVisible)
   const selectedId = useCore(s => s.selectedMatterId)
   const error = useCore((s) => s.error)
   const newMatterOpen = useCore(s => s.newMatterOpen)
   const workbenchDialogOpen = useCore((s) => s.workbenchDialogOpen)
+  const workspaceDrawerOpen = useCore(s => s.workspaceDrawerOpen)
   const settingsOpen = useCore(s => s.settingsOpen)
   const terminalPanelOpen = useCore((s) => s.terminalPanelOpen)
   const terminalMaximized = useCore((s) => s.terminalMaximized)
@@ -62,6 +69,13 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
+      if (event.key === 'Escape' && document.querySelector('[role="dialog"]:not([data-drawer]), [role="menu"]')) return
+      if (event.key === 'Escape' && mobileDrawerOpen) {
+        event.preventDefault()
+        setMobileDrawerOpen(false)
+        return
+      }
       const isN = event.key.toLowerCase() === 'n'
       const isK = event.key.toLowerCase() === 'k'
       const isPrimaryN = hasPrimaryModifier(event) && isN
@@ -107,18 +121,19 @@ export function App() {
         toggleSplit()
       } else if (event.key === 'Escape' && useCore.getState().settingsOpen && !useCore.getState().newMatterOpen) {
         setSettingsOpen(false)
-      } else if (event.key === 'Escape' && !document.querySelector('dialog[open]') && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"]'))) {
+      } else if (event.key === 'Escape' && useCore.getState().section === 'matters' && useCore.getState().selectedMatterId && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"]'))) {
         selectMatter(null)
       }
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
-  }, [])
+  }, [mobileDrawerOpen])
 
   // Ctrl+` everywhere, as in VS Code. Caught before the focused terminal sees it, which would
   // otherwise send the shell a NUL.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return
       if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === '`') {
         event.preventDefault()
         event.stopPropagation()
@@ -144,85 +159,32 @@ export function App() {
     }
   }, [])
 
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
-  const [mobileView, setMobileView] = useState<'list' | 'detail'>('detail')
-
-  const displayedMobileView = settingsOpen || selectedId || selectedConversationId || conversationDraft ? 'detail' : mobileView
-
-  const onMobileSelect = () => {
-    setMobileView('detail')
-    setMobileDrawerOpen(false)
-  }
-
-  const handleBackToList = () => {
-    selectMatter(null)
-    setMobileView('list')
-    setMobileDrawerOpen(false)
-  }
-
   return (
-    <div
-      className="app"
-      data-sidebar-hidden={(sidebarHidden && !settingsOpen) || undefined}
-      data-has-detail={(settingsOpen || selectedConversationId || selectedId || conversationDraft) ? 'true' : undefined}
-      data-mobile-view={displayedMobileView}
-    >
-      {displayedMobileView === 'detail' && (
-        <header className="mobile-nav-bar">
-          <button
-            type="button"
-            className="mobile-nav-btn"
-            onClick={handleBackToList}
-            aria-label={t('MobileNav.backToList')}
-          >
-            <ArrowLeftIcon />
-            <span>{t('MobileNav.list')}</span>
-          </button>
-          <span className="mobile-nav-title">{settingsOpen ? t('StatusBar.settings') : t('Workbench.switcherLabel')}</span>
-          <button
-            type="button"
-            className="mobile-nav-btn"
-            onClick={() => {
-              if (settingsOpen) setSettingsOpen(false)
-              setMobileDrawerOpen((v) => !v)
-            }}
-            aria-label={t('MobileNav.menu')}
-          >
-            <SidebarIcon />
-          </button>
-        </header>
-      )}
+    <div className="app">
+      <TopBar drawerOpen={mobileDrawerOpen} onToggleDrawer={() => setMobileDrawerOpen(open => !open)} />
       {mobileDrawerOpen && (
-        <div
-          className="mobile-drawer-backdrop"
-          onClick={() => setMobileDrawerOpen(false)}
-          aria-hidden="true"
-        />
+        <div className="mobile-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)} aria-hidden="true" />
       )}
       <main className="workspace" data-utility-maximized={maximizedUtility}>
-        {settingsOpen ? (
-          <SettingsPage />
-        ) : (
-          <>
-            <Sidebar
-              hidden={sidebarHidden}
-              drawer={mobileDrawerOpen}
-              onDrawerClose={() => setMobileDrawerOpen(false)}
-              onItemSelect={onMobileSelect}
-            >
-              <WorkbenchSwitcher />
-              <SidebarMatters key={activeSpaceId} />
-              <ConversationList />
-            </Sidebar>
-            {showingDraft ? (
-              <ConversationDrafts />
-            ) : section === 'conversations' ? (
-              splitPanes && selectedConversationId ? <ConversationSplit panes={splitPanes} active={selectedConversationId} /> :
-              selectedConversationId ? <ConversationView key={selectedConversationId} id={selectedConversationId} /> :
-                <MatterBoard />
-            ) : selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <MatterBoard />}
-          </>
+        {((section === 'conversations' && !settingsOpen) || mobileDrawerOpen) && (
+          <Sidebar hidden={sidebarHidden} drawer={mobileDrawerOpen} onDrawerClose={() => setMobileDrawerOpen(false)}>
+            {mobileDrawerOpen && <MobileDrawerNav />}
+            <ConversationList key={activeSpaceId} />
+          </Sidebar>
         )}
+        {settingsOpen ? <SettingsPage /> :
+          section === 'matters' ? (
+            selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <MatterBoard key={activeSpaceId} />
+          ) : section === 'nodes' ? <NodesHubView key={activeSpaceId} /> :
+          showingDraft ? <ConversationDrafts /> :
+          selectedConversationId ? (
+            splitPanes ? <ConversationSplit panes={splitPanes} active={selectedConversationId} /> :
+            <ConversationView key={selectedConversationId} id={selectedConversationId} />
+          ) : (
+            <div className="detail-empty">
+              <button className="button" onClick={() => openNewConversationDraft()}>{t('ConversationDraft.newConversation')}</button>
+            </div>
+          )}
         {(portsPanelOpen || terminalPanelOpen || filesPanelOpen) && (
           <UtilityPanelDock
             open={{ terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen }}
@@ -231,11 +193,9 @@ export function App() {
           />
         )}
       </main>
-      {/* After the workspace: where drag regions overlap, the later one wins, and the sidebar and
-          pane headers under it are drag regions. */}
-      {!settingsOpen && !maximizedUtility && <WindowBrand />}
       <StatusBar />
       {fileQuickOpen && <FileQuickOpen />}
+      {workspaceDrawerOpen && <WorkspaceDrawer key={activeSpaceId} />}
       {workbenchDialogOpen && <WorkbenchDialog />}
       {newMatterOpen && <NewMatterDialog />}
       <ProjectTrustDialog />

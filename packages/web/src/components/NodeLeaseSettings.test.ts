@@ -1,4 +1,4 @@
-import { render, seedSpace, node, lease } from '../../test/workbench-fixture'
+import { render, seedSpace, space, node, lease } from '../../test/workbench-fixture'
 import { expect, it } from 'vitest'
 import { useCore } from '../core-store'
 import { NodeSettings } from './WorkflowSettings'
@@ -31,4 +31,20 @@ it("protects the built-in node from deletion", () => {
   expect(html).toContain("Edit")
   expect(html).toContain("Bench")
   expect(html).not.toContain("Delete")
+})
+
+it('renders a single default card, its probe, and only accessible standby nodes in the drawer', () => {
+  seedSpace()
+  useCore.setState({
+    spaces: [{ ...space, defaultNodeId: node.id }],
+    nodes: [node, { ...node, id: 'local', label: 'Local', allowedSpaces: null },
+      { ...node, id: 'another', label: 'Other space', allowedSpaces: ['other'] }]
+  })
+  const html = render(NodeSettings, { drawer: true })
+  expect(html.match(/data-testid="node-choice"/g)).toHaveLength(2)
+  expect(html.match(/aria-pressed="true"/g)).toHaveLength(1)
+  expect(html).toContain('data-testid="node-test"')
+  expect(html).toContain('Default node')
+  expect(html).toContain('Standby')
+  expect(html).not.toContain('Other space')
 })

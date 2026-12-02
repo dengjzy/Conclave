@@ -125,6 +125,9 @@ export const Conversation = z.object({
   route: ConversationRoute.nullable().optional(),
   // Workbench space this conversation belongs to; absent on older cores, which reads as 'default'.
   spaceId: z.string().optional(),
+  nodeId: z.string().optional(),
+  remoteId: z.string().uuid().optional(),
+  nodeOffline: z.boolean().optional(),
   // Account id pinned by the conversation's workbench space so stages stay isolated from other spaces.
   preferredAccount: z.string().nullable().optional()
 })

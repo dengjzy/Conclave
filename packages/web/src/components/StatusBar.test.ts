@@ -82,6 +82,24 @@ afterEach(() => {
 })
 
 describe('StatusBar', () => {
+  it('moves the capsule for each open dock and returns after closing the tools', () => {
+    for (const panel of ['filesPanelOpen', 'portsPanelOpen', 'terminalPanelOpen'] as const) {
+      useCore.setState({ [panel]: true })
+      expect(render()).toContain('data-dock-open="true"')
+      useCore.setState({ [panel]: false })
+      expect(render()).not.toContain('data-dock-open')
+    }
+  })
+
+  it('puts the connection hint first when disconnected and hides it after reconnecting', () => {
+    useCore.setState({ connection: 'waiting-for-core' })
+    const offline = render()
+    expect(offline).toContain('data-state="waiting-for-core"')
+    expect(offline.indexOf('class="connection"')).toBeLessThan(offline.indexOf('statusbar-terminal'))
+    useCore.setState({ connection: 'connected' })
+    expect(render()).not.toContain('class="connection"')
+  })
+
   it('opens Settings beside the quota and utility controls', () => {
     const html = render()
     expect(html).toContain('statusbar-settings')
