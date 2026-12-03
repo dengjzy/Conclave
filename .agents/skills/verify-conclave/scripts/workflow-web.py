@@ -76,7 +76,9 @@ def edit_stages(page):
     expect(page.get_by_test_id("space-switcher")).to_contain_text(SPACES[0])
     expect(dialog).to_be_visible()
     page.reload(wait_until="networkidle")
-    expect(page.get_by_test_id("matter-board").get_by_role("heading", name="Release audit")).to_be_visible()
+    saved_workbench = page.get_by_test_id("matter-board")
+    saved_workbench.get_by_test_id("workbench-layout-board").click()
+    expect(saved_workbench.get_by_role("heading", name="Release audit")).to_be_visible()
     drawer(page, "space")
     expect(stages.get_by_label("阶段名称").nth(3)).to_have_value("Release audit")
     expect(stages.get_by_test_id("stage-semantic").nth(3)).to_have_value("review")
@@ -604,7 +606,7 @@ def drive(info, evidence, errors):
 
 def readback(evidence):
     snapshot = json.loads((evidence / "db-and-git-snapshot.json").read_text())
-    assert snapshot["database"]["version"] == 75
+    assert snapshot["database"]["version"] == 76
     tables = snapshot["database"]["tables"]
     def rows(name):
         return tables[name]["rows"]

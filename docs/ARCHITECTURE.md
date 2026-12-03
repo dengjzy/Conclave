@@ -80,7 +80,15 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 节点页按选中节点显示 `nodes.inspect` 的 Core、daemon、PTY 和 Harness 环境探测、该节点的模型路线、当前空间的活动会话和运行队列。项目会话页按节点和工作目录显示外部索引，支持导入、同步和只读预览。顶栏节点菜单经 `workbenchesV2.save` 保存默认执行节点。`nodes.testConnection` 测试连接并保存状态。运行队列订阅 `runs.changed` 并显示 Gate 与租约操作。
 
-声明 `workspace-activity` 的 Core 提供 `workspace.activity` 和 `workspace.delivery`。总览从本机 daemon 与已配对 Core 汇总活会话数，跨节点汇总只请求计数，明细和产物按空间返回。交付从现有 Artifact、Run worktree 和会话 Git 起点读回真实产物、提交及来源。总览的工作台入口使用当前空间的事项聚合，后续可接入持久化的视图查询。
+声明 `workspace-activity` 的 Core 提供 `workspace.activity` 和 `workspace.delivery`。总览从本机 daemon 与已配对 Core 汇总活会话数，跨节点汇总只请求计数，明细和产物按空间返回。交付从现有 Artifact、Run worktree 和会话 Git 起点读回真实产物、提交及来源。
+
+### 声明式工作台视图
+
+`workbench-saved-views` 声明 `savedViews.*` 和 `launchRecipes.*`。SQLite 76 为 `SavedWorkbenchView` 与 `LaunchRecipe` 建立独立表。新空间按模板获得默认视图，已有空间升级时补齐。Matter 的标签、媒体引用和渠道排期通过可选字段兼容旧记录，渠道计划各有独立的 ID 与状态。
+
+Core 先按空间读取数据，再校验查询和布局引用，执行过滤、排序及计数。事项、来源与交付共用字段绑定和渲染契约。频道发布计划按事项聚合成封面卡，排期按每条计划投影。总览使用 `savedViews.list` 的实时计数，收件与事项用 `savedViews.preview` 渲染编辑中的配置。Web 根据配置选择表格、看板、画廊、排期或分组列表。
+
+Web 保存和同空间的 Conclave MCP 共创工具共用 Core 写入路径，`expectedRevision` 检测并发编辑。成功写入推送 `savedViews.changed`。工作签从选定视图解析开工建议和事项上下文，保存待命草稿并聚焦输入。首条消息提交后才创建会话并启动 Agent。视图切换、编辑、配方更新和删除均独立于现有工作签和 daemon 进程的生命周期。
 
 `WorkflowCatalog` 持久化空间、Matter、Resource 和工作流定义。`runs.start` 按请求 ID 去重，保存不可变的工作流快照。RunEngine 调度 agent、parallel、exec 和 gate 步骤。每次尝试独立保存 StepRun、执行节点、租约、会话和具名输出。审批保存输入摘要，后续执行使用同一版本。Peer Bus 经 MCP 在步骤之间投递消息。前端收到 `runs.changed` 后按 Run 读取最新步骤与投递状态。
 

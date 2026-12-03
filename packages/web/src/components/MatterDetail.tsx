@@ -156,9 +156,12 @@ function MatterProperties({ matter }: { matter: Matter }) {
   const [busy, setBusy] = useState(false)
   const save = async () => {
     setBusy(true)
-    const saved = await perform((rpc) => rpc.call('matters.save', draft))
+    const saved = await perform((rpc) => rpc.call('matters.save', { ...draft, expectedUpdatedAt: draft.updatedAt }))
+    if (saved) {
+      setDraft(saved)
+      await refreshSpace()
+    }
     setBusy(false)
-    if (saved) await refreshSpace()
   }
   const changed = JSON.stringify(draft) !== JSON.stringify(matter)
   const currentStage = matterStages(space, [draft]).some((s) => s.key === draft.stage) ? draft.stage : normalizeMatterStage(space, draft.stage)
@@ -288,6 +291,7 @@ export function MatterDetail({ id }: { id: string }) {
     setBusy(true)
     const saved = await perform((rpc) => rpc.call('matters.save', {
       ...matter,
+      expectedUpdatedAt: matter.updatedAt,
       archivedAt: matter.archivedAt == null ? Date.now() : null
     }))
     setBusy(false)

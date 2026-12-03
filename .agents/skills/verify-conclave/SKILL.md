@@ -44,11 +44,12 @@ Exit code `0` means healthy; non-zero fails fast with diagnostic JSON.
 
 ## Drive
 
-Run both browser journeys with local Playwright Chromium. Each starts and stops its own sandbox and records browser errors from before initial navigation. The workflow journey exercises both spaces, context forms, Peer Bus, Gate approvals and SQLite/Git/daemon readback. The shell journey checks desktop and mobile navigation, split chats and the node run queue.
+Run the browser journeys with local Playwright Chromium. Each starts and stops its own sandbox and records browser errors from before initial navigation. The workflow journey exercises both spaces, context forms, Peer Bus, Gate approvals and SQLite/Git/daemon readback. The shell journey checks desktop and mobile navigation, split chats and the node run queue. The saved-workbench journey checks configurable renderers, channel plans, MCP coauthoring and the waiting workspace across desktop, mobile and reload.
 
 ```bash
 /usr/bin/python3 .agents/skills/verify-conclave/scripts/workflow-web.py --out /tmp/conclave-web-evidence
 /usr/bin/python3 .agents/skills/verify-conclave/scripts/workspace-shell.py --out /tmp/conclave-shell-evidence
+/usr/bin/python3 .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out /tmp/conclave-saved-views
 ```
 
 On a new profile the global Overview opens in the default space. The locale follows the browser and the saved language preference.

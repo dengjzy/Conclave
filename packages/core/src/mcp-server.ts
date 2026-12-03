@@ -2,11 +2,13 @@ import readline from 'node:readline'
 import { stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { isPreviewImage, PREVIEW_EXTENSIONS, SHOW_PREVIEW_TOOL, type Conversation, type PeerBinding, type RpcConnection } from '@conclave/protocol'
+import { isPreviewImage, PREVIEW_EXTENSIONS, RpcError, SHOW_PREVIEW_TOOL, spaceIdOf, type Conversation, type PeerBinding, type RpcConnection } from '@conclave/protocol'
 import { withMcpCore } from './mcp-core-connection'
 import { peerToolsOverCore } from './mcp-peer-tools'
 import { HISTORY_ARGUMENTS, HISTORY_TOOL_SPECS, historyToolsOverCore, type HistoryTools } from './mcp-history-tools'
 import { TERMINAL_ARGUMENTS, TERMINAL_TOOL_SPECS, terminalToolsOverCore, type TerminalTools } from './mcp-terminal-tools'
+import { workbenchViewToolsOverCore } from './mcp-workbench-view-tools'
+import { workbenchViewPermission } from './workbench-view-permissions'
 
 export type ToolOutcome = {
   text: string
@@ -54,6 +56,7 @@ const PREVIEW_TOOL = {
 
 export type McpTools = {
   peer?: ReturnType<typeof peerToolsOverCore>
+  workbenchViews?: ReturnType<typeof workbenchViewToolsOverCore>
   planOnly?: boolean
   initialized?: () => Promise<void>
   // The client has its tools: an agent that loads the server alongside its session (OpenCode) can
@@ -87,13 +90,14 @@ function outcomeResult(outcome: ToolOutcome): McpResult {
   }
 }
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const describe = (error: unknown) => error instanceof RpcError && error.reason
+  ? `${error.reason}: ${error.message}` : error instanceof Error ? error.message : String(error)
 
 // What the model may call: the tool as listed, and what a call with its arguments does. Bad
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, terminal, history, peer, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, terminal, history, peer, workbenchViews, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: PREVIEW_TOOL,
@@ -111,8 +115,12 @@ function toolTable({ preview, terminal, history, peer, planOnly }: McpTools): To
       }
     }
   ]
-  for (const tool of peer ?? []) {
-    const spec = { name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: 'input' }) }
+  const viewTools = (workbenchViews ?? []).filter(tool => !planOnly || tool.readOnly)
+  for (const tool of [...(peer ?? []), ...viewTools]) {
+    const spec = {
+      name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: 'input' }),
+      ...('readOnly' in tool ? { annotations: { readOnlyHint: tool.readOnly } } : {})
+    }
     entries.push({
       spec,
       run: async (raw) => {
@@ -229,7 +237,9 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     const automated = Boolean(conversation.taskId || conversation.parentConversationId || conversation.discussionId || conversation.squadRunId || conversation.routineId)
     return {
       ...conversationToolLimits(conversation),
-      automated
+      automated,
+      spaceId: spaceIdOf(conversation),
+      workbenchPermission: workbenchViewPermission(conversation)
     }
   }) : null
   const boundPeer = peer && peer.conversationId === conversationId &&
@@ -240,6 +250,9 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(listed ? { listed } : {}),
     preview: checkPreviewFile,
     ...(boundPeer && peer ? { peer: peerToolsOverCore(withCore, peer) } : {}),
+    ...(conversationId && scope && scope.workbenchPermission !== 'none' ? {
+      workbenchViews: workbenchViewToolsOverCore(withCore, { conversationId, spaceId: scope.spaceId }, !planOnly && scope.workbenchPermission === 'write')
+    } : {}),
     ...(conversationId ? {
       terminal: terminalToolsOverCore(withCore, conversationId)
     } : {}),

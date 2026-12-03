@@ -108,7 +108,8 @@ export function recomputeStepAndRunState(db: DatabaseSync, runId: string, stepRu
         const { workflowSnapshot, matterId, spaceId } = readWorkRun(db, runId)
         const target = workflowSnapshot.onSuccessStage
         if (target && matterId) {
-          db.prepare(`UPDATE matters SET stage=?, updated_at=?, data_json=json_set(data_json,'$.stage',?,'$.updatedAt',?)
+          db.prepare(`UPDATE matters SET stage=?, updated_at=MAX(?,updated_at+1),
+            data_json=json_set(data_json,'$.stage',?,'$.updatedAt',MAX(?,updated_at+1))
             WHERE id=? AND space_id=? AND archived_at IS NULL AND EXISTS
             (SELECT 1 FROM workbench_spaces_v2 w, json_each(w.data_json,'$.stages') stage
              WHERE w.id=matters.space_id AND json_extract(stage.value,'$.key')=?)`)

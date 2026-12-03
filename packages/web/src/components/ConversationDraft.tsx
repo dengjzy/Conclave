@@ -31,6 +31,7 @@ import { agentCatalogScope } from '../agent-models'
 import { catalogKey, providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
 import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeProviders } from '../workspace-nodes'
+import { MatterDraftContext, withMatterSnapshot } from './MatterDraftContext'
 
 function ResumableDraftHint({ sessions, projectPaths, nodeId }: { sessions: readonly ExternalSession[] | null; projectPaths: readonly string[]; nodeId?: string }) {
   if (!sessions) return null
@@ -58,6 +59,10 @@ export function ConversationDraft() {
   const localAgents = useInstalledAgents()
   const from = useCore((s) => s.conversationDraftFrom)
   const target = useCore(s => s.conversationDraftTarget)
+  const assembly = useCore(s => s.conversationDraftMatter)
+  const label = useCore(s => s.conversationDraftLabel)
+  const matter = useCore(s => assembly ? s.matters.find(row => row.id === assembly.id) : undefined)
+  const focusedDraft = Boolean(assembly || label)
   const { space } = useActiveSpace()
   const nodes = useCoreNodes(false).filter(node => node.supportsAgentHost)
   const [nodeId, setNodeId] = useState(target?.nodeId ?? 'local')
@@ -71,10 +76,10 @@ export function ConversationDraft() {
   const composerId = useCore(s => s.conversationDraftKey)
   const defaultAgentKind = initial?.agent ?? space.defaultAgent ?? defaultAgent(Object.values(useCore.getState().conversations).filter(item => (item.spaceId ?? 'default') === space.id))
   const [pickedAgent, setAgent] = useState<AgentKind | null>(() => target?.agent ?? defaultAgentKind ?? null)
-  const agent = remote && (!pickedAgent || !installed.includes(pickedAgent)) ? installed[0] ?? null : pickedAgent
+  const agent = (remote || focusedDraft) && (!pickedAgent || !installed.includes(pickedAgent)) ? installed[0] ?? null : pickedAgent
   // Asked for again while the page is open (another project's ＋), it takes the new ones.
   const requested = useCore((s) => s.conversationDraftProjects)
-  const [localPaths, setProjectPaths] = useState<string[]>(() => [...(requested?.paths ?? space.projectPaths)])
+  const [localPaths, setProjectPaths] = useState<string[]>(() => [...((!target || target.nodeId === 'local' ? requested?.paths : undefined) ?? space.projectPaths)])
   const [remoteDirectory, setRemoteDirectory] = useState(() => target ? requested?.paths[0] ?? '' : '')
   useEffect(() => { if (requested && !target) setProjectPaths([...requested.paths]) }, [requested, target])
   const projectPaths = remote ? (remoteDirectory.trim() ? [remoteDirectory.trim()] : []) : localPaths
@@ -231,7 +236,7 @@ export function ConversationDraft() {
       const run = await createSchedule({
         kind: 'conversation',
         conversationId: created.id,
-        text: message,
+        text: withMatterSnapshot(message, matter),
         references: messageReferences(writtenMessage, message),
         ...(attached.images.length ? { images: attached.images.map((img) => img.id) } : {})
       }, notBefore)
@@ -260,15 +265,17 @@ export function ConversationDraft() {
     setBusy(true)
     const created = await create()
     if (created) {
-      if (await openWithFirstMessage(created, written.trim(), imagesSupported ? attached.images : [], deferStart, messageReferences(writtenMessage, written.trim()), composerId)) saveComposerDraft(composerId, EMPTY_DRAFT)
+      const text = written.trim()
+      if (await openWithFirstMessage(created, withMatterSnapshot(text, matter), imagesSupported ? attached.images : [], deferStart, messageReferences(writtenMessage, text), composerId)) saveComposerDraft(composerId, EMPTY_DRAFT)
       return
     }
     setBusy(false)
   }
   return (
-    <section className="detail terminal-view conversation-view" aria-label={t('ConversationDraft.newConversation')}>
+    <section className="detail terminal-view conversation-view" aria-label={matter?.title ?? label ?? t('ConversationDraft.newConversation')}
+      data-testid={assembly ? 'matter-workspace-ready' : label ? 'view-coauthor-draft' : undefined} data-matter-layout={assembly ? assembly.recipe?.preferredLayout ?? 'room' : undefined}>
       <header className="detail-header conversation-header">
-        <span className="muted">{t('ConversationDraft.newConversation')}</span>
+        <span className="muted">{assembly ? t('MatterWorkspace.context') : t('ConversationDraft.newConversation')}</span>
         <div className="toolbar">
           <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={closeConversationDraft}><CloseIcon /></button>
         </div>
@@ -277,7 +284,9 @@ export function ConversationDraft() {
         <div className="chat-view" data-width={width} {...typeface}>
           <div className="chat-list chat-draft">
             <div className="chat-draft-start">
-              <h2 className="chat-draft-title">{from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart')}</h2>
+              {matter ? <MatterDraftContext matter={matter} recipe={assembly?.recipe ?? null} /> :
+                <h2 className="chat-draft-title">{label ?? (from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart'))}</h2>}
+              {!focusedDraft && <>
               <div className="chat-draft-agents" role="radiogroup" aria-label={t('WorkflowSettings.agentPick')}>
                 {installed.map((kind) => {
                   const isSelected = agent === kind
@@ -309,7 +318,8 @@ export function ConversationDraft() {
               </p>
               <OtherProjectsHint agent={agent} projectCount={projectPaths.length} />
               {<ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
-              {sessionImportSupported && (
+              </>}
+              {sessionImportSupported && !label && (
                 <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} nodeId={remote} />
               )}
             </div>
@@ -365,6 +375,12 @@ export function ConversationDraft() {
               />
               <div className="chat-options">
                 {imagesSupported && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
+                {focusedDraft && <select className="input node-picker composer-node-picker" aria-label={t('WorkflowSettings.agentPick')} value={agent ?? ''} disabled={busy} onChange={event => {
+                  const kind = AGENT_KINDS.find(candidate => candidate === event.target.value)
+                  if (kind) setAgent(kind)
+                }}>
+                  {installed.map(kind => <option key={kind} value={kind}>{agentLabel(kind)}</option>)}
+                </select>}
                 {(nodes.length > 0 || remote) && <select className="input node-picker composer-node-picker" aria-label={t('Nodes.target')} data-testid="draft-node" value={nodeId} disabled={busy} onChange={event => {
                   const next = event.target.value
                   setNodeId(next)

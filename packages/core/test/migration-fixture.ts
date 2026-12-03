@@ -14,7 +14,7 @@ export function upgradeFrom(version: number, table: string): string[] {
       "INSERT INTO tasks (id,title,details,status,created_at,updated_at) VALUES (?,'Owner','Details','pending',3,7)"
     ).run(id)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(75)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(76)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT title,details,created_at,updated_at FROM _legacy_tasks WHERE id=?').get(id)).toEqual({
       title: 'Owner',

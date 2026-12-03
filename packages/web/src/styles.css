@@ -68,7 +68,7 @@
   --shadow-float: 0 6px 20px light-dark(rgb(0 0 0 / 16%), transparent);
   /* Latin fonts before Chinese ones: Microsoft YaHei has Latin letters of its own, and ahead of
      Segoe UI it would set Windows' English in them. */
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'Liberation Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   /* Kept in step with code-font.ts, which overrides it when the user picks a font. */
   --mono: 'Geist Mono Variable', Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
   /* Page widths on a wide window, by what a page is for (DESIGN.md, 页面宽度): what is read keeps
@@ -5105,7 +5105,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
    follow without a rule each. A Chinese family the user picked (--chat-font-cjk) stands after the
    Latin ones, in place of the Chinese font that goes with them. */
 .chat-view[data-font='system'] {
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', var(--chat-font-cjk, 'PingFang SC', 'Microsoft YaHei'), sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'Liberation Sans', var(--chat-font-cjk, 'PingFang SC', 'Microsoft YaHei'), sans-serif;
 }
 .chat-view[data-font='serif'] {
   --font: 'Iowan Old Style', 'Palatino Linotype', Georgia, var(--chat-font-cjk, 'Songti SC', 'Noto Serif CJK SC', 'SimSun'), serif;

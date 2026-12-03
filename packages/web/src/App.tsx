@@ -1,6 +1,7 @@
 import type { UtilityPanelKind } from './utility-panel-order'
-import { conversationDraftVisible, focusSplitPane, openNewConversationDraft, openTerminalTab, resumeTerminalTab, setSection, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
-import { MatterBoard, NewMatterDialog } from './components/MatterBoard'
+import { conversationDraftVisible, focusSplitPane, openMatterWorkspace, openNewConversationDraft, openTerminalTab, resumeTerminalTab, setSection, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
+import { NewMatterDialog } from './components/MatterBoard'
+import { SavedWorkbench } from './components/SavedWorkbench'
 import { MatterDetail } from './components/MatterDetail'
 import './matter-workspace.css'
 import { t, useLocale } from './i18n'
@@ -48,6 +49,7 @@ export function App() {
   const selectedConversationId = useCore((s) => s.selectedConversationId)
   const splitPanes = useSplitPanes()
   const showingDraft = useCore(conversationDraftVisible)
+  const preparingMatter = useCore(s => Boolean(s.conversationDraftMatter))
   const selectedId = useCore(s => s.selectedMatterId)
   const terminalWorkTabId = useCore(s => s.terminalWorkTabId)
   const activeTerminalId = useCore(s => s.activeTerminalId)
@@ -175,7 +177,7 @@ export function App() {
         <div className="mobile-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)} aria-hidden="true" />
       )}
       <main className="workspace" data-utility-maximized={maximizedUtility}>
-        {((section === 'conversations' && !settingsOpen) || mobileDrawerOpen) && (
+        {((section === 'conversations' && !settingsOpen && !preparingMatter) || mobileDrawerOpen) && (
           <Sidebar hidden={sidebarHidden} drawer={mobileDrawerOpen} onDrawerClose={() => setMobileDrawerOpen(false)}>
             {mobileDrawerOpen && <MobileDrawerNav />}
             <ConversationList key={activeSpaceId} />
@@ -183,7 +185,7 @@ export function App() {
         )}
         {settingsOpen ? <SettingsPage /> :
           section === 'matters' ? (
-            selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <MatterBoard key={activeSpaceId} />
+            selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <SavedWorkbench key={activeSpaceId} spaceId={activeSpaceId} onOpenMatter={openMatterWorkspace} />
           ) : section === 'overview' ? <OverviewView key={activeSpaceId} onOpenTerminal={(nodeId, cwd) => void openTerminalTab(nodeId, cwd)} onResumeTerminal={resumeTerminalTab} /> :
           section === 'delivery' ? <DeliveryView key={activeSpaceId} /> :
           section === 'nodes' ? <NodesHubView key={activeSpaceId} /> :

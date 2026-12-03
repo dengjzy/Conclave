@@ -16,7 +16,7 @@ import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views']
 const START_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 

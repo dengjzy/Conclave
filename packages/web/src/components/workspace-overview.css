@@ -120,8 +120,9 @@
 .workspace-row-actions .button { white-space: nowrap; }
 .workspace-row-actions .run-gate-action { flex-wrap: wrap; justify-content: end; }
 .workspace-summary-empty { margin: 0; padding: var(--space-4) var(--space-2); }
-.workspace-summary-views { padding: var(--space-1); }
-.workspace-summary-views p { margin: var(--space-2) 0 0; }
+.workspace-summary-views { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-1); }
+.workspace-summary-views > button { white-space: normal; overflow-wrap: anywhere; }
+.workspace-summary-views p { margin: 0; }
 .workspace-delivery > .workspace-summary { margin-bottom: var(--space-4); }
 .delivery-status { border-radius: var(--radius-xs); padding: var(--space-1) var(--space-2); background: var(--fill-2); }
 

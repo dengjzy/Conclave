@@ -1,7 +1,9 @@
 import { matterMessages } from './matter-messages'
+import { savedWorkbenchMessages } from './saved-workbench-messages'
 // Application-owned text. Values and external content are passed separately.
 export const MESSAGES = {
   ...matterMessages,
+  ...savedWorkbenchMessages,
   "Shell.overview": {"zh": "总览", "en": "Overview"},
   "Shell.matters": {"zh": "收件与事项", "en": "Inbox & matters"},
   "Shell.nodes": {"zh": "节点与会话", "en": "Nodes & sessions"},
@@ -14,6 +16,10 @@ export const MESSAGES = {
   "Shell.terminalOnNode": {"zh": "在 {node} 开终端", "en": "Open a terminal on {node}"},
   "Shell.create": {"zh": "新建事项 / 会话", "en": "New matter / chat"},
   "Shell.readyDraft": {"zh": "待命会话", "en": "Conversation draft"},
+  "MatterWorkspace.ready": {"zh": "待命 · 0 Token", "en": "Ready · 0 tokens"},
+  "MatterWorkspace.context": {"zh": "事项上下文", "en": "Matter context"},
+  "MatterWorkspace.firstMessageContext": {"zh": "事项上下文（供参考）", "en": "Matter context (for reference)"},
+  "ViewCoauthor.prompt": {"zh": "用 conclave_workbench_view_list 读取工作台「{name}」（ID {id}，打开时版本 {revision}）及可用字段。按我的要求使用 conclave_workbench_view_preview 核对预览，再用 conclave_workbench_view_update 提交 expectedRevision。如果版本冲突，说明差异并等我确认。\n\n修改要求：{instruction}", "en": "Use conclave_workbench_view_list to read the workbench view ‘{name}’ (ID {id}, opened at revision {revision}) and its available fields. Preview my requested changes with conclave_workbench_view_preview, then apply them with conclave_workbench_view_update and expectedRevision. If the revision changed, explain the difference and ask me to confirm.\n\nRequested changes: {instruction}"},
   "Shell.newTab": {"zh": "新工作签", "en": "New work tab"},
   "Shell.closeTab": {"zh": "关闭工作签 {title}", "en": "Close work tab {title}"},
   "Shell.tabBar": {"zh": "工作签", "en": "Work tabs"},

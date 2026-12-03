@@ -2,8 +2,10 @@ import { seedSpace, space, chat, matter, node, resource, wire, id } from '../tes
 import { expect, it } from 'vitest'
 import { useCore, selectMatter, selectConversation, setSection, openWorkspaceDrawer, closeWorkspaceDrawer, setSettingsOpen, openConversationDraft, closeConversationDraft, openNewConversationDraft, conversationDraftVisible, filesContext, filesScope, showFilesPanel, showInspectorFile, showConversationChanges, showConversationPlan, openWorkbenchDialog, closeWorkbenchDialog, setSchedulesOpen, setNewMatterOpen, switchSpace, openBeside, closeSplitPane, toggleSplit, openUsageCard, installAgentCli } from './core-store'
 import { usePreferences } from './preferences'
-import { activateWorkTab, closeWorkTab, resumeTerminalTab } from './core-store'
+import { activateWorkTab, closeWorkTab, completeConversationDraft, openMatterWorkspace, resumeTerminalTab } from './core-store'
 import { conversationSurface } from './components/chat-surface'
+import { LaunchRecipe } from '@conclave/protocol'
+import { WorkspaceTabs } from './workspace-tabs'
 
 const state = useCore.getState
 const prefs = usePreferences.getState
@@ -55,6 +57,32 @@ it("opens an empty draft without leaving a conversation row", () => {
   expect(state().conversationDraft).toBe(true)
   expect(state().selectedConversationId).toBeNull()
   expect(Object.keys(state().conversations)).toEqual([chat.id])
+})
+
+it('opens a matter directly into an unstarted draft with a persisted recipe', () => {
+  seedSpace()
+  const client = wire()
+  const recipe = LaunchRecipe.parse({ id: 'edit', spaceId: space.id, revision: 3, name: 'Editing', preferredLayout: 'tiled', defaultAgent: 'claude' })
+  const mounted = { ...matter, resourceIds: [resource.id] }
+  useCore.setState({ matters: [mounted] })
+  openMatterWorkspace(mounted, recipe)
+  const key = state().conversationDraftKey
+  expect(state().conversationDraftMatter).toEqual({ id: matter.id, recipe })
+  expect(state().conversationDraftProjects).toEqual({ paths: [resource.uriOrPath] })
+  expect(state().conversationDraftTarget).toEqual({ nodeId: 'local', agent: 'claude' })
+  const saved = WorkspaceTabs.parse(prefs().workspaceTabs[space.id])
+  expect(saved.tabs).toMatchObject([{ kind: 'draft', id: key, matter: { id: matter.id, recipe } }])
+  expect(client.sent).toEqual([])
+  setSection('matters')
+  openMatterWorkspace(mounted, { ...recipe, revision: 4, defaultAgent: 'codex' })
+  expect(state().conversationDraftKey).toBe(key)
+  expect(state().conversationDraftMatter?.recipe?.revision).toBe(3)
+  completeConversationDraft(key, chat)
+  setSection('matters')
+  openMatterWorkspace(mounted)
+  expect(state().selectedConversationId).toBe(chat.id)
+  expect(prefs().workspaceTabs[space.id]?.tabs).toMatchObject([{ kind: 'conversation', id: chat.id, matterId: matter.id }])
+  useCore.setState({ rpc: null })
 })
 
 it("preserves a visible draft until explicitly replaced", () => {

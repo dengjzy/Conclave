@@ -4,19 +4,23 @@ import type { PeerBus } from './peer-bus'
 import type { RunEngine } from './run-engine'
 import { WorkflowCatalog } from './workflow-catalog'
 import { WorkflowTriggers } from './workflow-triggers'
+import { SavedWorkbenchViews } from './saved-workbench-views'
 
 type Entity = RpcNotificationParams<'workbenchV2.changed'>['entity']
 
 export class WorkflowServices {
   readonly triggers: WorkflowTriggers
+  readonly savedViews: SavedWorkbenchViews
 
   constructor(
     readonly catalog: WorkflowCatalog,
     readonly mesh: NodeMesh,
     readonly engine: RunEngine,
     readonly peers: PeerBus,
-    readonly changed: (entity: Entity, id: string) => void
+    readonly changed: (entity: Entity, id: string) => void,
+    viewChanged?: (spaceId: string) => void
   ) {
+    this.savedViews = new SavedWorkbenchViews(catalog, viewChanged)
     this.triggers = new WorkflowTriggers(
       catalog,
       (input) => engine.start(input),

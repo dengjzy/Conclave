@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { type Matter, type WorkRun, MatterInput, workflowHostNodes } from '@conclave/protocol'
+import { type Matter, type WorkRun, MatterInput, defaultMatterKind, workflowHostNodes } from '@conclave/protocol'
 import {
   activeSpaceSnapshot, dismissError, openWorkspaceDrawer, openNewConversationDraft, perform, refreshSpace,
   selectMatter, setNewMatterOpen, useActiveSpace, useCore
@@ -46,6 +46,7 @@ export function NewMatterDialog() {
       stage,
       spaceId: space.id,
       resourceIds: space.resourceIds,
+      kind: defaultMatterKind(space.templateId),
       customFields: Object.fromEntries(space.fields.filter((field) => field.default !== undefined).map((field) => [field.key, field.default]))
     })))
     setBusy(false)

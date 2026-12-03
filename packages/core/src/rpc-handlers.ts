@@ -1,6 +1,7 @@
 import { isCoreNode, type CoreNodeFederation } from './core-node-federation'
 import { checkNodeHealth } from './node-health'
 import type { WorkflowServices } from './workflow-services'
+import { requireWorkbenchViewAccess } from './workbench-view-permissions'
 import { readArtifact, readWorkRun } from './run-records'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
@@ -210,8 +211,11 @@ export function createRpcHandlers(
     v2().changed('node', id)
     return result
   }
+  const checkViewAccess = (input: { spaceId: string; conversationId?: string }, write = false) =>
+    requireWorkbenchViewAccess(input, id => conversations.get(id), write)
   const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
     'workspace-activity': Boolean(workflowServices),
+    'workbench-saved-views': Boolean(workflowServices),
     'workflow-runs-v2': Boolean(workflowServices),
     'node-connection-test': Boolean(workflowServices),
     'core-node-federation': Boolean(federation),
@@ -280,7 +284,13 @@ export function createRpcHandlers(
     },
     'matters.list': ({ spaceId }) => v2().catalog.matters(spaceId),
     'matters.get': ({ id }) => v2().catalog.matter(id),
-    'matters.save': input => v2().edit('matter', () => v2().catalog.saveMatter(input)),
+    'matters.save': async input => {
+      const imageIds = new Set(input.media?.flatMap(media => media.attachmentId ? [media.attachmentId] : []))
+      for (const id of imageIds) {
+        if (!await attachments.store.info(id)) throw new Rejection('attachment-not-found', `No image ${id}`)
+      }
+      return v2().edit('matter', () => v2().catalog.saveMatter(input))
+    },
     'matters.delete': ({ id }) => {
       v2().remove('matter', id)
       return OK
@@ -297,6 +307,36 @@ export function createRpcHandlers(
     'workbenchesV2.delete': ({ id }) => {
       if (terminalOpens.has(id)) throw new Rejection('space-in-use')
       v2().remove('space', id)
+      return OK
+    },
+    'savedViews.list': (input) => {
+      checkViewAccess(input)
+      return v2().savedViews.list(input.spaceId)
+    },
+    'savedViews.preview': (input) => {
+      checkViewAccess(input)
+      return v2().savedViews.preview(input.spaceId, input)
+    },
+    'savedViews.save': (input) => {
+      checkViewAccess(input, true)
+      return v2().savedViews.save(input)
+    },
+    'savedViews.delete': (input) => {
+      checkViewAccess(input, true)
+      v2().savedViews.delete(input)
+      return OK
+    },
+    'launchRecipes.list': (input) => {
+      checkViewAccess(input)
+      return v2().savedViews.recipes(input.spaceId)
+    },
+    'launchRecipes.save': (input) => {
+      checkViewAccess(input, true)
+      return v2().savedViews.saveRecipe(input)
+    },
+    'launchRecipes.delete': (input) => {
+      checkViewAccess(input, true)
+      v2().savedViews.deleteRecipe(input)
       return OK
     },
     'triggers.list': ({ spaceId }) => v2().triggers.list(spaceId),

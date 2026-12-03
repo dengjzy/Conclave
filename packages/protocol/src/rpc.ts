@@ -37,6 +37,7 @@ import { AgentAccount, AgentAccountId, AgentAccounts } from './agent-account'
 import { ExternalSession, ExternalSessionRef } from './session-import'
 import { AgentSmokeTestResult } from './agent-smoke-test'
 import { workspaceRpcMethods } from './workspace-rpc'
+import { savedWorkbenchNotifications, savedWorkbenchRpcMethods } from './saved-workbench-rpc'
 
 // Bump only for breaking changes; additive optional fields keep the version.
 export const PROTOCOL_VERSION = 19
@@ -66,7 +67,8 @@ export const CORE_FEATURES = [
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
-  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'workspace-activity'
+  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'workspace-activity',
+  'workbench-saved-views'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation
@@ -81,6 +83,7 @@ export const rpcMethods = {
   ...workflowRpcMethods,
   ...peerRpcMethods,
   ...workspaceRpcMethods,
+  ...savedWorkbenchRpcMethods,
   'plugins.recommended': { params: z.object({}), result: z.array(RecommendedPlugin) },
   'plugins.installRecommended': { params: z.object({ id: PluginId }), result: PluginInfo },
   'plugins.list': { params: z.object({}), result: z.array(PluginInfo) },
@@ -532,6 +535,7 @@ export const rpcMethods = {
 
 export const rpcNotifications = {
   ...workflowNotifications,
+  ...savedWorkbenchNotifications,
   'usage.analyticsChanged': z.object({}),
   'git.changed': z.object({}),
   'system.awakeChanged': z.object({ status: ComputerAwakeStatus }),

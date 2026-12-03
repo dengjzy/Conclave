@@ -11,14 +11,15 @@ import { globalPageLabel } from './TopBar'
 import './workspace-tabs.css'
 
 export function useWorkTabLabel(tab: WorkTab, spaceId: string): string | null {
-  const matter = useCore(s => tab.kind === 'matter' ? s.matters.find(row => row.id === tab.id && row.spaceId === spaceId) : undefined)
+  const matterId = tab.kind === 'matter' ? tab.id : tab.kind === 'draft' ? tab.matter?.id : tab.kind === 'conversation' ? tab.matterId : undefined
+  const matter = useCore(s => matterId ? s.matters.find(row => row.id === matterId && row.spaceId === spaceId) : undefined)
   const chat = useCore(s => tab.kind === 'conversation' ? s.conversations[tab.id] : undefined)
   const terminal = useCore(s => tab.kind === 'terminal' ? s.terminals.find(row => row.id === tab.id) : undefined)
   const nodeId = chat?.nodeId ?? terminal?.nodeId ?? (tab.kind === 'draft' ? tab.target?.nodeId : undefined)
   const node = useCore(s => nodeId ? s.nodes.find(row => row.id === nodeId)?.label : undefined)
   const target = node ?? (nodeId === 'local' ? localNodeLabel() : nodeId)
-  if (tab.kind === 'draft') return [tab.from?.title ?? t('Shell.readyDraft'), tab.target?.agent && agentLabel(tab.target.agent), target].filter(Boolean).join(' · ')
-  if (chat && spaceIdOf(chat) === spaceId && chat.deletion?.state !== 'running') return [chat.title, agentLabel(chat.agent), target].filter(Boolean).join(' · ')
+  if (tab.kind === 'draft') return [matter?.title ?? tab.label ?? tab.from?.title ?? t('Shell.readyDraft'), tab.target?.agent && agentLabel(tab.target.agent), target].filter(Boolean).join(' · ')
+  if (tab.kind === 'conversation' && chat && spaceIdOf(chat) === spaceId && chat.deletion?.state !== 'running') return [matter?.title ?? tab.label ?? chat.title, agentLabel(chat.agent), target].filter(Boolean).join(' · ')
   if (terminal && (!terminal.spaceId || terminal.spaceId === spaceId)) return [terminal.title, target].filter(Boolean).join(' · ')
   return matter?.title ?? null
 }

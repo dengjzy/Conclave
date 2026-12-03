@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { Node, NodeInspection, NodeLease } from './execution-node'
 import { Artifact } from './artifact'
-import { Matter } from './matter'
+import { Matter, MatterTags } from './matter'
+import { MatterMediaList, PublicationList } from './matter-media'
 import { Resource } from './resource'
 import { WorkflowDefinition } from './workflow'
 import { StepRun, WorkRun, WorktreeAllocation } from './work-run'
@@ -14,7 +15,12 @@ const node = z.object({ id: Node.shape.id })
 const ok = z.object({ ok: z.literal(true) })
 const step = z.object({ stepRunId: StepRun.shape.id })
 
-export const MatterInput = Matter.omit({ createdAt: true, updatedAt: true }).partial({ id: true })
+export const MatterInput = Matter.omit({ createdAt: true, updatedAt: true }).partial({ id: true }).extend({
+  tags: MatterTags.optional(),
+  media: MatterMediaList.optional(),
+  publications: PublicationList.optional(),
+  expectedUpdatedAt: z.number().int().nonnegative().optional()
+})
 export const ResourceInput = Resource.omit({ createdAt: true, updatedAt: true }).partial({ id: true })
 export const TriggerInput = TriggerRule.omit({
   createdAt: true,

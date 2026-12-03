@@ -13,6 +13,8 @@ import {
 } from '@conclave/protocol'
 import { Rejection } from './rejection'
 import { readArtifact, readStepRun, readWorkRun } from './run-records'
+import { seedSavedWorkbenchViews } from './saved-workbench-schema'
+import { runInTransaction } from './sqlite-transaction'
 
 const RESOURCE_COLUMNS = `SELECT id,space_id AS spaceId,kind,label,node_id AS nodeId,uri_or_path AS uriOrPath,
   default_access AS defaultAccess,connector_json AS connector,metadata_json AS metadata,created_at AS createdAt,updated_at AS updatedAt FROM resources`
@@ -79,10 +81,14 @@ export class WorkflowCatalog {
       .map((row) => WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json))))
   }
 
-  defaultsFor(id?: string | null, agent?: AgentKind | null) {
-    const row = this.db.prepare('SELECT data_json FROM workbench_spaces_v2 WHERE id=?').get(id ?? DEFAULT_SPACE_ID)
+  space(id: string): WorkbenchSpaceV2 {
+    const row = this.db.prepare('SELECT data_json FROM workbench_spaces_v2 WHERE id=?').get(id)
     if (!row) throw new Rejection('space-not-found')
-    const space = WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json)))
+    return WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json)))
+  }
+
+  defaultsFor(id?: string | null, agent?: AgentKind | null) {
+    const space = this.space(id ?? DEFAULT_SPACE_ID)
     const selected = agent ?? space.defaultAgent
     return { spaceId: space.id, preferredAccount: selected ? space.agentAccounts[selected] ?? null : null,
       modelProvider: space.modelProvider, mcpServers: space.mcpServers }
@@ -96,13 +102,14 @@ export class WorkflowCatalog {
       const workflow = this.workflow(id)
       if (workflow.spaceId !== null && workflow.spaceId !== space.id) throw new Rejection('workflow-space-mismatch')
     }
-    this.db
-      .prepare(
-        `INSERT INTO workbench_spaces_v2(id,position,data_json,created_at,updated_at)
+    runInTransaction(this.db, () => {
+      const existing = this.db.prepare('SELECT 1 FROM workbench_spaces_v2 WHERE id=?').get(space.id)
+      this.db.prepare(`INSERT INTO workbench_spaces_v2(id,position,data_json,created_at,updated_at)
       VALUES (?,(SELECT COALESCE(MAX(position),-1)+1 FROM workbench_spaces_v2),?,?,?) ON CONFLICT(id) DO UPDATE SET
-      data_json=excluded.data_json, updated_at=excluded.updated_at`
-      )
-      .run(space.id, JSON.stringify(space), space.createdAt, space.updatedAt)
+      data_json=excluded.data_json, updated_at=excluded.updated_at`)
+        .run(space.id, JSON.stringify(space), space.createdAt, space.updatedAt)
+      if (!existing) seedSavedWorkbenchViews(this.db, space)
+    })
     return space
   }
 
@@ -130,7 +137,7 @@ export class WorkflowCatalog {
     })
   }
 
-  private checkNode(nodeId: string, spaceId: string | null) {
+  checkNode(nodeId: string, spaceId: string | null) {
     const node = this.db.prepare('SELECT allowed_spaces_json FROM nodes WHERE id=?').get(nodeId)
     if (!node) throw new Rejection('node-not-found')
     const allowed: unknown = JSON.parse(String(node.allowed_spaces_json))
@@ -185,31 +192,31 @@ export class WorkflowCatalog {
   }
 
   saveMatter(input: RpcParsedParams<'matters.save'>) {
-    this.requireSpace(input.spaceId)
-    this.checkResources(input.spaceId, input.resourceIds)
-    const id = input.id ?? randomUUID()
-    const m = Matter.parse({ ...input, id, ...this.timestamps('matters', id, input.spaceId) })
-    this.db
-      .prepare(
-        `INSERT INTO matters(id,space_id,kind,title,body,stage,triage,data_json,archived_at,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,body=excluded.body,
-      stage=excluded.stage,triage=excluded.triage,data_json=excluded.data_json,archived_at=excluded.archived_at,
-      updated_at=excluded.updated_at`
-      )
-      .run(
-        id,
-        m.spaceId,
-        m.kind,
-        m.title,
-        m.body,
-        m.stage,
-        Number(m.triage),
-        JSON.stringify(m),
-        m.archivedAt,
-        m.createdAt,
-        m.updatedAt
-      )
-    return m
+    return runInTransaction(this.db, () => {
+      this.requireSpace(input.spaceId)
+      this.checkResources(input.spaceId, input.resourceIds)
+      const id = input.id ?? randomUUID()
+      const existing = this.db.prepare('SELECT space_id,data_json,created_at,updated_at FROM matters WHERE id=?').get(id)
+      if (existing && existing.space_id !== input.spaceId) throw new Rejection('space-mismatch')
+      if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== existing?.updated_at) {
+        throw new Rejection('matter-revision-conflict', 'This matter changed. Reload it before applying your edits.')
+      }
+      const previous = existing ? Matter.parse(JSON.parse(String(existing.data_json))) : null
+      const updatedAt = Math.max(Date.now(), Number(existing?.updated_at ?? -1) + 1)
+      const matter = Matter.parse({
+        ...input, id, updatedAt, createdAt: Number(existing?.created_at ?? updatedAt),
+        tags: input.tags ?? previous?.tags,
+        media: input.media ?? previous?.media,
+        publications: input.publications ?? previous?.publications
+      })
+      this.db.prepare(`INSERT INTO matters(id,space_id,kind,title,body,stage,triage,data_json,archived_at,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,body=excluded.body,
+        stage=excluded.stage,triage=excluded.triage,data_json=excluded.data_json,archived_at=excluded.archived_at,
+        updated_at=excluded.updated_at`)
+        .run(id, matter.spaceId, matter.kind, matter.title, matter.body, matter.stage, Number(matter.triage),
+          JSON.stringify(matter), matter.archivedAt, matter.createdAt, matter.updatedAt)
+      return matter
+    })
   }
 
   workflows(spaceId: string) {

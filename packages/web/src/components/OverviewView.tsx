@@ -6,6 +6,8 @@ import { agentLabel } from '../labels'
 import { inferredStageSemantic, matterStages, normalizeMatterStage, pendingGate, runStatusText, visibleMatters } from '../matter-board'
 import { usePreferences } from '../preferences'
 import { openWorkspaceConversation, useWorkspaceActivity } from '../workspace-read'
+import { selectSavedWorkbenchView, useSavedWorkbenchViews } from '../saved-workbench-state'
+import { savedViewName } from '../workbench-view-text'
 import { RunGateAction } from './RunGateAction'
 import './workspace-overview.css'
 
@@ -54,7 +56,9 @@ export function OverviewView({ onOpenTerminal, onResumeTerminal }: Props) {
   const matters = useCore(s => s.matters)
   const runs = useCore(s => s.runs)
   const nodes = useCore(s => s.nodes)
+  const rpc = useCore(s => s.rpc)
   const { value: activity, unavailable } = useWorkspaceActivity(spaceId)
+  const { views, ready: viewsReady, available: viewsAvailable, error: viewsError } = useSavedWorkbenchViews(spaceId)
   const stages = matterStages(space, matters)
   const currentMatters = visibleMatters(matters, spaceId).filter(matter => {
     const stage = stages.find(stage => stage.key === normalizeMatterStage(space, matter.stage))
@@ -71,6 +75,7 @@ export function OverviewView({ onOpenTerminal, onResumeTerminal }: Props) {
   const focusAttention = () => document.getElementById('overview-attention')?.focus()
   const focusRunning = () => document.getElementById('overview-running')?.focus()
   const unavailableText = unavailable ? t('WorkspaceRead.upgrade') : activity === null ? t('WorkspaceRead.unavailable') : t('WorkspaceRead.loading')
+  const emptyViews = rpc && !viewsAvailable ? 'WorkspaceRead.upgrade' : viewsReady ? 'Overview.noViews' : 'WorkspaceRead.loading'
 
   return <div className="workspace-summary-scroll" data-testid="overview">
     <div className="workspace-summary-page">
@@ -134,9 +139,12 @@ export function OverviewView({ onOpenTerminal, onResumeTerminal }: Props) {
             </SummarySection>
           </div>
           <SummarySection title={t('Overview.views')} action={<SummaryLink onClick={toMatters}>{t('Overview.openInbox')}</SummaryLink>}>
-            <div className="workspace-summary-views">
-              {space.id === spaceId && <button type="button" className="button" onClick={toMatters}>{space.name} · {currentMatters.length}</button>}
-              <p>{t('Overview.viewsScope')}</p>
+            <div className="workspace-summary-views" data-testid="overview-saved-views">
+              {views.map(view => <button type="button" key={view.id} className="button" data-testid={`overview-view-${view.id}`} onClick={() => {
+                selectSavedWorkbenchView(spaceId, view.id)
+                toMatters()
+              }}>{savedViewName(view)} <span className="muted">{view.count}</span></button>)}
+              {views.length === 0 && <p>{viewsError || t(emptyViews)}</p>}
             </div>
           </SummarySection>
         </div>

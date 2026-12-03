@@ -344,7 +344,8 @@ worktrees.setRunWorktreeUsage(dir => runEngine.usesWorktree(dir))
 const peers = new PeerBus(outbox, outboxWorker, conversations, paths.sessions, path.join(paths.home, 'peer-artifacts'), runChanged,
   (stepRunId, reason) => runEngine.failPeerAttempt(stepRunId, reason))
 const workflowServices = new WorkflowServices(catalog, mesh, runEngine, peers,
-  (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }))
+  (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }),
+  spaceId => server?.broadcast('savedViews.changed', { spaceId }))
 const federation = new CoreNodeFederation(mesh, new FederatedRoutes(sharedDb), credentials,
   id => workflowServices.changed('node', id), (node, status) => mesh.setConnectionStatus(node, status),
   () => server?.connections ?? [], () => terminals.list())

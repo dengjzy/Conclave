@@ -54,6 +54,8 @@ jobs:
         run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-servo.mjs "$RUNNER_TEMP/servo-evidence"
       - name: Install Playwright Chromium
         run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
           python3 -m venv "$RUNNER_TEMP/conclave-venv"
           "$RUNNER_TEMP/conclave-venv/bin/pip" install playwright==1.60.0
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
@@ -61,6 +63,8 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workspace-shell.py --out "$RUNNER_TEMP/shell-evidence"'
       - name: Exercise workspace drawer, Gate, Peer Bus and persistent space configuration
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workflow-web.py --out "$RUNNER_TEMP/web-evidence"'
+      - name: Exercise saved workbench views, media schedules and coauthoring
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out "$RUNNER_TEMP/saved-views-evidence"'
       - name: Exercise pairing, remote PTY and Pi, project imports and space isolation
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Save journey evidence
@@ -85,6 +89,15 @@ jobs:
             ${{ runner.temp }}/web-evidence/browser-errors.json
             ${{ runner.temp }}/web-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/web-evidence/*.png
+            ${{ runner.temp }}/saved-views-evidence/doctor.json
+            ${{ runner.temp }}/saved-views-evidence/failure.txt
+            ${{ runner.temp }}/saved-views-evidence/result.json
+            ${{ runner.temp }}/saved-views-evidence/browser-errors.json
+            ${{ runner.temp }}/saved-views-evidence/db-and-git-snapshot.json
+            ${{ runner.temp }}/saved-views-evidence/core.log
+            ${{ runner.temp }}/saved-views-evidence/daemon.log
+            ${{ runner.temp }}/saved-views-evidence/mcp-stdio.log
+            ${{ runner.temp }}/saved-views-evidence/*.png
             ${{ runner.temp }}/node-pack.log
             ${{ runner.temp }}/zero-gcc.log
             ${{ runner.temp }}/federation-rpc-evidence/rpc-result.json

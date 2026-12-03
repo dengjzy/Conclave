@@ -77,6 +77,7 @@ const Preferences = z.object({
     panes: z.array(z.string()).max(2), last: z.array(z.string()).max(2)
   })).catch({}),
   workspaceTabs: z.record(z.string(), WorkspaceTabs).catch({}),
+  savedWorkbenchViews: z.record(z.string(), z.string()).catch({}),
   splitRatio: z.number().min(0.25).max(0.75).catch(0.5),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitPushRejectedUpdate: z.enum(['ask', 'merge', 'rebase']).catch('ask'),

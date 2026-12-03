@@ -608,6 +608,7 @@ it('restores the completion rule from the run snapshot and moves its matter only
   const [gate] = recovered.catalog.steps(run.id)
   recovered.engine.approve(gate!.id)
   expect(recovered.catalog.matter(matter.id)).toMatchObject({ title: matter.title, stage: 'ship' })
+  expect(recovered.catalog.matter(matter.id).updatedAt).toBeGreaterThan(matter.updatedAt)
   expect(recovered.engine.start(input)).toMatchObject({ id: run.id, status: 'succeeded' })
   recovered.catalog.saveMatter({ ...matter, stage: 'check' })
   expect(() => recovered.engine.approve(gate!.id)).toThrow('gate-not-awaiting-approval')

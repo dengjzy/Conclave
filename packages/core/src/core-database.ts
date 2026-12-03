@@ -1,7 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { WorkbenchSpaceV2 } from '@conclave/protocol'
 import { openSharedDatabase, runInTransaction } from './sqlite-transaction'
 import { WORKFLOW_SCHEMA } from './workflow-schema'
 import { archiveLegacyTables, backfillWorkflowHistory } from './workflow-history'
+import { SAVED_WORKBENCH_SCHEMA, seedSavedWorkbenchViews } from './saved-workbench-schema'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
@@ -484,7 +486,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 75): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 76): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -528,6 +530,13 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 75): void {
     UPDATE terminals SET space_id=COALESCE((SELECT space_id FROM conversations WHERE id=terminals.conversation_id), 'default')
       WHERE conversation_id IS NOT NULL OR command IS NULL;
     PRAGMA user_version = 75`)
+    if (target >= 76 && version < 76) {
+      db.exec(SAVED_WORKBENCH_SCHEMA)
+      for (const row of db.prepare('SELECT data_json FROM workbench_spaces_v2').all()) {
+        seedSavedWorkbenchViews(db, WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json))))
+      }
+      db.exec('PRAGMA user_version = 76')
+    }
   })
 }
 

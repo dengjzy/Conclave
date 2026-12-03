@@ -241,6 +241,9 @@ export function backfillWorkflowHistory(db: DatabaseSync): void {
           ...(retained?.attachments.filter(a => a.kind !== 'image' || a.id !== a.pathOrDigest || a.byteSize > 0) ?? []),
           ...imagesFromTask
         ],
+        tags: retained?.tags,
+        media: retained?.media,
+        publications: retained?.publications,
         archivedAt: row.archived_at,
         createdAt: row.created_at,
         updatedAt: row.updated_at

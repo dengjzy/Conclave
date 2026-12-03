@@ -1,8 +1,9 @@
 import { ResourceConnector } from './resource'
+import { DEFAULT_MATTER_KIND } from './matter'
 import { WorkbenchField } from './workbench'
 import type { WorkbenchSpaceV2 } from './workflow-space'
 
-type WorkbenchPreset = Pick<WorkbenchSpaceV2, 'id' | 'name' | 'stages' | 'fields'>
+type WorkbenchPreset = Pick<WorkbenchSpaceV2, 'id' | 'name' | 'stages' | 'fields'> & { defaultMatterKind?: string }
 
 export const WORKBENCH_PRESETS: readonly WorkbenchPreset[] = [
   {
@@ -23,6 +24,7 @@ export const WORKBENCH_PRESETS: readonly WorkbenchPreset[] = [
   {
     id: 'content-studio',
     name: '自媒体创作工作台',
+    defaultMatterKind: 'topic',
     stages: [{ key: 'pitch', title: '选题' }, { key: 'draft', title: '撰稿' }, { key: 'review', title: '审稿' }, { key: 'published', title: '已发布' }],
     fields: [
       WorkbenchField.parse({ key: 'channel', label: '发布渠道', type: 'text' }),
@@ -30,6 +32,10 @@ export const WORKBENCH_PRESETS: readonly WorkbenchPreset[] = [
     ]
   }
 ]
+
+export function defaultMatterKind(templateId?: string): string {
+  return WORKBENCH_PRESETS.find((preset) => preset.id === templateId)?.defaultMatterKind ?? DEFAULT_MATTER_KIND
+}
 
 // Refers to a user-configured MCP server exposing this read-only reporting tool.
 export const DATABASE_CONNECTOR_EXAMPLE: ResourceConnector = {

@@ -22,7 +22,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -126,6 +126,16 @@ async function main() {
     const storedSpace = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
     if (!storedSpace.stages.some(stage => stage.key === 'done' && stage.semantic === 'done')) throw new Error('stage semantic missing')
     const matter = await call('matters.save', { title: 'Protocol smoke', spaceId: 'default', stage: 'open' })
+    const views = await call('savedViews.list', { spaceId: matter.spaceId })
+    const seed = views.find(view => view.query.dataset === 'matters' && view.count === 1)
+    if (!seed) throw new Error('saved workbench defaults or matter counts missing')
+    const recipe = await call('launchRecipes.save', { spaceId: matter.spaceId, expectedRevision: 0, name: 'Smoke recipe', preferredLayout: 'room' })
+    const draft = { spaceId: matter.spaceId, query: seed.query, layout: seed.layout, slots: seed.slots, launchRecipeId: recipe.id }
+    const view = await call('savedViews.save', { ...draft, name: 'Smoke view', expectedRevision: 0 })
+    const preview = await call('savedViews.preview', draft)
+    if (view.revision !== 1 || preview.count !== 1 || preview.rows[0]?.matterId !== matter.id) throw new Error('saved view query lost the matter')
+    await call('savedViews.delete', { spaceId: matter.spaceId, id: view.id, expectedRevision: view.revision })
+    await call('launchRecipes.delete', { spaceId: matter.spaceId, id: recipe.id, expectedRevision: recipe.revision })
     const definition = await call('workflows.save', {
       id: 'smoke-gate', spaceId: 'default', name: 'Smoke approval', onSuccessStage: 'done',
       steps: [{ key: 'approve', title: 'Approve', kind: 'gate', gate: { prompt: 'Ready?' } }]
@@ -147,6 +157,8 @@ async function main() {
 
     const secondSpace = { ...space, id: 'smoke-secondary', name: 'Smoke secondary' }
     await call('workbenchesV2.save', secondSpace)
+    const isolatedViews = await call('savedViews.list', { spaceId: secondSpace.id })
+    if (!isolatedViews.length || isolatedViews.some(row => row.count !== 0 || row.spaceId !== secondSpace.id)) throw new Error('saved workbench views crossed spaces')
     const terminal = await call('terminals.open', { nodeId: 'local', spaceId: secondSpace.id, cwd: home })
     const [homeActivity, secondActivity, delivery, defaultTerminals] = await Promise.all([
       call('workspace.activity', { spaceId: matter.spaceId }),

@@ -1,6 +1,6 @@
 # 11 · Overview and delivery
 
-A new browser profile opens **Overview**. Use the global commands to jump to a node. Compare the four overview counts against the sandbox’s waiting runs, live daemon sessions, artifacts and connected nodes. Approve a waiting Gate directly and open its source matter. Open a terminal from a machine row, switch to Overview and resume the terminal. Close its work tab and repeat. The shell variable written before closing must remain available after resuming and after F5.
+A new browser profile opens **Overview**. Use the global commands to jump to a node. Compare the four overview counts against the sandbox’s waiting runs, live daemon sessions, artifacts and connected nodes. Open a saved view from its live-count pill as described in [12 · Saved workbench views](12-saved-workbench-views.md). Approve a waiting Gate directly and open its source matter. Open a terminal from a machine row, switch to Overview and resume the terminal. Close its work tab and repeat. The shell variable written before closing must remain available after resuming and after F5.
 
 Switch to a second space. Confirm the live count covers both spaces while activity rows and delivery records follow the active space. Open **Delivery** and follow a workflow artifact to its matter. Make a real Git commit in a conversation’s repository and follow that delivery record to the conversation.
 
