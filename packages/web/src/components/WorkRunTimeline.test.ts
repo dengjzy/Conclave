@@ -233,6 +233,6 @@ it('shows one readable label per node while retaining the host and lease IDs', (
   const html = view()
   expect(html).toContain('Bench, Second bench')
   expect(html).not.toContain('Bench, Bench')
-  expect(html).toContain('Host: lab-node')
+  expect(html).toContain('Host node: lab-node')
   expect(html).toContain('Leased nodes: lab-node, lab-2')
 })

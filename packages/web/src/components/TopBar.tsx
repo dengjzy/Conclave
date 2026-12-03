@@ -67,7 +67,6 @@ function CreateMenu() {
       {open && <Popover label={t('Shell.create')} align="end" onClose={close}>
         <button type="button" className="menu-item" data-testid="board-new-matter" onClick={() => { close(); setNewMatterOpen(true) }}>{t('Matter.new')}</button>
         <button type="button" className="menu-item" data-testid="topbar-new-conversation" onClick={() => { close(); openConversationDraft() }}>{t('ConversationDraft.newConversation')}</button>
-        <button type="button" className="menu-item" data-testid="nav-conversations" onClick={() => { close(); setSection('conversations') }}>{t('TopBar.conversations')}</button>
       </Popover>}
     </div>
   )

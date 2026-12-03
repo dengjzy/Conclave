@@ -6,27 +6,27 @@ export const assemblyMessages = {
   'Storyboard.shot': {zh: '镜头内容', en: 'Shot'},
   'Storyboard.remove': {zh: '移除「{name}」', en: 'Remove {name}'},
   "Assembly.title": {
-    "zh": "装配与连接器",
-    "en": "Assembly & connectors"
+    "zh": "设置",
+    "en": "Settings"
   },
   "Assembly.in": {
-    "zh": "来源接入",
+    "zh": "数据来源",
     "en": "Sources"
   },
   "Assembly.context": {
-    "zh": "上下文与目录",
-    "en": "Context & directories"
+    "zh": "目录与视图",
+    "en": "Directories & views"
   },
   "Assembly.out": {
-    "zh": "写回与交付",
-    "en": "Writeback & delivery"
+    "zh": "交付与发布",
+    "en": "Delivery & publishing"
   },
   "Assembly.tools": {
-    "zh": "工具、应用与工具包",
-    "en": "Tools, apps & bundles"
+    "zh": "工具与应用",
+    "en": "Tools & apps"
   },
   "Assembly.runtime": {
-    "zh": "节点、模型账号与用量",
+    "zh": "节点、账号与用量",
     "en": "Nodes, accounts & usage"
   },
   "Assembly.inHint": {
@@ -34,7 +34,7 @@ export const assemblyMessages = {
     "en": "Issues, feeds and triggers"
   },
   "Assembly.contextHint": {
-    "zh": "代码仓、素材目录与视图",
+    "zh": "代码仓库、素材目录与视图",
     "en": "Repositories, media roots and views"
   },
   "Assembly.outHint": {
@@ -50,8 +50,8 @@ export const assemblyMessages = {
     "en": "Execution nodes, models and retention"
   },
   "Assembly.options": {
-    "zh": "装配选项",
-    "en": "Assembly options"
+    "zh": "设置选项",
+    "en": "Settings options"
   },
   "Assembly.feeds": {
     "zh": "来源连接",
@@ -78,7 +78,7 @@ export const assemblyMessages = {
     "en": "Workflow trigger"
   },
   "Assembly.inboxOnly": {
-    "zh": "仅收件",
+    "zh": "只接收事项",
     "en": "Inbox only"
   },
   "Assembly.enable": {
@@ -138,20 +138,20 @@ export const assemblyMessages = {
     "en": "Remove source"
   },
   "Assembly.triggers": {
-    "zh": "触发器与防回声",
-    "en": "Triggers and echo filtering"
+    "zh": "触发器与事件过滤",
+    "en": "Triggers and event filtering"
   },
   "Assembly.configure": {
     "zh": "配置触发器",
     "en": "Configure triggers"
   },
   "Assembly.echo": {
-    "zh": "防回声已启用。来源事件匹配当前空间的交付关联 ID 时会自动忽略。",
-    "en": "Echo filtering is enabled. Events carrying a delivery correlation ID from this space are ignored."
+    "zh": "系统会忽略由本工作台交付引发的来源事件，避免再次触发工作流。",
+    "en": "Events carrying a delivery correlation ID from this workbench are ignored to prevent retriggering workflows."
   },
   "Assembly.presets": {
-    "zh": "已保存视图与开工建议",
-    "en": "Saved views and launch recipes"
+    "zh": "已保存视图与启动预设",
+    "en": "Saved views and launch presets"
   },
   "Assembly.resourceEdit": {
     "zh": "管理目录",

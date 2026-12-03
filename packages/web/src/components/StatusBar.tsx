@@ -1,5 +1,5 @@
 import { usePreferences } from '../preferences'
-import { getLocale, localized, t } from '../i18n'
+import { localized, t } from '../i18n'
 import { useState } from 'react'
 import { setAwakeMode, setSchedulesOpen, setSection, setSettingsOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useActiveSpace, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, type ConnectionState } from '../core-store'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
@@ -199,7 +199,7 @@ export function CallDock() {
   return (
     <footer className="statusbar" aria-label={t('Shell.dock')} data-testid="call-dock" data-dock-open={dockOpen || undefined}>
       <ConnectionStatus />
-      {workspace && roomActions && <button type="button" className="tool-button statusbar-members" data-testid="workspace-dock-summon" aria-label={getLocale() === 'en' ? 'Summon a room member' : '点名房间成员'} onClick={() => window.dispatchEvent(new Event('conclave-room-summon'))}>@</button>}
+      {workspace && roomActions && <button type="button" className="tool-button statusbar-members" data-testid="workspace-dock-summon" aria-label={t('WorkspacePane.messageMember')} onClick={() => window.dispatchEvent(new Event('conclave-room-summon'))}>@</button>}
       <TerminalButton />
       <button type="button" className="tool-button statusbar-nodes" onClick={() => setSection('nodes')}>{t('Shell.dockNodes', { count: nodes.length })}</button>
       <FilesButton />

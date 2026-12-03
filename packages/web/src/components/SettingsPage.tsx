@@ -748,7 +748,7 @@ export function SettingsPage() {
       <aside className="settings-nav" aria-label={t('SettingsPage.settingsCategories')}>
         <div className="settings-nav-top">
           <button type="button" className="settings-back icon-button" aria-label={t('SettingsPage.back', { value1: '' })} onClick={() => setSettingsOpen(false)}><ArrowLeftIcon /></button>
-          <h1>{t('SettingsPage.globalPreferences')}</h1>
+          <h1>{t('Assembly.title')}</h1>
         </div>
         <div className="settings-search">
           <SearchIcon />

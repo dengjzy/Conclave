@@ -39,7 +39,7 @@
   background: var(--surface);
   border-color: var(--border-2);
 }
-.global-work-tab > span { padding-inline: var(--space-1); font-size: 11px; color: var(--text-muted); background: var(--fill); border-radius: var(--radius-xs); }
+.global-work-tab > span, .work-tab-host { padding-inline: var(--space-1); font-size: 11px; color: var(--text-muted); background: var(--fill); border-radius: var(--radius-xs); }
 .work-tab { gap: 0; padding-inline: 0 var(--space-1); }
 .work-tab > button:first-child {
   display: flex;
@@ -64,6 +64,7 @@
 .work-tab[data-tab-kind='matter'] > button:first-child::before { background: var(--status-running); }
 .work-tab[data-tab-kind='terminal'] > button:first-child::before { background: var(--status-done); }
 .work-tab > button:first-child > span { overflow: hidden; text-overflow: ellipsis; }
+.work-tab-host { flex-shrink: 0; max-width: min(18vw, 104px); }
 .work-tab .icon-button { width: 22px; height: 22px; }
 .work-tab .icon-button svg, .work-tab-add svg { width: 14px; height: 14px; }
 .work-tab-bar :is(.global-work-tab, .work-tab, .work-tab-add):hover { background: var(--fill); }

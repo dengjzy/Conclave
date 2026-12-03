@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -17,8 +18,8 @@ def switch_space(page, name):
 
 
 def open_history(page):
-    page.get_by_test_id("topbar-create").click()
-    page.get_by_test_id("nav-conversations").click()
+    page.locator(".topbar-search").click()
+    page.locator(".file-quick-open").get_by_test_id("nav-conversations").click()
     expect(page.locator(".conversation-list")).to_be_visible()
 
 
@@ -68,6 +69,7 @@ def drive(page, config, evidence, terminal_output):
     expect(remote.locator(".node-dot")).to_have_attribute("data-status", "online")
     expect(remote).to_contain_text("已配对")
     inspection = detail.get_by_test_id("node-inspection")
+    expect(detail.get_by_role("heading", name="节点运行检查", exact=True)).to_be_visible()
     expect(inspection.locator(".node-check")).to_have_count(4)
     daemon = "Rust Daemon" if os.getenv("CONCLAVE_REQUIRE_RUST") == "1" else "Daemon"
     for text in ("Core", daemon, "PTY 可用", "pi 1.3.0", config["providerName"], "deepseek-flash"):
@@ -145,8 +147,12 @@ def drive(page, config, evidence, terminal_output):
         page.wait_for_timeout(50)
     assert proof.read_text().strip() == "FEDERATION-42"
     assert "FEDERATION-42" in "".join(terminal_output), terminal_output
-    page.screenshot(path=evidence / "remote-terminal.png")
     terminal_tab = page.get_by_test_id("work-tab-bar").locator('[data-tab-kind="terminal"]')
+    terminal_host = terminal_tab.locator(".work-tab-host")
+    expect(terminal_host).to_have_text(node_label)
+    assert terminal_host.evaluate("badge => badge.scrollWidth <= badge.clientWidth")
+    expect(terminal_tab.get_by_test_id("work-tab-select")).to_have_attribute("title", re.compile(f"运行位置：{re.escape(node_label)}"))
+    page.screenshot(path=evidence / "remote-terminal.png")
     terminal_tab.get_by_test_id("work-tab-close").click()
     expect(page.get_by_test_id("workspace-terminal")).to_have_count(0)
 
@@ -183,8 +189,11 @@ def drive(page, config, evidence, terminal_output):
     expect(remote_message).to_be_visible(timeout=20_000)
     expect(second_reply).to_be_visible()
     expect(page.get_by_test_id("conversation-node")).to_contain_text(node_label)
-    page.screenshot(path=evidence / "remote-chat-restored.png")
     active_chat = page.get_by_test_id("work-tab-bar").locator('[data-tab-kind="conversation"][data-active="true"]')
+    chat_host = active_chat.locator(".work-tab-host")
+    expect(chat_host).to_have_text(node_label)
+    assert chat_host.evaluate("badge => badge.scrollWidth <= badge.clientWidth")
+    page.screenshot(path=evidence / "remote-chat-restored.png")
     chat_id = active_chat.get_attribute("data-tab-id")
     active_chat.get_by_test_id("work-tab-close").click()
     expect(remote_message).to_have_count(0)
@@ -212,7 +221,7 @@ def drive(page, config, evidence, terminal_output):
     page.locator(".chat-handoff-send").click()
     reply = page.locator(".chat-view").get_by_text("Local Pi:", exact=False)
     expect(reply).to_be_visible(timeout=30_000)
-    expect(page.get_by_role("button", name=f"接续自 {node_label}", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name=f"原会话 · {node_label}", exact=True)).to_be_visible()
     expect(page.locator(".chat-view")).to_contain_text(config["handoff"])
     expect(page.locator(".chat-view")).to_contain_text(config["followup"])
     page.screenshot(path=evidence / "handoff-reply.png")

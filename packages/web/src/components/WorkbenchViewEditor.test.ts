@@ -31,7 +31,7 @@ it('edits the layout and cover ratio in the draft while retaining its saved revi
   const second = editor({ draft })
   dispatch(control('select', 'data-testid', 'saved-view-cover-ratio'), 'onChange', { target: { value: '1:1' } })
   expect(second.update).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({ layout: { kind: 'gallery', density: 'comfortable', coverRatio: '1:1' } }) }))
-  expect(second.html).toContain('Launch recipe')
+  expect(second.html).toContain('Default launch preset')
   expect(second.html).toContain('Edit with an agent')
 })
 

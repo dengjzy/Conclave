@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MAX_WORKSPACE_PANES, PaneKind, paneLeaves, type PaneLeaf, type PaneTree, type WorkspaceTabState } from '@conclave/protocol'
 import { openTerminal, perform, useCore } from '../core-store'
+import { t } from '../i18n'
 import { closePane, equalPanes, initialPanes, replacePane, swapPane } from '../pane-layout'
 import type { WorkTab } from '../workspace-tabs'
 import { ConversationView } from './ConversationView'
@@ -13,7 +14,7 @@ import { PostTestReview, usePostTestReview } from './PostTestReview'
 import './workspace-canvas.css'
 
 const titles: Record<PaneKind, [string, string]> = {
-  room: ['协作房间', 'Shared room'], conversation: ['会话', 'Conversation'], peers: ['成员对话', 'Peer stream'],
+  room: ['主窗格', 'Main pane'], conversation: ['会话', 'Conversation'], peers: ['成员消息', 'Member messages'],
   terminal: ['节点终端', 'Node terminal'], context: ['来源', 'Source'], review: ['Diff 与测试', 'Diff & tests'],
   media: ['分镜与素材', 'Media & storyboard'], tools: ['应用与工具包', 'Apps & toolkits'], delivery: ['交付', 'Delivery']
 }
@@ -153,12 +154,12 @@ export function WorkspaceCanvas({ tab, spaceId, children }: { tab: WorkTab; spac
       <strong>{matter?.title ?? chat?.title ?? title(tab.kind === 'terminal' ? 'terminal' : 'room')}</strong>
       <button data-testid="room-members-open" aria-expanded={members} onClick={() => { setMembers(!members); setAdding(false) }}>@ {tr('成员', 'Members')}</button>
       <div className="canvas-layout-actions">
-        <button data-testid="workspace-mode-toggle" disabled={!ready || saving} onClick={() => void persist({ ...state, mode: state.mode === 'room' ? 'tiled' : 'room' })}>{state.mode === 'room' ? tr('切到平铺 A', 'Tile panes · A') : tr('切到房间 B', 'Shared room · B')}</button>
+        <button data-testid="workspace-mode-toggle" disabled={!ready || saving} onClick={() => void persist({ ...state, mode: state.mode === 'room' ? 'tiled' : 'room' })}>{t(state.mode === 'room' ? 'SavedViews.tiled' : 'SavedViews.room')}</button>
         {state.mode === 'tiled' && <button disabled={saving} onClick={() => void persist({ ...state, focused: null, tree: equalPanes(state.tree) })}>{tr('均分', 'Equal split')}</button>}
         <button data-testid="workspace-add-pane" disabled={!ready || saving || leaves.length >= MAX_WORKSPACE_PANES} onClick={() => add(selected, 'vertical', true)}>＋ {tr('窗格', 'Pane')}</button>
         {state.mode === 'room' && <button data-testid="workspace-toggle-inspector" aria-pressed={inspectorOpen} onClick={() => {
           if (window.matchMedia('(max-width: 900px)').matches) { if (!inspectorOpen) void persist({ ...state, inspectorOpen: true }); setMobileContext(v => !v) } else void persist({ ...state, inspectorOpen: !inspectorOpen })
-        }}>{tr('检视器', 'Inspector')}</button>}
+        }}>{tr('详情栏', 'Details')}</button>}
       </div>
     </header>
     {members && <RoomMembers close={() => setMembers(false)} />}
@@ -166,7 +167,7 @@ export function WorkspaceCanvas({ tab, spaceId, children }: { tab: WorkTab; spac
       <select aria-label={tr('窗格类型', 'Pane type')} data-testid="workspace-pane-kind" value={kind} onChange={e => { setKind(PaneKind.parse(e.target.value)); setTarget('') }}>{PaneKind.options.filter(k => k !== 'room').map(k => <option key={k} value={k}>{title(k)}</option>)}</select>
       <select aria-label={tr('分割方向', 'Split direction')} value={axis} onChange={e => setAxis(e.target.value === 'vertical' ? 'vertical' : 'horizontal')}><option value="horizontal">{tr('左右', 'Side by side')}</option><option value="vertical">{tr('上下', 'Stacked')}</option></select>
       {kind === 'conversation' && <select required aria-label={title('conversation')} value={target} onChange={e => setTarget(e.target.value)}><option value="">{tr('选择会话', 'Select a session')}</option>{room.peers.filter(p => p.id !== chat?.id && !leaves.some(l => l.target === p.id)).map(p => <option key={p.id} value={p.id}>{p.title} · {p.agent} · {p.nodeId ?? 'local'}</option>)}</select>}
-      {kind === 'terminal' && <><select aria-label={title('terminal')} value={target} onChange={e => setTarget(e.target.value)}><option value="">{tr('新开终端', 'New terminal')}</option>{terminals.filter(t => t.id !== tab.id && !leaves.some(l => l.target === t.id)).map(t => <option key={t.id} value={t.id}>{t.title} · {t.nodeId ?? 'local'}</option>)}</select>
+      {kind === 'terminal' && <><select aria-label={title('terminal')} value={target} onChange={e => setTarget(e.target.value)}><option value="">{tr('新建终端', 'New terminal')}</option>{terminals.filter(t => t.id !== tab.id && !leaves.some(l => l.target === t.id)).map(t => <option key={t.id} value={t.id}>{t.title} · {t.nodeId ?? 'local'}</option>)}</select>
         {!target && <select aria-label={tr('节点', 'Node')} value={nodeId} onChange={e => setNodeId(e.target.value)}>{nodes.filter(n => n.id === 'local' || (n.status === 'online' && n.transport.kind === 'core' && (!n.allowedSpaces || n.allowedSpaces.includes(spaceId)))).map(n => <option key={n.id} value={n.id}>{n.label}</option>)}</select>}</>}
       <button className="button" data-testid="workspace-pane-add-confirm" disabled={saving}>{tr('添加', 'Add')}</button><button type="button" className="link-button" onClick={() => setAdding(false)}>{tr('取消', 'Cancel')}</button>
     </form>}

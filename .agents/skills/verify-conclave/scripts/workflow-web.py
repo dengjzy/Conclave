@@ -45,8 +45,8 @@ def board(page):
 
 
 def open_history(page):
-    page.get_by_test_id("topbar-create").click()
-    page.get_by_test_id("nav-conversations").click()
+    page.locator(".topbar-search").click()
+    page.locator(".file-quick-open").get_by_test_id("nav-conversations").click()
     expect(page.locator(".conversation-list")).to_be_visible()
 
 
@@ -80,6 +80,7 @@ def edit_stages(page):
     saved_workbench.get_by_test_id("workbench-layout-board").click()
     expect(saved_workbench.get_by_role("heading", name="Release audit")).to_be_visible()
     drawer(page, "space")
+    expect(dialog.get_by_role("heading", name=SPACES[0] + " · 工作台设置", exact=True)).to_be_visible()
     expect(stages.get_by_label("阶段名称").nth(3)).to_have_value("Release audit")
     expect(stages.get_by_test_id("stage-semantic").nth(3)).to_have_value("review")
     expect(fields.get_by_label("字段名称").last).to_have_value("Release owner")

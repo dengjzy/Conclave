@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { spaceIdOf, type Conversation, type RoomMessage } from '@conclave/protocol'
 import { perform, useCore } from '../core-store'
-import { getLocale } from '../i18n'
+import { getLocale, t } from '../i18n'
 import { agentLabel } from '../labels'
 
 export const paneText = (zh: string, en: string) => getLocale() === 'en' ? en : zh
@@ -14,7 +14,7 @@ export const WorkspaceRoom = createContext<{
 export function peerStatus(chat: Conversation) {
   if (chat.nodeOffline) return paneText('离线 · 只读', 'Offline · read only')
   if (chat.workspaceReadOnly || chat.archivedAt || chat.chatOptions?.permissionMode === 'readOnly') return paneText('只读', 'Read only')
-  return chat.chat?.turn === 'running' ? paneText('回复中', 'Responding') : paneText('待命', 'Ready')
+  return chat.chat?.turn === 'running' ? paneText('回复中', 'Responding') : paneText('空闲', 'Idle')
 }
 
 export function useWorkspacePeers(spaceId: string, tabId: string, matterId?: string) {
@@ -73,7 +73,7 @@ export function RoomTranscript({ empty = false, rows }: { empty?: boolean; rows?
   const room = useContext(WorkspaceRoom)
   if (!room) return null
   const messages = rows ?? room.messages
-  if (!messages.length) return empty ? <p className="pane-empty">{paneText('从 @ 成员中点名一位协作者。', 'Mention a member to start a handoff.')}</p> : null
+  if (!messages.length) return empty ? <p className="pane-empty">{paneText('选择 @ 成员即可发送消息。', 'Use @ Members to send a message.')}</p> : null
   return <div className="room-transcript">{messages.map(row => <article key={row.id} data-testid="room-message">
     <header><strong>@{agentLabel(row.agent)}</strong><span className="node-badge">{row.nodeId}</span><small>{row.status === 'deferred' ? paneText('已暂存 · 待发送', 'Deferred · pending') : paneText('已送达', 'Delivered')}</small></header>
     <p>{row.text}</p>{row.reply && <blockquote>{row.reply}</blockquote>}
@@ -90,12 +90,12 @@ export function RoomMembers({ close }: { close: () => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const chat = room?.peers.find(chat => chat.id === target)
-  return <div className="pane-members" role="dialog" aria-label={paneText('点名成员', 'Summon a member')} data-testid="room-members">
-    <header><strong>{paneText('点名成员', 'Summon a member')}</strong><button onClick={close} aria-label={paneText('关闭', 'Close')}>×</button></header>
+  return <div className="pane-members" role="dialog" aria-label={t('WorkspacePane.messageMember')} data-testid="room-members">
+    <header><strong>{t('WorkspacePane.messageMember')}</strong><button onClick={close} aria-label={paneText('关闭', 'Close')}>×</button></header>
     <div className="pane-peer-pills">{room?.peers.map(peer => <button key={peer.id} data-testid={`room-peer-${peer.id}`} aria-pressed={target === peer.id} onClick={() => select(peer.id)}>
       <strong>@{agentLabel(peer.agent)}</strong><span>{peer.nodeId ?? 'local'}</span><small>{peerStatus(peer)}</small><span>{peer.title}</span>
     </button>)}</div>
-    {!room?.peers.length && <p className="pane-empty">{paneText('当前空间还没有可点名的会话。', 'This space has no sessions to summon yet.')}</p>}
+    {!room?.peers.length && <p className="pane-empty">{paneText('此工作台暂无可接收消息的会话。', 'This workbench has no conversations available for messaging.')}</p>}
     {chat && <form onSubmit={async e => {
       e.preventDefault()
       if (!text.trim() || !room || busy) return

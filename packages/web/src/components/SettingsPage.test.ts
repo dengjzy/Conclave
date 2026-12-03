@@ -11,6 +11,7 @@ it('keeps supported global preferences reachable when workspace catalogs move to
     chatSettings: { promptSuggestions: true, maxConcurrentAgents: 4, readHistory: true }
   })
   const html = render(SettingsPage, {})
+  expect(html).toContain('<h1>Settings</h1>')
   for (const section of ['agents', 'accounts', 'model-providers', 'permissions', 'run', 'chat-commands', 'session-import', 'mcp', 'skills', 'plugins', 'usage', 'history', 'appearance', 'debug', 'schedules']) {
     expect(html).toContain(`data-testid="settings-${section}"`)
   }

@@ -27,7 +27,7 @@ it("keeps newly configured empty stages on the board", () => {
   expect(html).toContain("Draft")
   expect(html).toContain("Review")
   expect(html).toContain("data-testid=\"conversation-new\"")
-  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain("New matter")
+  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('data-testid="topbar-create" aria-label="Create"')
   expect(html).not.toContain("Prepare release")
 })
 

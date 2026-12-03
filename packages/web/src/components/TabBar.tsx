@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { activateWorkTab, closeWorkTab, openConversationDraft, setSection, useCore } from '../core-store'
+import { activateWorkTab, closeWorkTab, openConversationDraft, setSection, useCore, type CoreState } from '../core-store'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
 import { usePreferences } from '../preferences'
@@ -10,33 +10,40 @@ import { CloseIcon, PlusIcon } from './icons'
 import { globalPageLabel } from './TopBar'
 import './workspace-tabs.css'
 
-export function useWorkTabLabel(tab: WorkTab, spaceId: string): string | null {
+function workTabLabel(tab: WorkTab, spaceId: string, { matters, conversations, terminals }: Pick<CoreState, 'matters' | 'conversations' | 'terminals'>) {
   const matterId = tab.kind === 'matter' ? tab.id : tab.kind === 'draft' ? tab.matter?.id : tab.kind === 'conversation' ? tab.matterId : undefined
-  const matter = useCore(s => matterId ? s.matters.find(row => row.id === matterId && row.spaceId === spaceId) : undefined)
-  const chat = useCore(s => tab.kind === 'conversation' ? s.conversations[tab.id] : undefined)
-  const terminal = useCore(s => tab.kind === 'terminal' ? s.terminals.find(row => row.id === tab.id) : undefined)
-  const nodeId = chat?.nodeId ?? terminal?.nodeId ?? (tab.kind === 'draft' ? tab.target?.nodeId : undefined)
-  const node = useCore(s => nodeId ? s.nodes.find(row => row.id === nodeId)?.label : undefined)
-  const target = node ?? (nodeId === 'local' ? localNodeLabel() : nodeId)
-  if (tab.kind === 'draft') return [matter?.title ?? tab.label ?? tab.from?.title ?? t('Shell.readyDraft'), tab.target?.agent && agentLabel(tab.target.agent), target].filter(Boolean).join(' · ')
-  if (tab.kind === 'conversation' && chat && spaceIdOf(chat) === spaceId && chat.deletion?.state !== 'running') return [matter?.title ?? tab.label ?? chat.title, agentLabel(chat.agent), target].filter(Boolean).join(' · ')
-  if (terminal && (!terminal.spaceId || terminal.spaceId === spaceId)) return [terminal.title, target].filter(Boolean).join(' · ')
-  return matter?.title ?? null
+  const matter = matterId ? matters.find(row => row.id === matterId && row.spaceId === spaceId) : undefined
+  if (tab.kind === 'draft') {
+    const title = matter?.title ?? tab.label ?? tab.from?.title ?? t('Shell.readyDraft')
+    return { title: tab.target?.agent ? `${title} · ${agentLabel(tab.target.agent)}` : title, nodeId: tab.target?.nodeId }
+  }
+  if (tab.kind === 'conversation') {
+    const chat = conversations[tab.id]
+    if (chat && spaceIdOf(chat) === spaceId && chat.deletion?.state !== 'running') {
+      return { title: `${matter?.title ?? tab.label ?? chat.title} · ${agentLabel(chat.agent)}`, nodeId: chat.nodeId ?? 'local' }
+    }
+  }
+  if (tab.kind === 'terminal') {
+    const terminal = terminals.find(row => row.id === tab.id)
+    if (terminal && (!terminal.spaceId || terminal.spaceId === spaceId)) return { title: terminal.title, nodeId: terminal.nodeId ?? 'local' }
+  }
+  return { title: matter?.title, nodeId: undefined }
 }
 
-function WorkTabButton({ tab, spaceId, active }: { tab: WorkTab; spaceId: string; active: boolean }) {
-  const title = useWorkTabLabel(tab, spaceId)
+function WorkTabButton({ tab, title, host, showHost, active }: { tab: WorkTab; title: string; host?: string; showHost: boolean; active: boolean }) {
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (active) button.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [active, title])
-  if (!title) return null
+  }, [active, title, host, showHost])
   const key = workTabKey(tab)
+  const label = showHost ? `${title} · ${host}` : title
   return (
     <div className="work-tab" data-testid="work-tab" data-tab-kind={tab.kind} data-tab-id={tab.id} data-active={active || undefined}>
       <button type="button" ref={button} data-testid="work-tab-select" aria-current={active ? 'page' : undefined}
-        title={title} onClick={() => activateWorkTab(tab)}><span>{title}</span></button>
-      <button type="button" className="icon-button" data-testid="work-tab-close" aria-label={t('Shell.closeTab', { title })}
+        aria-label={label} title={host ? t('Shell.tabHost', { title, node: host }) : title} onClick={() => activateWorkTab(tab)}>
+        <span>{title}</span>{showHost && <span className="work-tab-host">{host}</span>}
+      </button>
+      <button type="button" className="icon-button" data-testid="work-tab-close" aria-label={t('Shell.closeTab', { title: label })}
         onClick={() => closeWorkTab(key)}><CloseIcon /></button>
     </div>
   )
@@ -46,6 +53,12 @@ export function TabBar() {
   const spaceId = usePreferences(s => s.activeSpaceId)
   const layout = usePreferences(s => s.workspaceTabs[spaceId] ?? DEFAULT_WORKSPACE)
   const settingsOpen = useCore(s => s.settingsOpen)
+  const matters = useCore(s => s.matters)
+  const conversations = useCore(s => s.conversations)
+  const terminals = useCore(s => s.terminals)
+  const nodes = useCore(s => s.nodes)
+  const tabs = layout.tabs.map(tab => ({ tab, ...workTabLabel(tab, spaceId, { matters, conversations, terminals }) }))
+  const remoteTitles = new Set(tabs.filter(({ nodeId }) => nodeId && nodeId !== 'local').map(({ title }) => title))
   return (
     <nav className="work-tab-bar" data-testid="work-tab-bar" aria-label={t('Shell.tabBar')}>
       <button type="button" className="global-work-tab" data-testid="global-work-tab"
@@ -53,7 +66,13 @@ export function TabBar() {
         {settingsOpen ? t('Assembly.title') : globalPageLabel(layout.page)} <span>{t('Shell.global')}</span>
       </button>
       <div className="work-tab-track">
-        {layout.tabs.map(tab => <WorkTabButton key={workTabKey(tab)} tab={tab} spaceId={spaceId} active={!settingsOpen && workTabKey(tab) === layout.active} />)}
+        {tabs.map(({ tab, title, nodeId }) => {
+          if (!title) return null
+          const host = nodeId === 'local' ? localNodeLabel() : nodes.find(node => node.id === nodeId)?.label ?? nodeId
+          const showHost = !!nodeId && (nodeId !== 'local' || remoteTitles.has(title))
+          const key = workTabKey(tab)
+          return <WorkTabButton key={key} tab={tab} title={title} host={host} showHost={showHost} active={!settingsOpen && key === layout.active} />
+        })}
       </div>
       <button type="button" className="work-tab-add" data-testid="new-work-tab" aria-label={t('Shell.newTab')}
         onClick={() => openConversationDraft()}><PlusIcon /><span>{t('Shell.newTab')}</span></button>

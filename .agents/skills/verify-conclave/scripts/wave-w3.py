@@ -74,9 +74,14 @@ def assembly(page, info, evidence, rpc):
         rpc("toolkits.save", {**scope, "id": "night-edit", "name": "自媒体封面与剪辑", "externalAppIds": ["cover", "cut"],
                               "mcpServers": ["studio-catalog"], "spaceDefault": True})
         page.get_by_test_id("open-assembly").click()
+        settings = page.get_by_test_id("global-settings")
+        expect(settings.get_by_role("heading", name="设置", exact=True)).to_be_visible()
+        expect(settings.get_by_role("navigation", name="设置选项", exact=True)).to_be_visible()
         for category in ["in", "context", "out", "runtime", "tools"]:
             page.get_by_test_id("assembly-" + category).click()
             expect(page.locator(".settings-inner")).to_have_attribute("data-section", category)
+            if category == "context":
+                expect(settings.get_by_role("heading", name="已保存视图与启动预设", exact=True)).to_be_visible()
         expect(page.get_by_test_id("external-app-cover")).to_contain_text("服务在线")
         expect(page.get_by_test_id("toolkit-assembly")).to_contain_text("studio-catalog")
         page.screenshot(path=evidence / "screenshots/assembly-hub.png", animations="disabled")
@@ -94,7 +99,10 @@ def assembly(page, info, evidence, rpc):
             return json.load(response)
     first, second = deliver(), deliver()
     assert first["outcome"] == "accepted" and second["outcome"] == "duplicate" and first["matterId"] == second["matterId"]
-    page.goto(info["url"].split("#")[0] + "#settings/model-providers")
+    base_url = info["url"].split("#")[0]
+    page.goto(base_url + "#assembly/tools")
+    expect(page.locator(".settings-inner")).to_have_attribute("data-section", "tools")
+    page.goto(base_url + "#settings/model-providers")
     expect(page.locator(".settings-inner")).to_have_attribute("data-section", "model-providers")
     page.reload(wait_until="networkidle")
     expect(page.locator(".settings-inner")).to_have_attribute("data-section", "model-providers")

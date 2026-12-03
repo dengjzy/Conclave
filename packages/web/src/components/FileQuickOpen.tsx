@@ -13,6 +13,7 @@ import { PlusIcon, SearchIcon } from './icons'
 import { GLOBAL_PAGES, globalPageLabel } from './TopBar'
 import { usePreferences } from '../preferences'
 import { spaceNodes } from '../matter-board'
+import { localNodeLabel } from '../workspace-nodes'
 import { workTabKey } from '../workspace-tabs'
 import './files-panel.css'
 
@@ -66,18 +67,20 @@ export function FileQuickOpen() {
   }
   const q = query.trim()
   const includes = (label: string) => label.toLocaleLowerCase().includes(q.toLocaleLowerCase())
-  const actions: { key: string; label: string; run: () => void }[] = []
+  const actions: { key: string; label: string; run: () => void; testId?: string }[] = []
   if (command) {
     for (const page of GLOBAL_PAGES) actions.push({ key: page, label: globalPageLabel(page), run: () => setSection(page) })
     actions.push(
-      { key: 'assembly', label: t('Shell.assembly'), run: () => openWorkspaceDrawer('workflow') },
+      { key: 'conversations', label: t('TopBar.conversations'), run: () => setSection('conversations'), testId: 'nav-conversations' },
+      { key: 'workbench-settings', label: t('TopBar.configure'), run: () => openWorkspaceDrawer('workflow') },
       { key: 'preferences', label: t('SettingsPage.globalPreferences'), run: () => setSettingsOpen(true) }
     )
     for (const node of spaceNodes(nodes, space.id)) {
-      actions.push({ key: 'node:' + node.id, label: node.label, run: () => showNodeDetails(node.id) })
+      const label = node.id === 'local' ? localNodeLabel() : node.label
+      actions.push({ key: 'node:' + node.id, label, run: () => showNodeDetails(node.id) })
       if (node.status !== 'online' || (node.transport.kind !== 'local' && node.transport.kind !== 'core')) continue
-      actions.push({ key: 'terminal:' + node.id, label: t('Shell.terminalOnNode', { node: node.label }), run: () => void openTerminalTab(node.id) })
-      if (node.supportsAgentHost) actions.push({ key: 'chat:' + node.id, label: t('Shell.openOnNode', { node: node.label }), run: () => openConversationDraft(node.transport.kind === 'local' ? undefined : [], null, node.id) })
+      actions.push({ key: 'terminal:' + node.id, label: t('Shell.terminalOnNode', { node: label }), run: () => void openTerminalTab(node.id) })
+      if (node.supportsAgentHost) actions.push({ key: 'chat:' + node.id, label: t('Shell.openOnNode', { node: label }), run: () => openConversationDraft(node.transport.kind === 'local' ? undefined : [], null, node.id) })
     }
     for (const tab of tabs ?? []) {
       if (tab.kind !== 'draft' && tab.kind !== 'terminal') continue
@@ -98,7 +101,7 @@ export function FileQuickOpen() {
   const count = destinations.length + (matches?.length ?? 0) + (capture ? 1 : 0)
   const index = Math.min(selected, count - 1)
   const pick = (action: { run: () => void }) => { close(); action.run() }
-  const actionRow = (action: (typeof actions)[number], i: number, icon?: React.ReactNode) => <li key={action.key} id={`file-quick-open-${i}`} role="option" aria-selected={index === i}
+  const actionRow = (action: (typeof actions)[number], i: number, icon?: React.ReactNode) => <li key={action.key} id={`file-quick-open-${i}`} role="option" aria-selected={index === i} data-testid={action.testId}
     className="file-quick-open-row" onMouseMove={() => setSelected(i)} onClick={() => pick(action)}>{icon}<span className="file-quick-open-name">{action.label}</span></li>
   const label = t(command ? 'Shell.command' : 'FilesPanel.goToFile')
 
