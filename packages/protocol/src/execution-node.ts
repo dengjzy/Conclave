@@ -97,13 +97,19 @@ export const Node = z.object({
   lastSeenAt: z.number().nullable().default(null)
 })
 
-export const NodeCoreInspection = z.object({
+export const NodeRuntimeHealth = z.object({
+  daemon: z.boolean(),
+  pty: z.boolean(),
+  daemonVersion: z.string().optional(),
+  daemonProtocolVersion: z.number().int().optional(),
+  rustDaemon: z.boolean().optional()
+})
+
+export const NodeCoreInspection = NodeRuntimeHealth.extend({
   serverVersion: z.string(),
   protocolVersion: z.number().int(),
   compatible: z.boolean(),
   environment: Environment.nullable(),
-  daemon: z.boolean(),
-  pty: z.boolean(),
   modelProviders: z.array(ModelProvider)
 })
 export const NodeInspection = Node.extend({ core: NodeCoreInspection.optional() })

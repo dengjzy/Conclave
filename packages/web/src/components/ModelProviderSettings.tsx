@@ -284,10 +284,19 @@ function ProbeResult({ probe }: { probe: ModelProviderProbe | 'running' }) {
   )
 }
 
-function ProviderRow({ provider, probe, onProbe, onEdit, onRemove }: { provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; onProbe: () => void; onEdit: () => void; onRemove: () => Promise<void> }) {
+function ProviderRow({ provider, probe, onProbe, onEdit, onRemove, onStart, nodeView }: {
+  provider: ModelProvider
+  probe: ModelProviderProbe | 'running' | undefined
+  onProbe: () => void
+  onEdit: () => void
+  onRemove: () => Promise<void>
+  onStart?: (provider: ModelProvider) => void
+  nodeView: boolean
+}) {
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
   const preset = provider.preset === 'custom' ? null : provider.preset
+  const urls = [...new Set([provider.openai?.chatUrl, provider.openai?.responsesUrl, provider.anthropic?.baseUrl].filter(Boolean))]
   const remove = async () => {
     setBusy(true)
     try { await onRemove() } finally { setBusy(false) }
@@ -301,7 +310,8 @@ function ProviderRow({ provider, probe, onProbe, onEdit, onRemove }: { provider:
             {t('ModelProviderSettings.summary', { value1: provider.agents.map(agentLabel).join('、'), value2: provider.defaultModel })}
             {!provider.hasKey && <span className="warning"> · {t('ModelProviderSettings.noKey')}</span>}
           </p>
-          {preset && (
+          {nodeView && urls.length > 0 && <p className="settings-row-description mono">{urls.join(' · ')}</p>}
+          {preset && !nodeView && (
             <p className="settings-row-description">
               {presetNotes(preset)[0]}
               {' '}<a className="provider-link" href={MODEL_PROVIDER_PRESETS[preset].consoleUrl} target="_blank" rel="noreferrer">{t('ModelProviderSettings.console')}</a>
@@ -313,6 +323,8 @@ function ProviderRow({ provider, probe, onProbe, onEdit, onRemove }: { provider:
       <div className="plugin-actions">
         <button type="button" className="button" disabled={busy || probe === 'running' || !provider.hasKey} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
         <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
+        {onStart && provider.agents.length > 0 && <button type="button" className="button" data-testid="node-start-route"
+          disabled={!provider.hasKey || busy} onClick={() => onStart(provider)}>{t('Nodes.startWithRoute')}</button>}
         {removing ? (
           <>
             <span className="settings-note">{t('ModelProviderSettings.removeWarning')}</span>
@@ -327,7 +339,12 @@ function ProviderRow({ provider, probe, onProbe, onEdit, onRemove }: { provider:
 
 // Third-party coding plans an agent can be started on in place of its own account. Nothing goes into
 // the agents' own configuration; the key stays in Conclave's credentials.
-export function ModelProviderSettings({ nodeId, onChange }: { nodeId?: string; onChange?: () => void } = {}) {
+export function ModelProviderSettings({ nodeId, onChange, onStart, nodeView = false }: {
+  nodeId?: string
+  onChange?: () => void
+  onStart?: (provider: ModelProvider) => void
+  nodeView?: boolean
+} = {}) {
   const connected = useCore((s) => s.connection === 'connected')
   const { space } = useActiveSpace()
   const { providers, refresh } = useNodeProviders(nodeId)
@@ -340,6 +357,20 @@ export function ModelProviderSettings({ nodeId, onChange }: { nodeId?: string; o
 
   if (!connected) return <SettingsEmptyState icon={<CloudIcon />} title={t('SettingsPage.providersDisconnected')}>{t('ChatCommandSettings.connectToConclaveCoreToView')}</SettingsEmptyState>
   if (draft) return <ProviderForm key={draft.id ?? 'new'} initial={draft} scope={scope} onDone={(saved) => { setDraft(null); if (saved) { update(); test(saved) } }} />
+  const rows = providers.map((provider) => {
+    const probe = probes[providerProbeKey(provider.id, nodeId, space.id)]
+    return <ProviderRow key={provider.id} provider={provider} probe={probe?.revision === provider.revision ? probe.result : undefined} onProbe={() => test(provider)} onEdit={() => setDraft(draftOf(provider))}
+      onRemove={async () => { if (await perform(rpc => rpc.call('modelProviders.remove', { id: provider.id, ...scope }))) update() }} onStart={onStart} nodeView={nodeView} />
+  })
+  if (nodeView) return (
+    <div className="provider-settings node-provider-routes">
+      <header>
+        <h2>{t('Nodes.manageRoutes')}</h2>
+        <button type="button" className="link-button" onClick={() => setDraft(draftOfPreset('custom'))}><PlusIcon />{t('SettingsPage.providerCustomAdd')}</button>
+      </header>
+      {rows.length > 0 ? rows : <p className="muted">{t('Nodes.noRoutes')}</p>}
+    </div>
+  )
   return (
     <div className="provider-settings">
       {providers.length === 0 ? <>
@@ -358,11 +389,7 @@ export function ModelProviderSettings({ nodeId, onChange }: { nodeId?: string; o
         {!scope && <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}</h3><p>{t('SettingsPage.providerAccountHint')}</p>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>}
       </> : <>
         <div className="settings-section-toolbar"><p>{t('ModelProviderSettings.intro')}</p><button type="button" className="button primary" onClick={() => setDraft(draftOfPreset(MODEL_PROVIDER_PRESET_IDS[0]))}><PlusIcon />{t('ModelProviderSettings.add')}</button></div>
-        {providers.map((provider) => {
-          const probe = probes[providerProbeKey(provider.id, nodeId, space.id)]
-          return <ProviderRow key={provider.id} provider={provider} probe={probe?.revision === provider.revision ? probe.result : undefined} onProbe={() => test(provider)} onEdit={() => setDraft(draftOf(provider))}
-            onRemove={async () => { if (await perform(rpc => rpc.call('modelProviders.remove', { id: provider.id, ...scope }))) update() }} />
-        })}
+        {rows}
       </>}
     </div>
   )

@@ -6,7 +6,7 @@ import { GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, 
 import { AgentKind } from './agent'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES } from './attachments'
 import { PluginId, PluginInfo, PluginInstallSource, PluginVersion, RecommendedPlugin } from './plugin'
-import { Node } from './execution-node'
+import { Node, NodeRuntimeHealth } from './execution-node'
 import { SpaceId } from './workbench'
 import { TurnCheckpoint } from './checkpoint'
 import { AcpInstalledAgent, AcpRegistryEntry } from './acp-registry'
@@ -36,6 +36,7 @@ import { ModelProvider, ModelProviderId, ModelProviderInput, ModelProviderProbe 
 import { AgentAccount, AgentAccountId, AgentAccounts } from './agent-account'
 import { ExternalSession, ExternalSessionRef } from './session-import'
 import { AgentSmokeTestResult } from './agent-smoke-test'
+import { workspaceRpcMethods } from './workspace-rpc'
 
 // Bump only for breaking changes; additive optional fields keep the version.
 export const PROTOCOL_VERSION = 19
@@ -65,7 +66,7 @@ export const CORE_FEATURES = [
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
-  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation'
+  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'workspace-activity'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation
@@ -79,6 +80,7 @@ const ChatPage = z.object({ items: ChatItemList, before: z.string().nullable() }
 export const rpcMethods = {
   ...workflowRpcMethods,
   ...peerRpcMethods,
+  ...workspaceRpcMethods,
   'plugins.recommended': { params: z.object({}), result: z.array(RecommendedPlugin) },
   'plugins.installRecommended': { params: z.object({ id: PluginId }), result: PluginInfo },
   'plugins.list': { params: z.object({}), result: z.array(PluginInfo) },
@@ -112,7 +114,7 @@ export const rpcMethods = {
       features: z.array(z.string()).optional()
     })
   },
-  'system.nodeHealth': { params: z.object({}), result: z.object({ daemon: z.boolean(), pty: z.boolean() }) },
+  'system.nodeHealth': { params: z.object({}), result: NodeRuntimeHealth },
   'system.awakeStatus': { params: z.object({}), result: ComputerAwakeStatus },
   // Each takes the conversation whose folders the files belong to, or the folders themselves
   // (feature project-files); one of the two.

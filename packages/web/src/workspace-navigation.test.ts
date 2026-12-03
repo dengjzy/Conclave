@@ -2,13 +2,14 @@ import { seedSpace, space, chat, matter, node, resource, wire, id } from '../tes
 import { expect, it } from 'vitest'
 import { useCore, selectMatter, selectConversation, setSection, openWorkspaceDrawer, closeWorkspaceDrawer, setSettingsOpen, openConversationDraft, closeConversationDraft, openNewConversationDraft, conversationDraftVisible, filesContext, filesScope, showFilesPanel, showInspectorFile, showConversationChanges, showConversationPlan, openWorkbenchDialog, closeWorkbenchDialog, setSchedulesOpen, setNewMatterOpen, switchSpace, openBeside, closeSplitPane, toggleSplit, openUsageCard, installAgentCli } from './core-store'
 import { usePreferences } from './preferences'
+import { activateWorkTab, closeWorkTab, resumeTerminalTab } from './core-store'
 import { conversationSurface } from './components/chat-surface'
 
 const state = useCore.getState
 const prefs = usePreferences.getState
 
-it("opens on the matter board", () => {
-  expect(state().section).toBe('matters')
+it("opens on the global overview", () => {
+  expect(state().section).toBe('overview')
   expect(state().selectedMatterId).toBeNull()
   expect(state().newMatterOpen).toBe(false)
 })
@@ -45,7 +46,7 @@ it("ignores a conversation selected from another space", () => {
   useCore.setState({ conversations: { [chat.id]: { ...chat, spaceId: 'private' } } })
   selectConversation(chat.id)
   expect(state().selectedConversationId).toBeNull()
-  expect(state().section).toBe('matters')
+  expect(state().section).toBe('overview')
 })
 
 it("opens an empty draft without leaving a conversation row", () => {
@@ -93,11 +94,12 @@ it("hides drafts while settings are in front", () => {
   expect(state().conversationDraft).toBe(true)
 })
 
-it("closes a draft onto the active board", () => {
+it("closes a draft onto the last global page", () => {
   seedSpace()
+  setSection('delivery')
   openConversationDraft()
   closeConversationDraft()
-  expect(state().section).toBe('matters')
+  expect(state().section).toBe('delivery')
   expect(state().conversationDraft).toBe(false)
   expect(prefs().activeSpaceId).toBe(space.id)
 })
@@ -106,7 +108,7 @@ it("opens schedules as a settings section", () => {
   setSchedulesOpen(true)
   expect(state().settingsOpen).toBe(true)
   expect(state().settingsSection).toBe('schedules')
-  expect(state().section).toBe('matters')
+  expect(state().section).toBe('overview')
 })
 
 it("returns from settings to an open matter", () => {
@@ -237,6 +239,7 @@ it("clears stale titles, leases and drafts while switching", () => {
 
 it("saves split partners by space when leaving and returning", () => {
   seedSpace()
+  setSection('matters')
   useCore.setState({ conversations: { [chat.id]: chat, [id(20)]: { ...chat, id: id(20) } } })
   selectConversation(chat.id)
   openBeside(id(20))
@@ -246,6 +249,33 @@ it("saves split partners by space when leaving and returning", () => {
   expect(privatePanes).toEqual([])
   expect(prefs().splitPanes).toEqual([chat.id, id(20)])
   expect(state().section).toBe('matters')
+})
+
+it('keeps an independent work tab list per space and never closes a terminal from the strip', () => {
+  seedSpace()
+  const terminal = { id: id(31), sessionId: 'pty', cwd: '/repo', title: 'Local shell', createdAt: 2, spaceId: space.id }
+  useCore.setState({ terminals: [terminal] })
+  const client = wire()
+  resumeTerminalTab(terminal.id)
+  expect(state().terminalWorkTabId).toBe(terminal.id)
+  closeWorkTab(`terminal:${terminal.id}`)
+  expect(client.sent).toEqual([])
+  expect(state().terminals).toEqual([terminal])
+  expect(state().section).toBe('overview')
+  useCore.setState({ rpc: null })
+
+  selectMatter(matter.id)
+  openConversationDraft(['/first'])
+  const first = prefs().workspaceTabs[space.id]?.tabs.find(tab => tab.kind === 'draft')
+  openConversationDraft(['/second'])
+  if (!first) throw new Error('Missing first draft')
+  activateWorkTab(first)
+  expect(state().conversationDraftProjects).toEqual({ paths: ['/first'] })
+  switchSpace('elsewhere')
+  openConversationDraft(['/private'])
+  expect(prefs().workspaceTabs.elsewhere?.tabs).toHaveLength(1)
+  expect(prefs().workspaceTabs[space.id]?.tabs).toHaveLength(3)
+  expect(prefs().workspaceTabs[space.id]?.active).toBe(`draft:${first.id}`)
 })
 
 it('opens a CLI install terminal without duplicating an announced tab', async () => {

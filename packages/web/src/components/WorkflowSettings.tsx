@@ -32,6 +32,15 @@ function resourceAccessLabel(access: Resource['defaultAccess']): string {
   return t('WorkflowSettings.accessReadOnly')
 }
 
+type RecordCatalog<T> = {
+  add: () => void
+  edit: (record: T) => void
+  erase: (record: T) => void
+  busy: boolean
+  editor: ReactNode
+  closeEditor: () => void
+}
+
 type RecordProps<T> = {
   kind: string
   title: string
@@ -42,14 +51,16 @@ type RecordProps<T> = {
   addLabel?: ReactNode
   initiallyEdit?: boolean
   renderRecords?: (edit: (record: T) => void, erase: (record: T) => void, busy: boolean) => ReactNode
+  renderCatalog?: (catalog: RecordCatalog<T>) => ReactNode
   removable?: (record: T) => boolean
   fields: (record: T | undefined) => ReactNode
   save: (rpc: RpcConnection, form: FormData, id: string, record?: T) => Promise<unknown>
   remove: (rpc: RpcConnection, record: T) => Promise<unknown>
-  refresh: () => void
+  refresh: () => void | Promise<void>
+  onCreated?: (id: string) => void
 }
 
-function RecordList<T extends { id: string }>({ kind, title, records, name, summary, actions, addLabel, initiallyEdit, renderRecords, removable, fields, save, remove, refresh }: RecordProps<T>) {
+function RecordList<T extends { id: string }>({ kind, title, records, name, summary, actions, addLabel, initiallyEdit, renderRecords, renderCatalog, removable, fields, save, remove, refresh, onCreated }: RecordProps<T>) {
   const [edit, setEdit] = useState<{ id: string; record?: T; focus?: boolean } | undefined>(() => initiallyEdit
     ? { id: records[0]?.id ?? crypto.randomUUID(), record: records[0] } : undefined)
   const beginEdit = (record?: T) => {
@@ -67,7 +78,8 @@ function RecordList<T extends { id: string }>({ kind, title, records, name, summ
     try {
       if (await perform((rpc) => save(rpc, form, edit.id, edit.record))) {
         setEdit(undefined)
-        refresh()
+        await refresh()
+        if (!edit.record) onCreated?.(edit.id)
       }
     } catch (error) {
       setFormError(t('WorkflowSettings.invalidJson', { detail: error instanceof Error ? error.message : String(error) }))
@@ -77,6 +89,31 @@ function RecordList<T extends { id: string }>({ kind, title, records, name, summ
     if (!await askConfirm({ message: t('WorkflowSettings.deleteNamed', { name: name(record) }), danger: true })) return
     if (await perform((rpc) => remove(rpc, record))) refresh()
   }
+  const closeEditor = () => { if (!busy) setEdit(undefined) }
+  const editor = edit && (
+        <form className="workflow-settings-form" aria-label={title} data-testid={kind + '-form'}
+          data-compact={Boolean(initiallyEdit && edit.record && !edit.focus)} key={edit.id} onSubmit={(event) => void submit(event)}>
+          <label>{t('WorkflowSettings.name')}
+            <input className="input" name="name" data-testid={kind + '-name'} required maxLength={kind === 'resource' ? 120 : 80} defaultValue={edit.record && name(edit.record)} autoFocus={edit.focus} />
+          </label>
+          {fields(edit.record)}
+          {formError && <p className="workflow-form-error" role="alert">{formError}</p>}
+          <footer>
+            {initiallyEdit && <button type="button" className="button" data-testid="workflow-show-json" onClick={event => {
+              const details = event.currentTarget.form?.querySelector<HTMLDetailsElement>('.workflow-advanced')
+              if (!details) return
+              details.open = true
+              details.querySelector('summary')?.focus({ preventScroll: true })
+              details.scrollIntoView({ block: 'start' })
+            }}>{t('WorkflowSettings.viewJson')}</button>}
+            <button type="button" className="button ghost" disabled={busy} onClick={closeEditor}>{t('ConfirmDialog.cancel')}</button>
+            <button className="button primary" data-testid={kind + '-save'} type="submit" disabled={busy}>
+              {t(initiallyEdit ? 'WorkflowSettings.save' : 'FileEditor.save')}
+            </button>
+          </footer>
+        </form>
+  )
+  if (renderCatalog) return renderCatalog({ add: () => beginEdit(), edit: beginEdit, erase: record => void erase(record), busy, editor, closeEditor })
   return (
     <section className={'workflow-settings-group ' + kind + '-catalog'} aria-label={title} data-testid={kind + '-list'}>
       <header>
@@ -98,46 +135,24 @@ function RecordList<T extends { id: string }>({ kind, title, records, name, summ
           </div>
         </div>
       ))}
-      {edit && (
-        <form className="workflow-settings-form" aria-label={title} data-testid={kind + '-form'}
-          data-compact={Boolean(initiallyEdit && edit.record && !edit.focus)} key={edit.id} onSubmit={(event) => void submit(event)}>
-          <label>{t('WorkflowSettings.name')}
-            <input className="input" name="name" data-testid={kind + '-name'} required maxLength={kind === 'resource' ? 120 : 80} defaultValue={edit.record && name(edit.record)} autoFocus={edit.focus} />
-          </label>
-          {fields(edit.record)}
-          {formError && <p className="workflow-form-error" role="alert">{formError}</p>}
-          <footer>
-            {initiallyEdit && <button type="button" className="button" data-testid="workflow-show-json" onClick={event => {
-              const details = event.currentTarget.form?.querySelector<HTMLDetailsElement>('.workflow-advanced')
-              if (!details) return
-              details.open = true
-              details.querySelector('summary')?.focus({ preventScroll: true })
-              details.scrollIntoView({ block: 'start' })
-            }}>{t('WorkflowSettings.viewJson')}</button>}
-            <button type="button" className="button ghost" disabled={busy} onClick={() => setEdit(undefined)}>{t('ConfirmDialog.cancel')}</button>
-            <button className="button primary" data-testid={kind + '-save'} type="submit" disabled={busy}>
-              {t(initiallyEdit ? 'WorkflowSettings.save' : 'FileEditor.save')}
-            </button>
-          </footer>
-        </form>
-      )}
+      {editor}
     </section>
   )
 }
 
-function LeaseRow({ lease, nodeLabel, refresh }: { lease: NodeLease; nodeLabel: string; refresh: () => void }) {
+function LeaseRow({ lease, nodeLabel }: { lease: NodeLease; nodeLabel: string }) {
   const [note, setNote] = useState('')
   const [status, setStatus] = useState('')
   const verify = async () => {
     const result = await perform((rpc) => rpc.call('nodes.verifyLease', { leaseId: lease.id }))
     if (result) {
       setStatus(result.released ? '' : t('WorkflowSettings.stillHeld'))
-      refresh()
+      void refreshSpace()
     }
   }
   const release = async () => {
     if (!note.trim() || !await askConfirm({ message: t('WorkflowSettings.confirmRelease', { node: lease.nodeId }), danger: true, confirmLabel: t('WorkflowSettings.release') })) return
-    if (await perform((rpc) => rpc.call('nodes.forceReleaseLease', { leaseId: lease.id, note: note.trim() }))) refresh()
+    if (await perform((rpc) => rpc.call('nodes.forceReleaseLease', { leaseId: lease.id, note: note.trim() }))) await refreshSpace()
   }
   return (
     <div className="workflow-settings-form">
@@ -341,14 +356,14 @@ function DrawerNodeCards({ nodes, edit, erase, busy }: {
   )
 }
 
-export function NodeSettings({ drawer = false, hub = false }: { drawer?: boolean; hub?: boolean } = {}) {
+export function NodeCatalog({ nodes, drawer = false, renderCatalog, onNodeCreated }: {
+  nodes: Node[]
+  drawer?: boolean
+  renderCatalog?: (catalog: RecordCatalog<Node>) => ReactNode
+  onNodeCreated?: (id: string) => void
+}) {
   const { space: { id: spaceId } } = useActiveSpace()
-  const nodes = spaceNodes(useCore((s) => s.nodes), spaceId)
-  const runs = useCore((s) => s.runs)
-  const owners = new Set(runs.filter(run => run.spaceId === spaceId).map(run => run.id))
-  const leases = useCore((s) => s.leases).filter(lease => lease.status !== 'released' && owners.has(lease.runId))
   return (
-    <div key={spaceId} className={drawer ? 'drawer-catalogs' : undefined}>
       <RecordList<Node>
         kind="node"
         title={t(drawer ? 'Nodes.spaceNodes' : 'WorkflowSettings.nodeList')}
@@ -356,10 +371,12 @@ export function NodeSettings({ drawer = false, hub = false }: { drawer?: boolean
         name={(n) => n.label}
         addLabel={<><PlusIcon />{t(drawer ? 'Nodes.addRemote' : 'Nodes.add')}</>}
         renderRecords={drawer ? (edit, erase, busy) => <DrawerNodeCards nodes={nodes} edit={edit} erase={erase} busy={busy} /> : undefined}
+        renderCatalog={renderCatalog}
         summary={(n) => <NodeCardSummary node={n} />}
-        actions={(n) => <NodeCardActions node={n} hub={hub} />}
+        actions={(n) => <NodeCardActions node={n} />}
         removable={(n) => n.id !== 'local'}
         refresh={refreshSpace}
+        onCreated={onNodeCreated ? id => onNodeCreated('node-' + id) : undefined}
         fields={(n) => <NodeFields node={n} spaceId={spaceId} remote={drawer} />}
         save={(rpc, form, id, n) => rpc.call('nodes.save', { ...Node.parse({
           ...n,
@@ -375,18 +392,38 @@ export function NodeSettings({ drawer = false, hub = false }: { drawer?: boolean
         }), ...(value(form, 'token') ? { token: value(form, 'token') } : {}) })}
         remove={(rpc, n) => rpc.call('nodes.delete', { id: n.id })}
       />
-      {(!drawer || leases.length > 0) && <section className="workflow-settings-group" data-testid="node-leases">
+  )
+}
+
+export function NodeLeases({ nodes, nodeId, hideEmpty = false }: { nodes: Node[]; nodeId?: string; hideEmpty?: boolean }) {
+  const { space: { id: spaceId } } = useActiveSpace()
+  const runs = useCore((s) => s.runs)
+  const owners = new Set(runs.filter(run => run.spaceId === spaceId).map(run => run.id))
+  const spaceLeases = useCore((s) => s.leases).filter(lease => lease.status !== 'released' && owners.has(lease.runId))
+  const leases = nodeId ? spaceLeases.filter(lease => lease.nodeId === nodeId) : spaceLeases
+  if (hideEmpty && !leases.length) return null
+  return (
+      <section className="workflow-settings-group" data-testid="node-leases">
         <h3>{t('WorkflowSettings.leases')}</h3>
-        {leases.length === 0 && <p className="muted">{t('WorkflowSettings.noLeases')}</p>}
+        {leases.length === 0 && <p className="muted">{t(spaceLeases.length ? 'Nodes.noNodeLeases' : 'WorkflowSettings.noLeases')}</p>}
         {leases.map((lease) => (
           <LeaseRow
             key={lease.id}
             lease={lease}
             nodeLabel={nodes.find((n) => n.id === lease.nodeId)?.label ?? lease.nodeId}
-            refresh={refreshSpace}
           />
         ))}
-      </section>}
+      </section>
+  )
+}
+
+export function NodeSettings({ drawer = false }: { drawer?: boolean } = {}) {
+  const { space: { id: spaceId } } = useActiveSpace()
+  const nodes = spaceNodes(useCore((s) => s.nodes), spaceId)
+  return (
+    <div key={spaceId} className={drawer ? 'drawer-catalogs' : undefined}>
+      <NodeCatalog nodes={nodes} drawer={drawer} />
+      <NodeLeases nodes={nodes} hideEmpty={drawer} />
     </div>
   )
 }

@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -34,10 +35,10 @@ def rpc(page, url, method, params):
 
 
 def new_chat(page, name):
-    page.get_by_test_id("nav-matters").click()
-    page.get_by_test_id("conversation-new").click()
+    page.get_by_test_id("topbar-create").click()
+    page.get_by_test_id("topbar-new-conversation").click()
     expect(page.locator(".conversation-list")).to_be_visible()
-    expect(page.get_by_test_id("nav-conversations")).to_have_attribute("aria-current", "page")
+    expect(page.locator('[data-tab-kind="draft"][data-active="true"]').get_by_test_id("work-tab-select")).to_have_attribute("aria-current", "page")
     page.locator(".chat-draft-agent").filter(has_text="Claude").click()
     field = page.get_by_role("textbox", name="第一条消息")
     field.fill(name)
@@ -60,11 +61,148 @@ def expect_split(page):
     expect(page.locator('[data-split-pane="2"]')).to_have_attribute("data-pane-active", "true")
 
 
+def expect_shell_geometry(page):
+    expect(page.get_by_test_id("call-dock")).to_be_visible()
+    width = page.viewport_size["width"]
+    height = page.viewport_size["height"]
+    top = page.locator(".topbar").bounding_box()
+    tabs = page.get_by_test_id("work-tab-bar").bounding_box()
+    dock = page.locator(".statusbar").bounding_box()
+    assert top["y"] == 0 and top["height"] == 56, top
+    assert tabs["y"] == 56 and tabs["height"] == 40, tabs
+    assert abs(dock["x"] + dock["width"] / 2 - width / 2) <= 1, dock
+    assert dock["x"] >= 0 and dock["x"] + dock["width"] <= width + 1, dock
+    assert dock["y"] >= height - 52 and dock["y"] + dock["height"] <= height + 1, dock
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+
+
+def verify_overview(page, evidence):
+    overview = page.get_by_test_id("overview")
+    expect(overview).to_be_visible()
+    for metric, value in [("attention", "0"), ("running", "0"), ("outputs", "0"), ("nodes", "1/1")]:
+        expect(overview.get_by_test_id(f"overview-metric-{metric}")).to_contain_text(re.compile(rf"(?<!\d){value}(?!\d)"))
+    expect_shell_geometry(page)
+    grid = overview.locator(".workspace-summary-page").bounding_box()
+    assert grid["width"] == 1152 and grid["x"] == (1440 - 1152) / 2, grid
+    page.screenshot(path=evidence / "overview.png", animations="disabled")
+    page.keyboard.press("Control+k")
+    command = page.locator(".file-quick-open")
+    expect(command).to_be_visible()
+    source = "https://example.invalid/issue/184"
+    command.get_by_role("textbox").fill(source)
+    command.get_by_role("option").filter(has_text=source).click()
+    expect(page.get_by_test_id("matter-title")).to_have_value(source)
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+k")
+    command.get_by_role("option", name="装配", exact=True).click()
+    expect(page.get_by_test_id("workspace-drawer")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+k")
+    command.get_by_role("option", name="节点与会话", exact=True).click()
+    expect(page.get_by_test_id("nodes-hub")).to_be_visible()
+    page.get_by_test_id("nav-overview").click()
+    expect(page.get_by_test_id("global-work-tab")).to_have_attribute("aria-current", "page")
+
+
+def verify_english_shell(page, url, evidence):
+    page.add_init_script("localStorage.setItem('conclave.preferences', JSON.stringify({ language: 'en' }))")
+    page.goto(url, wait_until="networkidle")
+    expect(page.get_by_test_id("overview")).to_be_visible()
+    for name, label in [("overview", "Overview"), ("matters", "Inbox & matters"), ("nodes", "Nodes & sessions"), ("delivery", "Delivery")]:
+        expect(page.get_by_test_id(f"nav-{name}")).to_have_text(label)
+    expect(page.get_by_test_id("new-work-tab")).to_have_accessible_name("New work tab")
+    page.screenshot(path=evidence / "overview-en.png")
+
+
+def terminal_line(page, line):
+    field = page.get_by_test_id("workspace-terminal").locator(".xterm-helper-textarea")
+    expect(field).to_be_attached()
+    field.focus()
+    field.press_sequentially(line)
+    field.press("Enter")
+
+
+def verify_work_tabs(page, info, space_id, evidence):
+    url = info["wsUrl"]
+    overview = page.get_by_test_id("overview")
+    tabs = page.get_by_test_id("work-tab-bar")
+    matter_tab = tabs.get_by_test_id("work-tab").filter(has_text=MATTER)
+    page.get_by_test_id("matter-board").get_by_role("button", name=MATTER, exact=True).click()
+    expect(matter_tab).to_be_visible()
+    page.get_by_test_id("nav-overview").click()
+    expect(overview.get_by_test_id("overview-metric-outputs")).to_contain_text(re.compile(r"(?<!\d)1(?!\d)"))
+    overview.get_by_test_id("overview-terminal-local").click()
+    expect(page.get_by_test_id("workspace-terminal")).to_be_visible()
+    terminal, = rpc(page, url, "terminals.list", {"spaceId": space_id})
+    tab = tabs.locator('[data-tab-kind="terminal"]')
+    expect(tab).to_have_count(1)
+    terminal_line(page, "CONCLAVE_TAB_PROOF=kept; test -t 0")
+
+    page.reload(wait_until="networkidle")
+    expect(matter_tab).to_be_visible()
+    expect(tab).to_have_count(1)
+    expect(page.get_by_test_id("workspace-terminal")).to_be_visible()
+    page.screenshot(path=evidence / "workspace-tabs-restored.png", animations="disabled")
+
+    page.get_by_test_id("space-switcher").click()
+    page.get_by_role("menuitemradio").filter(has_text="通用工作台").click()
+    expect(overview).to_be_visible()
+    expect(tabs.get_by_test_id("work-tab")).to_have_count(0)
+    expect(overview.get_by_test_id(f"overview-resume-{terminal['id']}")).to_have_count(0)
+    expect(overview.get_by_test_id("overview-metric-running")).to_contain_text(re.compile(r"(?<!\d)1(?!\d)"))
+    page.reload(wait_until="networkidle")
+    expect(tabs.get_by_test_id("work-tab")).to_have_count(0)
+    page.get_by_test_id("space-switcher").click()
+    page.get_by_role("menuitemradio").filter(has_text=SPACE).click()
+    expect(page.get_by_test_id("workspace-terminal")).to_be_visible()
+    expect(matter_tab).to_be_visible()
+
+    tab.get_by_test_id("work-tab-close").click()
+    expect(tab).to_have_count(0)
+    assert rpc(page, url, "terminals.list", {"spaceId": space_id}) == [terminal]
+    page.get_by_test_id("nav-overview").click()
+    overview.get_by_test_id(f"overview-resume-{terminal['id']}").click()
+    proof = Path(info["sampleRepo"], "workspace-pty-proof.txt")
+    terminal_line(page, f"printf '%s\\n' \"$CONCLAVE_TAB_PROOF\" > '{proof}'")
+    for _ in range(100):
+        if proof.exists() and proof.read_text().strip() == "kept":
+            break
+        page.wait_for_timeout(50)
+    assert proof.read_text().strip() == "kept"
+    assert rpc(page, url, "terminals.list", {"spaceId": space_id}) == [terminal]
+
+    page.get_by_test_id("nav-overview").click()
+    overview.get_by_test_id("overview-session-local").click()
+    drafts = tabs.locator('[data-tab-kind="draft"]')
+    expect(drafts).to_have_count(1)
+    first = drafts.first
+    field = page.get_by_role("textbox", name="第一条消息")
+    field.fill("First unsent workspace draft")
+    tabs.get_by_test_id("new-work-tab").click()
+    expect(drafts).to_have_count(2)
+    second = drafts.nth(1)
+    assert first.get_attribute("data-tab-id") != second.get_attribute("data-tab-id")
+    field.fill("Second unsent workspace draft")
+    page.reload(wait_until="networkidle")
+    expect(drafts).to_have_count(2)
+    expect(second).to_have_attribute("data-active", "true")
+    expect(field).to_have_text("Second unsent workspace draft")
+    first.get_by_test_id("work-tab-select").click()
+    expect(first).to_have_attribute("data-active", "true")
+    expect(field).to_have_text("First unsent workspace draft")
+    page.screenshot(path=evidence / "workspace-drafts-restored.png", animations="disabled")
+    second.get_by_test_id("work-tab-close").click()
+    first.get_by_test_id("work-tab-close").click()
+    expect(drafts).to_have_count(0)
+    page.get_by_test_id("nav-matters").click()
+    return terminal["sessionId"]
+
+
 def verify_conversations(page, evidence):
     for name in ["Release notes", "Second opinion"]:
         new_chat(page, name)
-    expect(page.get_by_test_id("nav-conversations")).to_contain_text("2")
     rows = page.locator(".conversation-list .conversation-row")
+    expect(rows).to_have_count(2)
     rows.filter(has_text="Release notes").click()
     rows.filter(has_text="Second opinion").click(button="right")
     page.get_by_role("menuitem", name="在右侧分屏打开", exact=False).click()
@@ -143,31 +281,52 @@ def expect_reachable(page, control):
 
 def verify_mobile(page, info, space_id, evidence):
     page.set_viewport_size({"width": 390, "height": 720})
+    expect_shell_geometry(page)
+    expect_reachable(page, page.locator('[data-pane-active="true"] .chat-send-anchor'))
     menu = page.get_by_role("button", name="菜单", exact=True)
     menu.click()
     drawer = page.locator('.sidebar[data-drawer="open"]')
     expect(drawer).to_be_visible()
     expect(drawer.locator(".conversation-row")).to_have_count(2)
-    expect(drawer.get_by_role("button", name="设置", exact=True)).to_be_visible()
+    expect(drawer.get_by_role("button", name="装配", exact=True)).to_be_visible()
     page.screenshot(path=evidence / "mobile-drawer.png")
     drawer.get_by_test_id("nav-nodes").click()
     expect(page.get_by_test_id("nodes-hub")).to_be_visible()
     expect(drawer).to_have_count(0)
-    expect_reachable(page, page.get_by_test_id("node-list").locator(".settings-row").last.get_by_role("button", name="编辑"))
+    mobile_node = page.get_by_test_id("node-mobile-select")
+    mobile_node.select_option(mobile_node.locator("option").last.get_attribute("value"))
+    expect_reachable(page, page.get_by_test_id("node-detail").get_by_test_id("node-edit"))
+    expect_shell_geometry(page)
+    page.screenshot(path=evidence / "mobile-nodes.png")
     menu.click()
     drawer.get_by_test_id("space-switcher").click()
     page.get_by_role("menuitemradio").filter(has_text="通用工作台").click()
-    expect(page.get_by_test_id("matter-board")).to_be_visible()
-    expect(page.get_by_test_id("node-switcher")).not_to_contain_text(NODE)
+    expect(page.get_by_test_id("overview")).to_be_visible()
+    expect(page.get_by_test_id("node-switcher")).not_to_have_attribute("aria-label", re.compile(NODE))
+    expect(page.get_by_test_id("work-tab")).to_have_count(0)
     menu.click()
     expect(drawer.locator(".conversation-row")).to_have_count(0)
     drawer.get_by_test_id("nav-nodes").click()
-    expect(page.get_by_test_id("node-list")).not_to_contain_text(NODE)
+    expect(mobile_node).not_to_contain_text(NODE)
     page.keyboard.press("Alt+2")
     expect(page.get_by_test_id("space-switcher")).to_contain_text(SPACE)
+    expect(page.get_by_test_id("nodes-hub")).to_be_visible()
+    expect(page.get_by_test_id("node-switcher")).to_have_attribute("aria-label", re.compile(NODE))
+    menu.click()
+    drawer.get_by_test_id("nav-overview").click()
+    expect(page.get_by_test_id("overview")).to_be_visible()
+    expect_shell_geometry(page)
+    page.screenshot(path=evidence / "mobile-overview.png")
+    menu.click()
+    drawer.get_by_test_id("nav-delivery").click()
+    delivery = page.get_by_test_id("delivery")
+    expect(delivery).to_be_visible()
+    expect(delivery).to_contain_text("fw_image")
+    expect_shell_geometry(page)
+    page.screenshot(path=evidence / "mobile-delivery.png")
+    menu.click()
+    drawer.get_by_test_id("nav-matters").click()
     expect(page.get_by_test_id("matter-board")).to_be_visible()
-    expect(page.get_by_test_id("node-switcher")).to_contain_text(NODE)
-    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     for control in [".topbar", ".statusbar", ".topbar-config", ".statusbar-settings", ".topbar-node"]:
         box = page.locator(control).bounding_box()
         assert 0 <= box["x"] and box["x"] + box["width"] <= 391, (control, box)
@@ -191,6 +350,11 @@ def verify_mobile(page, info, space_id, evidence):
 def verify_workflow(page, info, evidence):
     board = page.get_by_test_id("matter-board")
     page.get_by_test_id("nav-nodes").click()
+    hub = page.get_by_test_id("nodes-hub")
+    detail = hub.get_by_test_id("node-detail")
+    directory = hub.get_by_test_id("node-list")
+    expect(directory).to_have_css("width", "256px")
+    assert directory.bounding_box()["x"] + directory.bounding_box()["width"] < detail.bounding_box()["x"]
     for transport, label, selector, address in [
         ("SSH 远程", "SSH fixture", '[placeholder="dev-box.local"]', "127.0.0.1"),
         ("HTTP Worker", "HTTP fixture", '[type="url"]', f"http://127.0.0.1:{info['port']}")
@@ -201,32 +365,34 @@ def verify_workflow(page, info, evidence):
         form.get_by_role("radio", name=transport).click()
         form.locator(selector).fill(address)
         form.locator('button[type="submit"]').click()
-        row = page.get_by_test_id("node-list").locator(".settings-row").filter(has_text=label)
-        expect(row).to_contain_text(address.removeprefix("http://"))
-    http_node = page.get_by_test_id("node-list").locator(".settings-row").filter(has_text="HTTP fixture")
-    http_node.get_by_role("button", name="编辑", exact=True).click()
+        row = directory.get_by_test_id("node-select").filter(has_text=label)
+        expect(row).to_be_visible()
+        row.click()
+        expect(detail).to_contain_text(address.removeprefix("http://"))
+    detail.get_by_test_id("node-edit").click()
     page.get_by_test_id("node-form").locator('[name="name"]').fill("HTTP standby")
     page.get_by_test_id("node-form").locator('button[type="submit"]').click()
-    http_node = page.get_by_test_id("node-list").locator(".settings-row").filter(has_text="HTTP standby")
-    http_node.get_by_role("button", name="设为默认", exact=True).click()
-    expect(page.get_by_test_id("node-switcher")).to_contain_text("HTTP standby")
+    expect(detail).to_contain_text("HTTP standby")
+    detail.get_by_role("button", name="设为默认", exact=True).click()
+    expect(page.get_by_test_id("node-switcher")).to_have_attribute("aria-label", re.compile("HTTP standby"))
     page.get_by_test_id("node-new").click()
     form = page.get_by_test_id("node-form")
     form.locator('[name="name"]').fill(NODE)
     form.get_by_role("radio", name="本机", exact=True).click()
     form.locator('[name="leaseMode"]').select_option("exclusive")
     form.locator('button[type="submit"]').click()
-    node_row = page.get_by_test_id("node-list").locator(".settings-row").filter(has_text=NODE)
+    node_row = directory.get_by_test_id("node-select").filter(has_text=NODE)
     expect(node_row).to_be_visible()
-    node_row.get_by_role("button", name="测试连接").click()
-    expect(node_row).to_contain_text("连接测试：在线")
+    node_row.click()
+    detail.get_by_test_id("node-test").click()
+    expect(detail).to_contain_text("连接测试：在线")
     page.get_by_test_id("node-switcher").click()
     option = page.locator(".node-option").filter(has_text=NODE)
     node_id = option.get_attribute("data-node-id")
     option.click()
-    expect(page.get_by_test_id("node-switcher")).to_contain_text(NODE)
+    expect(page.get_by_test_id("node-switcher")).to_have_attribute("aria-label", re.compile(NODE))
     page.reload(wait_until="networkidle")
-    expect(page.get_by_test_id("node-switcher")).to_contain_text(NODE)
+    expect(page.get_by_test_id("node-switcher")).to_have_attribute("aria-label", re.compile(NODE))
 
     url = info["wsUrl"]
     spaces = rpc(page, url, "workbenchesV2.list", {})
@@ -241,9 +407,12 @@ def verify_workflow(page, info, evidence):
             }},
             {"kind": "gate", "key": "review", "title": "Review artifact", "gate": {"prompt": "Approve artifact?",
                 "pinInputs": [{"name": "image", "fromStep": "build", "outputName": "fw_image"}]}},
-            {"kind": "gate", "key": "publish", "title": "Publish", "gate": {"prompt": "Publish release?"}}
+            {"kind": "gate", "key": "publish", "title": "Publish", "gate": {"prompt": "Publish release?"}},
+            {"kind": "gate", "key": "finalize", "title": "Finalize", "gate": {"prompt": "Finalize release?"}}
         ]
     })
+    page.get_by_test_id("nav-matters").click()
+    page.get_by_test_id("topbar-create").click()
     page.get_by_test_id("board-new-matter").click()
     page.get_by_test_id("matter-title").fill(MATTER)
     page.get_by_test_id("create-matter").click()
@@ -252,6 +421,7 @@ def verify_workflow(page, info, evidence):
     page.get_by_test_id("run-start").click()
     expect(page.locator(".matter-steps li[data-status=running]")).to_contain_text("Build")
     page.get_by_test_id("nav-nodes").click()
+    node_row.click()
     queue = page.get_by_test_id("node-run-queue")
     expect(queue).to_contain_text(MATTER)
     page.get_by_role("button", name="核查", exact=True).click()
@@ -261,6 +431,12 @@ def verify_workflow(page, info, evidence):
     page.locator(".confirm-dialog .button.danger").click()
     Path(info["sampleRepo"], "build-release").touch()
     expect(queue.locator(".run-gate-action")).to_contain_text("Review artifact")
+    page.get_by_test_id("nav-overview").click()
+    expect(page.get_by_test_id("overview-metric-attention")).to_contain_text(re.compile(r"(?<!\d)1(?!\d)"))
+    expect(page.get_by_test_id("overview")).to_contain_text(MATTER)
+    page.screenshot(path=evidence / "overview-gate.png")
+    page.get_by_test_id("nav-nodes").click()
+    node_row.click()
     queue.get_by_role("button", name=MATTER).click()
     expect(page.locator(".matter-inspector summary")).to_have_text("fw_image")
     page.get_by_role("button", name="返回事项看板").click()
@@ -282,30 +458,43 @@ def verify_workflow(page, info, evidence):
     board.get_by_role("button", name="批准", exact=True).click()
     expect(board.locator(".run-gate-action")).to_contain_text("Publish")
     page.get_by_test_id("nav-nodes").click()
+    node_row.click()
     page.screenshot(path=evidence / "nodes-and-runs.png")
     queue.get_by_role("button", name="批准", exact=True).click()
+    expect(queue.locator(".run-gate-action")).to_contain_text("Finalize")
+    page.get_by_test_id("nav-overview").click()
+    page.get_by_test_id("overview").get_by_role("button", name="批准", exact=True).click()
+    page.get_by_test_id("nav-nodes").click()
     expect(queue.locator("[data-run-id]")).to_have_count(0)
+    page.get_by_test_id("nav-delivery").click()
+    delivery = page.get_by_test_id("delivery")
+    expect(delivery).to_contain_text("fw_image")
+    expect(delivery).to_contain_text(MATTER)
+    page.screenshot(path=evidence / "delivery.png")
+    delivery.get_by_test_id("delivery-source").click()
+    expect(page.get_by_test_id("matter-detail").locator(".matter-name")).to_have_value(MATTER)
     page.get_by_test_id("nav-matters").click()
     return space_id, node_id
 
 
 def drive(page, info, evidence):
     page.goto(info["url"], wait_until="networkidle")
-    expect(page.get_by_test_id("matter-board")).to_be_visible()
-    assert page.locator(".topbar").bounding_box()["height"] == 52
+    verify_overview(page, evidence)
     page.get_by_test_id("space-switcher").click()
     page.get_by_test_id("space-new").click()
     page.get_by_test_id("space-name").fill(SPACE)
     page.get_by_test_id("space-save").click()
+    page.get_by_test_id("nav-matters").click()
     expect(page.get_by_test_id("matter-board")).to_have_attribute("aria-label", SPACE)
     ids = verify_workflow(page, info, evidence)
+    terminal_session_id = verify_work_tabs(page, info, ids[0], evidence)
     verify_utilities(page, evidence)
     verify_conversations(page, evidence)
     verify_mobile(page, info, ids[0], evidence)
-    return ids
+    return (*ids, terminal_session_id)
 
 
-def readback(evidence, space_id, node_id):
+def readback(evidence, space_id, node_id, terminal_session_id):
     snapshot = json.loads((evidence / "db-and-git-snapshot.json").read_text())
     tables = snapshot["database"]["tables"]
     spaces = [json.loads(row["data_json"]) for row in tables["workbench_spaces_v2"]["rows"]]
@@ -313,7 +502,7 @@ def readback(evidence, space_id, node_id):
     run, = [run for run in tables["work_runs"]["rows"] if run["space_id"] == space_id]
     assert run["status"] == "succeeded"
     steps = [s for s in tables["step_runs"]["rows"] if s["run_id"] == run["id"]]
-    assert len(steps) == 3 and all(s["status"] == "succeeded" for s in steps)
+    assert len(steps) == 4 and all(s["status"] == "succeeded" for s in steps)
     artifact, = [row for row in tables["artifacts"]["rows"] if row["run_id"] == run["id"]]
     review = next(s for s in steps if s["step_key"] == "review")
     assert artifact["digest"] in json.loads(review["approved_gate_digests_json"]).values()
@@ -324,6 +513,7 @@ def readback(evidence, space_id, node_id):
     repo = json.loads((evidence / "sandbox.json").read_text())["sampleRepo"]
     assert git["exists"] and f"worktree {repo}" in git["porcelain"] and "branch refs/heads/main" in git["porcelain"]
     assert snapshot["daemonSessions"]["ok"]
+    assert any(session["sessionId"] == terminal_session_id for session in snapshot["daemonSessions"]["sessions"])
     return {"space": space_id, "node": node_id, "run": run["id"], "steps": len(steps)}
 
 
@@ -339,14 +529,23 @@ def main():
         (evidence / "doctor.json").write_text(sandbox("doctor", "--sandbox", file))
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="zh-CN")
-            page.set_default_timeout(15000)
-            page.on("console", lambda msg: errors["console"].append(msg.text) if msg.type == "error" else None)
-            page.on("pageerror", lambda err: errors["page"].append(str(err)))
-            page.on("requestfailed", lambda req: errors["requests"].append([req.method, req.url, req.failure]))
-            page.on("response", lambda res: errors["http"].append([res.status, res.url]) if res.status >= 400 else None)
+            info = json.loads(file.read_text())
+
+            def open_page(locale):
+                page = browser.new_page(viewport={"width": 1440, "height": 900}, locale=locale)
+                page.set_default_timeout(15000)
+                page.on("console", lambda msg: errors["console"].append(msg.text) if msg.type == "error" else None)
+                page.on("pageerror", lambda err: errors["page"].append(str(err)))
+                page.on("requestfailed", lambda req: errors["requests"].append([req.method, req.url, req.failure]))
+                page.on("response", lambda res: errors["http"].append([res.status, res.url]) if res.status >= 400 else None)
+                return page
+
+            page = open_page("en-US")
             try:
-                ids = drive(page, json.loads(file.read_text()), evidence)
+                verify_english_shell(page, info["url"], evidence)
+                page.close()
+                page = open_page("zh-CN")
+                ids = drive(page, info, evidence)
                 assert not any(errors.values()), errors
             except BaseException:
                 page.screenshot(path=evidence / "failure.png")
@@ -359,7 +558,7 @@ def main():
         sandbox("stop", "--sandbox", file)
     result = {"ok": True, "cards": ["01", "02", "04", "05", "09"], "errors": errors, "sqlite": readback(evidence, *ids)}
     (evidence / "result.json").write_text(json.dumps(result, indent=2))
-    print(f"workspace-shell: passed · 1440×900 and 390×720 · F5 · SQLite · {evidence}")
+    print(f"workspace-shell: passed · 1440×900 and 390×720 · overview, delivery and work tabs · F5 · SQLite and daemon · {evidence}")
 
 
 if __name__ == "__main__":

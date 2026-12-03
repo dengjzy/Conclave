@@ -57,7 +57,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/conclave-venv"
           "$RUNNER_TEMP/conclave-venv/bin/pip" install playwright==1.60.0
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
-      - name: Exercise the workspace shell on desktop and mobile
+      - name: Exercise the overview, delivery and work tabs on desktop and mobile
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workspace-shell.py --out "$RUNNER_TEMP/shell-evidence"'
       - name: Exercise workspace drawer, Gate, Peer Bus and persistent space configuration
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workflow-web.py --out "$RUNNER_TEMP/web-evidence"'

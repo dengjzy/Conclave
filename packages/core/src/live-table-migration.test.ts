@@ -113,8 +113,8 @@ it('retains terminal_commands with its id column', () => {
   expect(checkArchiveTable('terminal_commands', false)).toContain('id')
 })
 
-it('retains terminals with its cwd column', () => {
-  expect(checkArchiveTable('terminals', false)).toContain('cwd')
+it('retains terminal working directories and adds workspace ownership', () => {
+  expect(checkArchiveTable('terminals', false)).toEqual(expect.arrayContaining(['cwd', 'space_id']))
 })
 
 it('retains work_runs with its request_id column', () => {

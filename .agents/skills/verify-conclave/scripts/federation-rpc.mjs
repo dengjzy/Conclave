@@ -142,6 +142,17 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     await primary.call('sessions.write', { ...sessionRef, data: "test -t 0 && printf 'PTY-%s:%s:%s\\n' $((40+2)) \"$(stty size)\" \"$PWD\"\r" })
     await until(() => output.join('').includes('PTY-42:29 97:' + b.sampleRepo), 'remote PTY output and resize')
 
+    const remoteOnly = await secondary.call('terminals.open', { cwd: b.sampleRepo, spaceId: 'default' })
+    const activity = await until(async () => {
+      const active = await primary.call('workspace.activity', { spaceId: 'default' })
+      return active.runningCount === 2 && active
+    }, 'paired Core count includes its independently opened terminal')
+    assert.deepEqual(activity.terminals.map(({ id }) => id), [terminal.id])
+    const secondActivity = await primary.call('workspace.activity', { spaceId: otherSpace.id })
+    assert.equal(secondActivity.runningCount, 2)
+    assert.deepEqual(secondActivity.terminals, [])
+    await secondary.call('terminals.close', { id: remoteOnly.id })
+
     const conversation = await primary.call('conversations.create', {
       ...byNode, agent: 'pi', modelProvider: provider.id, deferStart: true, projectPaths: [b.sampleRepo]
     })
@@ -178,6 +189,10 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.equal((await primary.call('conversations.get', { id })).nodeOffline, true)
     assert.ok((await primary.call('conversations.watchChat', { id })).items.some(assistant('Remote Pi: federation second turn')))
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.nodeOffline))
+    const offlineActivity = await primary.call('workspace.activity', { spaceId: 'default' })
+    assert.equal(offlineActivity.runningCount, 0)
+    assert.deepEqual(offlineActivity.terminals, [])
+    assert.deepEqual(offlineActivity.conversations, [])
     await assert.rejects(primary.call('sessions.write', { ...sessionRef, data: 'echo blocked\r' }))
     await assert.rejects(primary.call('conversations.send', { id, text: 'offline message is blocked' }))
     const restartedB = await resume('secondary')
@@ -197,6 +212,10 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     listenTerminal()
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.remoteId === terminal.remoteId))
     assert.ok((await primary.call('conversations.list', byNode)).some((item) => item.id === id && item.remoteId === conversation.remoteId))
+    const restoredActivity = await until(async () => {
+      const active = await primary.call('workspace.activity', { spaceId: 'default' })
+      return active.terminals.some(row => row.id === terminal.id) && active
+    }, 'workspace activity restored its scoped terminal after Core restart')
     await until(async () => (await primary.call('sessions.attach', sessionRef)).buffer.includes('OFFLINE-42'), 'PTY replay across primary restart')
     await primary.call('sessions.write', { ...sessionRef, data: "printf 'REATTACHED-%s\\n' $((6*7))\r" })
     await until(() => output.join('').includes('REATTACHED-42'), 'live I/O after primary and secondary restart')
@@ -227,7 +246,10 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       node: remoteNode, conversation: { id, remoteId: conversation.remoteId }, imported: { id: imported.id, remoteId: imported.remoteId },
       terminal: { id: live.id, remoteId: live.remoteId, remoteSession: liveRemote.sessionId }, handoff: handedOff.id
     }
-    await writeJson(path.join(evidence, 'rpc-result.json'), { ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence })
+    await writeJson(path.join(evidence, 'rpc-result.json'), {
+      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence,
+      activity: { runningCount: activity.runningCount, secondSpaceCount: secondActivity.runningCount, offlineCount: offlineActivity.runningCount, restoredCount: restoredActivity.runningCount }
+    })
   } finally {
     primary.close()
     secondary.close()

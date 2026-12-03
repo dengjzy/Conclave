@@ -22,7 +22,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -145,6 +145,21 @@ async function main() {
     if (checkedNode.status !== 'online' || checkedNode.lastSeenAt == null || storedNode.lastSeenAt !== checkedNode.lastSeenAt)
       throw new Error('local node connectivity check failed')
 
+    const secondSpace = { ...space, id: 'smoke-secondary', name: 'Smoke secondary' }
+    await call('workbenchesV2.save', secondSpace)
+    const terminal = await call('terminals.open', { nodeId: 'local', spaceId: secondSpace.id, cwd: home })
+    const [homeActivity, secondActivity, delivery, defaultTerminals] = await Promise.all([
+      call('workspace.activity', { spaceId: matter.spaceId }),
+      call('workspace.activity', { spaceId: secondSpace.id }),
+      call('workspace.delivery', { spaceId: matter.spaceId }),
+      call('terminals.list', { spaceId: matter.spaceId })
+    ])
+    if (homeActivity.runningCount !== 1 || secondActivity.runningCount !== 1 || homeActivity.terminals.length !== 0 ||
+        secondActivity.terminals[0]?.id !== terminal.id || defaultTerminals.some(row => row.id === terminal.id))
+      throw new Error('terminal activity was missing or crossed a space boundary')
+    if (delivery.artifacts.length || delivery.commits.length) throw new Error('delivery should start empty')
+    await call('terminals.close', { id: terminal.id })
+
     const until = async (status) => {
       for (let i = 0; i < 200; i++) {
         if ((await call('runs.get', { id: workflowRun.id })).status === status) return
@@ -157,7 +172,7 @@ async function main() {
     await until('succeeded')
     if ((await call('matters.get', { id: matter.id })).stage !== 'done') throw new Error('successful workflow did not advance its matter')
     for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · idempotent run · approved gate · completed matter`)
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · idempotent run · approved gate · completed matter · space-scoped activity and delivery`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)

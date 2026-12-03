@@ -10,7 +10,7 @@ function header() {
   return render(TopBar, { drawerOpen: false, onToggleDrawer() {} })
 }
 
-it('counts visible matters, free chats and online nodes only in this workbench', () => {
+it('shows only admitted nodes in the online count and keeps records in their own views', () => {
   seedSpace()
   useCore.setState({
     matters: [matter, { ...matter, id: id(11), stage: 'abandoned' }, { ...matter, id: id(12), spaceId: 'other' }],
@@ -23,16 +23,23 @@ it('counts visible matters, free chats and online nodes only in this workbench',
     nodes: [node, { ...node, id: 'spare', status: 'offline' }, { ...node, id: 'private', allowedSpaces: ['other'] }]
   })
   const html = header()
-  expect(html).toContain('Matters<span class="workspace-nav-count">1</span>')
-  expect(html).toContain('Conversations<span class="workspace-nav-count">1</span>')
-  expect(html).toContain('1/2</span>')
+  expect(html).toContain('Inbox &amp; matters')
+  expect(html).toContain('1 online</span>')
+  expect(html).not.toContain('Prepare release')
+  expect(html).not.toContain('Side chat')
+  dispatch(control('button', 'data-testid', 'node-switcher'), 'onClick')
+  const menu = header()
+  expect(menu).toContain('1/2')
+  expect(menu).not.toContain('data-node-id="private"')
 })
 
 it('opens the search, new matter form and context configuration from the top bar', () => {
   seedSpace()
   header()
-  dispatch(control('button', 'aria-label', 'Search'), 'onClick')
-  expect(useCore.getState().fileQuickOpen).toBe(true)
+  dispatch(control('button', 'aria-label', 'Workspace commands'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ fileQuickOpen: true, workspaceCommand: true })
+  dispatch(control('button', 'data-testid', 'topbar-create'), 'onClick')
+  header()
   dispatch(control('button', 'data-testid', 'board-new-matter'), 'onClick')
   expect(useCore.getState().newMatterOpen).toBe(true)
   dispatch(control('button', 'aria-label', 'Workbench configuration'), 'onClick')
@@ -40,14 +47,18 @@ it('opens the search, new matter form and context configuration from the top bar
   expect(useCore.getState().workspaceDrawerOpen).toBe(true)
 })
 
-it('offers the same three localized destinations in the mobile drawer', () => {
+it('offers all four localized global destinations and chat history in the mobile drawer', () => {
   seedSpace()
   setLocale('zh-CN')
-  expect(render(MobileDrawerNav, {})).toContain('切换工作台')
+  expect(render(MobileDrawerNav, {})).toContain('切换空间')
   expect(control('nav')['aria-label']).toBe('工作台导航')
-  expect(control('button', 'data-testid', 'nav-matters')['aria-current']).toBe('page')
+  expect(control('button', 'data-testid', 'nav-overview')['aria-current']).toBe('page')
+  dispatch(control('button', 'data-testid', 'nav-matters'), 'onClick')
+  expect(useCore.getState().section).toBe('matters')
   dispatch(control('button', 'data-testid', 'nav-conversations'), 'onClick')
   expect(useCore.getState().section).toBe('conversations')
   dispatch(control('button', 'data-testid', 'nav-nodes'), 'onClick')
   expect(useCore.getState().section).toBe('nodes')
+  dispatch(control('button', 'data-testid', 'nav-delivery'), 'onClick')
+  expect(useCore.getState().section).toBe('delivery')
 })

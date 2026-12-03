@@ -20,7 +20,7 @@ import { ConversationStore } from './conversation-store'
 import { mergeNativeArtifacts, nativeSessionArtifacts, type NativeSession, type NativeSessionTarget } from './native-session'
 import { ConversationDeletion, type NativeSessionDeletion } from './conversation-deletion'
 import { NATIVE_SESSION_LOG_ENV, ownedSessionLog, readOwnedNativeSessions, readStageOwnedSessions } from './owned-native-sessions'
-import { folderChanges, folderDiff, folderHead } from './conversation-changes'
+import { folderChanges, folderCommits, folderDiff, folderHead } from './conversation-changes'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
 import type { AgentCommand, AgentMcpServer, McpServer } from './agent-command'
@@ -602,6 +602,13 @@ export class ConversationService {
   changes(id: string): Promise<FolderChanges[]> {
     const starts = this.store.projectStarts(id)
     return Promise.all(this.get(id).projectPaths.map((project) => folderChanges(project, starts[project] ?? null)))
+  }
+  async commitHistory(id: string) {
+    const starts = this.store.projectStarts(id)
+    return Promise.all(this.get(id).projectPaths.map(async project => {
+      const start = starts[project]
+      return { project, commits: start ? await folderCommits(project, start).catch(() => []) : [] }
+    }))
   }
   async diff(id: string, project: string, file: string): Promise<FileDiff> {
     if (!this.get(id).projectPaths.includes(project)) throw new Rejection('repo-not-found', `${project} is not one of the conversation's projects`)

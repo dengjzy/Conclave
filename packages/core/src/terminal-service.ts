@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { agentDescriptor, PROCESS_OWNER_ENV, processOwner, Terminal, type AgentKind, type AgentCliInstallation, type ProcessOwner, type TerminalOutput } from '@conclave/protocol'
+import { agentDescriptor, DEFAULT_SPACE_ID, PROCESS_OWNER_ENV, processOwner, Terminal, type AgentKind, type AgentCliInstallation, type ProcessOwner, type TerminalOutput } from '@conclave/protocol'
 import { nodeLaunchHost, resolveCommand, type LaunchHost, type SessionInfo } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
 import { Rejection } from './rejection'
@@ -48,7 +48,7 @@ export function plainOutput(raw: string): string {
 
 const DEFAULT_TAIL = 8000
 
-type Row = { id: string; sessionId: string; cwd: string; title: string; createdAt: number; conversationId: string | null; command: string | null; exited: number; exitCode: number | null; purpose: TerminalPurpose | null }
+type Row = { id: string; sessionId: string; cwd: string; title: string; createdAt: number; spaceId?: string; conversationId: string | null; command: string | null; exited: number; exitCode: number | null; purpose: TerminalPurpose | null }
 
 type TerminalPurpose = NonNullable<Terminal['purpose']>
 
@@ -86,11 +86,11 @@ export class TerminalService {
   private rows(): Row[] {
     const rows: unknown[] = this.db
       .prepare(`SELECT id, session_id AS sessionId, cwd, title, created_at AS createdAt, conversation_id AS conversationId,
-        command, exited, exit_code AS exitCode, purpose FROM terminals ORDER BY created_at`)
+        space_id AS spaceId, command, exited, exit_code AS exitCode, purpose FROM terminals ORDER BY created_at`)
       .all()
     return rows.flatMap((row) => {
-      const parsed = Terminal.extend({ exited: Terminal.shape.createdAt }).safeParse(row)
-      return parsed.success ? [{ ...parsed.data, conversationId: parsed.data.conversationId ?? null, command: parsed.data.command ?? null, exitCode: parsed.data.exitCode ?? null, purpose: parsed.data.purpose ?? null }] : []
+      const parsed = Terminal.extend({ exited: Terminal.shape.createdAt, spaceId: Terminal.shape.spaceId.nullable() }).safeParse(row)
+      return parsed.success ? [{ ...parsed.data, spaceId: parsed.data.spaceId ?? undefined, conversationId: parsed.data.conversationId ?? null, command: parsed.data.command ?? null, exitCode: parsed.data.exitCode ?? null, purpose: parsed.data.purpose ?? null }] : []
     })
   }
 
@@ -107,7 +107,7 @@ export class TerminalService {
 
   // In the folder the user is looking at when there is one, else their home. colorPrompt: a shell
   // whose prompt the user never set gets one in colour (ShellPrompt).
-  async open(cwd: string | undefined, colorPrompt = false): Promise<Terminal> {
+  async open(cwd: string | undefined, colorPrompt = false, spaceId = DEFAULT_SPACE_ID): Promise<Terminal> {
     const folder = cwd && path.isAbsolute(cwd) && (await stat(cwd).catch(() => null))?.isDirectory() ? cwd : os.homedir()
     const shell = userShell()
     // Without its files the shell still opens, only with the prompt it came with.
@@ -115,15 +115,17 @@ export class TerminalService {
     const id = randomUUID()
     const env = { ...terminalEnv(), ...prompt, ...ownedBy({ kind: 'terminal', id }) }
     const { sessionId } = await this.daemon.request('spawn', { command: shell.command, args: shell.args, cwd: folder, env, cols: 100, rows: 30 })
-    const terminal = { id, sessionId, cwd: folder, title: path.basename(folder) || folder, createdAt: this.now() }
-    this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(terminal.id, terminal.sessionId, terminal.cwd, terminal.title, terminal.createdAt)
+    const terminal = { id, sessionId, cwd: folder, title: path.basename(folder) || folder, createdAt: this.now(), spaceId }
+    this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at, space_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(terminal.id, terminal.sessionId, terminal.cwd, terminal.title, terminal.createdAt, terminal.spaceId)
     this.changed()
     return terminal
   }
 
   // An agent's command in a tab of its own, in the folder it asked for (else the conversation's).
   async run(conversationId: string, cwd: string, command: string, options: RunOptions = {}): Promise<Terminal> {
+    const ownerSpace = this.db.prepare('SELECT space_id FROM conversations WHERE id = ?').get(conversationId)?.space_id
+    const spaceId = typeof ownerSpace === 'string' ? ownerSpace : DEFAULT_SPACE_ID
     const folder = path.isAbsolute(cwd) && (await stat(cwd).catch(() => null))?.isDirectory() ? cwd : os.homedir()
     const shell = commandShell(command)
     // Owned by the conversation rather than the tab: a server it starts outlives a closed tab.
@@ -131,9 +133,9 @@ export class TerminalService {
     const { sessionId } = await this.daemon.request('spawn', { command: shell.command, args: shell.args, cwd: folder, env, cols: 120, rows: 32 })
     const title = options.title ?? (command.length > 60 ? `${command.slice(0, 59)}…` : command)
     const purpose = options.purpose ?? null
-    const terminal = { id: randomUUID(), sessionId, cwd: folder, title, createdAt: this.now(), conversationId, command, purpose }
-    this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at, conversation_id, command, purpose) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(terminal.id, terminal.sessionId, terminal.cwd, terminal.title, terminal.createdAt, conversationId, command, purpose)
+    const terminal = { id: randomUUID(), sessionId, cwd: folder, title, createdAt: this.now(), spaceId, conversationId, command, purpose }
+    this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at, space_id, conversation_id, command, purpose) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(terminal.id, terminal.sessionId, terminal.cwd, terminal.title, terminal.createdAt, spaceId, conversationId, command, purpose)
     this.changed()
     // A command that fails at once can end before the spawn reply reaches core.
     const attached = await this.daemon.request('attach', { sessionId }).catch(() => null)

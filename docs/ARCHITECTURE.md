@@ -72,15 +72,21 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 ## 2. 空间、事项与工作流
 
-客户端与 core 一起升级至协议 19。客户端严格核对握手版本，daemon 仍使用协议 3。空间配置、阶段和自定义字段经 `workbenchesV2.*` 保存。顶栏切换空间后按空间 ID 重新加载事项、资源、工作流和节点，自由会话沿用 `conversations.space_id`。顶栏提供事项、自由会话、节点与运行三个入口。默认看板按工作台阶段分列，可筛选待审批事项并直接批准当前 Gate。选择事项可编辑字段、启动工作流、查看产物或打开步骤会话。自由会话视图独立显示会话列表，支持分屏、归档和搜索。
+客户端与 core 使用协议 19，daemon 使用协议 3。空间配置经 `workbenchesV2.*` 保存。切换空间按空间 ID 加载事项、资源、工作流和节点，自由会话沿用 `conversations.space_id`。第 75 版迁移为历史用户终端记录补齐默认空间，新终端保留创建时的空间。会话终端沿用所属会话，安装和登录等全局工具终端可保留全局作用域。终端与 Agent 持续由 daemon 托管。
 
-顶栏节点菜单通过 `workbenchesV2.save` 保存工作台默认节点。节点与运行视图和上下文配置抽屉共用节点与租约管理表单。声明 `node-connection-test` 能力的 core 通过 `nodes.testConnection` 测试连接并保存结果。多节点工作流保留各分支的宿主（包括 Local）。单节点工作流可在启动时指定本次执行节点。运行队列订阅 `runs.changed`，租约进入待核查或被放行时也会刷新。工具胶囊提供终端、文件、端口、调度、防休眠、额度和全局设置入口。
+### 全局外壳与工作签
+
+56px 顶栏提供总览、收件与事项、节点与会话、交付。窄屏在抽屉中显示全局导航。`⌘K` 搜索工作签、事项、会话、节点和当前项目文件，也可预填新事项。40px 工作签条保留上次使用的全局页以及打开的事项、会话草稿、聊天和终端。浏览器按空间保存工作签顺序、选中项和已有分屏，重新加载数据后从实际记录恢复。关闭工作签只更新浏览器布局。终端工作签卸载后，下次打开通过 `sessions.attach` 重接原 PTY，已有终端工具面板仍提供显式结束终端的操作。底部 Call Dock 在正文区之外，为终端、节点、文件、端口、排程、防休眠、额度和全局设置保留固定入口。
+
+节点页按选中节点显示 `nodes.inspect` 的 Core、daemon、PTY 和 Harness 环境探测、该节点的模型路线、当前空间的活动会话和运行队列。项目会话页按节点和工作目录显示外部索引，支持导入、同步和只读预览。顶栏节点菜单经 `workbenchesV2.save` 保存默认执行节点。`nodes.testConnection` 测试连接并保存状态。运行队列订阅 `runs.changed` 并显示 Gate 与租约操作。
+
+声明 `workspace-activity` 的 Core 提供 `workspace.activity` 和 `workspace.delivery`。总览从本机 daemon 与已配对 Core 汇总活会话数，跨节点汇总只请求计数，明细和产物按空间返回。交付从现有 Artifact、Run worktree 和会话 Git 起点读回真实产物、提交及来源。总览的工作台入口使用当前空间的事项聚合，后续可接入持久化的视图查询。
 
 `WorkflowCatalog` 持久化空间、Matter、Resource 和工作流定义。`runs.start` 按请求 ID 去重，保存不可变的工作流快照。RunEngine 调度 agent、parallel、exec 和 gate 步骤。每次尝试独立保存 StepRun、执行节点、租约、会话和具名输出。审批保存输入摘要，后续执行使用同一版本。Peer Bus 经 MCP 在步骤之间投递消息。前端收到 `runs.changed` 后按 Run 读取最新步骤与投递状态。
 
-顶栏齿轮、工作台切换菜单、看板和节点菜单打开当前空间的 `WorkspaceDrawer`。工作流与节点页可编辑并行分支的节点和 Agent、Peer Bus、Gate 与触发器。阶段与字段页和新建工作台向导共享表单。支持 `workbench-stage-semantics` 的 core 会保存阶段的可选 `semantic`（pending、running、review、done、custom）。支持 `workflow-completion-stage` 的 core 识别工作流的可选 `onSuccessStage`，运行成功后按执行快照将事项移入该阶段。旧工作流和旧空间的可选字段可以缺省。
+顶栏装配、工作台切换菜单、看板和节点菜单打开当前空间的 `WorkspaceDrawer`。工作流与节点页可编辑并行分支的节点和 Agent、Peer Bus、Gate 与触发器。阶段与字段页和新建工作台向导共享表单。支持 `workbench-stage-semantics` 的 core 会保存阶段的可选 `semantic`（pending、running、review、done、custom）。支持 `workflow-completion-stage` 的 core 识别工作流的可选 `onSuccessStage`，运行成功后按执行快照将事项移入该阶段。旧工作流和旧空间的可选字段可以缺省。
 
-资源与数据库页管理本空间的目录、数据库 URI、节点、MCP 服务与只读规则。手动、定时与文件监听触发器使用同一运行引擎。工具胶囊的齿轮、Ctrl+, 和抽屉的全局偏好入口打开全局设置。Agent、账号、模型商、MCP、Skills、插件、权限、并发、会话命令与导入、外观和调试都在全局配置。用量预测、社区重置公告和预约由用量与排程服务负责。
+资源与数据库页管理本空间的目录、数据库 URI、节点、MCP 服务与只读规则。手动、定时与文件监听触发器使用同一运行引擎。Call Dock 的齿轮、Ctrl+, 和抽屉的全局偏好入口打开全局设置。Agent、账号、模型商、MCP、Skills、插件、权限、并发、会话命令与导入、外观和调试都在全局配置。用量预测、社区重置公告和预约由用量与排程服务负责。
 
 ### 从协议 18 升级
 

@@ -27,9 +27,11 @@ import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type
 import { exclusivePanels } from './side-panels'
 import { filterConversationsForSpace } from './workbench-filter'
 import { replaySummaryChanges } from './attention-summaries'
+import { DEFAULT_WORKSPACE, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
+import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
-export type Section = 'matters' | 'conversations' | 'nodes'
+export type Section = GlobalPage | 'conversations' | 'terminal'
 export type WorkspaceDrawerSection = 'workflow' | 'space' | 'resources'
 
 const initialSpace = WorkbenchSpaceV2.parse({ id: 'default', name: '通用工作台', createdAt: 0, updatedAt: 0 })
@@ -60,6 +62,9 @@ export type CoreState = typeof emptySpaceData & {
   conversationDraftFrom: { key: string; title: string; configuration: ConversationConfiguration } | null
   conversationDraftTarget: { nodeId: string; agent?: AgentKind; provider?: string } | null
   projectSessionNodeId: string | null
+  selectedNodeId: string | null
+  terminalWorkTabId: string | null
+  matterDraftTitle: string
   conversationInspectorOpen: boolean
   conversationInspectorTab: InspectorTab
   conversationPlan: string | null
@@ -87,6 +92,7 @@ export type CoreState = typeof emptySpaceData & {
   filesMaximized: boolean
   filesFolders: { scope: FileScope; context: string } | null
   fileQuickOpen: boolean
+  workspaceCommand: boolean
   utilityPanelOrder: UtilityPanelKind[]
   activeTerminalId: string | null
   terminalCommands: TerminalCommand[]
@@ -101,7 +107,7 @@ export const useCore = create<CoreState>()(() => ({
   rpc: null,
   conversations: {},
   unseen: {},
-  section: 'matters',
+  section: workspaceOf().page,
   selectedConversationId: null,
   conversationDraft: false,
   conversationDraftKey: 'blank',
@@ -109,6 +115,9 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftFrom: null,
   conversationDraftTarget: null,
   projectSessionNodeId: null,
+  selectedNodeId: null,
+  terminalWorkTabId: null,
+  matterDraftTitle: '',
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
   conversationPlan: null,
@@ -136,6 +145,7 @@ export const useCore = create<CoreState>()(() => ({
   filesMaximized: false,
   filesFolders: null,
   fileQuickOpen: false,
+  workspaceCommand: false,
   utilityPanelOrder: [],
   activeTerminalId: null,
   terminalCommands: [],
@@ -160,15 +170,41 @@ useCore.subscribe((next, previous) => {
   if (patch) useCore.setState(patch)
 })
 
+function workspaceOf(spaceId = usePreferences.getState().activeSpaceId): WorkspaceTabs {
+  return usePreferences.getState().workspaceTabs[spaceId] ?? DEFAULT_WORKSPACE
+}
+
+function updateWorkspace(update: (layout: WorkspaceTabs) => WorkspaceTabs, spaceId = usePreferences.getState().activeSpaceId): void {
+  usePreferences.setState(p => ({ workspaceTabs: { ...p.workspaceTabs, [spaceId]: update(workspaceOf(spaceId)) } }))
+}
+
+function rememberWorkTab(tab: WorkTab, companions: WorkTab[] = [], activate = true): void {
+  const key = workTabKey(tab)
+  const layout = workspaceOf()
+  const existing = new Set(layout.tabs.map(workTabKey))
+  const added = [...companions, tab].filter(each => !existing.has(workTabKey(each)))
+  if (!added.length && (!activate || layout.active === key)) return
+  updateWorkspace(current => ({
+    ...current, active: activate ? key : current.active, tabs: [...current.tabs, ...added]
+  }))
+}
+
+const clearSelection = { selectedMatterId: null, selectedConversationId: null, conversationDraft: false, terminalWorkTabId: null, inspectorFile: null }
+
+function showGlobalPage(page: GlobalPage, patch: Partial<CoreState> = {}): void {
+  useCore.setState({ ...clearSelection, section: page, settingsOpen: false, ...patch })
+}
+
 export function selectMatter(id: string | null) {
-  useCore.setState({ selectedMatterId: id, section: 'matters', settingsOpen: false, newMatterOpen: false, selectedConversationId: null, conversationDraft: false, inspectorFile: null })
+  if (id === null) { setSection('matters'); return }
+  const state = useCore.getState()
+  const matter = state.matters.find(row => row.id === id)
+  if (matter && matter.spaceId !== usePreferences.getState().activeSpaceId) return
+  rememberWorkTab({ kind: 'matter', id })
+  showGlobalPage('matters', { selectedMatterId: id, newMatterOpen: false })
 }
 
 export function setSection(section: Section): void {
-  if (section === 'matters') {
-    selectMatter(null)
-    return
-  }
   const state = useCore.getState()
   if (section === 'conversations') {
     if (state.section === section && (state.selectedConversationId || state.conversationDraft)) {
@@ -185,11 +221,13 @@ export function setSection(section: Section): void {
     else openNewConversationDraft()
     return
   }
-  useCore.setState({ section, settingsOpen: false, selectedMatterId: null, selectedConversationId: null, conversationDraft: false, inspectorFile: null })
+  if (section === 'terminal') return
+  updateWorkspace(layout => ({ ...layout, page: section, active: null }))
+  showGlobalPage(section)
 }
 
-export function setNewMatterOpen(open: boolean) {
-  useCore.setState({ newMatterOpen: open, ...(open ? { error: null } : {}) })
+export function setNewMatterOpen(open: boolean, title = '') {
+  useCore.setState({ newMatterOpen: open, matterDraftTitle: title, ...(open ? { error: null } : {}) })
 }
 
 export function showInspectorFile(kind: InspectorFile['kind'], id: string, project: string, file: string, edit: ChatEdit | null = null): void {
@@ -265,7 +303,9 @@ function activeAmong(id: string | null, terminals: readonly Terminal[]): string 
   return terminals.some((terminal) => terminal.id === id) ? id : terminals.at(-1)?.id ?? null
 }
 
-export async function openTerminal(cwd?: string, nodeId?: string): Promise<Terminal | null> {
+let terminalCatalogRevision = 0
+
+export async function openTerminal(cwd?: string, nodeId?: string, inDock = true): Promise<Terminal | null> {
   const terminalNode = nodeId ?? currentRemoteNode()
   const spaceId = activeSpaceSnapshot().space.id
   const colorPrompt = useCore.getState().rpc?.features.includes('terminal-color-prompt') ? { colorPrompt: usePreferences.getState().colorPrompt } : {}
@@ -275,13 +315,29 @@ export async function openTerminal(cwd?: string, nodeId?: string): Promise<Termi
     ...(rpc.features.includes('core-node-federation') ? { nodeId: terminalNode, spaceId } : {})
   }))
   if (terminal && activeSpaceSnapshot().space.id === spaceId) {
+    ++terminalCatalogRevision
     useCore.setState((s) => ({
       terminals: s.terminals.some((each) => each.id === terminal.id) ? s.terminals : [...s.terminals, terminal],
-      activeTerminalId: terminal.id,
-      ...shownUtilityPanel(s, 'terminal')
+      ...(inDock ? { activeTerminalId: terminal.id, ...shownUtilityPanel(s, 'terminal') } : {})
     }))
   }
   return terminal
+}
+
+export async function openTerminalTab(nodeId: string, cwd?: string): Promise<void> {
+  const spaceId = usePreferences.getState().activeSpaceId
+  const layout = workspaceOf(spaceId)
+  const terminal = await openTerminal(cwd, nodeId, false)
+  if (!terminal || usePreferences.getState().activeSpaceId !== spaceId) return
+  if (workspaceOf() === layout && !useCore.getState().settingsOpen) resumeTerminalTab(terminal.id)
+  else rememberWorkTab({ kind: 'terminal', id: terminal.id }, [], false)
+}
+
+export function resumeTerminalTab(id: string): void {
+  const s = useCore.getState()
+  if (!s.terminals.some(terminal => terminal.id === id)) return
+  rememberWorkTab({ kind: 'terminal', id })
+  useCore.setState({ ...clearSelection, terminalWorkTabId: id, section: 'terminal', settingsOpen: false, ...hiddenUtilityPanel(s, 'terminal') })
 }
 
 function currentRemoteNode(): string | undefined {
@@ -346,8 +402,14 @@ export function showTerminal(id: string): void {
 
 // Opening the panel with nothing in it starts a shell right away.
 export async function toggleTerminalPanel(): Promise<void> {
-  const { terminalPanelOpen, terminals } = useCore.getState()
+  const { terminalPanelOpen, terminals, section, settingsOpen, terminalWorkTabId, activeTerminalId } = useCore.getState()
   const open = !terminalPanelOpen
+  if (open && section === 'terminal' && !settingsOpen && terminalWorkTabId) {
+    const other = activeAmong(activeTerminalId, terminals.filter(row => row.id !== terminalWorkTabId))
+    if (other) showTerminal(other)
+    else document.querySelector<HTMLElement>('.workspace-terminal .xterm-helper-textarea')?.focus()
+    return
+  }
   useCore.setState((s) => (open ? shownUtilityPanel(s, 'terminal') : hiddenUtilityPanel(s, 'terminal')))
   if (open && terminals.length === 0) await openTerminal()
 }
@@ -392,11 +454,12 @@ export function toggleFilesPanel(): void {
 
 export function filesContext(s: CoreState): { key: string; scope: FileScope | null } {
   if (s.settingsOpen) return { key: 'settings', scope: null }
-  if (s.section === 'nodes') return { key: 'nodes', scope: null }
+  if (s.section === 'terminal') return { key: `terminal:${s.terminalWorkTabId ?? ''}`, scope: null }
   if (s.section === 'conversations') {
     const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
     return { key: `conversation:${s.selectedConversationId ?? ''}`, scope: conversation && !conversation.nodeId ? { conversationId: conversation.id, roots: conversation.projectPaths } : null }
   }
+  if (s.section !== 'matters') return { key: s.section, scope: null }
   const matter = s.matters.find(row => row.id === s.selectedMatterId)
   const roots = s.resources.filter(resource => matter?.resourceIds.includes(resource.id) && resource.nodeId === 'local' &&
     (resource.kind === 'directory' || resource.kind === 'git_repo')).map(resource => resource.uriOrPath)
@@ -425,8 +488,8 @@ export function useFilesContextScope(): FileScope | null {
   return useScope((s) => filesContext(s).scope)
 }
 
-export function setFileQuickOpen(open: boolean): void {
-  useCore.setState({ fileQuickOpen: open })
+export function setFileQuickOpen(open: boolean, workspaceCommand = false): void {
+  useCore.setState({ fileQuickOpen: open, workspaceCommand })
 }
 
 // Opens the files panel, on `scope` when given (null: follow what the user looks at).
@@ -440,15 +503,22 @@ export function showFilesPanel(scope?: FileScope | null): void {
   })
 }
 
-export function selectConversation(id: string | null): void {
+export function selectConversation(id: string | null, preserveSplit = false): void {
   const s = useCore.getState()
   const conversation = id ? s.conversations[id] : null
   if (conversation && (conversation.workflowManaged || spaceIdOf(conversation) !== activeSpaceSnapshot().space.id)) return
   const current = s.section === 'conversations' ? s.selectedConversationId : null
-  setSplitPanes(panesAfterSelect(savedPanes(), current, id))
+  if (!preserveSplit) setSplitPanes(panesAfterSelect(savedPanes(), current, id))
+  if (id) {
+    const partner = shownPanes(savedPanes(), id)?.find(each => each !== id)
+    const companion: WorkTab[] = partner && splitPartner(s.conversations[partner], activeSpaceSnapshot().space.id)
+      ? [{ kind: 'conversation', id: partner }] : []
+    rememberWorkTab({ kind: 'conversation', id }, companion)
+  }
+  else if (workspaceOf().active) updateWorkspace(layout => ({ ...layout, active: null }))
   useCore.setState((s) => {
     const { [id ?? '']: _seen, ...unseen } = s.unseen
-    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, settingsOpen: false, selectedMatterId: null, conversationDraft: false, unseen }
+    return { ...clearSelection, selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, settingsOpen: false, unseen }
   })
 }
 
@@ -513,7 +583,13 @@ export function toggleSplit(): void {
   if (!current || !splitPartner(s.conversations[current], spaceId)) return
   const scoped = filterConversationsForSpace(s.conversations, spaceId)
   const restored = restorePanes(current, usePreferences.getState().splitLast, scoped)
-  if (restored) setSplitPanes(restored)
+  if (restored) {
+    setSplitPanes(restored)
+    updateWorkspace(layout => ({
+      ...layout, tabs: [...layout.tabs, ...restored.filter(id => !layout.tabs.some(tab => tab.kind === 'conversation' && tab.id === id))
+        .map((id): WorkTab => ({ kind: 'conversation', id }))]
+    }))
+  }
 }
 
 // ⌘1 / ⌘2: the column to bring to the front, its input taking the keyboard.
@@ -558,14 +634,16 @@ export async function refreshSpace() {
   if (!rpc) return
   const sequence = ++loadSequence
   const spaceId = activeSpaceSnapshot().space.id
+  const terminalRevision = terminalCatalogRevision
   try {
-    const [matters, runs, workflows, resources, nodes, leases, triggers, terminals] = await Promise.all([
+    const [matters, runs, workflows, resources, nodes, leases, triggers, terminalRows] = await Promise.all([
       rpc.call('matters.list', { spaceId }), rpc.call('runs.list', { spaceId }), rpc.call('workflows.list', { spaceId }),
       rpc.call('resources.list', { spaceId }), rpc.call('nodes.list', { spaceId }), rpc.call('nodes.leases', {}),
       rpc.call('triggers.list', { spaceId }),
       rpc.features.includes('core-node-federation') ? rpc.call('terminals.list', { spaceId }).catch(() => null) : null
     ])
     if (sequence !== loadSequence || rpc !== useCore.getState().rpc || activeSpaceSnapshot().space.id !== spaceId) return
+    const terminals = terminalRevision === terminalCatalogRevision ? terminalRows : null
     const occupancy = new Map(nodes.map(node => [node.id, 0]))
     const runIds = new Set(runs.map(run => run.id))
     for (const lease of leases) {
@@ -579,6 +657,14 @@ export async function refreshSpace() {
       selectedMatterId: matters.some(row => row.id === s.selectedMatterId) ? s.selectedMatterId : null,
       workflowRevision: s.workflowRevision + 1
     }))
+    const matterIds = new Set(matters.map(matter => matter.id))
+    const terminalIds = terminals && new Set(terminals.map(terminal => terminal.id))
+    for (const tab of workspaceOf().tabs) {
+      if ((tab.kind === 'matter' && !matterIds.has(tab.id)) || (tab.kind === 'terminal' && terminalIds && !terminalIds.has(tab.id))) {
+        closeWorkTab(workTabKey(tab))
+      }
+    }
+    restoreWorkspace()
   } catch (error) {
     if (sequence === loadSequence && rpc === useCore.getState().rpc) showError(String(error))
   }
@@ -586,11 +672,12 @@ export async function refreshSpace() {
 
 function resetSpace() {
   ++loadSequence
-  selectMatter(null)
+  const layout = workspaceOf()
+  showGlobalPage(layout.page, { newMatterOpen: false, matterDraftTitle: '' })
   useCore.setState(s => {
     const terminals = visibleTerminals(s.terminals)
     return {
-      ...emptySpaceData, nodeOccupancy: {}, workbenchDialogOpen: false, editingSpaceId: null, workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', conversationDraftProjects: null, conversationDraftFrom: null, conversationDraftTarget: null, projectSessionNodeId: null, filesFolders: null,
+      ...emptySpaceData, nodeOccupancy: {}, workbenchDialogOpen: false, editingSpaceId: null, workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', conversationDraftProjects: null, conversationDraftFrom: null, conversationDraftTarget: null, projectSessionNodeId: null, selectedNodeId: null, filesFolders: null,
       terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals),
       ...(terminals.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
     }
@@ -653,12 +740,28 @@ export function closeWorkbenchDialog(): void {
 }
 
 export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null, nodeId?: string, agent?: AgentKind, provider?: string): void {
-  const paths = projects ?? activeSpaceSnapshot().space.projectPaths
-  useCore.setState({ selectedConversationId: null, selectedMatterId: null, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: crypto.randomUUID(), conversationDraftProjects: { paths: [...paths] }, conversationDraftFrom: from, conversationDraftTarget: nodeId ? { nodeId, agent, provider } : null })
+  const { space } = activeSpaceSnapshot()
+  const tab: WorkTab = {
+    kind: 'draft', id: crypto.randomUUID(), paths: [...(projects ?? space.projectPaths)], from,
+    target: nodeId ? { nodeId, agent, provider } : null
+  }
+  const legacy = from?.key ?? `new-conversation:${space.id}`
+  const draft = composerDraft(legacy)
+  if (draft !== EMPTY_DRAFT) {
+    saveComposerDraft(tab.id, draft)
+    saveComposerDraft(legacy, EMPTY_DRAFT)
+  }
+  activateWorkTab(tab)
 }
 
 export function showProjectSessions(nodeId = 'local'): void {
-  useCore.setState({ section: 'nodes', settingsOpen: false, selectedMatterId: null, selectedConversationId: null, conversationDraft: false, inspectorFile: null, projectSessionNodeId: nodeId })
+  setSection('nodes')
+  useCore.setState({ projectSessionNodeId: nodeId, selectedNodeId: nodeId })
+}
+
+export function showNodeDetails(nodeId: string): void {
+  setSection('nodes')
+  useCore.setState({ projectSessionNodeId: null, selectedNodeId: nodeId })
 }
 
 export function conversationDraftVisible(state: Pick<CoreState, 'section' | 'conversationDraft' | 'selectedConversationId' | 'settingsOpen'>): boolean {
@@ -671,7 +774,76 @@ export function openNewConversationDraft(projects?: readonly string[]): void {
   openConversationDraft(projects)
 }
 
-export function closeConversationDraft(): void { selectMatter(null) }
+export function closeConversationDraft(): void {
+  closeWorkTab(`draft:${useCore.getState().conversationDraftKey}`)
+}
+
+export function activateWorkTab(tab: WorkTab): void {
+  const state = useCore.getState()
+  switch (tab.kind) {
+    case 'matter':
+      if (state.matters.some(matter => matter.id === tab.id)) selectMatter(tab.id)
+      break
+    case 'conversation': {
+      const chat = state.conversations[tab.id]
+      if (chat && chat.deletion?.state !== 'running') selectConversation(tab.id, true)
+      break
+    }
+    case 'terminal':
+      resumeTerminalTab(tab.id)
+      break
+    case 'draft':
+      rememberWorkTab(tab)
+      useCore.setState({
+        ...clearSelection, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: tab.id,
+        conversationDraftProjects: { paths: tab.paths }, conversationDraftFrom: tab.from, conversationDraftTarget: tab.target
+      })
+      break
+  }
+}
+
+export function closeWorkTab(key: string): void {
+  const layout = workspaceOf()
+  const tab = layout.tabs.find(tab => workTabKey(tab) === key)
+  if (!tab) return
+  const active = layout.active === key
+  const panes = savedPanes()
+  const partner = tab.kind === 'conversation' && panes?.includes(tab.id) ? closePane(panes, tab.id) : null
+  if (partner) usePreferences.setState({ splitPanes: [], splitLast: [] })
+  if (tab.kind === 'draft') saveComposerDraft(tab.id, EMPTY_DRAFT)
+  updateWorkspace(current => ({ ...current, tabs: current.tabs.filter(tab => workTabKey(tab) !== key), active: active ? null : current.active }))
+  if (!active) return
+  const { settingsOpen, settingsSection } = useCore.getState()
+  if (partner && useCore.getState().conversations[partner]) selectConversation(partner, true)
+  else showGlobalPage(layout.page, { settingsOpen, settingsSection })
+  if (partner && settingsOpen) useCore.setState({ settingsOpen, settingsSection })
+}
+
+export function completeConversationDraft(draftId: string, created: Conversation): void {
+  const spaceId = spaceIdOf(created)
+  const layout = workspaceOf(spaceId)
+  const draftKey = `draft:${draftId}`
+  if (!layout.tabs.some(tab => workTabKey(tab) === draftKey)) return
+  const tab: WorkTab = { kind: 'conversation', id: created.id }
+  const active = layout.active === draftKey
+  updateWorkspace(current => ({
+    ...current, tabs: current.tabs.map(each => workTabKey(each) === draftKey ? tab : each),
+    active: active ? workTabKey(tab) : current.active
+  }), spaceId)
+  if (active && usePreferences.getState().activeSpaceId === spaceId && !useCore.getState().settingsOpen) selectConversation(created.id, true)
+}
+
+function restoreWorkspace(): void {
+  const layout = workspaceOf()
+  const tab = layout.tabs.find(tab => workTabKey(tab) === layout.active)
+  const state = useCore.getState()
+  if (!tab || state.settingsOpen) return
+  const current = {
+    matter: state.selectedMatterId, conversation: state.selectedConversationId,
+    terminal: state.terminalWorkTabId, draft: state.conversationDraft ? state.conversationDraftKey : null
+  }
+  if (current[tab.kind] !== tab.id) activateWorkTab(tab)
+}
 
 // Whether core writes a commit message with the target's agent (git.commitMessage).
 export function useCommitMessageSupported(): boolean {
@@ -689,6 +861,7 @@ export function setSettingsOpen(open: boolean, section: string | null = null): v
     return
   }
   useCore.setState({ settingsOpen: open, settingsSection: section, ...(open && { workspaceDrawerOpen: false, editingSpaceId: null }) })
+  if (!open) restoreWorkspace()
 }
 export function setSchedulesOpen(open: boolean): void { setSettingsOpen(open, 'schedules') }
 export function useSchedulesOpen(): boolean { return useCore(s => s.settingsOpen && s.settingsSection === 'schedules') }
@@ -977,20 +1150,34 @@ export function startCoreConnection(): void {
         rpc.on('git.changed', () => useCore.setState((s) => ({ gitRevision: s.gitRevision + 1 })))
         rpc.on('conversations.changed', ({ conversation }) => {
           if (!initialized) conversationChanges.set(conversation.id, conversation)
-          useCore.setState((s) => {
-            const isDeleting = conversation.deletion?.state === 'running'
+          if (conversation.deletion?.state === 'running') {
             const panes = savedPanes()
             const other = panes?.includes(conversation.id) ? closePane(panes, conversation.id) : null
-            if (isDeleting && panes?.includes(conversation.id)) usePreferences.setState({ splitPanes: [], splitLast: [] })
+            if (other) usePreferences.setState({ splitPanes: [], splitLast: [] })
+            const state = useCore.getState()
+            if (state.selectedConversationId === conversation.id) {
+              const { settingsOpen, settingsSection } = state
+              if (other && state.conversations[other]) selectConversation(other, true)
+              else setSection(workspaceOf().page)
+              if (settingsOpen) useCore.setState({ settingsOpen, settingsSection })
+            }
+          }
+          useCore.setState((s) => {
             return {
               conversations: { ...s.conversations, [conversation.id]: conversation },
-              selectedConversationId: isDeleting && s.selectedConversationId === conversation.id ? other : s.selectedConversationId,
               ...(finishedUnseen(s, s.conversations[conversation.id], conversation) ? { unseen: { ...s.unseen, [conversation.id]: true } } : {})
             }
           })
         })
         rpc.on('conversations.deleted', ({ id }) => {
           forgetFileTabs(fileScopeKey({ conversationId: id, roots: [] }))
+          const key = `conversation:${id}`
+          closeWorkTab(key)
+          for (const [spaceId, layout] of Object.entries(usePreferences.getState().workspaceTabs)) {
+            if (layout.tabs.some(tab => workTabKey(tab) === key)) {
+              updateWorkspace(current => ({ ...current, tabs: current.tabs.filter(tab => workTabKey(tab) !== key), active: current.active === key ? null : current.active }), spaceId)
+            }
+          }
           // A column whose conversation went leaves the other on its own, in front where it was.
           const panes = savedPanes()
           const other = panes?.includes(id) ? closePane(panes, id) : null
@@ -1018,7 +1205,12 @@ export function startCoreConnection(): void {
         })))
         // The last shell exiting puts the panel away, as closing the last tab would.
         rpc.on('terminals.changed', ({ terminals: all }) => {
+          ++terminalCatalogRevision
           const terminals = visibleTerminals(all)
+          const existing = new Set(terminals.map(terminal => terminal.id))
+          for (const tab of workspaceOf().tabs) {
+            if (tab.kind === 'terminal' && !existing.has(tab.id)) closeWorkTab(workTabKey(tab))
+          }
           useCore.setState((s) => ({
             terminals,
             activeTerminalId: activeAmong(s.activeTerminalId, terminals),
@@ -1076,8 +1268,8 @@ export function startCoreConnection(): void {
           const chat = state.conversations[focus.chat]
           const remote = chat?.nodeId && spaceIdOf(chat) === spaceId && !chat.workflowManaged
           const split = panes?.includes(focus.chat) && panes.every(id => splitPartner(state.conversations[id], spaceId))
-          if ((split || remote) &&
-              state.section === 'matters' && !state.selectedMatterId && !state.settingsOpen && !state.newMatterOpen && !state.workbenchDialogOpen && !state.workspaceDrawerOpen) {
+          if ((split || remote) && !usePreferences.getState().workspaceTabs[spaceId] &&
+              !state.selectedMatterId && !state.settingsOpen && !state.newMatterOpen && !state.workbenchDialogOpen && !state.workspaceDrawerOpen) {
             selectConversation(focus.chat)
           }
           focus.chat = null

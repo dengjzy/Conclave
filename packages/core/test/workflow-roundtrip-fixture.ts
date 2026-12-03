@@ -24,7 +24,7 @@ export function reopenCatalog<T>(
     handle = new CoreDatabase(file)
     const restored = read(new WorkflowCatalog(handle.database()), saved)
     expect(restored).toEqual(saved)
-    expect(handle.database().prepare('PRAGMA user_version').get()?.user_version).toBe(74)
+    expect(handle.database().prepare('PRAGMA user_version').get()?.user_version).toBe(75)
     return restored
   } finally {
     handle.close()

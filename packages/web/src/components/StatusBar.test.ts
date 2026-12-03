@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useCore } from '../core-store'
-import { StatusBar } from './StatusBar'
+import { CallDock } from './StatusBar'
 
 const captured = vi.hoisted(() => {
   const nodes: { type: unknown; props: Record<string, unknown> }[] = []
@@ -67,7 +67,7 @@ vi.mock('zustand', async (importOriginal) => {
 function render() {
   captured.nodes = []
   captured.cursor = 0
-  return renderToStaticMarkup(createElement(StatusBar))
+  return renderToStaticMarkup(createElement(CallDock))
 }
 
 beforeEach(() => {
@@ -82,10 +82,10 @@ afterEach(() => {
 })
 
 describe('StatusBar', () => {
-  it('moves the capsule for each open dock and returns after closing the tools', () => {
+  it('keeps the Call Dock available for every open utility panel', () => {
     for (const panel of ['filesPanelOpen', 'portsPanelOpen', 'terminalPanelOpen'] as const) {
       useCore.setState({ [panel]: true })
-      expect(render()).toContain('data-dock-open="true"')
+      expect(render()).toContain('data-testid="call-dock" data-dock-open="true"')
       useCore.setState({ [panel]: false })
       expect(render()).not.toContain('data-dock-open')
     }

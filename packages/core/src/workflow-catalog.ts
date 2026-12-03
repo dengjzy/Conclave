@@ -26,7 +26,7 @@ export class WorkflowCatalog {
     if (table === 'workbench_spaces_v2') {
       if (id === DEFAULT_SPACE_ID) throw new Rejection('cannot-delete-default-space')
       if (
-        ['matters', 'work_runs', 'workflows', 'resources', 'triggers', 'conversations'].some((name) =>
+        ['matters', 'work_runs', 'workflows', 'resources', 'triggers', 'conversations', 'terminals', 'federated_routes'].some((name) =>
           this.db.prepare(`SELECT 1 FROM ${name} WHERE space_id=? LIMIT 1`).get(id)
         )
       )

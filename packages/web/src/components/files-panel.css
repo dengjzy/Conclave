@@ -13,6 +13,7 @@
 .file-quick-open-list { max-height: min(420px, 60vh); margin: 0; padding: 4px; overflow: auto; list-style: none; }
 .file-quick-open-row { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 12px; border-radius: var(--radius-sm); cursor: pointer; }
 .file-quick-open-row[aria-selected='true'] { background: var(--fill-2); }
-.file-quick-open-name { flex-shrink: 0; color: var(--text); font-size: 13px; }
+.file-quick-open-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; }
+.file-quick-open-row > svg { flex: none; width: 16px; height: 16px; }
 .file-quick-open-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .file-quick-open-empty { padding: 12px; font-size: 12px; }

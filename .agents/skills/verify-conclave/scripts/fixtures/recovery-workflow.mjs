@@ -83,7 +83,7 @@ export async function readHistory(rpc, { matter, chats, added, spaceId: addedSpa
   try {
     const version = db.prepare('PRAGMA user_version').get().user_version
     const archived = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB '_legacy_*' ORDER BY name").all().map(row => row.name)
-    assert.equal(version, 74)
+    assert.equal(version, 75)
     const retired = new Set(['tasks', 'task_repos', 'task_dependencies', 'task_contracts', 'flows', 'routines', 'capability_runs',
       'workbench_spaces', 'discussions', 'discussion_members', 'discussion_posts', 'bookmarks', 'ideas', 'squads',
       'squad_runs', 'squad_work', 'agent_profiles', 'agent_calls', 'todos'])

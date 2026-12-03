@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { WorkflowDefinition } from '@conclave/protocol'
-import { id, lease, matter, node, render, run, seedSpace, space, wire } from '../../test/workbench-fixture'
+import { WorkflowDefinition, type Terminal } from '@conclave/protocol'
+import { chat, id, lease, matter, node, render, run, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { saveDefaultNode } from '../workspace-nodes'
@@ -27,6 +27,32 @@ it('isolates node cards, lease controls, and pending runs by space', () => {
   expect(html).not.toContain('Private worker')
   expect(html).not.toContain('Other owner')
   expect(html).not.toContain(otherRun.id)
+})
+
+it('offers live sessions and terminals for the selected node in the active space', () => {
+  seedSpace()
+  const terminal: Terminal = {
+    id: id(22), sessionId: 'pty', cwd: '/lab', title: 'Bench shell', createdAt: 1, nodeId: node.id, spaceId: space.id
+  }
+  useCore.setState({
+    selectedNodeId: node.id,
+    conversations: {
+      [chat.id]: { ...chat, nodeId: node.id },
+      [id(23)]: { ...chat, id: id(23), title: 'Local session' },
+      [id(24)]: { ...chat, id: id(24), title: 'Outside session', nodeId: node.id, spaceId: 'private' }
+    },
+    terminals: [
+      terminal,
+      { ...terminal, id: id(25), title: 'Outside shell', spaceId: 'private' },
+      { ...terminal, id: id(26), title: 'Ended shell', exited: true }
+    ]
+  })
+  const html = render(NodesHubView, {})
+  expect(html).toContain('Active sessions &amp; terminals (2)')
+  expect(html).toContain(chat.title)
+  expect(html).toContain(terminal.title)
+  expect(html).toContain('node-resume-terminal')
+  expect(html).not.toMatch(/Local session|Outside session|Outside shell|Ended shell/)
 })
 
 it('renders the current node with a held-lease indicator in both languages', () => {

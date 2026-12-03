@@ -1,12 +1,13 @@
 import { localized, t } from '../i18n'
 import { useState } from 'react'
-import { setAwakeMode, setSchedulesOpen, setSettingsOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, type ConnectionState } from '../core-store'
+import { setAwakeMode, setSchedulesOpen, setSection, setSettingsOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useActiveSpace, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, type ConnectionState } from '../core-store'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { CheckIcon, ClockIcon, CoffeeIcon, FolderIcon, GearIcon, PortsIcon, TerminalIcon } from './icons'
 import { usePorts } from '../port-state'
 import { UsageBar } from './UsageBar'
 import { openRuns } from '../schedules'
 import { Popover } from './Popover'
+import { spaceNodes } from '../matter-board'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
 
@@ -87,7 +88,7 @@ function TerminalButton() {
       onClick={() => void toggleTerminalPanel()}
     >
       <TerminalIcon />
-      <span className="statusbar-label">{t('SettingsPage.terminal')}</span>
+      <span className="statusbar-label">{t('Shell.summon')}</span>
       <span className="statusbar-count">({count})</span>
     </button>
   )
@@ -188,12 +189,15 @@ function ScheduleButton() {
   )
 }
 
-export function StatusBar() {
+export function CallDock() {
   const dockOpen = useCore(s => s.terminalPanelOpen || s.filesPanelOpen || s.portsPanelOpen)
+  const { space } = useActiveSpace()
+  const nodes = spaceNodes(useCore(s => s.nodes), space.id)
   return (
-    <footer className="statusbar" data-dock-open={dockOpen || undefined}>
+    <footer className="statusbar" aria-label={t('Shell.dock')} data-testid="call-dock" data-dock-open={dockOpen || undefined}>
       <ConnectionStatus />
       <TerminalButton />
+      <button type="button" className="tool-button statusbar-nodes" onClick={() => setSection('nodes')}>{t('Shell.dockNodes', { count: nodes.length })}</button>
       <FilesButton />
       <PortsButton />
       <ScheduleButton />

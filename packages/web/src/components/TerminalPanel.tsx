@@ -76,11 +76,37 @@ function tabTitle(terminal: Terminal, owner: string | null): string {
   return `${terminal.conversationId ? t('TerminalPanel.agentRun', { value1: owner ?? t('BrowserPanel.conversation') }) : ''}${terminal.command}\n${terminal.cwd}${ended}`
 }
 
+function TerminalBody({ terminal }: { terminal?: Terminal }) {
+  return <>
+    {terminal?.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
+    <div className="terminal-panel-body">
+      {terminal ? <SessionTerminal key={terminal.sessionId} sessionId={terminal.sessionId} readOnly={terminal.nodeOffline} selectionAction={dismiss => <QuoteSelection terminal={terminal} dismiss={dismiss} />} /> :
+        <p className="inspector-empty muted">{t('InstalledAgentsSettings.openingTerminal')}</p>}
+    </div>
+  </>
+}
+
+export function WorkspaceTerminal({ id }: { id: string }) {
+  const terminal = useCore(s => s.terminals.find(each => each.id === id))
+  return (
+    <section className="side-panel terminal-panel workspace-terminal" aria-label={t('SettingsPage.terminal')} data-testid="workspace-terminal">
+      {terminal && <header className="terminal-panel-header">
+        <strong><TabLabel terminal={terminal} /></strong>
+        <code title={terminal.cwd}>{terminal.cwd}</code>
+        <button type="button" className="button" disabled={terminal.exited} onClick={() => closeTerminal(id)}>{t('Shell.endTerminal')}</button>
+      </header>}
+      {terminal ? <TerminalBody terminal={terminal} /> : <p className="inspector-empty muted">{t('Shell.terminalEnded')}</p>}
+    </section>
+  )
+}
+
 // The app's own terminals: the user's shells, and commands agents run where the user can watch.
 // The dock puts them below the browser when both are open. Hiding the panel leaves them running in
 // the daemon; closing a tab ends what runs in it.
 export function TerminalPanel() {
-  const terminals = useCore((s) => s.terminals)
+  const all = useCore((s) => s.terminals)
+  const inWorkspace = useCore(s => s.settingsOpen ? null : s.terminalWorkTabId)
+  const terminals = inWorkspace ? all.filter(terminal => terminal.id !== inWorkspace) : all
   const activeId = useCore((s) => s.activeTerminalId)
   const maximized = useCore((s) => s.terminalMaximized)
   const commandsSupported = useTerminalCommandsSupported()
@@ -137,14 +163,7 @@ export function TerminalPanel() {
           <CloseIcon />
         </button>
       </header>
-      {active?.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
-      <div className="terminal-panel-body">
-        {active ? (
-          <SessionTerminal key={active.sessionId} sessionId={active.sessionId} readOnly={active.nodeOffline} selectionAction={(dismiss) => <QuoteSelection terminal={active} dismiss={dismiss} />} />
-        ) : (
-          <p className="inspector-empty muted">{t('InstalledAgentsSettings.openingTerminal')}</p>
-        )}
-      </div>
+      <TerminalBody terminal={active} />
     </aside>
   )
 }

@@ -103,7 +103,9 @@ export class CoreNodeFederation {
       ...this.describe(this.nodes.get(node.id)),
       core: {
         serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, compatible, environment,
-        daemon: checks?.daemon ?? false, pty: checks?.pty ?? false, modelProviders
+        ...(checks ?? { daemon: false, pty: false }),
+        rustDaemon: checks?.rustDaemon ?? hello.features?.includes('rust-daemon'),
+        modelProviders
       }
     }
   }
@@ -121,6 +123,14 @@ export class CoreNodeFederation {
     const client = this.client(node)
     if (!client) throw new Rejection('node-credential-unavailable')
     return client.call(method, params)
+  }
+
+  async workspaceCount(node: RoutedNode): Promise<number | null> {
+    const client = this.clients.get(node.id)
+    if (!client?.compatible) return null
+    const hello = await client.connect()
+    if (!hello.features?.includes('workspace-activity')) return null
+    return (await client.call('workspace.activity', { spaceId: DEFAULT_SPACE_ID, countsOnly: true })).runningCount
   }
 
   async onRoute<M extends RpcMethod>(route: FederatedRoute, method: M, params: unknown): Promise<RpcResult<M>> {

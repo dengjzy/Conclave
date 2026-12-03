@@ -91,6 +91,19 @@ it('keeps a space that owns a resource', () => {
   expect(catalog.resources('studio').map((r) => r.id)).toEqual([repoId])
 })
 
+it('retains spaces with local or routed terminals until their records are closed', () => {
+  catalog.db.prepare(`INSERT INTO terminals (id, session_id, cwd, title, created_at, space_id)
+    VALUES ('local-terminal', 'session', '/checkout', 'Shell', 1, 'studio')`).run()
+  expect(() => catalog.remove('workbench_spaces_v2', 'studio')).toThrow('space-in-use')
+  catalog.db.prepare('DELETE FROM terminals').run()
+  catalog.db.prepare(`INSERT INTO federated_routes (id, kind, node_id, remote_id, space_id, state_json)
+    VALUES ('routed-terminal', 'terminal', 'remote', 'remote-terminal', 'studio', '{}')`).run()
+  expect(() => catalog.remove('workbench_spaces_v2', 'studio')).toThrow('space-in-use')
+  catalog.db.prepare('DELETE FROM federated_routes').run()
+  catalog.remove('workbench_spaces_v2', 'studio')
+  expect(catalog.spaces().map(space => space.id)).toEqual(['default'])
+})
+
 it('keeps a workflow referenced by a trigger', () => {
   publish()
   const trigger = triggers.save(

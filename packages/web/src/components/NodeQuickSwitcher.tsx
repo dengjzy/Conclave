@@ -9,13 +9,15 @@ import './nodes-hub.css'
 
 export function NodeQuickSwitcher() {
   const { space } = useActiveSpace()
-  const nodes = spaceNodes(useCore(s => s.nodes), space.id).filter(node => node.transport.kind !== 'core')
+  const all = spaceNodes(useCore(s => s.nodes), space.id)
+  const nodes = all.filter(node => node.transport.kind !== 'core')
   const occupancy = useCore(s => s.nodeOccupancy)
   const current = nodes.find(node => node.id === space.defaultNodeId)
   const [openSpace, setOpenSpace] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const open = openSpace === space.id
   const label = t('Nodes.switchDefault')
+  const online = all.filter(node => node.status === 'online').length
   const select = async (id: string) => {
     if (id === space.defaultNodeId) { setOpenSpace(null); return }
     setSaving(true)
@@ -28,14 +30,14 @@ export function NodeQuickSwitcher() {
         title={current && t(`Matter.node${current.status}`)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={label + ' · ' + (current?.label ?? space.defaultNodeId)}
         onClick={() => setOpenSpace(open ? null : space.id)}>
-        <span className="node-dot" data-status={current?.status ?? 'unknown'} data-held={Boolean(current && occupancy[current.id])} />
-        <span className="node-switcher-name"><span className="node-switcher-prefix">{t('Nodes.prefix')} </span>{current?.label ?? space.defaultNodeId}</span>
+        <span className="node-dot" data-status={online > 0 ? 'online' : 'unknown'} data-held={Boolean(current && occupancy[current.id])} />
+        <span className="node-switcher-name">{t('Shell.nodesOnline', { count: online })}</span>
         <ChevronDownIcon />
       </button>
       {open && (
         <Popover label={label} align="end" onClose={() => setOpenSpace(null)}>
           <div className="node-switcher-heading">
-            <span>{label}</span><span>{t('Nodes.onlineCount', { online: nodes.filter(n => n.status === 'online').length, total: nodes.length })}</span>
+            <span>{label}</span><span>{t('Nodes.onlineCount', { online, total: all.length })}</span>
           </div>
           <div className="node-options">
             {nodes.map(node => {

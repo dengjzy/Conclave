@@ -7,6 +7,11 @@ export function folderHead(folder: string): Promise<string | null> {
   return gitOrNull(folder, ['rev-parse', 'HEAD'])
 }
 
+export async function folderCommits(folder: string, start: string) {
+  const since = await gitOrNull(folder, ['merge-base', start, 'HEAD'])
+  return since ? commitsSince(folder, since) : []
+}
+
 // A conversation works in the project folder itself, so what it changed is the repo's uncommitted
 // work, which may include the user's own, plus the commits made since it started.
 async function inspect(folder: string, start: string | null): Promise<{ changes: FolderChanges; root: string | null; head: string | null }> {

@@ -3,7 +3,7 @@ import {
   canReuseConversation, ChatPermissionMode, type AgentKind, type ChatReference, type ChatImage,
   type ChatItem, type Conversation
 } from '@conclave/protocol'
-import { openBeside, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
+import { completeConversationDraft, openBeside, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { proposeHandoff } from '../chat-handoff'
 import { agentLabel } from '../labels'
 import { offerDraft } from '../chat-drafts'
@@ -55,18 +55,22 @@ export function deferredStartSupported(): boolean {
 // A conversation core just made, opened on its first message. Created with deferStart, it shows
 // the message at once while the agent starts; an older core started it already. Resolves whether
 // the message is in its hands, so the input it came from knows to clear.
-export async function openWithFirstMessage(created: Conversation, text: string, images: readonly ChatImage[], deferred: boolean, references?: ChatReference[]): Promise<boolean> {
+export async function openWithFirstMessage(created: Conversation, text: string, images: readonly ChatImage[], deferred: boolean, references?: ChatReference[], draftId?: string): Promise<boolean> {
+  const open = () => {
+    useCore.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created } }))
+    if (draftId) completeConversationDraft(draftId, created)
+    else selectConversation(created.id)
+  }
   const { rpc } = useCore.getState()
   if (deferred && rpc) {
     keepInitialMessage(created.id, text, images, references)
-    useCore.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created } }))
-    selectConversation(created.id)
+    open()
     void sendInitialMessage(created.id, rpc)
     return true
   }
   const ids = images.map((image) => image.id)
   const sent = await perform((rpc) => rpc.call('conversations.send', { id: created.id, text, ...(rpc.features.includes('chat-references') ? { references } : {}), ...(ids.length ? { images: ids } : {}) }))
-  selectConversation(created.id)
+  open()
   return sent !== null
 }
 

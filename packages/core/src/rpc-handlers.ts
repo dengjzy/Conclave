@@ -53,6 +53,7 @@ import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { AcpRegistryService } from './acp-registry'
+import { workspaceActivity, workspaceDelivery } from './workspace-observations'
 
 type ConversationMutation = 'conversations.setAdditionalProjects' | 'conversations.rename' |
   'conversations.setPinned' | 'conversations.setArchived' | 'conversations.continue' |
@@ -112,6 +113,7 @@ export function createRpcHandlers(
     if (!projectConfigs) throw new Rejection('project-config-unavailable')
     return projectConfigs
   }
+  const terminalOpens = new Map<string, number>()
   conversations.setGitGuard((dirs) => git.guardAgent(dirs))
   conversations.setGitPreparation((dirs, run) => git.withRepositories(dirs, run))
   worktrees.setGitRemoval((dirs, run) => git.withRepositoryLock(dirs, run))
@@ -209,6 +211,7 @@ export function createRpcHandlers(
     return result
   }
   const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
+    'workspace-activity': Boolean(workflowServices),
     'workflow-runs-v2': Boolean(workflowServices),
     'node-connection-test': Boolean(workflowServices),
     'core-node-federation': Boolean(federation),
@@ -237,7 +240,17 @@ export function createRpcHandlers(
       return federation?.describe(node) ?? node
     },
     'nodes.testConnection': inspect,
-    'nodes.inspect': inspect,
+    'nodes.inspect': async (params) => {
+      const node = await inspect(params)
+      if (node.transport.kind !== 'local') return node
+      const [runtime, checked] = await Promise.all([
+        checkNodeHealth(sessions), environment.check(false).catch(() => null)
+      ])
+      return { ...node, core: {
+        ...runtime, serverVersion: packageJson.version, protocolVersion: PROTOCOL_VERSION,
+        compatible: true, environment: checked, modelProviders: modelProviders?.list() ?? []
+      } }
+    },
     'nodes.save': ({ token, ...node }) => federation
       ? federation.save(node, token)
       : v2().edit('node', () => v2().mesh.save(node)),
@@ -282,6 +295,7 @@ export function createRpcHandlers(
     'workbenchesV2.list': () => v2().catalog.spaces(),
     'workbenchesV2.save': input => v2().edit('space', () => v2().catalog.saveSpace(input)),
     'workbenchesV2.delete': ({ id }) => {
+      if (terminalOpens.has(id)) throw new Rejection('space-in-use')
       v2().remove('space', id)
       return OK
     },
@@ -305,6 +319,13 @@ export function createRpcHandlers(
     'runs.cancel': ({ id }) => v2().engine.cancel(id),
     'artifacts.get': ({ id }) => readArtifact(v2().catalog.db, id),
     'artifacts.list': input => v2().catalog.artifacts(input),
+    'workspace.activity': ({ spaceId, countsOnly }, connection) => workspaceActivity(
+      v2().catalog, spaceId, countsOnly ?? false, sessions, environment, conversations.listAll(), terminals.list(),
+      v2().mesh.list().map(node => federation?.describe(node) ?? node), connection.federated ? undefined : federation
+    ),
+    'workspace.delivery': ({ spaceId }, connection) => workspaceDelivery(
+      v2().catalog, conversations, spaceId, connection.federated ? undefined : federation
+    ),
     'peer.messages': ({ runId }) => v2().peers.messages(runId),
     'peer.list': input => v2().peers.list(input),
     'peer.send': input => v2().peers.send(input),
@@ -723,14 +744,25 @@ export function createRpcHandlers(
     'ports.stop': async (ref) => { await ports.stop(ref); return OK },
     'terminals.list': (scope, connection) => {
       if (scope.nodeId && scope.nodeId !== 'local') target(scope, connection)
-      const local = !scope.nodeId || scope.nodeId === 'local' ? terminals.list() : []
+      const local = !scope.nodeId || scope.nodeId === 'local'
+        ? terminals.list().filter(terminal => !scope.spaceId || !terminal.spaceId || terminal.spaceId === scope.spaceId)
+        : []
       return scope.nodeId === 'local' || connection.federated ? local : [...local, ...(federation?.terminals(scope) ?? [])]
     },
     'terminals.open': async ({ cwd, colorPrompt, nodeId, spaceId }, connection) => {
       const node = target({ nodeId, spaceId }, connection)
-      if (!node || !federation) return terminals.open(cwd, colorPrompt)
-      const terminal = await federation.onNode(node, 'terminals.open', { cwd, colorPrompt })
-      return federation.saveTerminal(node.id, spaceId, terminal)
+      if (spaceId && workflowServices) workflowServices.catalog.requireSpace(spaceId)
+      const owner = spaceId ?? DEFAULT_SPACE_ID
+      terminalOpens.set(owner, (terminalOpens.get(owner) ?? 0) + 1)
+      try {
+        if (!node || !federation) return await terminals.open(cwd, colorPrompt, owner)
+        const terminal = await federation.onNode(node, 'terminals.open', { cwd, colorPrompt })
+        return federation.saveTerminal(node.id, owner, terminal)
+      } finally {
+        const count = terminalOpens.get(owner) ?? 0
+        if (count > 1) terminalOpens.set(owner, count - 1)
+        else terminalOpens.delete(owner)
+      }
     },
     'terminals.run': ({ conversationId, command, cwd }) => {
       if (conversations.get(conversationId).workspaceReadOnly) throw new Rejection('read-only-workspace')

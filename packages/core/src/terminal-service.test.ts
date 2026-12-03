@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Terminal } from '@conclave/protocol'
 import type { DaemonMethod, DaemonParams, DaemonResult } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
-import { CoreDatabase } from './core-database'
+import { CoreDatabase, migrateCoreDatabase } from './core-database'
 import { commandShell, plainOutput, TerminalService, userShell } from './terminal-service'
 
 type Handlers = { [M in DaemonMethod]: (params: DaemonParams<M>) => DaemonResult<M> }
@@ -94,6 +95,31 @@ describe('TerminalService', () => {
     const restarted = new TerminalService(database, daemon, () => {})
     expect(restarted.list()).toHaveLength(1)
     restarted.close()
+  })
+
+  it('persists the space of new shells and assigns legacy shells to the default space', async () => {
+    const oldDatabase = path.join(root, 'v74.db')
+    const old = new DatabaseSync(oldDatabase)
+    migrateCoreDatabase(old, 74)
+    old.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('c3c501e0-11a9-4983-9c08-b868d4605179', 'legacy', root, 'Old terminal', 1)
+    old.close()
+
+    const migrated = new CoreDatabase(oldDatabase)
+    const terminalStore = new TerminalService(oldDatabase, daemon, () => {})
+    const fresh = await terminalStore.open(root, false, 'secondary')
+    terminalStore.close()
+    migrated.close()
+
+    const restarted = new TerminalService(oldDatabase, daemon, () => {})
+    try {
+      expect(restarted.list().map(({ sessionId, spaceId }) => ({ sessionId, spaceId }))).toEqual([
+        { sessionId: 'legacy', spaceId: 'default' },
+        { sessionId: fresh.sessionId, spaceId: 'secondary' }
+      ])
+    } finally {
+      restarted.close()
+    }
   })
 
   it('drops a terminal when it is closed, when its shell exits, or when the daemon lost it', async () => {

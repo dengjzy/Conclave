@@ -51,7 +51,7 @@ Run both browser journeys with local Playwright Chromium. Each starts and stops 
 /usr/bin/python3 .agents/skills/verify-conclave/scripts/workspace-shell.py --out /tmp/conclave-shell-evidence
 ```
 
-On a new profile the Matter board opens in the default space. The locale follows the browser and the saved language preference.
+On a new profile the global Overview opens in the default space. The locale follows the browser and the saved language preference.
 
 ## Core federation
 

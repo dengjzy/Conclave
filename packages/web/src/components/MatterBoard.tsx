@@ -32,7 +32,8 @@ export function SpaceFormDialog({ title, close, children }: { title: string; clo
 
 export function NewMatterDialog() {
   const { space } = useActiveSpace()
-  const [title, setTitle] = useState('')
+  const suggestedTitle = useCore(s => s.matterDraftTitle)
+  const [title, setTitle] = useState(suggestedTitle)
   const [body, setBody] = useState('')
   const [stage, setStage] = useState(space.stages[0]?.key ?? 'open')
   const [busy, setBusy] = useState(false)

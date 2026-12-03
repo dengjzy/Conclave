@@ -16,6 +16,7 @@ MATTERS = ["Review boot image", "Review interview"]
 CHATS = ["Firmware notes", "Editorial notes"]
 NODES = ["Firmware runner", "mac-studio"]
 SPLIT_CHAT = "Firmware verification"
+DELIVERY_COMMIT = "Record delivery verification"
 
 
 def sandbox(command, *args):
@@ -35,7 +36,7 @@ def space(page, name, preset):
     page.get_by_test_id("space-name").fill(name)
     page.get_by_test_id("space-save").click()
     expect(page.get_by_test_id("space-switcher")).to_contain_text(name)
-    expect(page.get_by_test_id("matter-board")).to_be_visible()
+    board(page)
 
 
 def board(page):
@@ -43,9 +44,16 @@ def board(page):
     expect(page.get_by_test_id("matter-board")).to_be_visible()
 
 
+def open_history(page):
+    page.get_by_test_id("topbar-create").click()
+    page.get_by_test_id("nav-conversations").click()
+    expect(page.locator(".conversation-list")).to_be_visible()
+
+
 def switch(page, name):
     page.get_by_test_id("space-switcher").click()
     page.get_by_role("menuitemradio").filter(has_text=name).click()
+    board(page)
     expect(page.get_by_test_id("matter-board")).to_have_attribute("aria-label", name)
 
 
@@ -94,6 +102,7 @@ def delete_empty_space(page):
 
 
 def create_matter(page, title):
+    page.get_by_test_id("topbar-create").click()
     page.get_by_test_id("board-new-matter").click()
     page.get_by_test_id("matter-title").fill(title)
     page.get_by_test_id("create-matter").click()
@@ -101,8 +110,8 @@ def create_matter(page, title):
 
 
 def create_chat(page, title, project=None):
-    board(page)
-    page.get_by_test_id("conversation-new").click()
+    page.get_by_test_id("topbar-create").click()
+    page.get_by_test_id("topbar-new-conversation").click()
     page.locator(".chat-draft-agent").filter(has_text="Claude").click()
     if project:
         page.locator(".chat-draft-projects .chip-add-button").click()
@@ -155,6 +164,7 @@ def split_conversations(page, evidence):
     expect_pair()
     expect_capsule_clear(page, right.locator(".chat-send-anchor"))
     page.mouse.move(0, 0)
+    expect(page.locator(".conversation-peek")).to_have_count(0)
     page.screenshot(path=evidence / "split-restored.png")
 
     page.set_viewport_size({"width": 390, "height": 720})
@@ -180,15 +190,16 @@ def split_conversations(page, evidence):
     page.get_by_role("menuitemradio").filter(has_text=SPACES[1]).click()
     expect(page.locator('.sidebar[data-drawer="open"]')).to_have_count(0)
     page.set_viewport_size({"width": 1440, "height": 900})
+    board(page)
     expect(page.get_by_test_id("matter-board")).to_have_attribute("aria-label", SPACES[1])
-    page.get_by_test_id("nav-conversations").click()
+    open_history(page)
     expect(page.locator("[data-split-pane]")).to_have_count(0)
     expect(rows.filter(has_text=SPLIT_CHAT)).to_have_count(0)
     expect(rows.filter(has_text=CHATS[0])).to_have_count(0)
     expect(rows.filter(has_text=CHATS[1])).to_be_visible()
 
     switch(page, SPACES[0])
-    page.get_by_test_id("nav-conversations").click()
+    open_history(page)
     rows.filter(has_text=SPLIT_CHAT).click()
     expect_pair()
     right.get_by_role("button", name="关闭这一列", exact=True).click()
@@ -228,7 +239,7 @@ def utilities(page, project, evidence):
         page.wait_for_timeout(50)
     assert proof.read_text().strip() == "CONCLAVE_UI_OK"
     page.reload(wait_until="networkidle")
-    page.get_by_test_id("nav-conversations").click()
+    open_history(page)
     page.locator(".conversation-list .conversation-row").filter(has_text=CHATS[0]).click()
     if not page.locator(".terminal-panel").is_visible():
         page.locator(".statusbar-terminal").click()
@@ -239,6 +250,21 @@ def utilities(page, project, evidence):
     page.locator(".statusbar-ports").click()
     page.locator(".statusbar-terminal").click()
     expect(page.locator(".terminal-panel")).to_have_count(0)
+
+
+def verify_delivery_commit(page, project, evidence):
+    subprocess.run(["git", "-C", project, "commit", "--allow-empty", "-m", DELIVERY_COMMIT], check=True, capture_output=True)
+    sha = subprocess.check_output(["git", "-C", project, "rev-parse", "--short", "HEAD"], text=True).strip()
+    page.get_by_test_id("nav-delivery").click()
+    delivery = page.get_by_test_id("delivery")
+    row = delivery.get_by_test_id(f"delivery-commit-{sha}")
+    expect(row).to_contain_text(DELIVERY_COMMIT)
+    page.screenshot(path=evidence / "delivery-commit.png")
+    row.get_by_test_id("delivery-source").click()
+    expect(page.locator(".conversation-view .conversation-title")).to_have_text(CHATS[0])
+    inspector = page.locator(".conversation-header .toolbar").get_by_role("button", name="检查器", exact=True)
+    expect(inspector).to_have_attribute("aria-pressed", "true")
+    inspector.click()
 
 
 def drawer(page, tab):
@@ -368,7 +394,7 @@ def peer_conversations(page, info, evidence):
     chat = page.locator(".embedded-chat")
     expect(chat.get_by_text("received", exact=True).first).to_be_visible()
     page.screenshot(path=evidence / "peer-chat.png")
-    page.get_by_test_id("nav-conversations").click()
+    open_history(page)
     expect(page.locator(".conversation-list .conversation-row")).to_have_count(1)
     expect(page.locator(".conversation-list")).to_contain_text(CHATS[1])
 
@@ -439,7 +465,7 @@ def isolated(page, number):
     board_panel = page.get_by_test_id("matter-board")
     expect(board_panel).to_contain_text(MATTERS[number])
     expect(board_panel).not_to_contain_text(MATTERS[other])
-    page.get_by_test_id("nav-conversations").click()
+    open_history(page)
     conversations = page.locator(".conversation-list")
     expect(conversations).to_contain_text(CHATS[number])
     expect(conversations).not_to_contain_text(CHATS[other])
@@ -489,7 +515,7 @@ def drive(info, evidence, errors):
         page.on("response", lambda res: errors["http"].append([res.status, res.url]) if res.status >= 400 else None)
         try:
             page.goto(info["url"], wait_until="networkidle")
-            expect(page.get_by_test_id("matter-board")).to_be_visible()
+            expect(page.get_by_test_id("overview")).to_be_visible()
             page.screenshot(path=evidence / "home.png")
             segment = page.locator(".usage-segment").filter(has=page.get_by_role("img", name="Claude Code", exact=True))
             segment.click()
@@ -509,6 +535,7 @@ def drive(info, evidence, errors):
                 create_chat(page, CHATS[i], info["sampleRepo"] if i == 0 else None)
                 if i == 0:
                     utilities(page, info["sampleRepo"], evidence)
+                    verify_delivery_commit(page, info["sampleRepo"], evidence)
                 add_catalog(page, i, info)
             delete_empty_space(page)
             split_conversations(page, evidence)
@@ -577,7 +604,7 @@ def drive(info, evidence, errors):
 
 def readback(evidence):
     snapshot = json.loads((evidence / "db-and-git-snapshot.json").read_text())
-    assert snapshot["database"]["version"] == 74
+    assert snapshot["database"]["version"] == 75
     tables = snapshot["database"]["tables"]
     def rows(name):
         return tables[name]["rows"]
@@ -648,7 +675,7 @@ def readback(evidence):
     assert len([s for s in rows("step_runs") if s["run_id"] == peer_run["id"] and s["conversation_id"]]) == 2
     assert "_legacy_tasks" in tables and "tasks" not in tables and "scheduled_runs" in tables
     terminal, = rows("terminals")
-    assert terminal["cwd"].endswith("sample-repo")
+    assert terminal["cwd"].endswith("sample-repo") and terminal["space_id"] == edited["id"]
     sessions = snapshot["daemonSessions"]
     assert sessions["ok"] and any(s["sessionId"] == terminal["session_id"] for s in sessions["sessions"])
     git = snapshot["gitWorktrees"]

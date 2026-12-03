@@ -1,47 +1,37 @@
-import { useMemo } from 'react'
-import { conversationHistory } from '../conversation-history'
+import { useState } from 'react'
 import {
-  openWorkspaceDrawer, setFileQuickOpen, setNewMatterOpen, setSection, setSettingsOpen,
-  useActiveSpace, useCore, type Section
+  openConversationDraft, openWorkspaceDrawer, setFileQuickOpen, setNewMatterOpen, setSection,
+  useActiveSpace, useCore
 } from '../core-store'
 import { t } from '../i18n'
-import { spaceNodes, visibleMatters } from '../matter-board'
+import { usePreferences } from '../preferences'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
-import { filterConversationsForSpace } from '../workbench-filter'
+import type { GlobalPage } from '../workspace-tabs'
 import { GearIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
+import { Popover } from './Popover'
 import { ConversationSidebarToggle } from './WindowBrand'
 import { WorkbenchSwitcher } from './WorkbenchSwitcher'
 
+export const GLOBAL_PAGES: readonly GlobalPage[] = ['overview', 'matters', 'nodes', 'delivery']
+
+export function globalPageLabel(page: GlobalPage): string { return t(`Shell.${page}`) }
+
 function WorkspaceNavigation() {
-  const { space } = useActiveSpace()
-  const section = useCore((s) => s.section)
-  const settingsOpen = useCore((s) => s.settingsOpen)
-  const matters = useCore((s) => s.matters)
-  const conversations = useCore((s) => s.conversations)
-  const nodes = spaceNodes(useCore((s) => s.nodes), space.id)
-  const freeCount = useMemo(
-    () => conversationHistory(filterConversationsForSpace(conversations, space.id)).filter((row) => row.value.archivedAt == null).length,
-    [conversations, space.id]
-  )
-  const items: { section: Section; label: string; count: number | string }[] = [
-    { section: 'matters', label: t('Matter.matters'), count: visibleMatters(matters, space.id).length },
-    { section: 'conversations', label: t('TopBar.conversations'), count: freeCount },
-    { section: 'nodes', label: t('Nodes.hub'), count: `${nodes.filter((node) => node.status === 'online').length}/${nodes.length}` }
-  ]
+  const spaceId = usePreferences(s => s.activeSpaceId)
+  const page = usePreferences(s => s.workspaceTabs[spaceId]?.page ?? 'overview')
+  const settingsOpen = useCore(s => s.settingsOpen)
   return (
     <nav className="workspace-nav" aria-label={t('TopBar.navigation')}>
-      {items.map((item) => (
+      {GLOBAL_PAGES.map(pageId => (
         <button
-          key={item.section}
+          key={pageId}
           type="button"
-          data-testid={`nav-${item.section}`}
+          data-testid={`nav-${pageId}`}
           data-sidebar-destination
-          aria-current={section === item.section && !settingsOpen ? 'page' : undefined}
-          onClick={() => setSection(item.section)}
-        >
-          {item.label}<span className="workspace-nav-count">{item.count}</span>
-        </button>
+          aria-current={page === pageId && !settingsOpen ? 'page' : undefined}
+          onClick={() => setSection(pageId)}
+        >{globalPageLabel(pageId)}</button>
       ))}
     </nav>
   )
@@ -55,17 +45,38 @@ export function MobileDrawerNav() {
         <WorkbenchSwitcher />
       </div>
       <WorkspaceNavigation />
-      <button type="button" data-sidebar-destination className="button ghost" onClick={() => setSettingsOpen(true)}>
-        <GearIcon />{t('StatusBar.settings')}
+      <button type="button" data-testid="nav-conversations" data-sidebar-destination className="button ghost" onClick={() => setSection('conversations')}>
+        {t('TopBar.conversations')}
       </button>
+      <button type="button" data-sidebar-destination className="button ghost" onClick={() => openWorkspaceDrawer('workflow')}>
+        <GearIcon />{t('Shell.assembly')}
+      </button>
+    </div>
+  )
+}
+
+function CreateMenu() {
+  const [open, setOpen] = useState(false)
+  const close = () => setOpen(false)
+  return (
+    <div className="menu-anchor">
+      <button type="button" className="button topbar-new" data-testid="topbar-create" aria-label={t('Shell.create')}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <PlusIcon /><span>{t('Shell.create')}</span>
+      </button>
+      {open && <Popover label={t('Shell.create')} align="end" onClose={close}>
+        <button type="button" className="menu-item" data-testid="board-new-matter" onClick={() => { close(); setNewMatterOpen(true) }}>{t('Matter.new')}</button>
+        <button type="button" className="menu-item" data-testid="topbar-new-conversation" onClick={() => { close(); openConversationDraft() }}>{t('ConversationDraft.newConversation')}</button>
+        <button type="button" className="menu-item" data-testid="nav-conversations" onClick={() => { close(); setSection('conversations') }}>{t('TopBar.conversations')}</button>
+      </Popover>}
     </div>
   )
 }
 
 export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; onToggleDrawer: () => void }) {
   const { space } = useActiveSpace()
-  const section = useCore((s) => s.section)
-  const settingsOpen = useCore((s) => s.settingsOpen)
+  const section = useCore(s => s.section)
+  const settingsOpen = useCore(s => s.settingsOpen)
   return (
     <header className="topbar">
       <div className="topbar-space">
@@ -73,32 +84,21 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
         <button type="button" className="icon-button mobile-nav-bar" aria-label={t('MobileNav.menu')} aria-expanded={drawerOpen} onClick={onToggleDrawer}>
           <SidebarIcon />
         </button>
-        {drawerOpen ? <strong className="topbar-space-name">{space.name}</strong> : <WorkbenchSwitcher />}
+        {!drawerOpen && <WorkspaceNavigation />}
         {section === 'conversations' && !settingsOpen && <ConversationSidebarToggle />}
       </div>
-      {!drawerOpen && <WorkspaceNavigation />}
+      <button type="button" className="button topbar-search" aria-label={t('Shell.command')}
+        onClick={() => setFileQuickOpen(true, true)}>
+        <SearchIcon /><span>{t('Shell.commandHint')}</span><kbd>{PRIMARY_KEY_LABEL}K</kbd>
+      </button>
       <div className="topbar-actions">
         <div className="topbar-node"><NodeQuickSwitcher /></div>
-        <button
-          type="button"
-          className="button topbar-search"
-          aria-label={t('chatTools.search')}
-          title={`${t('chatTools.search')} (${PRIMARY_KEY_LABEL}K)`}
-          onClick={() => setFileQuickOpen(true)}
-        >
-          <SearchIcon /><span>{t('chatTools.search')}</span><kbd>{PRIMARY_KEY_LABEL}K</kbd>
-        </button>
-        <button className="button primary topbar-new" type="button" data-testid="board-new-matter" aria-label={t('Matter.new')} onClick={() => setNewMatterOpen(true)}>
-          <PlusIcon /><span>{t('Matter.new')}</span>
-        </button>
-        <button
-          type="button"
-          className="icon-button topbar-config" data-testid="open-workspace-drawer"
-          title={t('TopBar.configure')}
-          aria-label={t('TopBar.configure')}
-          onClick={() => openWorkspaceDrawer('workflow')}
-        >
-          <GearIcon />
+        {drawerOpen ? <strong className="topbar-space-name">{space.name}</strong> : <WorkbenchSwitcher />}
+        {!drawerOpen && <CreateMenu />}
+        <button type="button" className="button topbar-config" data-testid="open-workspace-drawer"
+          title={t('TopBar.configure')} aria-label={t('TopBar.configure')}
+          onClick={() => openWorkspaceDrawer('workflow')}>
+          <GearIcon /><span>{t('Shell.assembly')}</span>
         </button>
       </div>
     </header>

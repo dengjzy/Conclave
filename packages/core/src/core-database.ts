@@ -484,7 +484,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 74): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 75): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -524,6 +524,10 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 74): void {
     );
     CREATE INDEX IF NOT EXISTS federated_pty_sessions ON federated_routes (node_id, json_extract(state_json, '$.sessionId')) WHERE kind='terminal';
     PRAGMA user_version = 74`)
+    if (target >= 75 && version < 75) db.exec(`ALTER TABLE terminals ADD COLUMN space_id TEXT;
+    UPDATE terminals SET space_id=COALESCE((SELECT space_id FROM conversations WHERE id=terminals.conversation_id), 'default')
+      WHERE conversation_id IS NOT NULL OR command IS NULL;
+    PRAGMA user_version = 75`)
   })
 }
 

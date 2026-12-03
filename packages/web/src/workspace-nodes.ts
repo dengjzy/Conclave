@@ -76,19 +76,19 @@ export function useNodeProviders(nodeId?: string) {
 
 const emptyProviders: ModelProvider[] = []
 
-export function useNodeInspection(nodeId?: string) {
+export function useNodeInspection(nodeId?: string, includeLocal = false) {
   const rpc = useCore(s => s.rpc)
   const status = useCore(s => s.nodes.find(node => node.id === nodeId)?.status)
   const [result, setResult] = useState<RpcResult<'nodes.inspect'>>()
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision(current => current + 1), [])
   useEffect(() => {
-    if (!rpc?.features.includes('core-node-federation') || !nodeId || nodeId === 'local') return
+    if (!rpc?.features.includes('node-connection-test') || !nodeId || (nodeId === 'local' && !includeLocal)) return
     let live = true
     void rpc.call('nodes.inspect', { id: nodeId }).then(inspected => {
       if (live) setResult(inspected)
     }).catch(() => {})
     return () => { live = false }
-  }, [rpc, nodeId, status, revision])
+  }, [rpc, nodeId, status, revision, includeLocal])
   return { inspection: result?.id === nodeId ? result : undefined, refresh }
 }

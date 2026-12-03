@@ -1,7 +1,7 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { AGENT_KINDS, agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
-import { closeConversationDraft, perform, selectConversation, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
+import { closeConversationDraft, completeConversationDraft, perform, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
@@ -68,7 +68,7 @@ export function ConversationDraft() {
   const installed = remote && remoteEnvironment ? AGENT_KINDS.filter(kind => remoteEnvironment.checks.some(check => check.tool === kind && check.status !== 'missing')) : remote ? AGENT_KINDS : localAgents
   const recommendation = useRecommendation(localAgents)
   const initial = from?.configuration
-  const composerId = from?.key ?? `new-conversation:${space.id}`
+  const composerId = useCore(s => s.conversationDraftKey)
   const defaultAgentKind = initial?.agent ?? space.defaultAgent ?? defaultAgent(Object.values(useCore.getState().conversations).filter(item => (item.spaceId ?? 'default') === space.id))
   const [pickedAgent, setAgent] = useState<AgentKind | null>(() => target?.agent ?? defaultAgentKind ?? null)
   const agent = remote && (!pickedAgent || !installed.includes(pickedAgent)) ? installed[0] ?? null : pickedAgent
@@ -238,7 +238,7 @@ export function ConversationDraft() {
       if (!run) return false
       saveComposerDraft(composerId, EMPTY_DRAFT)
       useCore.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created } }))
-      selectConversation(created.id)
+      completeConversationDraft(composerId, created)
       return true
     } finally {
       setBusy(false)
@@ -260,7 +260,7 @@ export function ConversationDraft() {
     setBusy(true)
     const created = await create()
     if (created) {
-      if (await openWithFirstMessage(created, written.trim(), imagesSupported ? attached.images : [], deferStart, messageReferences(writtenMessage, written.trim()))) saveComposerDraft(composerId, EMPTY_DRAFT)
+      if (await openWithFirstMessage(created, written.trim(), imagesSupported ? attached.images : [], deferStart, messageReferences(writtenMessage, written.trim()), composerId)) saveComposerDraft(composerId, EMPTY_DRAFT)
       return
     }
     setBusy(false)

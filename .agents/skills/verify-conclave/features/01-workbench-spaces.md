@@ -1,10 +1,10 @@
 # 01 · Workbench spaces
 
-Open the top-bar workbench switcher and create two spaces with different presets. Open **Configure current workbench** in the switcher to edit the first space’s name, stage order, stage semantics and custom fields in **Stages & fields**. Save, reload and verify both the board column and the reopened form. Check that deleting a disposable space asks for confirmation, supports cancellation, and returns to the default space after confirmation.
+A new profile opens **Overview**. Use the four global destinations in the top bar or the mobile menu. Open the top-bar workbench switcher and create two spaces with different presets. Open **Configure current workbench** in the switcher to edit the first space’s name, stage order, stage semantics and custom fields in **Stages & fields**. Save, reload and verify both the board column and the reopened form. Check that deleting a disposable space asks for confirmation, supports cancellation, and returns to the default space after confirmation.
 
-Use **Matters**, **Free conversations** and **Nodes & runs** to check the active space’s records. The node switcher lists only admitted nodes. Open its configuration action, check the space’s workflows, triggers and database resource, then switch spaces and repeat after F5. Alt+1–9 also switches spaces.
+Use **Inbox & matters**, **Conversations** in the create menu and **Nodes & sessions** to check the active space’s records. The node switcher lists only admitted nodes. Open its configuration action, check the space’s workflows, triggers and database resource, then switch spaces and repeat after F5. Alt+1–9 also switches spaces.
 
-In **Free conversations**, open a second chat through the list’s right-split action. Check both titles, transcripts, order and focused pane after F5. At 390×720, use the menu to switch spaces, verify isolation and return to the saved pair. Closing one pane restores a single chat. The send control clears the tool capsule in both layouts.
+In **Conversations**, open a second chat through the list’s right-split action. Check both titles, transcripts, order and focused pane after F5. At 390×720, use the menu to switch spaces, verify isolation and return to the saved pair. Closing one pane restores a single chat. Create two work tabs, type different drafts and reload to check order, text and the selected tab. Return to a global page without closing either draft. Change spaces and check each space restores its own page and tabs. The send control clears the tool capsule in both layouts.
 
 Run the following commands after building the client.
 

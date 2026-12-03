@@ -1,5 +1,5 @@
 import type { UtilityPanelKind } from './utility-panel-order'
-import { conversationDraftVisible, focusSplitPane, openNewConversationDraft, selectMatter, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
+import { conversationDraftVisible, focusSplitPane, openNewConversationDraft, openTerminalTab, resumeTerminalTab, setSection, setFileQuickOpen, setNewMatterOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
 import { MatterBoard, NewMatterDialog } from './components/MatterBoard'
 import { MatterDetail } from './components/MatterDetail'
 import './matter-workspace.css'
@@ -13,7 +13,7 @@ import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
 import { ConversationSplit } from './components/ConversationSplit'
 import { ConversationDrafts } from './components/ConversationDrafts'
-import { StatusBar } from './components/StatusBar'
+import { CallDock } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { FileQuickOpen } from './components/FileQuickOpen'
@@ -24,6 +24,10 @@ import { WorkspaceDrawer } from './components/WorkspaceDrawer'
 import { WorkbenchDialog } from './components/WorkbenchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
+import { TabBar } from './components/TabBar'
+import { WorkspaceTerminal } from './components/TerminalPanel'
+import { OverviewView } from './components/OverviewView'
+import { DeliveryView } from './components/DeliveryView'
 
 function inTerminal(event: KeyboardEvent): boolean {
   return event.target instanceof Element && event.target.closest('.xterm') !== null
@@ -45,6 +49,8 @@ export function App() {
   const splitPanes = useSplitPanes()
   const showingDraft = useCore(conversationDraftVisible)
   const selectedId = useCore(s => s.selectedMatterId)
+  const terminalWorkTabId = useCore(s => s.terminalWorkTabId)
+  const activeTerminalId = useCore(s => s.activeTerminalId)
   const error = useCore((s) => s.error)
   const newMatterOpen = useCore(s => s.newMatterOpen)
   const workbenchDialogOpen = useCore((s) => s.workbenchDialogOpen)
@@ -59,7 +65,8 @@ export function App() {
   const fileQuickOpen = useCore((s) => s.fileQuickOpen)
   const utilityPanelOrder = useCore((s) => s.utilityPanelOrder)
   const sidebarHidden = usePreferences((s) => s.sidebarHidden)
-  const maximizedUtility: UtilityPanelKind | undefined = terminalPanelOpen && terminalMaximized
+  const terminalDockVisible = terminalPanelOpen && (section !== 'terminal' || terminalWorkTabId !== activeTerminalId || settingsOpen)
+  const maximizedUtility: UtilityPanelKind | undefined = terminalDockVisible && terminalMaximized
     ? 'terminal'
     : portsPanelOpen && portsMaximized
       ? 'ports'
@@ -94,7 +101,7 @@ export function App() {
       if (isPrimaryK) {
         event.preventDefault()
         event.stopPropagation()
-        if (!useCore.getState().settingsOpen) setFileQuickOpen(true)
+        setFileQuickOpen(true, true)
         return
       }
 
@@ -122,7 +129,8 @@ export function App() {
       } else if (event.key === 'Escape' && useCore.getState().settingsOpen && !useCore.getState().newMatterOpen) {
         setSettingsOpen(false)
       } else if (event.key === 'Escape' && useCore.getState().section === 'matters' && useCore.getState().selectedMatterId && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], .xterm, [role="menu"]'))) {
-        selectMatter(null)
+        const prefs = usePreferences.getState()
+        setSection(prefs.workspaceTabs[prefs.activeSpaceId]?.page ?? 'overview')
       }
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
@@ -162,6 +170,7 @@ export function App() {
   return (
     <div className="app">
       <TopBar drawerOpen={mobileDrawerOpen} onToggleDrawer={() => setMobileDrawerOpen(open => !open)} />
+      <TabBar />
       {mobileDrawerOpen && (
         <div className="mobile-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)} aria-hidden="true" />
       )}
@@ -175,7 +184,10 @@ export function App() {
         {settingsOpen ? <SettingsPage /> :
           section === 'matters' ? (
             selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <MatterBoard key={activeSpaceId} />
-          ) : section === 'nodes' ? <NodesHubView key={activeSpaceId} /> :
+          ) : section === 'overview' ? <OverviewView key={activeSpaceId} onOpenTerminal={(nodeId, cwd) => void openTerminalTab(nodeId, cwd)} onResumeTerminal={resumeTerminalTab} /> :
+          section === 'delivery' ? <DeliveryView key={activeSpaceId} /> :
+          section === 'nodes' ? <NodesHubView key={activeSpaceId} /> :
+          section === 'terminal' && terminalWorkTabId ? <WorkspaceTerminal id={terminalWorkTabId} /> :
           showingDraft ? <ConversationDrafts /> :
           selectedConversationId ? (
             splitPanes ? <ConversationSplit panes={splitPanes} active={selectedConversationId} /> :
@@ -185,15 +197,15 @@ export function App() {
               <button className="button" onClick={() => openNewConversationDraft()}>{t('ConversationDraft.newConversation')}</button>
             </div>
           )}
-        {(portsPanelOpen || terminalPanelOpen || filesPanelOpen) && (
+        {(portsPanelOpen || terminalDockVisible || filesPanelOpen) && (
           <UtilityPanelDock
-            open={{ terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen }}
+            open={{ terminal: terminalDockVisible, ports: portsPanelOpen, files: filesPanelOpen }}
             maximized={maximizedUtility}
             order={utilityPanelOrder}
           />
         )}
       </main>
-      <StatusBar />
+      <CallDock />
       {fileQuickOpen && <FileQuickOpen />}
       {workspaceDrawerOpen && <WorkspaceDrawer key={activeSpaceId} />}
       {workbenchDialogOpen && <WorkbenchDialog />}

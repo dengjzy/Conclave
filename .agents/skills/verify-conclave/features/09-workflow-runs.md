@@ -1,6 +1,6 @@
 # 09 · 工作流执行与节点恢复
 
-Web 与 MCP 经 v19 WebSocket RPC 访问运行记录，握手声明 `workflow-runs-v2`。
+Web 与 MCP 经 v19 WebSocket RPC 访问运行记录，握手声明 `workflow-runs-v2`。Web 总览和节点的活动页显示当前空间的待处理 Run，可直接批准 Gate。交付页读取 `workspace.delivery`，从产物和提交跳回来源。
 
 1. 在同一空间用 `matters.save`、`workflows.save`、`runs.start` 发起执行。重复 requestId 应返回原 Run。通过 `runs.steps`、`runs.worktrees`、`artifacts.list` 查看各通道历史和产物。
 2. build 发布具名产物后在 `runs.approve` 批准 Gate。台架只能接收对应摘要的不可变副本。Worker 丢回执时重启 core，检查同一次接单、独占租约和下游报告。

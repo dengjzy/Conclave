@@ -27,6 +27,7 @@ export function WorkbenchSwitcher() {
   return (
     <div className="menu-anchor workbench-switcher">
       <button className="workbench-switcher-trigger" type="button" data-testid="space-switcher" aria-haspopup="dialog" aria-expanded={open} aria-label={t('Workbench.switcherLabel')} onClick={() => setOpen(!open)}>
+        <span className="workbench-switcher-label">{t('Shell.space')}</span>
         <strong title={space.name}>{space.name}</strong>
         <ChevronDownIcon />
       </button>
