@@ -22,6 +22,12 @@ def open_history(page):
     expect(page.locator(".conversation-list")).to_be_visible()
 
 
+def expand_session_folder(folder):
+    if folder.get_attribute("open") is None:
+        folder.locator("summary").click()
+    expect(folder).to_have_js_property("open", True)
+
+
 def append_external_turn(config):
     path = Path(config["externalTranscript"])
     updated_at = datetime.now(timezone.utc) + timedelta(seconds=3)
@@ -99,12 +105,12 @@ def drive(page, config, evidence, terminal_output):
     expect(missing).to_have_count(0)
     search.clear()
     expect(missing).to_be_visible()
-    if missing.get_attribute("open") is None:
-        missing.locator("summary").click()
+    expand_session_folder(missing)
     page.screenshot(path=evidence / "directory-groups.png")
     missing.get_by_test_id("project-session-preview").click()
     expect(page.get_by_role("dialog", name="External project without a directory")).to_be_visible()
     page.keyboard.press("Escape")
+    expand_session_folder(folder)
     import_button = folder.get_by_test_id("project-session-open")
     expect(import_button).to_have_text("导入并打开")
     import_button.click()
@@ -118,6 +124,7 @@ def drive(page, config, evidence, terminal_output):
     remote.click()
     if not projects.is_visible():
         page.get_by_test_id("project-sessions-tab").click()
+    expand_session_folder(folder)
     expect(import_button).to_have_text("同步并打开")
     import_button.click()
     expect(page.locator(".chat-view").get_by_text(config["externalSession"]["update"], exact=True)).to_be_visible()
