@@ -102,7 +102,7 @@ Web 保存和同空间的 Conclave MCP 共创工具共用 Core 写入路径，`e
 
 `WorkflowCatalog` 持久化空间、Matter、Resource 和工作流定义。`runs.start` 按请求 ID 去重，保存不可变的工作流快照。RunEngine 调度 agent、parallel、exec 和 gate 步骤。每次尝试独立保存 StepRun、执行节点、租约、会话和具名输出。审批保存输入摘要，后续执行使用同一版本。Peer Bus 经 MCP 在步骤之间投递消息。前端收到 `runs.changed` 后按 Run 读取最新步骤与投递状态。
 
-顶栏装配、工作台切换菜单、看板和节点菜单打开当前空间的 `WorkspaceDrawer`。工作流与节点页可编辑并行分支的节点和 Agent、Peer Bus、Gate 与触发器。阶段与字段页和新建工作台向导共享表单。支持 `workbench-stage-semantics` 的 core 会保存阶段的可选 `semantic`（pending、running、review、done、custom）。支持 `workflow-completion-stage` 的 core 识别工作流的可选 `onSuccessStage`，运行成功后按执行快照将事项移入该阶段。旧工作流和旧空间的可选字段可以缺省。
+顶栏的「装配」齿轮打开五类全局配置。相邻的空间配置按钮、工作台切换菜单、看板和节点菜单打开当前空间的 `WorkspaceDrawer`。工作流与节点页可编辑并行分支的节点和 Agent、Peer Bus、Gate 与触发器。阶段与字段页和新建工作台向导共享表单。支持 `workbench-stage-semantics` 的 core 会保存阶段的可选 `semantic`（pending、running、review、done、custom）。支持 `workflow-completion-stage` 的 core 识别工作流的可选 `onSuccessStage`，运行成功后按执行快照将事项移入该阶段。旧工作流和旧空间的可选字段可以缺省。
 
 资源与数据库页管理本空间的目录、数据库 URI、节点、MCP 服务与只读规则。手动、定时与文件监听触发器使用同一运行引擎。Call Dock 的齿轮、Ctrl+, 和抽屉的全局偏好入口打开全局设置。Agent、账号、模型商、MCP、Skills、插件、权限、并发、会话命令与导入、外观和调试都在全局配置。用量预测、社区重置公告和预约由用量与排程服务负责。
 

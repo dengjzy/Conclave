@@ -4,6 +4,8 @@ A new browser profile opens **Overview**. Use the global commands to jump to a n
 
 Switch to a second space. Confirm the live count covers both spaces while activity rows and delivery records follow the active space. Open **Delivery** and follow a workflow artifact to its matter. Make a real Git commit in a conversation’s repository and follow that delivery record to the conversation.
 
+In the receipts center, preview a target’s selected material and confirm delivery. Follow the receipt back to its source matter. The [live workspace and receipts journey](13-workspace-tools-delivery.md) also checks independent targets, retry deduplication, inbound echoes and manual publication receipts.
+
 Run the browser and wire checks after building.
 
 ```sh
