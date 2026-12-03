@@ -1,3 +1,4 @@
+import { assemblyRpcMethods } from './assembly'
 import { peerRpcMethods } from './peer-rpc'
 import { workflowNotifications, workflowRpcMethods } from './workflow-rpc'
 import { z } from 'zod'
@@ -37,6 +38,7 @@ import { AgentAccount, AgentAccountId, AgentAccounts } from './agent-account'
 import { ExternalSession, ExternalSessionRef } from './session-import'
 import { AgentSmokeTestResult } from './agent-smoke-test'
 import { workspaceRpcMethods } from './workspace-rpc'
+import { toolkitRpcMethods, toolkitNotifications, ToolkitContext, ToolSelection } from './workspace-toolkits'
 import { savedWorkbenchNotifications, savedWorkbenchRpcMethods } from './saved-workbench-rpc'
 
 // Bump only for breaking changes; additive optional fields keep the version.
@@ -68,7 +70,7 @@ export const CORE_FEATURES = [
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
   'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'workspace-activity',
-  'workbench-saved-views'
+  'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation
@@ -82,7 +84,9 @@ const ChatPage = z.object({ items: ChatItemList, before: z.string().nullable() }
 export const rpcMethods = {
   ...workflowRpcMethods,
   ...peerRpcMethods,
+  ...assemblyRpcMethods,
   ...workspaceRpcMethods,
+  ...toolkitRpcMethods,
   ...savedWorkbenchRpcMethods,
   'plugins.recommended': { params: z.object({}), result: z.array(RecommendedPlugin) },
   'plugins.installRecommended': { params: z.object({ id: PluginId }), result: PluginInfo },
@@ -102,7 +106,7 @@ export const rpcMethods = {
   'git.containing': { params: GitTarget.extend({ sha: z.string() }), result: z.array(z.object({ name: z.string(), remote: z.boolean() })) },
   'git.diff': { params: GitTarget.extend({ base: z.string().nullable(), sha: z.string(), file: z.string() }), result: FileDiff },
   'git.compare': { params: GitTarget.extend({ ref: z.string(), direct: z.boolean().default(false) }), result: GitComparison },
-  'git.execute': { params: GitTarget.extend({ action: GitAction }), result: GitResult },
+  'git.execute': { params: GitTarget.extend({ action: GitAction, deliveryMatterId: z.string().uuid().optional() }), result: GitResult },
   // Needs git-push-target.
   'git.outgoing': { params: GitTarget.extend({ remote: z.string().min(1).max(200), name: z.string().min(1).max(500) }), result: GitOutgoing },
   // A message for committing everything the repo holds, written by the target's agent from the diff,
@@ -241,6 +245,8 @@ export const rpcMethods = {
       permissionMode: ChatPermissionMode.optional(),
       deferStart: z.boolean().optional(),
       helperOf: z.string().uuid().optional(),
+      toolkit: ToolkitContext.pick({ tabId: true, recipeId: true }).optional(),
+      toolSelection: ToolSelection.optional(),
       model: z.string().trim().min(1).max(200).optional(),
       effort: z.string().trim().min(1).max(200).optional(),
       agentPreset: z.string().trim().min(1).max(100).optional(),
@@ -400,7 +406,7 @@ export const rpcMethods = {
   'conversations.push': { params: ConversationRef.extend({ project: z.string().min(1) }), result: PushResult },
   // Each project's uncommitted changes and the commits since the conversation started.
   'conversations.changes': { params: ConversationRef, result: z.array(FolderChanges) },
-  'conversations.diff': { params: ConversationRef.extend({ project: z.string().min(1), file: z.string().min(1) }), result: FileDiff },
+  'conversations.diff': { params: ConversationRef.extend({ project: z.string().min(1), file: z.string().min(1), deliveryMatterId: z.string().uuid().optional() }), result: FileDiff },
   'conversations.checkpoints': { params: ConversationRef, result: z.array(TurnCheckpoint) },
   'conversations.diffCheckpoint': { params: ConversationRef.extend({ fromRef: z.string().min(1), toRef: z.string().min(1).optional() }), result: z.object({ diff: z.string() }) },
   'conversations.rollbackCheckpoint': { params: ConversationRef.extend({ checkpointId: z.string().min(1) }), result: z.object({ ok: z.literal(true), checkpoint: TurnCheckpoint }) },
@@ -536,6 +542,7 @@ export const rpcMethods = {
 export const rpcNotifications = {
   ...workflowNotifications,
   ...savedWorkbenchNotifications,
+  ...toolkitNotifications,
   'usage.analyticsChanged': z.object({}),
   'git.changed': z.object({}),
   'system.awakeChanged': z.object({ status: ComputerAwakeStatus }),

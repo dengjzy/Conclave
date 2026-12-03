@@ -1,4 +1,4 @@
-import type { WorkbenchSpaceV2, ChatReference, SkillRef, TurnCheckpoint } from '@conclave/protocol'
+import type { ToolSelection, WorkbenchSpaceV2, ChatReference, SkillRef, TurnCheckpoint } from '@conclave/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import type { CheckpointStore } from './checkpoint-store'
 import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
@@ -643,7 +643,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string | null; spaceId?: string; mcpServers?: readonly string[] | null; readOnly?: boolean; referencePaths?: readonly string[] } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string | null; spaceId?: string; mcpServers?: readonly string[] | null; toolSelection?: ToolSelection; readOnly?: boolean; referencePaths?: readonly string[] } = {},
     id: string = randomUUID()
   ): Promise<Conversation> {
     this.deletion.requireWritable(id)
@@ -668,6 +668,8 @@ export class ConversationService {
       this.store.setSpace(id, currentParent.spaceId ?? 'default', this.resolveAccountFor(currentParent, agent) ?? null)
       this.store.setModelProvider(id, modelProvider)
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort } })
+      const selection = this.store.toolSelection(currentParent.id)
+      if (selection) this.store.setToolSelection(id, selection)
       if (start.mcpServers !== undefined) this.store.setMcpServers(id, start.mcpServers)
       else if (currentParent.mcpServers !== undefined) this.store.setMcpServers(id, currentParent.mcpServers)
       this.changed(this.get(id))
@@ -728,6 +730,7 @@ export class ConversationService {
       this.store.setSpace(id, spaceDefaults?.spaceId ?? start.spaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
     }
     if (effectiveModelProvider) this.store.setModelProvider(id, effectiveModelProvider)
+    if (start.toolSelection) this.store.setToolSelection(id, start.toolSelection)
     if (effectiveMcpServers !== undefined) this.store.setMcpServers(id, effectiveMcpServers)
     if (readOnly) this.store.setWorkspaceReadOnly(id, true)
     if (start.referencePaths?.length) this.store.setReferencePaths(id, start.referencePaths)
@@ -750,6 +753,11 @@ export class ConversationService {
   // directories at launch, so an idle one restarts and goes on from where it was, as after /add-dir.
   async setAdditionalProjects(id: string, projectPaths: readonly string[]): Promise<Conversation> {
     return this.changeInitialTarget(id, () => this.changeAdditionalProjects(id, projectPaths))
+  }
+
+  setToolSelection(id: string, selection: ToolSelection | null): void {
+    this.get(id)
+    this.store.setToolSelection(id, selection)
   }
 
   setMcpServers(id: string, servers: readonly string[] | null): Conversation {
@@ -971,6 +979,8 @@ export class ConversationService {
     const id = randomUUID()
     const created = this.store.create(agent, source.workspacePath, source.projectPaths, id, this.store.projectStarts(sourceId))
     this.store.setSpace(id, source.spaceId ?? 'default', this.resolveAccountFor(source, agent) ?? null)
+    const selection = this.store.toolSelection(source.id)
+    if (selection) this.store.setToolSelection(id, selection)
     if (source.mcpServers !== undefined) this.store.setMcpServers(id, source.mcpServers)
     this.store.setForkedFrom(id, sourceId)
     this.store.setModelProvider(id, source.modelProvider ?? null)
@@ -1143,13 +1153,18 @@ export class ConversationService {
   ): Promise<Conversation> {
     const { id } = current
     const { agent } = stage
-    const skills = await this.skillsFor?.(agent, current.profile?.skills).catch((error: unknown) => {
+    const selection = this.store.toolSelection(id)
+    const allowedSkills = current.profile?.skills
+    const selectedSkills = selection?.skills.filter(ref => !allowedSkills || allowedSkills.some(allowed => allowed.repo === ref.repo && allowed.skill === ref.skill))
+    const skills = await this.skillsFor?.(agent, selectedSkills ?? allowedSkills).catch((error: unknown) => {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'skills-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
       return null
     }) ?? null
     let userMcp: AgentMcpServer[] = []
     try {
-      userMcp = this.userMcpFor?.(agent, Boolean(current.discussionId || current.workspaceReadOnly || stage.planOnly), current.mcpServers ?? current.profile?.mcpServers) ?? []
+      const allowed = current.mcpServers ?? current.profile?.mcpServers
+      const selected = selection?.mcpServers.filter(name => !allowed || allowed.includes(name))
+      userMcp = this.userMcpFor?.(agent, Boolean(current.discussionId || current.workspaceReadOnly || stage.planOnly), selected ?? allowed) ?? []
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }

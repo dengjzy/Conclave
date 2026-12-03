@@ -111,6 +111,7 @@ export function startRpcServer(options: {
   port: number
   token: string
   handlers: RpcHandlers
+  webhook?: (id: string, request: IncomingMessage, response: ServerResponse) => Promise<void>
 }): Promise<RpcServer> {
   const { handlers, token } = options
   const connections = new Set<Connection>()
@@ -153,6 +154,12 @@ export function startRpcServer(options: {
   async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
     const pathname = parsedUrl.pathname
+    const webhook = /^\/api\/intake\/([a-f0-9-]{36})$/.exec(pathname)
+    if (webhook && options.webhook) {
+      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }).end(); return }
+      await options.webhook(webhook[1]!, req, res).catch(() => res.writeHead(500).end())
+      return
+    }
     if (pathname === '/health') {
       const ok = bearerMatches(req, token)
       res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })

@@ -351,6 +351,7 @@ export function pruneCodexDatabases(home: string, sessionId: string): void {
 export function codexTranscripts(home: () => string = () => codexDefaultHome()): TranscriptSource {
   const cache = new SummaryCache()
   return {
+    retentionRoot: () => path.join(home(), 'sessions'),
     scan: async () => {
       const root = home()
       const [files, titles] = await Promise.all([findFiles(path.join(root, 'sessions'), 3, ['.jsonl', '.jsonl.zst'], (name) => ROLLOUT.test(name)), threadNames(root)])

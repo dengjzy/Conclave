@@ -28,6 +28,8 @@ import { usePortPolling } from './port-state'
 import { TabBar } from './components/TabBar'
 import { WorkspaceTerminal } from './components/TerminalPanel'
 import { OverviewView } from './components/OverviewView'
+import { WorkspaceCanvas } from './components/WorkspaceCanvas'
+import { workTabKey } from './workspace-tabs'
 import { DeliveryView } from './components/DeliveryView'
 
 function inTerminal(event: KeyboardEvent): boolean {
@@ -45,6 +47,11 @@ export function App() {
     return () => mobile.removeEventListener('change', close)
   }, [])
   const activeSpaceId = usePreferences(s => s.activeSpaceId)
+  const activeTab = usePreferences(s => {
+    const layout = s.workspaceTabs[activeSpaceId]
+    return layout?.tabs.find(tab => workTabKey(tab) === layout.active)
+  })
+  const panesSupported = useCore(s => s.rpc?.features.includes('workspace-panes'))
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
   const splitPanes = useSplitPanes()
@@ -169,21 +176,7 @@ export function App() {
     }
   }, [])
 
-  return (
-    <div className="app">
-      <TopBar drawerOpen={mobileDrawerOpen} onToggleDrawer={() => setMobileDrawerOpen(open => !open)} />
-      <TabBar />
-      {mobileDrawerOpen && (
-        <div className="mobile-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)} aria-hidden="true" />
-      )}
-      <main className="workspace" data-utility-maximized={maximizedUtility}>
-        {((section === 'conversations' && !settingsOpen && !preparingMatter) || mobileDrawerOpen) && (
-          <Sidebar hidden={sidebarHidden} drawer={mobileDrawerOpen} onDrawerClose={() => setMobileDrawerOpen(false)}>
-            {mobileDrawerOpen && <MobileDrawerNav />}
-            <ConversationList key={activeSpaceId} />
-          </Sidebar>
-        )}
-        {settingsOpen ? <SettingsPage /> :
+  const content = settingsOpen ? <SettingsPage /> :
           section === 'matters' ? (
             selectedId ? <MatterDetail key={selectedId} id={selectedId} /> : <SavedWorkbench key={activeSpaceId} spaceId={activeSpaceId} onOpenMatter={openMatterWorkspace} />
           ) : section === 'overview' ? <OverviewView key={activeSpaceId} onOpenTerminal={(nodeId, cwd) => void openTerminalTab(nodeId, cwd)} onResumeTerminal={resumeTerminalTab} /> :
@@ -198,7 +191,25 @@ export function App() {
             <div className="detail-empty">
               <button className="button" onClick={() => openNewConversationDraft()}>{t('ConversationDraft.newConversation')}</button>
             </div>
-          )}
+          )
+
+  return (
+    <div className="app">
+      <TopBar drawerOpen={mobileDrawerOpen} onToggleDrawer={() => setMobileDrawerOpen(open => !open)} />
+      <TabBar />
+      {mobileDrawerOpen && (
+        <div className="mobile-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)} aria-hidden="true" />
+      )}
+      <main className="workspace" data-utility-maximized={maximizedUtility}>
+        {((section === 'conversations' && !settingsOpen && !preparingMatter && !(activeTab?.kind === 'conversation' && activeTab.matterId && panesSupported)) || mobileDrawerOpen) && (
+          <Sidebar hidden={sidebarHidden} drawer={mobileDrawerOpen} onDrawerClose={() => setMobileDrawerOpen(false)}>
+            {mobileDrawerOpen && <MobileDrawerNav />}
+            <ConversationList key={activeSpaceId} />
+          </Sidebar>
+        )}
+        {activeTab && !settingsOpen && panesSupported ?
+          <WorkspaceCanvas key={activeSpaceId + '/' + (activeTab.kind === 'conversation' ? activeTab.workspaceId ?? activeTab.id : activeTab.id)} tab={activeTab} spaceId={activeSpaceId}>{content}</WorkspaceCanvas>
+          : content}
         {(portsPanelOpen || terminalDockVisible || filesPanelOpen) && (
           <UtilityPanelDock
             open={{ terminal: terminalDockVisible, ports: portsPanelOpen, files: filesPanelOpen }}

@@ -82,6 +82,16 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 声明 `workspace-activity` 的 Core 提供 `workspace.activity` 和 `workspace.delivery`。总览从本机 daemon 与已配对 Core 汇总活会话数，跨节点汇总只请求计数，明细和产物按空间返回。交付从现有 Artifact、Run worktree 和会话 Git 起点读回真实产物、提交及来源。
 
+### 工作签、工具与交付
+
+SQLite 77 通过事务追加 W3 表，协议保持 19。能力由 Core 的 `system.hello` 按实际服务广播。
+
+- `workspace-panes` 将递归分屏树、比例、焦点、检视器和 A/B 模式按空间与工作签保存。布局写入检查修订号。共享房间持久化按节点和会话寻址的点名消息；离线消息保留待投递状态。工作签重用 W2 草稿输入框和 daemon 的终端会话。分镜时间码跟随事项媒体，通过事项修订号保护编辑。Core 从检查终端和结构化工具结果读取测试状态，再配合原有 Git 提交流程。
+- `workspace-toolkits` 维护场景包、工作签挂载和属地节点的外部应用。工作签继承空间及开工配方的建议，可单签调整。Core 在资源目录边界内扫描并按 SHA-256 检测版本，保存节点、资源、相对路径、所属事项和签。外部应用由系统浏览器或协议处理程序打开。远端使用已配对 Core 做探活和目录扫描。
+- `delivery-ledger` 将写回目标、选定证据和账号固化到独立交付记录。记录从草稿进入预览，确认后写出；回执记录 URL、提交或平台 ID。Webhook 携带幂等键与回声关联 ID，接收端以幂等键去重。不确定的写入结果进入人工对账。文件归档限定在配置的资源目录。手工发布可通过登记链接完成。
+- `assembly-hub` 提供来源、上下文、写回、工具和运行时五个分区。`#settings/<section>` 恢复原设置面板。GitHub/GitLab Issue API、RSS/Atom 轮询记录间隔、游标、上次检查和失败原因。Webhook 仅从 `POST /api/intake/<id>` 接收，使用每个连接独立的 Bearer 密钥。请求 JSON 包含 `eventId`、`title`，可附 `body` 和 `correlationId`。轮询和推送共用交付回声过滤与事件去重，再决定是否触发工作流。
+- `session-retention` 提供本机外部日志预览和清理。Core 在具备文件型日志目录的适配器上筛选，按保留期选取最多 100 份，排除已导入、Core 管理、Git 工作目录内、符号链接和多硬链文件。提交清理时复核清单摘要、文件身份并反馈实际删除字节。
+
 ### 声明式工作台视图
 
 `workbench-saved-views` 声明 `savedViews.*` 和 `launchRecipes.*`。SQLite 76 为 `SavedWorkbenchView` 与 `LaunchRecipe` 建立独立表。新空间按模板获得默认视图，已有空间升级时补齐。Matter 的标签、媒体引用和渠道排期通过可选字段兼容旧记录，渠道计划各有独立的 ID 与状态。

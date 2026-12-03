@@ -33,7 +33,7 @@ export async function commitAll(dir: string, message: string): Promise<CommitRes
   if (!(await git(root, ['status', '--porcelain'])).trim()) throw new Rejection('git-no-changes')
   await writeGit(root, ['add', '-A'], 'git-commit-failed')
   await writeGit(root, ['commit', '-m', message], 'git-commit-failed')
-  const commit = (await git(root, ['rev-parse', '--short', 'HEAD'])).trim()
+  const commit = (await git(root, ['rev-parse', 'HEAD'])).trim()
   return { commit, branch }
 }
 

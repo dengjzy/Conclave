@@ -3,12 +3,19 @@ import type { NodeMesh } from './node-mesh'
 import type { PeerBus } from './peer-bus'
 import type { RunEngine } from './run-engine'
 import { WorkflowCatalog } from './workflow-catalog'
+import { DeliveryLedger } from './delivery-ledger'
+import { Rejection } from './rejection'
+import { WorkspaceToolkits } from './workspace-toolkits'
 import { WorkflowTriggers } from './workflow-triggers'
+import { IntakeSources } from './intake-sources'
 import { SavedWorkbenchViews } from './saved-workbench-views'
 
 type Entity = RpcNotificationParams<'workbenchV2.changed'>['entity']
 
 export class WorkflowServices {
+  readonly deliveries: DeliveryLedger
+  readonly intake: IntakeSources
+  readonly toolkits: WorkspaceToolkits
   readonly triggers: WorkflowTriggers
   readonly savedViews: SavedWorkbenchViews
 
@@ -20,6 +27,12 @@ export class WorkflowServices {
     readonly changed: (entity: Entity, id: string) => void,
     viewChanged?: (spaceId: string) => void
   ) {
+    this.deliveries = new DeliveryLedger(catalog, id => changed('matter', id), (spaceId, id, event) => {
+      if (this.triggers.get(id).spaceId !== spaceId) throw new Rejection('trigger-space-mismatch')
+      this.triggers.fire(id, event)
+    })
+    this.intake = new IntakeSources(catalog, event => this.deliveries.ingest(event))
+    this.toolkits = new WorkspaceToolkits(catalog, mesh)
     this.savedViews = new SavedWorkbenchViews(catalog, viewChanged)
     this.triggers = new WorkflowTriggers(
       catalog,

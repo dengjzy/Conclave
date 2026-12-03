@@ -178,6 +178,7 @@ export function dshTranscript(lines: string[]): Transcript {
 export function dshTranscripts(root: () => string = dshSessionsRoot): TranscriptSource {
   const cache = new SummaryCache()
   return {
+    retentionRoot: root,
     scan: async () => {
       const dir = root()
       const files = await findFiles(dir, 3, ['.jsonl', '.jsonl.zst', '.jsonl.zstd'], (name) => DSH_SESSION_FILE.test(name) || name.endsWith('.jsonl.zstd') || name.endsWith('.jsonl'))

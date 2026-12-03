@@ -876,7 +876,7 @@ export function completeConversationDraft(draftId: string, created: Conversation
   const draftKey = `draft:${draftId}`
   const draft = layout.tabs.find(tab => tab.kind === 'draft' && tab.id === draftId)
   if (!draft || draft.kind !== 'draft') return
-  const tab: WorkTab = { kind: 'conversation', id: created.id, matterId: draft.matter?.id, label: draft.label }
+  const tab: WorkTab = { kind: 'conversation', id: created.id, workspaceId: draft.id, recipeId: draft.matter?.recipe?.id, matterId: draft.matter?.id, label: draft.label }
   const active = layout.active === draftKey
   updateWorkspace(current => ({
     ...current, tabs: current.tabs.filter(each => workTabKey(each) !== workTabKey(tab)).map(each => workTabKey(each) === draftKey ? tab : each),

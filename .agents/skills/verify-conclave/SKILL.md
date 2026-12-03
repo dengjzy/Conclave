@@ -52,6 +52,12 @@ Run the browser journeys with local Playwright Chromium. Each starts and stops i
 /usr/bin/python3 .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out /tmp/conclave-saved-views
 ```
 
+The Wave W3 journey covers workspace panes, peer routing, passing checks, external tools and delivery receipts, followed by assembly navigation and retention. It records RPC errors in addition to browser errors.
+
+```bash
+CONCLAVE_REQUIRE_RUST=1 /usr/bin/python3 .agents/skills/verify-conclave/scripts/wave-w3.py --out /tmp/conclave-w3-acceptance
+```
+
 On a new profile the global Overview opens in the default space. The locale follows the browser and the saved language preference.
 
 ## Core federation

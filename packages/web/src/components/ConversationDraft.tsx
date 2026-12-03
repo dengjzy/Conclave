@@ -1,3 +1,4 @@
+import { RoomTranscript, useRoomMention } from './WorkspacePeerRoom'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { AGENT_KINDS, agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
@@ -224,7 +225,8 @@ export function ConversationDraft() {
   // The page is how a chat start begins, as settings choose; a terminal start has its dialog.
   const create = (allowSchedule = false) => {
     if (!agent || (!allowSchedule && !quotaAllows(agent))) return Promise.resolve(null)
-    return perform((rpc) => rpc.call('conversations.create', { agent, ...where, ...(deferStart ? { deferStart: true } : {}), ...startOptions(), ...chosen }))
+    return perform((rpc) => rpc.call('conversations.create', { agent, ...where,
+      ...(rpc.features.includes('workspace-toolkits') ? { toolkit: { tabId: composerId, recipeId: assembly?.recipe?.id } } : {}), ...(deferStart ? { deferStart: true } : {}), ...startOptions(), ...chosen }))
   }
   const handleSchedule = async (notBefore: number | null, draftText: string): Promise<boolean> => {
     if (!agent) return false
@@ -250,7 +252,13 @@ export function ConversationDraft() {
     }
   }
   // Open before launching; the first message keeps its own delivery and retry state.
+  const sendRoomMention = useRoomMention()
   const send = async () => {
+    if (!attached.images.length && written.trimStart().startsWith('@')) {
+      const result = await sendRoomMention(written)
+      if (result === 'sent') setText('')
+      if (result !== 'ordinary') return
+    }
     if (written.trim() === '/schedule') {
       setText('')
       setScheduleOpen(true)
@@ -323,6 +331,7 @@ export function ConversationDraft() {
                 <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} nodeId={remote} />
               )}
             </div>
+            <RoomTranscript />
           </div>
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">

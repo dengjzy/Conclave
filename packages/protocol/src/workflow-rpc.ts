@@ -91,6 +91,7 @@ export const workflowRpcMethods = {
   'artifacts.get': { params: id, result: Artifact },
   'artifacts.list': {
     params: space.extend({
+      tabId: z.string().min(1).max(120).optional(),
       matterId: Matter.shape.id.optional(),
       runId: WorkRun.shape.id.optional(),
       stepRunId: StepRun.shape.id.optional()

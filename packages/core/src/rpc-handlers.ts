@@ -1,8 +1,11 @@
 import { isCoreNode, type CoreNodeFederation } from './core-node-federation'
+import { readPanes, savePanes, roomStream, RoomSummons } from './workspace-pane-store'
+import { latestWorkspaceCheck } from './workspace-test-review'
+import { probeApp } from './external-apps'
 import { checkNodeHealth } from './node-health'
 import type { WorkflowServices } from './workflow-services'
 import { requireWorkbenchViewAccess } from './workbench-view-permissions'
-import { readArtifact, readWorkRun } from './run-records'
+import { readWorkRun } from './run-records'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
@@ -114,6 +117,7 @@ export function createRpcHandlers(
     if (!projectConfigs) throw new Rejection('project-config-unavailable')
     return projectConfigs
   }
+  const summons = new RoomSummons()
   const terminalOpens = new Map<string, number>()
   conversations.setGitGuard((dirs) => git.guardAgent(dirs))
   conversations.setGitPreparation((dirs, run) => git.withRepositories(dirs, run))
@@ -185,8 +189,17 @@ export function createRpcHandlers(
     if (node) v2().catalog.requireSpace(scope.spaceId ?? DEFAULT_SPACE_ID)
     return node
   }
+  const toolkitCatalog = () => ({ servers: mcpServers?.list() ?? [], repos: skills?.list() ?? [] })
   const convRoute = (id: string, connection: Connection) =>
     connection.federated ? undefined : federation?.routes.get('conversation', id)
+  const deliveryMatter = (matterId: string | undefined, conversationId: string, connection: Connection) => {
+    if (!matterId) return null
+    const matter = v2().catalog.matter(matterId)
+    const route = convRoute(conversationId, connection)
+    const spaceId = route?.spaceId ?? spaceIdOf(conversations.get(conversationId))
+    if (spaceId !== matter.spaceId) throw new Rejection('delivery-matter-mismatch')
+    return matter
+  }
   const termRoute = (id: string, connection: Connection) =>
     connection.federated ? undefined : federation?.routes.get('terminal', id)
   const routed = <M extends RpcMethod>(method: M, input: { id: string }, connection: Connection,
@@ -214,6 +227,11 @@ export function createRpcHandlers(
   const checkViewAccess = (input: { spaceId: string; conversationId?: string }, write = false) =>
     requireWorkbenchViewAccess(input, id => conversations.get(id), write)
   const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
+    'workspace-panes': Boolean(workflowServices),
+    'workspace-toolkits': Boolean(workflowServices && skills && mcpServers),
+    'delivery-ledger': Boolean(workflowServices),
+    'assembly-hub': Boolean(workflowServices),
+    'session-retention': Boolean(sessionImports),
     'workspace-activity': Boolean(workflowServices),
     'workbench-saved-views': Boolean(workflowServices),
     'workflow-runs-v2': Boolean(workflowServices),
@@ -326,6 +344,43 @@ export function createRpcHandlers(
       v2().savedViews.delete(input)
       return OK
     },
+    'toolkits.list': input => v2().toolkits.list(input, toolkitCatalog()),
+    'toolkits.save': input => v2().toolkits.saveBundle(input, toolkitCatalog()),
+    'toolkits.activate': input => { v2().toolkits.activate(input); return OK },
+    'toolkits.configureSession': ({ id, selection }, connection) => {
+      if (!connection.federated) throw new Rejection('paired-node-required')
+      conversations.setToolSelection(id, selection)
+      return OK
+    },
+    'toolkits.mount': (input, connection) => {
+      const id = input.conversationId
+      const route = id && convRoute(id, connection)
+      const chat = id ? route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id) : null
+      if (chat && spaceIdOf(chat) !== input.spaceId) throw new Rejection('conversation-space-mismatch')
+      v2().toolkits.mount(input)
+      if (chat) {
+        const selection = v2().toolkits.selection({ ...input, agent: chat.agent }, toolkitCatalog())
+        if (route) v2().toolkits.queueSession(route.id, selection)
+        else conversations.setToolSelection(chat.id, selection)
+      }
+      return OK
+    },
+    'toolkits.remove': ({ spaceId, id }) => { v2().toolkits.remove('bundle', spaceId, id); return OK },
+    'externalApps.save': input => v2().toolkits.saveApp(input),
+    'externalApps.remove': ({ spaceId, id }) => { v2().toolkits.remove('app', spaceId, id); return OK },
+    'externalApps.probe': ({ spaceId, id }) => v2().toolkits.probe(spaceId, id),
+    'externalApps.resources': ({ spaceId, nodeId }, connection) => {
+      if (connection.federated && nodeId !== 'local') throw new Rejection('nested-node-federation')
+      return v2().toolkits.resources(spaceId, nodeId)
+    },
+    'externalApps.nodeHealth': ({ url }, connection) => {
+      if (!connection.federated) throw new Rejection('paired-node-required')
+      return probeApp(url)
+    },
+    'externalApps.scanDirectory': (input, connection) => {
+      if (!connection.federated) throw new Rejection('paired-node-required')
+      return v2().toolkits.scanner.scan(input)
+    },
     'launchRecipes.list': (input) => {
       checkViewAccess(input)
       return v2().savedViews.recipes(input.spaceId)
@@ -357,12 +412,76 @@ export function createRpcHandlers(
     'runs.verifyStep': ({ stepRunId, note, outcome }) => v2().engine.verifyStep(stepRunId, note, outcome),
     'runs.setHumanPending': ({ stepRunId, pending }) => v2().engine.setHumanPending(stepRunId, pending),
     'runs.cancel': ({ id }) => v2().engine.cancel(id),
-    'artifacts.get': ({ id }) => readArtifact(v2().catalog.db, id),
+    'artifacts.get': ({ id }) => v2().catalog.artifact(id),
     'artifacts.list': input => v2().catalog.artifacts(input),
+    'workspace.paneState': scope => {
+      v2().catalog.requireSpace(scope.spaceId)
+      return readPanes(v2().catalog.db, scope)
+    },
+    'workspace.savePanes': input => {
+      v2().catalog.requireSpace(input.spaceId)
+      return savePanes(v2().catalog.db, input)
+    },
+    'workspace.roomMessages': (scope, connection) => {
+      v2().catalog.requireSpace(scope.spaceId)
+      return roomStream(v2().catalog.db, scope, async id => {
+        const route = convRoute(id, connection)
+        if (route && federation) return federation.isOffline(route) ? [] : federation.onRoute(route, 'conversations.messages', { id: route.remoteId }).catch(() => [])
+        return conversations.listAll().some(chat => chat.id === id && spaceIdOf(chat) === scope.spaceId) ? conversations.messages(id) : []
+      })
+    },
+    'workspace.summon': (input, connection) => {
+      v2().catalog.requireSpace(input.spaceId)
+      if (input.matterId && v2().catalog.matter(input.matterId).spaceId !== input.spaceId) throw new Rejection('workspace-matter-mismatch')
+      const id = input.conversationId
+      const route = convRoute(id, connection)
+      const remote = route && federation
+      const chat = remote ? remote.conversations({ spaceId: input.spaceId }).find(row => row.id === id) : conversations.get(id)
+      if (!chat) throw new Rejection('workspace-peer-unavailable')
+      return summons.send(v2().catalog.db, input, chat, async () => {
+        const message = { ref: input.id, text: input.text, queue: true }
+        if (remote && route) {
+          try {
+            await remote.onRoute(route, 'conversations.continue', { id: route.remoteId })
+            await remote.onRoute(route, 'conversations.send', { id: route.remoteId, ...message })
+          } catch (error) {
+            if (remote.isOffline(route)) throw new Rejection('node-offline')
+            throw error
+          }
+        } else {
+          await conversations.continue(id)
+          await userActed(id, () => conversations.send(id, message.text, [], true, false, message.ref))
+        }
+      })
+    },
+    'workspace.testReview': async ({ id, matterId }, connection) => {
+      const matter = deliveryMatter(matterId, id, connection)
+      const review = await routed('workspace.testReview', { id }, connection, async () => {
+        const check = latestWorkspaceCheck(id, conversations.chatPage(id).items, terminals.list())
+        if (!check) return null
+        if (check.terminalId) {
+          const output = await terminals.read(id, check.terminalId, 1500).catch(() => null)
+          if (output?.output.trim()) check.summary = output.output.trim()
+        }
+        return { check, folders: await conversations.changes(id) }
+      })
+      if (matter && review) v2().deliveries.captureReview(matter.spaceId, matter.id, id, review)
+      return review
+    },
     'workspace.activity': ({ spaceId, countsOnly }, connection) => workspaceActivity(
       v2().catalog, spaceId, countsOnly ?? false, sessions, environment, conversations.listAll(), terminals.list(),
       v2().mesh.list().map(node => federation?.describe(node) ?? node), connection.federated ? undefined : federation
     ),
+    'deliveries.targets': ({ spaceId }) => v2().deliveries.targets(spaceId),
+    'deliveries.saveTarget': input => v2().deliveries.saveTarget(input),
+    'deliveries.removeTarget': input => v2().deliveries.removeTarget(input),
+    'deliveries.list': input => v2().deliveries.list(input),
+    'deliveries.materials': ({ spaceId, matterId }) => v2().deliveries.materials(spaceId, matterId),
+    'deliveries.draft': input => v2().deliveries.draft(input),
+    'deliveries.preview': input => v2().deliveries.preview(input),
+    'deliveries.confirm': input => v2().deliveries.confirm(input),
+    'deliveries.backfill': input => v2().deliveries.backfill(input),
+    'deliveries.ingest': input => v2().deliveries.ingest(input),
     'workspace.delivery': ({ spaceId }, connection) => workspaceDelivery(
       v2().catalog, conversations, spaceId, connection.federated ? undefined : federation
     ),
@@ -386,7 +505,15 @@ export function createRpcHandlers(
     'git.containing': ({ sha, ...target }) => git.containing(target, sha),
     'git.diff': ({ base, sha, file, ...target }) => git.diff(target, base, sha, file),
     'git.compare': ({ ref, direct, ...target }) => git.compare(target, ref, direct),
-    'git.execute': ({ action, ...target }) => git.execute(target, action),
+    'git.execute': async ({ deliveryMatterId, ...input }, connection) => {
+      const matter = deliveryMatter(deliveryMatterId, input.id, connection)
+      if (matter && input.action.kind !== 'commit') throw new Rejection('delivery-matter-mismatch')
+      const result = await routed('git.execute', input, connection, () => git.execute(input, input.action))
+      if (matter && result.commit && input.action.kind === 'commit') {
+        v2().deliveries.recordCommit({ spaceId: matter.spaceId, matterId: matter.id, project: input.project, message: input.action.message, sha: result.commit })
+      }
+      return result
+    },
     'git.outgoing': ({ remote, name, ...target }) => git.outgoing(target, remote, name),
     'git.commitMessage': async ({ model, ...target }) => {
       const { agent, dir } = git.writer(target)
@@ -432,6 +559,13 @@ export function createRpcHandlers(
     'mcpServers.probe': ({ name }) => mcpServerStore().probe(name),
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
+    'intake.list': async ({ spaceId }) => v2().intake.list(spaceId),
+    'intake.save': async input => v2().intake.save(input),
+    'intake.check': async ({ spaceId, id }) => v2().intake.check(spaceId, id),
+    'intake.remove': async ({ spaceId, id }) => v2().intake.remove(spaceId, id),
+    'intake.webhookKey': async ({ spaceId, id }) => v2().intake.webhookKey(spaceId, id),
+    'sessionImports.prunePreview': ({ retentionDays }) => imports().previewRetention(retentionDays),
+    'sessionImports.prune': ({ retentionDays, fingerprint }) => imports().pruneRetention(retentionDays, fingerprint),
     'sessionImports.list': async (scope, connection) => {
       const node = target(scope, connection)
       if (!node || !federation) {
@@ -623,11 +757,14 @@ export function createRpcHandlers(
     },
     'conversations.configuration': (input, connection) => routed('conversations.configuration', input, connection, () => conversations.configuration(input.id)),
     'conversations.helper': ({ id }, connection) => convRoute(id, connection) ? null : conversations.helper(id),
-    'conversations.create': async ({ agent, projectPaths, allowBypass, nodeId, spaceId, ...options }, connection) => {
+    'conversations.create': async ({ agent, projectPaths, allowBypass, nodeId, spaceId, toolkit, toolSelection, ...start }, connection) => {
+      const selected = toolkit ? v2().toolkits.selection({ ...toolkit, agent, spaceId: spaceId ?? DEFAULT_SPACE_ID }, toolkitCatalog()) ?? undefined
+        : connection.federated ? toolSelection : undefined
+      const options = { ...start, toolSelection: selected }
       const node = target({ nodeId, spaceId }, connection)
       if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
-      const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options })
+      const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...start, toolSelection: selected })
       return federation.saveConversation(node.id, spaceId, remote)
     },
     'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId }, connection) => {
@@ -760,7 +897,12 @@ export function createRpcHandlers(
     'conversations.push': async ({ id, project }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'push' }); return { branch: result.branch ?? '', upstream: result.upstream ?? '' } },
     'conversations.search': ({ query }) => conversations.search(query),
     'conversations.changes': ({ id }) => conversations.changes(id),
-    'conversations.diff': ({ id, project, file }) => conversations.diff(id, project, file),
+    'conversations.diff': async ({ deliveryMatterId, ...input }, connection) => {
+      const matter = deliveryMatter(deliveryMatterId, input.id, connection)
+      const result = await routed('conversations.diff', input, connection, () => conversations.diff(input.id, input.project, input.file))
+      if (matter && result.diff) v2().deliveries.capturePatch(matter.spaceId, matter.id, input.id, input.project, input.file, result.diff)
+      return result
+    },
     'conversations.checkpoints': ({ id }) => conversations.checkpoints(id),
     'conversations.diffCheckpoint': ({ id, fromRef, toRef }) => conversations.diffCheckpoint(id, fromRef, toRef),
     'conversations.rollbackCheckpoint': ({ id, checkpointId }) => conversations.rollbackCheckpoint(id, checkpointId),

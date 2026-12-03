@@ -6,6 +6,7 @@ import type { Transcript, TranscriptSource, TranscriptSummary } from './agent-tr
 import { adapterOf } from './agents'
 import type { ConversationService } from './conversation-service'
 import type { ConversationStore, SessionImport } from './conversation-store'
+import { pruneTranscripts, retentionPreview, transcriptCandidates } from './transcript-retention'
 import { Rejection } from './rejection'
 
 const MAX_LISTED = 500
@@ -46,6 +47,21 @@ export class SessionImports {
     private readonly origins: readonly TranscriptOrigin[] = transcriptOrigins(),
     private readonly scratch: readonly string[] = [os.tmpdir(), '/tmp', '/private/tmp']
   ) {}
+
+  private async retentionCandidates(days: number) {
+    const found = await this.scan()
+    return transcriptCandidates(found, this.origins, new Set([...this.store.providerSessions(), ...this.imports().keys()]), days)
+  }
+
+  async previewRetention(days: number) {
+    return retentionPreview(await this.retentionCandidates(days))
+  }
+
+  pruneRetention(days: number, fingerprint: string) {
+    const run = this.queue.catch(() => {}).then(async () => pruneTranscripts(await this.retentionCandidates(days), fingerprint))
+    this.queue = run
+    return run
+  }
 
   async list(): Promise<ExternalSession[]> {
     const found = (await this.scan()).slice(0, MAX_LISTED)

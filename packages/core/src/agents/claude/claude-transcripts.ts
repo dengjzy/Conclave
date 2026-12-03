@@ -227,6 +227,7 @@ export function claudeProjectsRoot(env: NodeJS.ProcessEnv = process.env): string
 export function claudeTranscripts(root: () => string = () => claudeProjectsRoot()): TranscriptSource {
   const cache = new SummaryCache()
   return {
+    retentionRoot: root,
     // A session's subagents sit in a folder named after it, and are no session of their own.
     scan: async () => {
       const files = await findFiles(root(), 1, ['.jsonl'], (name) => SESSION_FILE.test(name))

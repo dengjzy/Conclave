@@ -4,6 +4,7 @@ import { getLocale, t, type MessageKey } from '../i18n'
 import { runStatusText } from '../matter-board'
 import { usePreferences } from '../preferences'
 import { openWorkspaceConversation, useWorkspaceDelivery } from '../workspace-read'
+import { DeliveryCenter } from './DeliveryCenter'
 import './workspace-overview.css'
 
 const artifactKind = {
@@ -30,7 +31,8 @@ export function DeliveryView() {
 
   return <div className="workspace-summary-scroll" data-testid="delivery">
     <div className="workspace-summary-page workspace-delivery">
-      <header className="workspace-summary-title"><h1>{t('Delivery.title')}</h1></header>
+      <header className="workspace-summary-title"><h1>{t('Ledger.title')}</h1></header>
+      <DeliveryCenter key={spaceId} spaceId={spaceId}/>
       {value ? <>
         <section className="workspace-summary">
           <header className="workspace-summary-heading"><h2>{t('Matter.artifacts')}</h2><span>{value.artifacts.length}</span></header>

@@ -22,7 +22,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)

@@ -6,7 +6,7 @@ export type GlobalPage = z.infer<typeof GlobalPage>
 
 const WorkTab = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('matter'), id: z.string() }),
-  z.object({ kind: z.literal('conversation'), id: z.string(), matterId: z.string().optional(), label: z.string().optional() }),
+  z.object({ kind: z.literal('conversation'), id: z.string(), workspaceId: z.string().optional(), recipeId: z.string().optional(), matterId: z.string().optional(), label: z.string().optional() }),
   z.object({ kind: z.literal('terminal'), id: z.string() }),
   z.object({
     kind: z.literal('draft'), id: z.string(), paths: z.array(z.string()),

@@ -596,7 +596,7 @@ describe('ScheduleService', () => {
       const steps = imported.runs.flatMap(r => r.steps)
       expect(steps.flatMap(({ step }) => step.conversationId ? [step.conversationId] : []).sort()).toEqual([first.id, second.id].sort())
       expect(steps.flatMap(s => s.artifacts).find(a => a.kind === 'transcript')?.metadata.segments).toEqual(segments)
-      expect(core.database().prepare('PRAGMA user_version').get()?.user_version).toBe(76)
+      expect(core.database().prepare('PRAGMA user_version').get()?.user_version).toBe(77)
       core.close()
       core = new CoreDatabase(database)
       expect(rows()).toEqual(imported)

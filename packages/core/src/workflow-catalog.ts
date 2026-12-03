@@ -2,6 +2,8 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
+  Artifact,
+  WatchedMedia,
   DEFAULT_SPACE_ID,
   type AgentKind,
   Matter,
@@ -259,7 +261,24 @@ export class WorkflowCatalog {
       .map(({ id }) => readStepRun(this.db, String(id)))
   }
 
-  artifacts({ spaceId, matterId, runId, stepRunId }: RpcParsedParams<'artifacts.list'>) {
+  artifact(id: string): Artifact {
+    const row = this.db.prepare('SELECT space_id,spec FROM external_app_outputs WHERE id=?').get(id)
+    if (!row) return readArtifact(this.db, id)
+    const output = WatchedMedia.parse(JSON.parse(String(row.spec)))
+    return Artifact.parse({
+      id, spaceId: row.space_id, matterId: output.matterId, workspaceTabId: output.tabId, nodeId: output.nodeId,
+      revision: output.revision, kind: output.kind, title: (output.relativePath.split('/').at(-1) ?? 'media').slice(0, 200),
+      uriOrPath: output.relativePath, digest: output.digest, createdAt: output.createdAt,
+      metadata: { appId: output.appId, resourceId: output.resourceId, relativePath: output.relativePath, tabId: output.tabId, byteSize: output.size }
+    })
+  }
+
+  artifacts({ spaceId, matterId, runId, stepRunId, tabId }: RpcParsedParams<'artifacts.list'>) {
+    if (tabId) {
+      if (runId || stepRunId) return []
+      return this.db.prepare('SELECT id FROM external_app_outputs WHERE space_id=? AND tab_id=? AND (? IS NULL OR matter_id=?) ORDER BY rowid')
+        .all(spaceId, tabId, matterId ?? null, matterId ?? null).map(row => this.artifact(String(row.id)))
+    }
     return this.db
       .prepare(
         `SELECT id FROM artifacts WHERE space_id=? AND (? IS NULL OR matter_id=?)

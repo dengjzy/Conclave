@@ -1,3 +1,4 @@
+import { RoomTranscript, WorkspaceRoom } from './WorkspacePeerRoom'
 import { getLocale, t, tr } from '../i18n'
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -687,6 +688,22 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     () => chatBlocks(entries, { foldTurns: variant === 'compact' || foldTurns }),
     [entries, foldTurns, variant, getLocale()]
   )
+  const room = useContext(WorkspaceRoom)
+  const peerTurns = useMemo(() => {
+    const ownTurns = blocks.flatMap(block => {
+      const user = userItem(block)
+      return user ? [{ key: block.key, at: user.at, id: user.id }] : []
+    })
+    const groups = new Map<string, NonNullable<typeof room>['messages']>()
+    for (const message of room?.messages ?? []) {
+      if (message.conversationId === id && ownTurns.some(user => user.id === `u:${message.id}`)) continue
+      const before = ownTurns.find(user => user.at > message.sentAt)?.key ?? ''
+      const turns = groups.get(before) ?? []
+      turns.push(message)
+      groups.set(before, turns)
+    }
+    return groups
+  }, [blocks, room?.messages, id])
   for (const key of freshKeys(seen.current, blocks.map((block) => block.key), olderLoaded.current)) entered.current.add(key)
   useEffect(() => {
     if (!page) return
@@ -973,11 +990,13 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           const head = sentAt !== null && (next ? userAt(next) === null : live !== null)
           return (
             <Fragment key={block.key}>
+              {peerTurns.has(block.key) && <RoomTranscript rows={peerTurns.get(block.key)} />}
               <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
               {variant !== 'compact' && head && message && <div className="chat-entry" data-fresh={entering || undefined}><TurnHead at={message.at} stageId={message.stageId} messageKey={block.key} live={live} /></div>}
             </Fragment>
           )
         })}
+        {peerTurns.has('') && <RoomTranscript rows={peerTurns.get('')} />}
         {initialMessage && (
           <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} showMessage={!items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
         )}

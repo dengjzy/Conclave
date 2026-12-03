@@ -303,7 +303,7 @@ def drive(page, info, evidence):
 def readback(evidence, ids):
     snapshot = json.loads((evidence / "db-and-git-snapshot.json").read_text())
     database = snapshot["database"]
-    assert database["version"] == 76
+    assert database["version"] == 77
     tables = database["tables"]
     matter = next(row for row in tables["matters"]["rows"] if row["id"] == ids["topic"])
     assert matter["space_id"] == ids["studio"]

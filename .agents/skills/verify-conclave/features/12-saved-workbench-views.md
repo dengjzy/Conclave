@@ -11,4 +11,4 @@ pnpm build
 CONCLAVE_REQUIRE_RUST=1 /usr/bin/python3 .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out /tmp/conclave-saved-views
 ```
 
-Inspect `result.json`, `browser-errors.json`, the desktop and mobile screenshots, `core.log`, `daemon.log`, and `db-and-git-snapshot.json`. The SQLite snapshot includes schema version 76, both spaces, the media attachment reference, the three publications, and the saved view and recipe. The daemon readback includes the terminal that stayed alive across navigation and reload.
+Inspect `result.json`, `browser-errors.json`, the desktop and mobile screenshots, `core.log`, `daemon.log`, and `db-and-git-snapshot.json`. The SQLite snapshot includes schema version 77, both spaces, the media attachment reference, the three publications, and the saved view and recipe. The daemon readback includes the terminal that stayed alive across navigation and reload.

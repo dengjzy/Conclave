@@ -29,6 +29,7 @@ export type Transcript = { entries: TranscriptEntry[]; messages: TranscriptMessa
 
 // How an agent's own record of the sessions it ran outside Conclave is read.
 export interface TranscriptSource {
+  retentionRoot?(): string
   scan(): Promise<TranscriptSummary[]>
   read(file: string): Promise<Transcript>
   delete?(file: string): Promise<void>

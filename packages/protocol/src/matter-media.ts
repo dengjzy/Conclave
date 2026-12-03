@@ -11,6 +11,8 @@ export const MatterMedia = z.object({
   url: WebUrl.optional(),
   attachmentId: AttachmentId.optional(),
   posterUrl: WebUrl.optional(),
+  cues: z.array(z.object({ seconds: z.number().int().min(0).max(86400), title: z.string().trim().min(1).max(120) }))
+    .max(200).refine(rows => new Set(rows.map(row => row.seconds)).size === rows.length, 'Duplicate cue time').optional(),
   role: z.enum(['cover', 'preview']).optional()
 }).refine((media) => media.url !== undefined || media.attachmentId !== undefined, 'A media preview needs a URL or an attachment')
   .refine((media) => media.attachmentId === undefined || media.kind === 'image', 'Only images can reference the attachment store')

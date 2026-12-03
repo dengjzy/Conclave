@@ -67,6 +67,9 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out "$RUNNER_TEMP/saved-views-evidence"'
       - name: Exercise pairing, remote PTY and Pi, project imports and space isolation
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
+      - name: Exercise pane layouts, toolkits, receipts and assembly
+        if: matrix.backend == 'rust'
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/wave-w3.py --out "$RUNNER_TEMP/w3-evidence"'
       - name: Save journey evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -98,6 +101,11 @@ jobs:
             ${{ runner.temp }}/saved-views-evidence/daemon.log
             ${{ runner.temp }}/saved-views-evidence/mcp-stdio.log
             ${{ runner.temp }}/saved-views-evidence/*.png
+            ${{ runner.temp }}/w3-evidence/result.json
+            ${{ runner.temp }}/w3-evidence/failure*
+            ${{ runner.temp }}/w3-evidence/browser-errors.json
+            ${{ runner.temp }}/w3-evidence/screenshots/*.png
+            ${{ runner.temp }}/w3-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/node-pack.log
             ${{ runner.temp }}/zero-gcc.log
             ${{ runner.temp }}/federation-rpc-evidence/rpc-result.json

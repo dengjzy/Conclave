@@ -606,7 +606,7 @@ def drive(info, evidence, errors):
 
 def readback(evidence):
     snapshot = json.loads((evidence / "db-and-git-snapshot.json").read_text())
-    assert snapshot["database"]["version"] == 76
+    assert snapshot["database"]["version"] == 77
     tables = snapshot["database"]["tables"]
     def rows(name):
         return tables[name]["rows"]

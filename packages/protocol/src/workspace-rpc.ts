@@ -1,6 +1,8 @@
+import { workspacePaneMethods } from './workspace-panes'
 import { z } from 'zod'
 import { AgentKind } from './agent'
 import { Artifact } from './artifact'
+import { deliveryRpcMethods } from './delivery-ledger'
 import { Commit } from './changes'
 import { Conversation } from './conversation'
 import { Node } from './execution-node'
@@ -19,6 +21,8 @@ const DeliveryCommit = Commit.extend({
 })
 
 export const workspaceRpcMethods = {
+  ...workspacePaneMethods,
+  ...deliveryRpcMethods,
   'workspace.activity': {
     params: space.extend({ countsOnly: z.boolean().optional() }),
     result: z.object({

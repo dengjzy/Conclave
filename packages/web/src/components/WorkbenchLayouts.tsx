@@ -57,7 +57,7 @@ function webUrl(value: string | undefined): string | undefined {
   if (url?.protocol === 'https:' || url?.protocol === 'http:') return url.href
 }
 
-function MediaPreview({ media, cover }: { media?: MatterMedia; cover: boolean }) {
+export function MediaPreview({ media, cover }: { media?: MatterMedia; cover: boolean }) {
   const attachment = useImageUrl(media?.attachmentId ?? '')
   const url = webUrl(media?.url)
   const poster = webUrl(media?.posterUrl)

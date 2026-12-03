@@ -440,6 +440,7 @@ try {
     host: targetHost,
     port: targetPort,
     token,
+    webhook: (id, req, res) => workflowServices.intake.receive(id, req, res),
     handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
@@ -463,7 +464,9 @@ try {
   throw error
 }
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
+workflowServices.toolkits.start(federation, spaceId => server?.broadcast('toolkits.changed', { spaceId }))
 workflowServices.triggers.start()
+workflowServices.intake.start()
 const peerTimer = setInterval(() => peers.sweep(), 1000)
 peerTimer.unref()
 daemon.start()
@@ -501,7 +504,9 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   clearInterval(peerTimer)
+  await workflowServices.toolkits.stop()
   workflowServices.triggers.stop()
+  await workflowServices.intake.stop()
   await runEngine.stopScheduler()
   conversations.closeInitialMessages()
   announcements.stop()

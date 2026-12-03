@@ -95,6 +95,7 @@ function piTranscript(lines: string[]): Transcript {
 export function piTranscripts(root: () => string = piSessionsRoot): TranscriptSource {
   const cache = new SummaryCache()
   return {
+    retentionRoot: root,
     scan: async () => {
       const dir = root()
       const files = await findFiles(dir, 2, ['.jsonl'], (name) => PI_SESSION_FILE.test(name) || name.endsWith('.jsonl'))

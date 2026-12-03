@@ -76,17 +76,17 @@ function tabTitle(terminal: Terminal, owner: string | null): string {
   return `${terminal.conversationId ? t('TerminalPanel.agentRun', { value1: owner ?? t('BrowserPanel.conversation') }) : ''}${terminal.command}\n${terminal.cwd}${ended}`
 }
 
-function TerminalBody({ terminal }: { terminal?: Terminal }) {
+function TerminalBody({ terminal, autoFocus = true }: { terminal?: Terminal; autoFocus?: boolean }) {
   return <>
     {terminal?.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
     <div className="terminal-panel-body">
-      {terminal ? <SessionTerminal key={terminal.sessionId} sessionId={terminal.sessionId} readOnly={terminal.nodeOffline} selectionAction={dismiss => <QuoteSelection terminal={terminal} dismiss={dismiss} />} /> :
+      {terminal ? <SessionTerminal key={terminal.sessionId} sessionId={terminal.sessionId} autoFocus={autoFocus} readOnly={terminal.nodeOffline} selectionAction={dismiss => <QuoteSelection terminal={terminal} dismiss={dismiss} />} /> :
         <p className="inspector-empty muted">{t('InstalledAgentsSettings.openingTerminal')}</p>}
     </div>
   </>
 }
 
-export function WorkspaceTerminal({ id }: { id: string }) {
+export function WorkspaceTerminal({ id, autoFocus = true }: { id: string; autoFocus?: boolean }) {
   const terminal = useCore(s => s.terminals.find(each => each.id === id))
   return (
     <section className="side-panel terminal-panel workspace-terminal" aria-label={t('SettingsPage.terminal')} data-testid="workspace-terminal">
@@ -95,7 +95,7 @@ export function WorkspaceTerminal({ id }: { id: string }) {
         <code title={terminal.cwd}>{terminal.cwd}</code>
         <button type="button" className="button" disabled={terminal.exited} onClick={() => closeTerminal(id)}>{t('Shell.endTerminal')}</button>
       </header>}
-      {terminal ? <TerminalBody terminal={terminal} /> : <p className="inspector-empty muted">{t('Shell.terminalEnded')}</p>}
+      {terminal ? <TerminalBody terminal={terminal} autoFocus={autoFocus} /> : <p className="inspector-empty muted">{t('Shell.terminalEnded')}</p>}
     </section>
   )
 }

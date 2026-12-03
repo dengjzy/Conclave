@@ -11,6 +11,7 @@ import { startCoreConnection, useCore } from './core-store'
 import { SettingsPage } from './components/SettingsPage'
 import { startNotifications } from './notifications'
 import { followPreferences } from './preferences'
+import { startSettingsLinks } from './assembly-navigation'
 import { startUiLanguage } from './language'
 
 const settingsPreview = import.meta.env.DEV && location.hash === '#settings'
@@ -21,6 +22,7 @@ followPreferences()
 
 // Outside React so StrictMode's double-mount can't start two loops.
 startCoreConnection()
+if (!settingsPreview) startSettingsLinks()
 startAppearance()
 startBackgroundRest()
 startCodeFont()

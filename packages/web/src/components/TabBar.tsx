@@ -49,8 +49,8 @@ export function TabBar() {
   return (
     <nav className="work-tab-bar" data-testid="work-tab-bar" aria-label={t('Shell.tabBar')}>
       <button type="button" className="global-work-tab" data-testid="global-work-tab"
-        aria-current={!layout.active && !settingsOpen ? 'page' : undefined} onClick={() => setSection(layout.page)}>
-        {globalPageLabel(layout.page)} <span>{t('Shell.global')}</span>
+        aria-current={!layout.active || settingsOpen ? 'page' : undefined} onClick={() => { if (!settingsOpen) setSection(layout.page) }}>
+        {settingsOpen ? t('Assembly.title') : globalPageLabel(layout.page)} <span>{t('Shell.global')}</span>
       </button>
       <div className="work-tab-track">
         {layout.tabs.map(tab => <WorkTabButton key={workTabKey(tab)} tab={tab} spaceId={spaceId} active={!settingsOpen && workTabKey(tab) === layout.active} />)}

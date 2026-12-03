@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import {
-  openConversationDraft, openWorkspaceDrawer, setFileQuickOpen, setNewMatterOpen, setSection,
+  openConversationDraft, openWorkspaceDrawer, setFileQuickOpen, setNewMatterOpen, setSection, setSettingsOpen,
   useActiveSpace, useCore
 } from '../core-store'
 import { t } from '../i18n'
 import { usePreferences } from '../preferences'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import type { GlobalPage } from '../workspace-tabs'
-import { GearIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons'
+import { GearIcon, SlidersIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
 import { Popover } from './Popover'
 import { ConversationSidebarToggle } from './WindowBrand'
@@ -48,7 +48,7 @@ export function MobileDrawerNav() {
       <button type="button" data-testid="nav-conversations" data-sidebar-destination className="button ghost" onClick={() => setSection('conversations')}>
         {t('TopBar.conversations')}
       </button>
-      <button type="button" data-sidebar-destination className="button ghost" onClick={() => openWorkspaceDrawer('workflow')}>
+      <button type="button" data-sidebar-destination className="button ghost" onClick={() => setSettingsOpen(true, 'tools')}>
         <GearIcon />{t('Shell.assembly')}
       </button>
     </div>
@@ -95,9 +95,13 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
         <div className="topbar-node"><NodeQuickSwitcher /></div>
         {drawerOpen ? <strong className="topbar-space-name">{space.name}</strong> : <WorkbenchSwitcher />}
         {!drawerOpen && <CreateMenu />}
-        <button type="button" className="button topbar-config" data-testid="open-workspace-drawer"
+        <button type="button" className="icon-button space-context-button" data-testid="open-workspace-drawer"
           title={t('TopBar.configure')} aria-label={t('TopBar.configure')}
           onClick={() => openWorkspaceDrawer('workflow')}>
+          <SlidersIcon />
+        </button>
+        <button type="button" className="button topbar-config" data-testid="open-assembly" aria-label={t('Shell.assembly')}
+          onClick={() => setSettingsOpen(true, 'tools')}>
           <GearIcon /><span>{t('Shell.assembly')}</span>
         </button>
       </div>

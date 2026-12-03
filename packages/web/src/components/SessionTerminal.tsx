@@ -10,7 +10,7 @@ type Picked = { x: number; y: number }
 
 // selectionAction: shown by a passage just selected with the mouse, until it is cleared, the view
 // scrolls or the user types; dismiss puts it away.
-export function SessionTerminal({ sessionId, selectionAction, readOnly = false }: { sessionId: string; selectionAction?: (dismiss: () => void) => ReactNode; readOnly?: boolean }) {
+export function SessionTerminal({ sessionId, selectionAction, readOnly = false, autoFocus = true }: { sessionId: string; autoFocus?: boolean; selectionAction?: (dismiss: () => void) => ReactNode; readOnly?: boolean }) {
   const container = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const rpc = useCore((s) => s.rpc)
@@ -25,7 +25,7 @@ export function SessionTerminal({ sessionId, selectionAction, readOnly = false }
     const surface = createTerminalSurface(element, rpc, sessionId, readOnly)
     const { term, sendSize } = surface
     // Opened by the user, so keystrokes should reach the shell at once.
-    term.focus()
+    if (autoFocus) term.focus()
 
     let disposed = false
     let attached = false
@@ -94,7 +94,7 @@ export function SessionTerminal({ sessionId, selectionAction, readOnly = false }
       surface.dispose()
       void rpc.call('sessions.detach', { sessionId }).catch(ignore)
     }
-  }, [rpc, sessionId, readOnly])
+  }, [rpc, sessionId, readOnly, autoFocus])
 
   // FitAddon sizes rows from the host's box and ignores its padding, so the
   // padding and background live on a frame around a padding-free host.

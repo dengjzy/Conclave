@@ -1,4 +1,7 @@
+import { deliveryMessages } from './delivery-messages'
+
 export const matterMessages = {
+  ...deliveryMessages,
   "Overview.title": {"zh": "总览", "en": "Overview"},
   "Overview.capture": {"zh": "记一句话 / 贴链接", "en": "Capture note or link"},
   "Overview.attention": {"zh": "等你处理", "en": "Needs attention"},

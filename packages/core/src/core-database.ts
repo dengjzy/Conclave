@@ -1,6 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { WorkbenchSpaceV2 } from '@conclave/protocol'
 import { openSharedDatabase, runInTransaction } from './sqlite-transaction'
+import { WORKSPACE_PANES_SCHEMA } from './workspace-pane-store'
+import { TOOLKIT_SCHEMA } from './toolkit-schema'
+import { migrateDeliveryLedger } from './delivery-ledger-schema'
+import { INTAKE_SCHEMA } from './intake-sources'
 import { WORKFLOW_SCHEMA } from './workflow-schema'
 import { archiveLegacyTables, backfillWorkflowHistory } from './workflow-history'
 import { SAVED_WORKBENCH_SCHEMA, seedSavedWorkbenchViews } from './saved-workbench-schema'
@@ -486,7 +490,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 76): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 77): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -536,6 +540,13 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 76): void {
         seedSavedWorkbenchViews(db, WorkbenchSpaceV2.parse(JSON.parse(String(row.data_json))))
       }
       db.exec('PRAGMA user_version = 76')
+    }
+    if (target >= 77 && version < 77) {
+      db.exec(WORKSPACE_PANES_SCHEMA)
+      db.exec(TOOLKIT_SCHEMA)
+      migrateDeliveryLedger(db)
+      db.exec(INTAKE_SCHEMA)
+      db.exec('PRAGMA user_version = 77')
     }
   })
 }

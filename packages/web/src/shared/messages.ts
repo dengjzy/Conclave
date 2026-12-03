@@ -1,9 +1,13 @@
+import { toolkitMessages } from "./toolkit-messages"
+import { assemblyMessages } from './assembly-messages'
 import { matterMessages } from './matter-messages'
 import { savedWorkbenchMessages } from './saved-workbench-messages'
 // Application-owned text. Values and external content are passed separately.
 export const MESSAGES = {
+  ...assemblyMessages,
   ...matterMessages,
   ...savedWorkbenchMessages,
+  ...toolkitMessages,
   "Shell.overview": {"zh": "总览", "en": "Overview"},
   "Shell.matters": {"zh": "收件与事项", "en": "Inbox & matters"},
   "Shell.nodes": {"zh": "节点与会话", "en": "Nodes & sessions"},

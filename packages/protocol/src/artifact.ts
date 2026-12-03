@@ -20,6 +20,7 @@ export const Artifact = z
     runId: z.string().uuid().nullable().default(null),
     stepRunId: z.string().uuid().nullable().default(null),
     nodeId: z.string().default('local'),
+    workspaceTabId: z.string().min(1).max(120).optional(),
     outputName: StepOutputName.default('default'),
     revision: z.number().int().positive().default(1),
     kind: z.enum([
@@ -43,9 +44,10 @@ export const Artifact = z
   })
   .refine(
     (artifact) =>
-      (artifact.matterId !== null || artifact.runId !== null) &&
+      (artifact.matterId !== null || artifact.runId !== null ||
+        (artifact.workspaceTabId !== undefined && (artifact.kind === 'media' || artifact.kind === 'media_bundle'))) &&
       (artifact.stepRunId === null || artifact.runId !== null),
-    'Artifact must belong to a matter or run, and stepRunId requires runId'
+    'Artifact must have a matter, run or media workspace owner, and stepRunId requires runId'
   )
 
 export type StepOutputName = z.infer<typeof StepOutputName>

@@ -53,6 +53,7 @@ describe('commitAndPush', () => {
     writeFileSync(path.join(repo, 'one.txt'), 'one\n')
     const committed = await commitAll(repo, 'feat: add one')
     expect(committed.branch).toBe('main')
+    expect(committed.commit).toBe(git(repo, 'rev-parse', 'HEAD'))
     expect(git(repo, 'status', '--porcelain')).toBe('')
     expect(git(repo, 'log', '-1', '--format=%s')).toBe('feat: add one')
     expect(() => git(remote, 'rev-parse', '--verify', '--quiet', 'refs/heads/main')).toThrow()

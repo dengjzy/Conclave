@@ -1,3 +1,5 @@
+import { AssemblyHub } from './AssemblyHub'
+import { assemblyCategories } from '../assembly-navigation'
 import { UsageSettings } from './UsageSettings'
 import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { WireUsage } from '@conclave/protocol'
@@ -719,7 +721,9 @@ export function SettingsPage() {
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
   }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, permissions, locale])
-  const activeId = useCore((state) => state.settingsSection) ?? SECTIONS[0]?.id ?? ''
+  const assembly = useCore(s => s.rpc?.features.includes('assembly-hub'))
+  const requested = useCore(s => s.settingsSection)
+  const activeId = requested === 'toolkits' ? 'tools' : requested ?? (assembly ? 'runtime' : 'appearance')
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [activeId])
   const needle = query.trim().toLowerCase()
@@ -729,6 +733,16 @@ export function SettingsPage() {
   const groups = [...new Set(visible.map((section) => section.group))]
   useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [active?.id])
 
+  if (assembly) {
+    const section = sections.find(s => s.id === activeId)
+    const current = section?.id ?? assemblyCategories.find(c => c.id === activeId)?.id ?? 'runtime'
+    return <AssemblyHub section={current} sections={sections} searchResults={visible} query={query} setQuery={setQuery}>
+      {section && <section aria-label={section.title}>
+        <header className="settings-section-header"><h3>{section.title}</h3></header>
+        {section.grouped ? <section.Body /> : <div className="settings-card"><section.Body /></div>}
+      </section>}
+    </AssemblyHub>
+  }
   return (
     <div className="settings" data-testid="global-settings">
       <aside className="settings-nav" aria-label={t('SettingsPage.settingsCategories')}>

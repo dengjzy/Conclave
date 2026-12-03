@@ -116,7 +116,7 @@ function MediaFields({ matter, entry, close }: { matter: EditMatter; entry?: Mat
     if (file && kind === 'image' && !uploaded) { setBusy(false); return }
     const attachmentId = uploaded?.id ?? (kind === 'image' && !url.trim() ? entry?.attachmentId : undefined)
     const replacement = {
-      id: entry?.id ?? crypto.randomUUID(), kind, role, attachmentId,
+      id: entry?.id ?? crypto.randomUUID(), kind, role, attachmentId, cues: entry?.cues,
       name: name.trim() || uploaded?.name || undefined,
       url: uploaded ? undefined : url.trim() || undefined,
       posterUrl: kind === 'video' ? poster.trim() || undefined : undefined

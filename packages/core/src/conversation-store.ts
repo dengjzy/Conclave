@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { NativeArtifact, NativeSession, NativeSessionTarget, mergeNativeArtifacts, mergeNativeSessions, nativeSessionArtifacts } from './native-session'
 import { ConversationDeletionJob } from './conversation-deletion'
-import { AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@conclave/protocol'
+import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@conclave/protocol'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
@@ -126,6 +126,16 @@ export class ConversationStore {
   // of its own and they get every server the agent may use.
   setMcpServers(id: string, names: readonly string[] | null): void {
     this.db.prepare('UPDATE conversations SET mcp_servers = ? WHERE id = ?').run(names === null ? null : JSON.stringify(names), id)
+  }
+
+  setToolSelection(id: string, selection: ToolSelection | null) {
+    if (selection) this.db.prepare('INSERT OR REPLACE INTO conversation_tool_selection(conversation_id,selection) VALUES(?,?)').run(id, JSON.stringify(selection))
+    else this.db.prepare('DELETE FROM conversation_tool_selection WHERE conversation_id=?').run(id)
+  }
+
+  toolSelection(id: string) {
+    const row = this.db.prepare('SELECT selection FROM conversation_tool_selection WHERE conversation_id=?').get(id)
+    return parsedJson(row?.selection, ToolSelection)
   }
 
   setSpace(id: string, spaceId: string, preferredAccount: string | null = null): void {
