@@ -353,7 +353,7 @@ export function codexTranscripts(home: () => string = () => codexDefaultHome()):
   return {
     scan: async () => {
       const root = home()
-      const [files, titles] = await Promise.all([findFiles(path.join(root, 'sessions'), 3, (name) => ROLLOUT.test(name)), threadNames(root)])
+      const [files, titles] = await Promise.all([findFiles(path.join(root, 'sessions'), 3, ['.jsonl', '.jsonl.zst'], (name) => ROLLOUT.test(name)), threadNames(root)])
       // A rollout Codex has not packed yet is the one it still writes to.
       const plain = new Set(files.filter((file) => !file.file.endsWith('.zst')).map((file) => file.file))
       const current = files.filter((file) => !file.file.endsWith('.zst') || !plain.has(file.file.slice(0, -'.zst'.length)))

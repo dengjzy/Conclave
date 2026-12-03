@@ -4,7 +4,7 @@ import { AgentKind } from '../agent'
 import { HostedPort, PortRef } from '../ports'
 
 // Newline-delimited JSON over a Unix socket / named pipe between core and the PTY daemon.
-export const DAEMON_PROTOCOL_VERSION = 3
+export { DAEMON_PROTOCOL_VERSION } from './daemon-endpoint.mjs'
 
 const SessionRef = z.object({ sessionId: z.string() })
 const Ok = z.object({ ok: z.literal(true) })

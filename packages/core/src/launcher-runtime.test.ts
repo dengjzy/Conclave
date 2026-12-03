@@ -11,8 +11,15 @@ const execute = promisify(execFile)
 it('builds the missing DeepSeek runtime before starting core, then reuses it on the next start', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'conclave-launcher-runtime-'))
   try {
-    for (const dir of ['bin', 'scripts', 'packages/web/dist', 'packages/core/src']) await mkdir(path.join(root, dir), { recursive: true })
-    await copyFile(new URL('../../../bin/conclave.mjs', import.meta.url), path.join(root, 'bin/conclave.mjs'))
+    for (const file of [
+      'bin/conclave.mjs', 'scripts/daemon-launch.mjs',
+      'packages/protocol/src/node/daemon-endpoint.mjs', 'packages/protocol/src/node/native-binary.mjs'
+    ]) {
+      const target = path.join(root, file)
+      await mkdir(path.dirname(target), { recursive: true })
+      await copyFile(new URL(`../../../${file}`, import.meta.url), target)
+    }
+    for (const dir of ['packages/web/dist', 'packages/core/src']) await mkdir(path.join(root, dir), { recursive: true })
     await symlink(fileURLToPath(new URL('../../../node_modules', import.meta.url)), path.join(root, 'node_modules'), 'junction')
     await writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module', version: 'test' }))
     await writeFile(path.join(root, 'packages/web/dist/index.html'), 'fixture')

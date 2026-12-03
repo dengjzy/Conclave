@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, openSync } from 'node:fs'
 import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
@@ -8,13 +8,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { daemonSocketPath } from '../../../../packages/protocol/src/node/daemon-endpoint.mjs'
+import { resolveNativeBinary } from '../../../../packages/protocol/src/node/native-binary.mjs'
+import { daemonLaunch } from '../../../../scripts/daemon-launch.mjs'
+import { requestDaemon } from '../../../../scripts/daemon-rpc.mjs'
 import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
 const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation']
-const DAEMON_PROTOCOL_VERSION = 3
-const MAX_SOCKET_PATH_BYTES = 100
 const START_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 
@@ -34,18 +36,6 @@ function parseArgs(argv) {
     }
   }
   return { command, flags }
-}
-
-function daemonSocketPath(home) {
-  const name = `daemon-v${DAEMON_PROTOCOL_VERSION}`
-  const suffix = createHash('sha256').update(home).digest('hex').slice(0, 12)
-  if (process.platform === 'win32') {
-    return `\\\\.\\pipe\\conclave-${name}-${suffix}`
-  }
-  const inHome = path.join(home, `${name}.sock`)
-  return Buffer.byteLength(inHome) <= MAX_SOCKET_PATH_BYTES
-    ? inHome
-    : path.join(os.tmpdir(), `conclave-${name}-${suffix}.sock`)
 }
 
 function freePort() {
@@ -68,67 +58,6 @@ function isPidAlive(pid) {
   } catch {
     return false
   }
-}
-
-function probeDaemonSocket(socketPath, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const socket = net.connect(socketPath)
-    let buffer = ''
-    let settled = false
-    const finish = (result) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolve(result)
-    }
-    socket.setTimeout(timeoutMs, () => finish({ ok: false, error: 'daemon socket timeout' }))
-    socket.once('error', (err) => finish({ ok: false, error: err.message }))
-    socket.once('connect', () => {
-      socket.write(`${JSON.stringify({ id: 1, method: 'info', params: {} })}\n`)
-    })
-    socket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8')
-      const nl = buffer.indexOf('\n')
-      if (nl === -1) return
-      try {
-        const msg = JSON.parse(buffer.slice(0, nl))
-        if (msg.id === 1 && msg.result) finish({ ok: true, info: msg.result })
-        else finish({ ok: false, error: msg.error ?? 'unexpected daemon reply' })
-      } catch (err) {
-        finish({ ok: false, error: err instanceof Error ? err.message : String(err) })
-      }
-    })
-  })
-}
-
-function queryDaemonSessions(socketPath, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const socket = net.connect(socketPath)
-    let buffer = ''
-    let settled = false
-    const finish = (result) => {
-      if (settled) return
-      settled = true
-      socket.destroy()
-      resolve(result)
-    }
-    socket.setTimeout(timeoutMs, () => finish({ ok: false, error: 'timeout' }))
-    socket.once('error', (err) => finish({ ok: false, error: err.message }))
-    socket.once('connect', () => {
-      socket.write(`${JSON.stringify({ id: 1, method: 'list', params: {} })}\n`)
-    })
-    socket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8')
-      const nl = buffer.indexOf('\n')
-      if (nl === -1) return
-      try {
-        const msg = JSON.parse(buffer.slice(0, nl))
-        finish(msg.result ? { ok: true, sessions: msg.result.sessions ?? [] } : { ok: false, error: msg.error ?? 'error' })
-      } catch (err) {
-        finish({ ok: false, error: err instanceof Error ? err.message : String(err) })
-      }
-    })
-  })
 }
 
 async function readExpectedProtocolVersion(repoRoot) {
@@ -405,20 +334,26 @@ async function cmdStart(flags) {
   let daemonProc = null
   let corePid = null
   try {
-    daemonProc = spawn(process.execPath, ['--import', 'tsx', 'packages/daemon/src/main.ts'], {
+    const daemon = daemonLaunch(repoRoot, env, { requireRust: process.env.CONCLAVE_REQUIRE_RUST === '1' })
+    daemonProc = spawn(daemon.command, daemon.args, {
       cwd: repoRoot,
       env,
       detached: true,
       stdio: ['ignore', daemonLogFd, daemonLogFd]
     })
+    let launchError
+    daemonProc.once('error', (error) => { launchError = error })
     daemonProc.unref()
     closeSync(daemonLogFd)
 
-    await waitFor(async () => {
-      if (daemonProc.exitCode !== null) throw new Error(`daemon exited early (${daemonProc.exitCode})`)
-      const res = await probeDaemonSocket(daemonSocket, 500)
-      return res.ok
+    const daemonInfo = await waitFor(async () => {
+      if (launchError) throw launchError
+      if (daemonProc.exitCode !== null || daemonProc.signalCode !== null) throw new Error(`daemon exited early (${daemonProc.signalCode ?? daemonProc.exitCode})`)
+      return requestDaemon(daemonSocket, 'info', {}, 500).catch(() => null)
     }, START_TIMEOUT_MS, 'daemon socket ready')
+    if (daemonInfo.pid !== daemonProc.pid || Boolean(daemonInfo.features?.includes('rust-daemon')) !== (daemon.backend === 'rust')) {
+      throw new Error(`Unexpected daemon info for ${daemon.backend}: ${JSON.stringify(daemonInfo)}`)
+    }
 
     const started = await startCore({ home, repoRoot, port, fixtureQuota }, outDir, env)
     corePid = started.corePid
@@ -432,6 +367,8 @@ async function cmdStart(flags) {
       wsUrl: `ws://127.0.0.1:${port}/?token=${started.token}`,
       daemonSocket,
       daemonPid: daemonProc.pid,
+      daemonBackend: daemon.backend,
+      nativeIo: Boolean(resolveNativeBinary('conclave-io', env, repoRoot)),
       corePid,
       fakeAgents,
       fakePi,
@@ -464,8 +401,8 @@ async function cmdResumeCore(flags) {
   } catch (error) {
     if (error.cause?.code !== 'ECONNREFUSED') throw error
   }
-  const daemon = await probeDaemonSocket(sandbox.daemonSocket)
-  if (!daemon.ok) throw new Error('Expected a running sandbox daemon')
+  const daemon = await requestDaemon(sandbox.daemonSocket, 'info')
+  if (daemon.pid !== sandbox.daemonPid) throw new Error('Expected the same sandbox daemon after restarting Core')
   const { corePid, token } = await startCore(sandbox, path.dirname(file))
   if (token !== sandbox.token) {
     await killPid(corePid)
@@ -498,8 +435,11 @@ async function cmdDoctor(flags) {
     missingFeatures: [...REQUIRED_FEATURES]
   }
 
-  const sockProbe = await probeDaemonSocket(daemonSocket)
-  checks.daemonSocket = sockProbe.ok
+  checks.daemonInfo = await requestDaemon(daemonSocket, 'info').catch((error) => {
+    checks.daemonError = error.message
+    return null
+  })
+  checks.daemonSocket = checks.daemonInfo?.pid === sandbox.daemonPid
 
   const httpRes = await fetch(`http://127.0.0.1:${sandbox.port}/conclave`, { signal: AbortSignal.timeout(3000) }).catch(() => null)
   if (httpRes && httpRes.status === 200) {
@@ -512,7 +452,9 @@ async function cmdDoctor(flags) {
     checks.protocolVersion = hello.protocolVersion
     checks.features = Array.isArray(hello.features) ? hello.features : []
     checks.missingFeatures = REQUIRED_FEATURES.filter((feature) => !checks.features.includes(feature))
-    checks.wsHello = hello.protocolVersion === expectedProtocol && checks.missingFeatures.length === 0
+    checks.nativeCapabilities = (!sandbox.daemonBackend || checks.features.includes('rust-daemon') === (sandbox.daemonBackend === 'rust'))
+      && (sandbox.nativeIo === undefined || checks.features.includes('native-io') === sandbox.nativeIo)
+    checks.wsHello = hello.protocolVersion === expectedProtocol && checks.missingFeatures.length === 0 && checks.nativeCapabilities
   } catch (err) {
     checks.wsError = err instanceof Error ? err.message : String(err)
   }
@@ -569,7 +511,7 @@ async function cmdStop(flags) {
   const sandbox = JSON.parse(await readFile(sandboxPath, 'utf8'))
   const daemonSocket = sandbox.daemonSocket ?? daemonSocketPath(sandbox.home)
 
-  const daemonSessions = await queryDaemonSessions(daemonSocket, 1000).catch((err) => ({
+  const daemonSessions = await requestDaemon(daemonSocket, 'list', {}, 1000).then(({ sessions }) => ({ ok: true, sessions })).catch((err) => ({
     ok: false,
     error: err instanceof Error ? err.message : String(err)
   }))

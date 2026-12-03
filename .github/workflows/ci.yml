@@ -14,9 +14,17 @@ concurrency:
 
 jobs:
   workflow-journeys:
-    name: Workflow recovery and browser journeys
+    name: ${{ matrix.backend == 'rust' && 'Workflow recovery and browser journeys' || 'Workflow recovery and browser journeys (TypeScript)' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [rust, typescript]
+    env:
+      CONCLAVE_DAEMON_BACKEND: ${{ matrix.backend }}
+      CONCLAVE_IO_BACKEND: ${{ matrix.backend }}
+      CONCLAVE_REQUIRE_RUST: ${{ matrix.backend == 'rust' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,14 +34,16 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
       - run: pnpm install --frozen-lockfile --config.registry=https://registry.npmjs.org/
       - run: pnpm build
-      - name: Pack and start a Linux node without compilers
+      - name: Pack and start a Rust-backed Linux node without compilers
+        if: matrix.backend == 'rust'
         shell: bash
         run: |
           archive="$RUNNER_TEMP/conclave-node-linux-x64.tar.gz"
-          node ./bin/conclave.mjs node-pack --out "$archive"
-          node ./bin/conclave.mjs zero-gcc "$archive" | tee "$RUNNER_TEMP/zero-gcc.log"
+          node ./bin/conclave.mjs node-pack --out "$archive" 2>&1 | tee "$RUNNER_TEMP/node-pack.log"
+          node ./bin/conclave.mjs zero-gcc "$archive" 2>&1 | tee "$RUNNER_TEMP/zero-gcc.log"
       - name: Verify federation over real Core and Daemon processes
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs "$RUNNER_TEMP/federation-rpc-evidence"
       - name: Recover an accepted worker job and streaming chat across a core restart
@@ -57,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: workflow-evidence
+          name: workflow-evidence-${{ matrix.backend }}
           path: |
             ${{ runner.temp }}/reconnect-evidence/reconnect.json
             ${{ runner.temp }}/peer-evidence/peer-run.json
@@ -75,6 +85,7 @@ jobs:
             ${{ runner.temp }}/web-evidence/browser-errors.json
             ${{ runner.temp }}/web-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/web-evidence/*.png
+            ${{ runner.temp }}/node-pack.log
             ${{ runner.temp }}/zero-gcc.log
             ${{ runner.temp }}/federation-rpc-evidence/rpc-result.json
             ${{ runner.temp }}/federation-rpc-evidence/provider-requests.json
@@ -88,6 +99,45 @@ jobs:
             ${{ runner.temp }}/federation-web-evidence/*/doctor.json
             ${{ runner.temp }}/federation-web-evidence/*/db-and-git-snapshot.json
             ${{ runner.temp }}/federation-web-evidence/*.png
+
+  native:
+    name: Native services (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies for the protocol tests
+        run: pnpm install --frozen-lockfile --config.registry=https://registry.npmjs.org/
+      - name: Build the native protocol test binaries
+        run: cargo build --workspace --locked
+      - name: Compare real daemon backends and verify the native IO sidecar
+        if: runner.os == 'Linux'
+        env:
+          CONCLAVE_REQUIRE_RUST: '1'
+          CONCLAVE_VERIFY_UPGRADE_TIMEOUT: '1'
+        run: pnpm exec vitest run packages/core/src/native-daemon.integration.test.ts packages/core/src/native-services.integration.test.ts packages/core/src/native-io.test.ts
+      - name: Exercise Rust daemon endpoint, real PTY and resize
+        if: runner.os != 'Linux'
+        env:
+          CONCLAVE_REQUIRE_RUST: '1'
+        run: pnpm exec vitest run packages/core/src/native-daemon.integration.test.ts -t 'rust daemon v3 wire.*(reports its identity|opens a real PTY)'
 
   check:
     name: ${{ matrix.name }}

@@ -43,7 +43,7 @@ MCP 连接器还可声明 stdio 启动配置或 HTTP 地址，服务的读取规
 
 ## 部署 Ubuntu Core 节点
 
-在与目标同架构、glibc 版本不高于目标的 Linux x86-64 构建机上，使用已安装依赖的工作树。归档自带构建机的 Node.js、`pty.node`、Core、Daemon、MCP 和 Web。若 Linux 的 `node-pty` 包带有 `spawn-helper`，打包器会保留它并设为 `0755`。
+在与目标同架构、glibc 版本不高于目标的 Linux x86-64 构建机上安装 pnpm 依赖和 Rust 工具链。归档包含 Node.js、Core、MCP、Web，以及 `runtime/conclave-daemon` 和 `runtime/conclave-io` 两个 Rust 可执行文件。已有 Linux x86-64 构建产物时，打包器可从 `CONCLAVE_DAEMON_BINARY` 和 `CONCLAVE_IO_BINARY` 读取它们。
 
 ```bash
 pnpm build
@@ -51,7 +51,7 @@ node ./bin/conclave.mjs node-pack
 node ./bin/conclave.mjs zero-gcc out/conclave-node-linux-x64.tar.gz
 ```
 
-验证命令在临时目录解包，用只含归档内 Node.js 的 `PATH` 启动两进程，在 Core 的终端 RPC 中运行 `test -t 0`，并检查认证后的 `/health` 与 Web 入口。也可以在目标机解包后运行 `./conclave zero-gcc`。
+验证命令在临时目录解包，用只含归档运行时的 `PATH` 启动 Core 和 daemon。从 daemon 的 `info.features` 确认 `rust-daemon`，检查归档没有 `node-pty`，并经 Core 的终端 RPC 运行 `test -t 0` 及 `gcc`、`make`、`clang` 缺失检查。验证同时访问认证后的 `/health` 与 Web 入口。在目标机解包后也可运行 `./conclave zero-gcc`。
 
 VM 100 开机后，在笔记本执行下面的 Bash 命令。脚本沿用手册中的 SSH 身份与已核对的主机密钥，安装相互独立的 Core 和 Daemon 用户服务。节点数据写到 `~/.local/state/conclave-node`。Pi 等 Agent CLI 由目标上的 `~/.local/bin` 或系统 `PATH` 提供。
 

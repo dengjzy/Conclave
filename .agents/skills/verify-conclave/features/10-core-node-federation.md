@@ -15,3 +15,5 @@ node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs /tmp
 Inspect the two `db-and-git-snapshot.json` files in each evidence directory. The primary holds the routed IDs and the secondary holds the original conversations, session import and PTY. `rpc-result.json` captures streamed deltas, terminal replay and the handoff message. `browser-errors.json` lists errors and unexpected WebSocket connections. `paired-node.png`, `remote-model-probe.png`, `directory-groups.png`, `synced-conversation.png`, `remote-terminal.png`, `remote-chat-restored.png`, `isolated-second-space.png` and `handoff-reply.png` show the UI checks.
 
 The Linux x86-64 archive self-check uses its bundled Node runtime and a real PTY in a compiler-free PATH. See [Workbenches and nodes](../../../../docs/WORKBENCH-NODES.md).
+
+Use `CONCLAVE_REQUIRE_RUST=1` for the native journey and `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` for the source fallback. Check `doctor.json` on both nodes. The native archive's `zero-gcc` check requires `rust-daemon` in the wire response and exercises a real PTY with `test -t 0`.

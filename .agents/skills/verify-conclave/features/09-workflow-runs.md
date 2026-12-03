@@ -14,3 +14,5 @@ Web 与 MCP 经 v19 WebSocket RPC 访问运行记录，握手声明 `workflow-ru
 - `node --import tsx .agents/skills/verify-conclave/scripts/workflow-peer.mjs` 从两个独立 agent 进程调用 MCP，经真实 WebSocket 与 daemon 生成两版镜像和一份失败日志。
 - `node --import tsx .agents/skills/verify-conclave/scripts/workflow-servo.mjs` 加载 Servo 节点样板，通过只读 Agent 访问模拟台架。检查省略参数的 UART 读取可达，显式传入 `enableLogging` 和暂停后的请求均被拦截。
 - `node --import tsx .agents/skills/verify-conclave/scripts/workflow-reconnect.mjs` 从含 v71 历史及 v72 差量的数据库副本启动，在 HTTP Worker 已接单、第二个 Run 等板和聊天回合仍有增量时终止 core。重启后用真实 RPC 核对历史产物、同一个 Worker 作业 ID、刷板次数、下游报告，以及断线前后的聊天内容。三个端到端脚本均可传入临时证据目录。
+
+`conclave-io` 可流式重算节点产物快照的 SHA-256。使用 `node-mesh` 测试及 `workflow-reconnect.mjs` 检查同一摘要和恢复记录。可设置 `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` 重跑源码回退路径。

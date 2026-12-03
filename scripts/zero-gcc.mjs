@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { constants, createWriteStream } from 'node:fs'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { daemonSocketPath } from '../packages/protocol/src/node/daemon-endpoint.mjs'
+import { daemonLaunch } from './daemon-launch.mjs'
+import { requestDaemon } from './daemon-rpc.mjs'
 import { connectLocalCore, readLocalCore } from './local-core-rpc.mjs'
 
 const marker = 'CONCLAVE_ZERO_GCC_PTY_OK'
@@ -22,15 +26,16 @@ async function until(get, description) {
   throw new Error(`Timed out waiting for ${description}.`)
 }
 
-function launch(node, args, cwd, env, file) {
+function launch(command, args, cwd, env, file) {
   const log = createWriteStream(file, { mode: 0o600 })
-  const proc = spawn(node, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const proc = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
   let failure
   proc.once('error', (error) => { failure = error })
   const closed = new Promise((resolve) => proc.once('close', resolve))
   proc.stdout.pipe(log, { end: false })
   proc.stderr.pipe(log, { end: false })
   return {
+    pid: proc.pid,
     async stop() {
       if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGTERM')
       const kill = setTimeout(() => proc.kill('SIGKILL'), 4000)
@@ -40,7 +45,7 @@ function launch(node, args, cwd, env, file) {
     },
     check() {
       if (failure) throw failure
-      assert(proc.exitCode === null && proc.signalCode === null, `${args[0]} stopped before becoming ready`)
+      assert(proc.exitCode === null && proc.signalCode === null, `${command} stopped before becoming ready`)
     }
   }
 }
@@ -57,6 +62,8 @@ async function verifyPty(endpoint, cwd) {
   try {
     const hello = await rpc.request('system.hello', { protocolVersion: endpoint.protocolVersion })
     assert.equal(hello.protocolVersion, endpoint.protocolVersion)
+    assert(hello.features.includes('rust-daemon'), 'Core must be connected to the archive Rust daemon')
+    assert(hello.features.includes('native-io'), 'Core must find the archive IO sidecar')
     console.log(`[zero-gcc] Core protocol ${hello.protocolVersion}`)
     await until(async () => {
       const { daemon, pty } = await rpc.request('system.nodeHealth')
@@ -93,28 +100,40 @@ export async function zeroGcc(args = process.argv.slice(2)) {
     if (args[0]) execFileSync('tar', ['-xzf', path.resolve(args[0]), '-C', scratch], { stdio: 'inherit' })
     const root = args[0] ? path.join(scratch, 'conclave-node') : here
     const node = path.join(root, 'runtime/node')
+    const io = path.join(root, 'runtime/conclave-io')
     await access(node, constants.X_OK).catch(() => { throw new Error('Usage: conclave zero-gcc ARCHIVE') })
     if (args[0]) console.log(`[zero-gcc] Extracted ${path.basename(args[0])} into an isolated directory`)
-    const pty = path.join(root, 'node_modules/node-pty/prebuilds/linux-x64')
-    await access(path.join(pty, 'pty.node'), constants.R_OK)
-    const helper = path.join(pty, 'spawn-helper')
-    await access(helper, constants.R_OK).then(() => access(helper, constants.X_OK), () => {})
+    await access(io, constants.X_OK)
+    await assert.rejects(access(path.join(root, 'node_modules/node-pty')), { code: 'ENOENT' })
     const cwd = path.join(scratch, 'project')
     await mkdir(cwd)
     const login = path.join(scratch, 'shell')
-    await writeFile(login, '#!/bin/sh\nexec /bin/sh\n', { mode: 0o700 })
+    const loginScript = '#!/bin/sh\nexec /bin/sh\n'
+    await writeFile(login, loginScript, { mode: 0o700 })
     const env = {
       CONCLAVE_HOME: path.join(scratch, 'state'),
       HOME: scratch, XDG_CONFIG_HOME: path.join(scratch, 'config'), XDG_DATA_HOME: path.join(scratch, 'data'),
       LANG: 'C.UTF-8', PATH: path.dirname(node), SHELL: login
     }
     console.log(`[zero-gcc] Archive runtime ${execFileSync(node, ['--version'], { cwd, env, encoding: 'utf8' }).trim()}`)
-    const daemon = launch(node, ['packages/daemon/dist/main.mjs'], root, env, path.join(scratch, 'daemon.log'))
+    const digest = JSON.parse(execFileSync(io, ['hash-file'], {
+      cwd, env, encoding: 'utf8', timeout: 5000,
+      input: JSON.stringify({ file: login, chunkBytes: 16, expectedSha256: createHash('sha256').update(loginScript).digest('hex') })
+    }))
+    assert.equal(digest.matches, true)
+    assert.equal(digest.chunks.length, 2)
+    console.log('[zero-gcc] IO sidecar verified SHA-256 with two chunks')
+    const daemonEntry = daemonLaunch(root, env, { requireRust: true })
+    assert.equal(daemonEntry.command, path.join(root, 'runtime/conclave-daemon'))
+    const daemon = launch(daemonEntry.command, daemonEntry.args, root, env, path.join(scratch, 'daemon.log'))
     processes.unshift(daemon)
-    await until(() => {
+    const daemonInfo = await until(() => {
       daemon.check()
-      return access(path.join(env.CONCLAVE_HOME, 'daemon-v3.sock')).then(() => true, () => false)
-    }, 'daemon socket')
+      return requestDaemon(daemonSocketPath(env.CONCLAVE_HOME), 'info').catch(() => null)
+    }, 'daemon info')
+    assert.equal(daemonInfo.pid, daemon.pid)
+    assert(daemonInfo.features?.includes('rust-daemon'), 'Daemon info must identify the Rust backend')
+    console.log(`[zero-gcc] Daemon info ${JSON.stringify(daemonInfo)} (archive has no node-pty)`)
     const core = launch(node, ['packages/core/dist/main.mjs', '--host', '127.0.0.1', '--port', '0'], root, {
       ...env, CONCLAVE_MCP_JS: path.join(root, 'packages/core/dist/mcp-main.mjs')
     }, path.join(scratch, 'core.log'))

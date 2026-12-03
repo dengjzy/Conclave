@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx src/main.ts --reuse-existing",
-    "start": "tsx src/main.ts",
+    "dev": "node ../../scripts/daemon-launch.mjs --reuse-existing",
+    "start": "node ../../scripts/daemon-launch.mjs",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

@@ -11,6 +11,7 @@ import {
 import { Rejection } from './rejection'
 
 export type SessionHost = {
+  features?(): Promise<readonly string[]>
   request<M extends DaemonMethod>(method: M, params: DaemonParams<M>): Promise<DaemonResult<M>>
   onEvent(listener: (event: DaemonEvent) => void): () => void
 }
@@ -51,20 +52,39 @@ export class DaemonClient implements SessionHost {
     return () => this.connectListeners.delete(listener)
   }
 
-  async request<M extends DaemonMethod>(method: M, params: DaemonParams<M>): Promise<DaemonResult<M>> {
+  async features(): Promise<readonly string[]> {
+    try {
+      return (await this.request('info', {}, 1000)).features ?? []
+    } catch {
+      return []
+    }
+  }
+
+  async request<M extends DaemonMethod>(method: M, params: DaemonParams<M>, timeoutMs?: number): Promise<DaemonResult<M>> {
     const socket = this.socket
     if (!socket) {
       throw new Rejection('daemon-unavailable', 'PTY daemon is not running (pnpm dev:daemon)')
     }
     const id = this.nextId++
-    const raw = await new Promise<unknown>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      socket.write(`${JSON.stringify({ id, method, params })}\n`)
-    })
-    return daemonSchemas[method].result.parse(raw)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const raw = await new Promise<unknown>((resolve, reject) => {
+        this.pending.set(id, { resolve, reject })
+        if (timeoutMs !== undefined) {
+          timer = setTimeout(() => reject(new Rejection('daemon-unavailable', 'daemon request timed out')), timeoutMs)
+          timer.unref()
+        }
+        socket.write(`${JSON.stringify({ id, method, params })}\n`)
+      })
+      return daemonSchemas[method].result.parse(raw)
+    } finally {
+      clearTimeout(timer)
+      this.pending.delete(id)
+    }
   }
 
   private connect(): void {
+    if (this.stopped) return
     const socket = net.connect(this.socketPath)
     socket.on('connect', () => {
       this.socket = socket

@@ -10,6 +10,7 @@ import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
 import { randomUUID } from 'node:crypto'
 import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, spaceIdOf, type ChatItem, type Conversation, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
+import { resolveNativeBinary } from '@conclave/protocol/node'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -336,7 +337,15 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
-    'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features: CORE_FEATURES.filter(feature => optionalFeatures[feature] !== false) }),
+    'system.hello': async () => {
+      const daemonFeatures = await sessions.features?.()
+      const native: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
+        'rust-daemon': daemonFeatures?.includes('rust-daemon') ?? false,
+        'native-io': Boolean(resolveNativeBinary('conclave-io'))
+      }
+      const features = CORE_FEATURES.filter(feature => (native[feature] ?? optionalFeatures[feature]) !== false)
+      return { protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features }
+    },
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),

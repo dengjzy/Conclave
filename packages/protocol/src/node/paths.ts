@@ -1,14 +1,10 @@
-import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { DAEMON_PROTOCOL_VERSION } from './daemon-protocol'
+import { daemonSocketPath } from './daemon-endpoint.mjs'
 
 export function conclaveHome(env: NodeJS.ProcessEnv = process.env, homedir: string = os.homedir()): string {
   return env.CONCLAVE_HOME ? path.resolve(env.CONCLAVE_HOME) : path.join(homedir, '.conclave')
 }
-
-// sun_path is 104 bytes on macOS and 108 on Linux; leave headroom.
-const MAX_SOCKET_PATH_BYTES = 100
 
 export type ConclavePaths = {
   home: string
@@ -60,17 +56,4 @@ export function conclavePaths(home: string = conclaveHome()): ConclavePaths {
     agentAccountHomes: path.join(home, 'agent-accounts'),
     projectTrust: path.join(home, 'project-trust.json')
   }
-}
-
-// Versioned name lets an old daemon keep serving its PTYs while a new one starts.
-function daemonSocketPath(home: string): string {
-  const name = `daemon-v${DAEMON_PROTOCOL_VERSION}`
-  const suffix = createHash('sha256').update(home).digest('hex').slice(0, 12)
-  if (process.platform === 'win32') {
-    return `\\\\.\\pipe\\conclave-${name}-${suffix}`
-  }
-  const inHome = path.join(home, `${name}.sock`)
-  return Buffer.byteLength(inHome) <= MAX_SOCKET_PATH_BYTES
-    ? inHome
-    : path.join(os.tmpdir(), `conclave-${name}-${suffix}.sock`)
 }

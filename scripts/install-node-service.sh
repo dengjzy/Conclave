@@ -18,7 +18,7 @@ Description=Conclave Node Daemon
 Environment=CONCLAVE_HOME=%h/.local/state/conclave-node
 Environment=PATH=%h/.local/opt/conclave-node/runtime:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=%h/.local/opt/conclave-node
-ExecStart=%h/.local/opt/conclave-node/runtime/node packages/daemon/dist/main.mjs --reuse-existing
+ExecStart=%h/.local/opt/conclave-node/runtime/conclave-daemon --reuse-existing
 Restart=on-failure
 UNIT
 

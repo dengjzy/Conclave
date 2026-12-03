@@ -33,7 +33,7 @@
                  │ NDJSON over Unix socket / named pipe
 ┌────────────────▼───────────────────────────┐
 │  daemon  持有所有 agent 进程（stdio 管道）   │
-│          和终端面板的 shell（node-pty）      │
+│          和终端面板的 shell（系统 PTY）      │
 │          core 重启 / 页面刷新不结束进程   │
 └────────────────────────────────────────────┘
 ```
@@ -51,7 +51,7 @@
 
 ### 进程边界
 
-- **daemon** 持有每一个 Agent 进程和 PTY，跑在纯 Node 上；node-pty 这类原生模块只在这里加载。
+- **daemon** 持有每一个 Agent 进程和 PTY。Rust 版本使用系统 PTY 与独立进程组。源码回退版本以 Node 运行，并在 daemon 中加载 `node-pty`。
 - **core** 持有事项、工作流、Git 和持久化，不依赖 Electron，可以在没有界面的服务器上单独运行。core 的 MCP 服务（`mcp-main.ts`）是 Agent 启动的独立进程，和 Web 前端一样只是客户端。
 - **web** 纯浏览器前端。保持精简：不放任务逻辑、不碰 git、不开 PTY，通过 WebSocket 调用 core；文件、终端和系统操作由服务端执行。
 
@@ -478,3 +478,12 @@ SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon �
 Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解压自检、用户服务和配对命令见 [工作台与节点](WORKBENCH-NODES.md)。
 
 浏览器、Peer、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。
+
+
+### Rust 守护进程与 IO 辅助程序
+
+`conclave-daemon` 在 Unix socket 或 Windows named pipe 上提供同一个 v3 NDJSON 协议。`packages/protocol/src/node/daemon-protocol.ts` 定义请求、响应及推送。Core 重启后可通过 `list` 和 `attach` 认领 daemon 内仍运行的进程及五分钟内保留的退出会话。滚动缓冲保留绝对 UTF-16 偏移，PTY 保留 512 Ki 码元，Pipe stdout 保留 8 Mi 码元，stderr 保留 64 Ki 码元。Unix 上只有连接被拒绝且确认是旧 socket 时才清理文件。`system.hello` 按当前 daemon 的 `info.features` 返回 `rust-daemon`。
+
+`conclave-io` 通过 JSON stdin/stdout 提供 `scan-files`、`hash-file` 和 `hash-dir`。Core 使用它扫描用量统计和外部会话所需的 JSONL 文件，并校验跨节点产物快照。各 Agent 转写解析、导入身份、同步进度及数据库仍由 Core 管理。`hash-file` 支持流式 SHA-256、可选分块和期望值校验，`hash-dir` 为目录结构和常规文件计算确定性摘要。`system.hello` 在发现可执行 sidecar 时提供 `native-io`。没有二进制或无法获得有效扫描和哈希结果时，Core 使用原有 TypeScript 路径。
+
+`pnpm build` 在 Cargo 可用时构建两个 release 二进制。源码启动查找 Cargo 输出，节点归档从 `runtime/` 加载。可用 `CONCLAVE_DAEMON_BINARY` 和 `CONCLAVE_IO_BINARY` 指定路径，用 `CONCLAVE_DAEMON_BACKEND=typescript` 和 `CONCLAVE_IO_BACKEND=typescript` 验证源码回退。Linux 节点归档含 Rust daemon 和 sidecar，在剔除编译器的环境中通过 `zero-gcc` 拉起真实 PTY。

@@ -229,7 +229,7 @@ export function claudeTranscripts(root: () => string = () => claudeProjectsRoot(
   return {
     // A session's subagents sit in a folder named after it, and are no session of their own.
     scan: async () => {
-      const files = await findFiles(root(), 1, (name) => SESSION_FILE.test(name))
+      const files = await findFiles(root(), 1, ['.jsonl'], (name) => SESSION_FILE.test(name))
       const summaries = await Promise.all(files.map((file) => cache.get(file, () => summarizeClaudeTranscript(file.file, file.mtimeMs))))
       return summaries.flatMap((summary) => (summary ? [summary] : []))
     },

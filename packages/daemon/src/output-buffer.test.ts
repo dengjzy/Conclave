@@ -20,15 +20,10 @@ describe('OutputBuffer', () => {
   })
 
   it('avoids cutting in middle of surrogate pair', () => {
-    // '👋' is 2 code units: \uD83D \uDC4B
     const buf = new OutputBuffer(3)
-    buf.append('a👋')
-    // Length is 3 ('a' + 2 units of 👋). If we append 'b', limit 3 would cut 👋 in half without guard.
-    buf.append('b')
-    const snap = buf.snapshot()
-    // Low surrogate should not be stranded at start
-    const firstCode = snap.buffer.charCodeAt(0)
-    expect(firstCode < 0xdc00 || firstCode > 0xdfff).toBe(true)
+    expect(buf.append('中👋')).toBe(0)
+    expect(buf.append('ab')).toBe(3)
+    expect(buf.snapshot()).toEqual({ buffer: 'ab', bufferStart: 3, endOffset: 5 })
   })
 
   it('extracts metric score, goal reached, and tail lines', () => {

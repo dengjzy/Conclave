@@ -4,6 +4,7 @@ import { chmod, link, mkdir, readFile, unlink, writeFile } from 'node:fs/promise
 import path from 'node:path'
 import { Sha256, WorkerReceipt, type Node, type WorkerOutput } from '@conclave/protocol'
 import { planLaunch } from '@conclave/protocol/node'
+import { hashNativeFile } from './native-io'
 
 export function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex')
@@ -22,7 +23,8 @@ export async function snapshot(directory: string, bytes: Buffer, digest: string)
     } catch (error) {
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
     }
-    if (sha256(await readFile(target)) !== digest) throw new Error('artifact-digest-mismatch')
+    const actual = await hashNativeFile(target) ?? sha256(await readFile(target))
+    if (actual !== digest) throw new Error('artifact-digest-mismatch')
     return target
   } finally {
     await unlink(temporary).catch(() => {})

@@ -13,7 +13,7 @@ pnpm test
 pnpm build
 ```
 
-`pnpm build` 先通过 `scripts/build-plugins.mjs` 构建 DSH 插件，生成 `packages/dsh-runtime/dist/runtime.tgz`，再用 Vite 生成 `packages/web/dist`。core 和 daemon 仍通过 Node 与 tsx 运行源码。
+`pnpm build` 检测到 Cargo 时先执行 `cargo build --locked --release --workspace`，生成 Rust daemon 和 IO sidecar，再构建 `packages/dsh-runtime/dist/runtime.tgz` 与 `packages/web/dist`。没有 Cargo 的源码环境可使用 TypeScript daemon 和 IO 扫描实现。Core 从源码运行时使用 Node 与 tsx。
 
 构建后可用独立数据目录试运行：
 
@@ -21,7 +21,7 @@ pnpm build
 CONCLAVE_HOME=~/.conclave-demo pnpm start
 ```
 
-`bin/conclave.mjs` 启动或复用 daemon，再启动 core；core 提供 Web 静态资源和 RPC。启动器会补建缺失的 Web 资源与 DSH 插件，但不会自动重建已经存在的产物，源码更新后应重新执行 `pnpm build`。开发时的热重载命令见 [从源码运行](ARCHITECTURE.md#7-从源码运行)。
+`bin/conclave.mjs` 复用同协议版本的现有 daemon，或优先启动 Rust 可执行文件，再启动提供 Web 静态资源和 RPC 的 Core。`CONCLAVE_DAEMON_BINARY` 和 `CONCLAVE_IO_BINARY` 可指定可执行文件。要显式走源码回退，在隔离目录设置 `CONCLAVE_DAEMON_BACKEND=typescript` 和 `CONCLAVE_IO_BACKEND=typescript`。启动器会补建缺失的 Web 资源与 DSH 插件，源码更新后应重新执行 `pnpm build`。开发时的热重载命令见 [从源码运行](ARCHITECTURE.md#7-从源码运行)。
 
 ## 应用版本
 
@@ -31,13 +31,16 @@ CONCLAVE_HOME=~/.conclave-demo pnpm start
 - 其他新功能、改进或修复升第三位，例如 `0.0.1` → `0.0.2`。
 - 预发布可加 `-beta.1` 等后缀，例如 `0.0.2-beta.1`。
 
-应用版本在以下五个文件中保持一致：
+以下文件共用应用版本：
 
 - `package.json`
 - `packages/core/package.json`
 - `packages/daemon/package.json`
 - `packages/web/package.json`
 - `packages/protocol/package.json`
+- `crates/conclave-daemon/Cargo.toml`
+
+调整 Rust daemon 的应用版本后同步刷新 `Cargo.lock`。
 
 版本用于命令行状态、连接信息、界面显示和插件兼容性检查。修改后核对并运行上述验证：
 

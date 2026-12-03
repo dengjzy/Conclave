@@ -27,7 +27,7 @@ export class OutputBuffer {
         // Avoid splitting between a UTF-16 surrogate pair (0xD800..0xDBFF + 0xDC00..0xDFFF).
         const code = first.charCodeAt(excess)
         const isLowSurrogate = code >= 0xdc00 && code <= 0xdfff
-        if (isLowSurrogate && first.length > excess + 1) {
+        if (isLowSurrogate) {
           excess += 1
         }
         this.chunks[0] = first.slice(excess)

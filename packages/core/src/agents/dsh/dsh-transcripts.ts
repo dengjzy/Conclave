@@ -180,7 +180,7 @@ export function dshTranscripts(root: () => string = dshSessionsRoot): Transcript
   return {
     scan: async () => {
       const dir = root()
-      const files = await findFiles(dir, 3, (name) => DSH_SESSION_FILE.test(name) || name.endsWith('.jsonl.zstd') || name.endsWith('.jsonl'))
+      const files = await findFiles(dir, 3, ['.jsonl', '.jsonl.zst', '.jsonl.zstd'], (name) => DSH_SESSION_FILE.test(name) || name.endsWith('.jsonl.zstd') || name.endsWith('.jsonl'))
       const summaries = await Promise.all(files.map((file) => cache.get(file, () => summarizeDshSession(file.file, file.mtimeMs))))
       return summaries.flatMap((s) => (s ? [s] : []))
     },

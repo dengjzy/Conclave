@@ -23,7 +23,7 @@
     "dev:core:supervised": "node scripts/supervise-core.mjs",
     "dev:core:watchdog": "node scripts/watch-core.mjs",
     "dev:web": "pnpm --filter @conclave/web run dev",
-    "build": "node scripts/build-plugins.mjs && pnpm --filter @conclave/web run build",
+    "build": "node scripts/build-native.mjs && node scripts/build-plugins.mjs && pnpm --filter @conclave/web run build",
     "lint:arch": "node scripts/lint-arch.mjs",
     "check": "pnpm run lint:arch && pnpm run typecheck && pnpm run test",
     "typecheck": "pnpm --filter @conclave/plugin-sdk build && pnpm -r run typecheck",

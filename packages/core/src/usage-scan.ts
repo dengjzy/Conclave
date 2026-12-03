@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createZstdDecompress } from 'node:zlib'
 import { z } from 'zod'
 import { type UsageEvent } from '@conclave/protocol'
-import { findFiles } from './agent-transcripts'
+import { findFilesIn } from './agent-transcripts'
 import { emptyParser, fingerprint, ParserState, parseUsageLine, usageEvent } from './usage-events'
 
 export const ScanCheckpoint = z.object({
@@ -152,9 +152,11 @@ export function scanOpenCode(file: string): ScanFile {
 export async function scanUsageFiles(request: ScanRequest, emit: (file: ScanFile) => void): Promise<{ files: number; errors: string[] }> {
   const seen = new Set<string>(), errors: string[] = []
   let files = 0
-  for (const root of request.roots) {
-    const folders = root.folders ?? DEFAULT_TRANSCRIPT_FOLDERS[root.agent]
-    for (const folder of folders) for (const candidate of await findFiles(path.join(root.home, folder), 8, (name) => /\.jsonl(?:\.zst)?$/.test(name))) {
+  const roots = request.roots.flatMap(({ agent, home, folders }) =>
+    (folders ?? DEFAULT_TRANSCRIPT_FOLDERS[agent]).map((folder) => ({ agent, root: path.join(home, folder), depth: 8, suffixes: ['.jsonl', '.jsonl.zst'] })))
+  const discovered = await findFilesIn(roots, (name) => /\.jsonl(?:\.zst)?$/.test(name))
+  for (const [index, root] of roots.entries()) {
+    for (const candidate of discovered[index] ?? []) {
       const file = await realpath(candidate.file).catch(() => candidate.file)
       if (seen.has(file)) continue
       seen.add(file); files++

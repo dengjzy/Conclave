@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { createZstdDecompress, zstdDecompressSync } from 'node:zlib'
 import type { ChatItemBody } from './chat-items'
+import { scanNativeFiles, type FileCandidate, type FileScanRoot } from './native-io'
 
 // A session an agent kept in its own transcript, as a quick look at the file tells it.
 export type TranscriptSummary = {
@@ -142,8 +143,22 @@ export function timeOf(value: unknown): number | null {
 }
 
 // The files under a folder whose names pass, at any depth up to `depth`, with when each changed.
-export async function findFiles(root: string, depth: number, wanted: (name: string) => boolean, skipDir: (name: string) => boolean = () => false): Promise<Array<{ file: string; mtimeMs: number; size: number }>> {
-  const found: Array<{ file: string; mtimeMs: number; size: number }> = []
+export async function findFiles(root: string, depth: number, suffixes: readonly string[], wanted: (name: string) => boolean): Promise<FileCandidate[]> {
+  const [files = []] = await findFilesIn([{ root, depth, suffixes }], wanted)
+  return files
+}
+
+export async function findFilesIn(roots: readonly FileScanRoot[], wanted: (name: string) => boolean): Promise<FileCandidate[][]> {
+  if (!roots.length) return []
+  const native = await scanNativeFiles(roots)
+  if (native) return native.map((files) => files.filter(({ file }) => wanted(path.basename(file))))
+  const found: FileCandidate[][] = []
+  for (const { root, depth } of roots) found.push(await walkFiles(root, depth, wanted))
+  return found
+}
+
+async function walkFiles(root: string, depth: number, wanted: (name: string) => boolean): Promise<FileCandidate[]> {
+  const found: FileCandidate[] = []
   const walk = async (dir: string, left: number): Promise<void> => {
     let entries: Dirent[]
     try {
@@ -154,7 +169,7 @@ export async function findFiles(root: string, depth: number, wanted: (name: stri
     await Promise.all(entries.map(async (entry) => {
       const full = path.join(dir, entry.name)
       if (entry.isDirectory() || entry.isSymbolicLink()) {
-        if (left > 0 && !skipDir(entry.name)) await walk(full, left - 1)
+        if (left > 0) await walk(full, left - 1)
         if (entry.isDirectory()) return
       }
       if (!wanted(entry.name)) return

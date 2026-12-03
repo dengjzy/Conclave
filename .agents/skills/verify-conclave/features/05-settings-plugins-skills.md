@@ -9,3 +9,5 @@ In **Resources & databases**, create a database resource, choose its node, enter
 **Global preferences ↗**, Ctrl+, and the tool capsule’s gear open the global settings page. It covers agents, accounts, providers, permissions, concurrency, conversation commands and imports, MCP, skills, plugins, quota, usage history, appearance and debugging. Inspect the quota card’s reset credit and community announcement, then expand the session and weekly forecasts in usage history. The sandbox supplies deterministic quota responses. Conversation schedules have a dedicated global section.
 
 Run the [browser journeys](01-workbench-spaces.md). Check `workspace-drawer.png`, `node-switcher.png`, `lease-verified.png`, `quota-announcement.png`, `usage.png`, `forecasts.png` and the `nodes`, `resources`, `workflows` and `triggers` tables in the snapshot.
+
+Usage history discovery can use `conclave-io`. Run the `native-io`, `usage-scan`, and `usage-analytics` Vitest suites with `CONCLAVE_IO_BINARY` pointing at the built executable, then repeat with `CONCLAVE_IO_BACKEND=typescript`. Both paths read the same transcript records and checkpoints.

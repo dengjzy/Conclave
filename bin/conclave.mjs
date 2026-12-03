@@ -1,31 +1,31 @@
 #!/usr/bin/env node
-import { spawn, execSync, execFileSync } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { daemonSocketPath } from '../packages/protocol/src/node/daemon-endpoint.mjs'
+import { daemonLaunch } from '../scripts/daemon-launch.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const bundled = existsSync(path.join(ROOT, 'runtime/node'))
 
-function serverArgs(component) {
-  return bundled ? [`packages/${component}/dist/main.mjs`] : ['--import', 'tsx', `packages/${component}/src/main.ts`]
-}
+const coreEntry = bundled ? ['packages/core/dist/main.mjs'] : ['--import', 'tsx', 'packages/core/src/main.ts']
 
 function conclaveHome() {
   return process.env.CONCLAVE_HOME ? path.resolve(process.env.CONCLAVE_HOME) : path.join(os.homedir(), '.conclave')
 }
 
 function conclavePaths(home = conclaveHome()) {
-  const socketName = 'daemon-v3.sock'
   return {
     home,
     coreEndpoint: path.join(home, 'core.json'),
-    daemonSocket: path.join(home, socketName)
+    daemonSocket: daemonSocketPath(home)
   }
 }
 
@@ -123,25 +123,32 @@ async function startServer(args) {
   if (!existsSync(webDist)) {
     if (bundled) throw new Error('Conclave 节点归档缺少 Web 静态资源，请重新解压。')
     console.log('[conclave] 未检测到 Web 编译资源，正在执行首次生产构建...')
-    execSync('pnpm --filter @conclave/web run build', { cwd: ROOT, stdio: 'inherit' })
+    const webRoot = path.join(ROOT, 'packages/web')
+    const webRequire = createRequire(path.join(webRoot, 'package.json'))
+    const vite = path.join(path.dirname(webRequire.resolve('vite/package.json')), 'bin/vite.js')
+    execFileSync(process.execPath, [vite, 'build'], { cwd: webRoot, stdio: 'inherit' })
   }
 
   const paths = conclavePaths()
   if (withDaemon) {
     const daemonLive = await probeSocket(paths.daemonSocket)
     if (!daemonLive) {
-      console.log('[conclave] 正在拉起 Conclave 守护进程 (Daemon)...')
-      const daemonProc = spawn(process.execPath, serverArgs('daemon'), {
+      const daemon = daemonLaunch(ROOT, process.env, { requireRust: bundled })
+      console.log(`[conclave] 正在拉起 Conclave 守护进程 (${daemon.backend})...`)
+      const daemonProc = spawn(daemon.command, [...daemon.args, '--reuse-existing'], {
         cwd: ROOT,
         detached: true,
         stdio: 'ignore'
       })
+      let launchError
+      daemonProc.on('error', (error) => { launchError = error })
       daemonProc.unref()
 
       // Wait up to 5s for daemon socket
       let ready = false
       for (let attempt = 0; attempt < 25; attempt++) {
         await new Promise((r) => setTimeout(r, 200))
+        if (launchError) throw launchError
         if (await probeSocket(paths.daemonSocket)) {
           ready = true
           break
@@ -158,7 +165,7 @@ async function startServer(args) {
   }
 
   console.log(`[conclave] 正在启动 Conclave Core (端口: ${targetPort}, 监听: ${targetHost})...`)
-  const coreArgs = [...serverArgs('core'), '--port', String(targetPort), '--host', targetHost]
+  const coreArgs = [...coreEntry, '--port', String(targetPort), '--host', targetHost]
   const coreProc = spawn(process.execPath, coreArgs, {
     cwd: ROOT,
     stdio: 'inherit',

@@ -6,7 +6,7 @@ Matter and workflow manager for multi-agent work. See docs/ARCHITECTURE.md for t
 
 - **daemon** owns every agent process and PTY. **core** owns workflows, git and persistence, and serves the built Web client over HTTP. **web** is a browser client only, and so is core's MCP server (`mcp-main.ts`), a process of its own that agents start.
 - **web** uses React, Vite, xterm.js and CodeMirror. It calls core over WebSocket; task logic, git and PTY ownership stay out of the client. Closing a browser tab must not stop an agent.
-- Native modules (node-pty) load only in the daemon, which runs on plain Node. core and web must stay free of Electron imports.
+- The Rust daemon is preferred when its binary is available. The TypeScript daemon is the source fallback, and only it loads `node-pty`. Core may invoke the Rust IO sidecar for filesystem scans and hashing. Core and web must stay free of Electron imports.
 - Conclave does not host or proxy an embedded browser. Running the Web client does not create embedded browser tabs; agents use their own native browser capabilities or user-configured MCP servers directly.
 
 ## Protocol

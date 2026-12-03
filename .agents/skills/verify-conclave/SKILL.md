@@ -13,6 +13,8 @@ Read [features/README.md](features/README.md) and the specific Feature Map card(
 
 Precondition: `packages/web/dist/index.html` and `packages/dsh-runtime/dist/runtime.tgz` must already exist (`pnpm build` once before running verifiers; `sandbox.mjs` intentionally refuses to run `pnpm build` so parallel verifiers never race).
 
+The sandbox uses the runtime daemon resolver. Set `CONCLAVE_REQUIRE_RUST=1` to require the Rust build, or `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` to exercise the source fallbacks.
+
 Start an isolated sandbox (add `--fake-agents` when the scenario needs a deterministic `claude` CLI on `PATH` and an isolated `CLAUDE_CONFIG_DIR`):
 
 ```bash
@@ -21,7 +23,7 @@ node .agents/skills/verify-conclave/scripts/sandbox.mjs start --out /tmp/conclav
 
 `start` creates:
 - `<evidence-dir>/daemon.log` and `<evidence-dir>/core.log`
-- `<evidence-dir>/sandbox.json` with `{ scratchDir, home, sampleRepo, port, token, url, wsUrl, daemonSocket, daemonPid, corePid, fakeAgents, repoRoot, startedAt }`
+- `<evidence-dir>/sandbox.json` with the isolated home, listener endpoints, process IDs, `daemonBackend` and `nativeIo`
 - `<scratchDir>/home` (`CONCLAVE_HOME`) and `<scratchDir>/sample-repo` (initialized git repo on `main` with `README.md`, `index.js`, and `.conclave/project.json` running `node -e "console.log('METRIC_SCORE=100')"`)
 
 ## Doctor
@@ -34,9 +36,9 @@ node .agents/skills/verify-conclave/scripts/sandbox.mjs doctor --sandbox /tmp/co
 
 `doctor` verifies:
 1. `daemonPid` and `corePid` are alive (`kill -0`).
-2. `daemon-v3.sock` accepts connections and responds to DaemonProtocol `info`.
+2. The daemon endpoint answers `info` with the expected process ID. The doctor records the actual daemon features.
 3. `GET http://127.0.0.1:<port>/conclave` returns HTTP `200` containing `#root`.
-4. WebSocket `system.hello` matches `PROTOCOL_VERSION` (`packages/protocol/src/rpc.ts`) and includes required features `workflow-runs-v2`, `node-connection-test`, `workflow-completion-stage`, `workbench-stage-semantics`, `usage-analytics`, `schedules`, `conversation-archive` and `core-node-federation`.
+4. WebSocket `system.hello` matches `PROTOCOL_VERSION` (`packages/protocol/src/rpc.ts`), includes the required baseline features and advertises `rust-daemon` and `native-io` according to the sandbox backend selection.
 
 Exit code `0` means healthy; non-zero fails fast with diagnostic JSON.
 

@@ -11,10 +11,15 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { PROTOCOL_VERSION } from '../packages/protocol/src/index.ts'
+import { daemonSocketPath } from '../packages/protocol/src/node/daemon-endpoint.mjs'
+import { resolveNativeBinary } from '../packages/protocol/src/node/native-binary.mjs'
 
 import { sandboxEnvironment } from '../.agents/skills/verify-conclave/scripts/fixtures/sandbox-environment.mjs'
+import { daemonLaunch } from './daemon-launch.mjs'
+import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation']
@@ -68,44 +73,42 @@ async function serving(port) {
 }
 
 async function main() {
+  const daemonEntry = daemonLaunch(repo, process.env, { requireRust: process.env.CONCLAVE_REQUIRE_RUST === '1' })
   const port = await freePort()
   const home = await mkdtemp(path.join(os.tmpdir(), 'conclave-self-smoke-'))
   const output = []
   const env = { ...sandboxEnvironment(home), CONCLAVE_PORT: String(port), CONCLAVE_HOST: '127.0.0.1' }
   await mkdir(env.HOME, { recursive: true, mode: 0o700 })
-  const daemon = spawn(process.execPath, ['--import', 'tsx', 'packages/daemon/src/main.ts'], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] })
-  daemon.stdout.on('data', data => output.push(String(data)))
-  daemon.stderr.on('data', data => output.push(String(data)))
-  const child = spawn(process.execPath, ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(port), '--host', '127.0.0.1'], {
-    cwd: repo,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  child.stdout.on('data', (data) => output.push(String(data)))
-  child.stderr.on('data', (data) => output.push(String(data)))
-  const stop = async (proc) => {
-    if (proc.exitCode !== null || proc.signalCode !== null) return
-    const exited = new Promise(resolve => proc.once('exit', resolve))
-    proc.kill('SIGTERM')
-    await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))])
-    if (proc.exitCode === null && proc.signalCode === null) {
-      proc.kill('SIGKILL')
-      await exited
+  const children = []
+  const launch = (command, commandArgs) => {
+    const proc = spawn(command, commandArgs, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = { proc, error: null, closed: new Promise(resolve => proc.once('close', resolve)) }
+    proc.once('error', error => { child.error = error })
+    proc.stdout.on('data', data => output.push(String(data)))
+    proc.stderr.on('data', data => output.push(String(data)))
+    children.unshift(child)
+    return child
+  }
+  const ready = async (child, probe, label) => {
+    const { proc } = child
+    const deadline = Date.now() + START_TIMEOUT_MS
+    while (Date.now() < deadline) {
+      if (child.error) throw child.error
+      if (proc.exitCode !== null || proc.signalCode !== null) throw new Error(`${label} exited with ${proc.signalCode ?? proc.exitCode}`)
+      const value = await probe()
+      if (value) return value
+      await delay(200)
     }
+    throw new Error(`${label} did not start within ${START_TIMEOUT_MS / 1000}s`)
   }
   let socket = null
   try {
-    const started = await Promise.race([
-      (async () => {
-        while (!(await serving(port))) {
-          if (child.exitCode !== null) throw new Error(`core exited with ${child.exitCode}`)
-          await new Promise((resolve) => setTimeout(resolve, 300))
-        }
-        return true
-      })(),
-      new Promise((resolve) => setTimeout(() => resolve(false), START_TIMEOUT_MS))
-    ])
-    if (!started) throw new Error(`core did not serve within ${START_TIMEOUT_MS / 1000}s`)
+    const daemon = launch(daemonEntry.command, daemonEntry.args)
+    const info = await ready(daemon, () => requestDaemon(daemonSocketPath(home), 'info').catch(() => null), 'daemon')
+    const rust = daemonEntry.backend === 'rust'
+    if (info.pid !== daemon.proc.pid || Boolean(info.features?.includes('rust-daemon')) !== rust) throw new Error('unexpected daemon info')
+    const core = launch(process.execPath, ['--import', 'tsx', 'packages/core/src/main.ts', '--port', String(port), '--host', '127.0.0.1'])
+    await ready(core, () => serving(port), 'core')
 
     const endpoint = JSON.parse(await readFile(path.join(home, 'core.json'), 'utf8'))
     socket = await connect(`ws://127.0.0.1:${endpoint.port}/?token=${endpoint.token}`)
@@ -114,6 +117,8 @@ async function main() {
     if (hello.protocolVersion !== PROTOCOL_VERSION) throw new Error(`protocol ${hello.protocolVersion}, expected ${PROTOCOL_VERSION}`)
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
+    if (hello.features.includes('rust-daemon') !== rust) throw new Error('unexpected rust-daemon feature')
+    if (hello.features.includes('native-io') !== Boolean(resolveNativeBinary('conclave-io', env, repo))) throw new Error('unexpected native-io feature')
 
     const space = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
     const stages = space.stages.map(stage => stage.key === 'done' ? { ...stage, semantic: 'done' } : stage)
@@ -152,7 +157,7 @@ async function main() {
     await until('succeeded')
     if ((await call('matters.get', { id: matter.id })).stage !== 'done') throw new Error('successful workflow did not advance its matter')
     for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · idempotent run · approved gate · completed matter`)
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · idempotent run · approved gate · completed matter`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)
@@ -160,9 +165,13 @@ async function main() {
     return 1
   } finally {
     socket?.close()
-    await stop(child)
-    await stop(daemon)
-    if (keep) console.error(`self-smoke: kept ${home} and its core log (pid ${child.pid})`)
+    for (const { proc, closed } of children) {
+      proc.kill('SIGTERM')
+      const kill = setTimeout(() => proc.kill('SIGKILL'), 5000)
+      await closed
+      clearTimeout(kill)
+    }
+    if (keep) console.error(`self-smoke: kept ${home}`)
     else await rm(home, { recursive: true, force: true })
   }
 }

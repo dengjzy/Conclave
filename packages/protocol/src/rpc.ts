@@ -60,7 +60,7 @@ export const CORE_FEATURES = [
   'git-commit-actions', 'file-editor', 'file-preview', 'git-update',
   'git-push-target', 'git-favorites', 'project-files', 'project-config',
   'project-config-edit', 'terminal-commands', 'agent-terminals', 'terminal-color-prompt',
-  'ports', 'keep-awake', 'environment', 'agent-cli-installation',
+  'ports', 'keep-awake', 'rust-daemon', 'native-io', 'environment', 'agent-cli-installation',
   'agent-cli-maintenance', 'acp-registry', 'model-providers', 'agent-accounts',
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
