@@ -379,8 +379,9 @@ describe('remote node workspace RPCs', () => {
   }, 15_000)
 
   it('forwards images on submit and send and reads them from the owner Core', async () => {
-    const { command, args } = daemonLaunch(fileURLToPath(rootUrl), peerEnvironment)
-    const daemon = startProcess(command, args, peerRepo.repo, peerEnvironment)
+    const repoRoot = fileURLToPath(rootUrl)
+    const { command, args } = daemonLaunch(repoRoot, peerEnvironment)
+    const daemon = startProcess(command, args, repoRoot, peerEnvironment)
     await Promise.race([
       expect.poll(async () => (await peer.client.call('system.nodeHealth', {})).daemon, { timeout: 8_000 }).toBe(true),
       daemon.ended.then(() => { throw new Error(`Peer daemon exited before startup:\n${daemon.output()}`) })
