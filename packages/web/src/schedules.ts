@@ -76,7 +76,7 @@ export function scheduleState(run: ScheduledRun, now: number): string {
       if (run.heldBy) return t('schedules.waitingBehind', { value1: run.heldBy })
       return run.notBefore === null ? t('schedules.startWhenQuotaResets') : t('schedules.startingSoonSchedulesForTheSameAgentRun')
     case 'starting':
-      return t('OverviewView.starting')
+      return t('schedules.starting')
     case 'started':
       return t('schedules.started', { value1: scheduleTime(run.settledAt ?? now, now) })
     case 'failed':
@@ -107,7 +107,7 @@ export function runAction(run: Pick<ScheduledRun, 'target'>): string {
   return target.resumes ? t('schedules.resumeFromInterruption') : t('schedules.approvePlanOrStartImplementation')
 }
 
-export const TARGET_LABEL: Record<ScheduledRun['target']['kind'], string> = localized(() => ({ task: t('GitInspector.task'), conversation: t('BrowserPanel.conversation'), resume: t('schedules.resume'), routine: t('OverviewView.routines') }))
+export const TARGET_LABEL: Record<ScheduledRun['target']['kind'], string> = localized(() => ({ task: t('GitInspector.task'), conversation: t('BrowserPanel.conversation'), resume: t('schedules.resume'), routine: t('schedules.routines') }))
 
 // The runs that failed since the last list: told of, as nobody may have been there to see.
 export function scheduleNoticesBetween(prev: readonly ScheduledRun[], next: readonly ScheduledRun[]): Notice[] {

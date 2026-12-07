@@ -1,43 +1,25 @@
-import { render, seedSpace, matter } from '../../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { useCore } from '../core-store'
-import { SidebarMatters } from './MatterBoard'
+import { chat, id } from '../../test/workbench-fixture'
+import { conversationHistory, shownHistoryRows, sortHistory } from '../conversation-history'
 
-const view = () => render(SidebarMatters, {})
-
-it("offers quick-add alongside a board navigation action", () => {
-  seedSpace()
-  const html = view()
-  expect(html).toContain("new-matter")
-  expect(html).toContain("Matters")
-  expect(html).toContain("Filter by stage")
-  expect(html).toContain("All stages")
+const entries = conversationHistory({
+  a: { ...chat, id: id(21), title: 'Alpha', createdAt: 2, updatedAt: 2 },
+  b: { ...chat, id: id(22), title: 'Beta', createdAt: 1, updatedAt: 3 },
+  c: { ...chat, id: id(23), title: 'Gamma', createdAt: 3, updatedAt: 1 }
 })
 
-it("marks the selected matter for accessibility", () => {
-  seedSpace()
-  useCore.setState({ selectedMatterId: matter.id })
-  const html = view()
-  expect(html).toContain("aria-current=\"true\"")
-  expect(html).toContain("Prepare release")
-  expect(html).toContain("Waiting for approval")
+it('gives recent sorting precedence to updates', () => {
+  expect(sortHistory(entries, 'recent').map(row => row.value.id)).toEqual([22, 21, 23].map(id))
 })
 
-it("shows configured stages as filter choices", () => {
-  seedSpace()
-  const html = view()
-  expect(html).toContain("value=\"draft\"")
-  expect(html).toContain("value=\"review\"")
-  expect(html).toContain("Draft")
-  expect(html).toContain("Review")
+it('sorts by creation time when requested', () => {
+  expect(sortHistory(entries, 'created').map(row => row.value.id)).toEqual([23, 21, 22].map(id))
 })
 
-it("keeps archived titles out of the sidebar", () => {
-  seedSpace()
-  useCore.setState({ matters: [{ ...matter, archivedAt: 5 }] })
-  const html = view()
-  expect(html).toContain("Matters")
-  expect(html).toContain("All stages")
-  expect(html).not.toContain("Prepare release")
-  expect(html).not.toContain("Waiting for approval")
+it('sorts by localized title when requested', () => {
+  expect(sortHistory(entries, 'title').map(row => row.value.id)).toEqual([21, 22, 23].map(id))
+})
+
+it('retains a selected row beyond the collapse limit', () => {
+  expect(shownHistoryRows(entries, `single:${id(23)}`, 1).map(row => row.value.id)).toEqual([id(21), id(23)])
 })

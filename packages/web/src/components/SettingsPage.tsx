@@ -574,7 +574,7 @@ const PERMISSIONS_SECTION: Section = localized(() => ({
   group: 'Agent',
   title: t('SettingsPage.permissions'),
   description: t('SettingsPage.permissionsDescription'),
-  keywords: [t('SettingsPage.permissions'), 'permission', t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'), t('OverviewView.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourConclaveRecords'), t('SettingsPage.records'), t('SettingsPage.history')],
+  keywords: [t('SettingsPage.permissions'), 'permission', t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'), t('schedules.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourConclaveRecords'), t('SettingsPage.records'), t('SettingsPage.history')],
   Icon: LockIcon,
   Body: PermissionSettings
 }))
@@ -605,9 +605,9 @@ const CHAT_COMMANDS_SECTION: Section = localized(() => ({
 const SCHEDULES_SECTION: Section = localized(() => ({
   id: 'schedules',
   group: t('sidebar.conversations'),
-  title: t('WorkflowSettings.schedules'),
-  description: t('WorkflowSettings.schedulesDesc'),
-  keywords: [t('WorkflowSettings.schedules'), 'schedule', 'resume', 'quota', '定时', '预约', '续跑', '额度', '队列'],
+  title: t('SettingsPage.sectionSchedules'),
+  description: t('SettingsPage.sectionSchedulesDesc'),
+  keywords: [t('SettingsPage.sectionSchedules'), 'schedule', 'resume', 'quota', '定时', '预约', '续跑', '额度', '队列'],
   Icon: BellIcon,
   Body: SchedulesPanel,
   grouped: true
@@ -616,9 +616,9 @@ const SCHEDULES_SECTION: Section = localized(() => ({
 const HISTORY_SECTION: Section = localized(() => ({
   id: 'history',
   group: t('SettingsPage.interface'),
-  title: t('WorkflowSettings.history'),
-  description: t('WorkflowSettings.historyDesc'),
-  keywords: [t('WorkflowSettings.history'), 'history', 'usage', 'token', 'stats', '统计', '用量', '历史'],
+  title: t('SettingsPage.sectionHistory'),
+  description: t('SettingsPage.sectionHistoryDesc'),
+  keywords: [t('SettingsPage.sectionHistory'), 'history', 'usage', 'token', 'stats', '统计', '用量', '历史'],
   Icon: GaugeIcon,
   Body: DashboardPanel,
   grouped: true

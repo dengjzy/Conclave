@@ -29,9 +29,9 @@ it('opens quick search, a free draft and settings directly', () => {
   dispatch(control('button', 'aria-label', 'Workspace commands'), 'onClick')
   expect(useCore.getState()).toMatchObject({ fileQuickOpen: true, workspaceCommand: true })
   dispatch(control('button', 'data-testid', 'topbar-new-conversation'), 'onClick')
-  expect(useCore.getState()).toMatchObject({ conversationDraft: true, selectedConversationId: null, conversationDraftMatter: null, newMatterOpen: false })
+  expect(useCore.getState()).toMatchObject({ conversationDraft: true, selectedConversationId: null })
   dispatch(control('button', 'data-testid', 'open-settings'), 'onClick')
-  expect(useCore.getState()).toMatchObject({ settingsOpen: true, workspaceDrawerOpen: false })
+  expect(useCore.getState()).toMatchObject({ settingsOpen: true })
 })
 
 it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar open', () => {

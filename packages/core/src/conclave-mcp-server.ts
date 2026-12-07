@@ -1,10 +1,10 @@
-import type { PeerBinding, McpServer as UserMcpServer } from '@conclave/protocol'
+import type { McpServer as UserMcpServer } from '@conclave/protocol'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { mcpCommand } from './mcp-command'
 
-// The conversation's Conclave tools, including saved workbench views in its own space.
-export function conclaveChatMcpServer(home: string, conversationId: string, { history = false, peer }: { history?: boolean; peer?: PeerBinding | null } = {}): McpServer {
-  return mcpCommand('--home', home, '--conversation', conversationId, ...(history ? ['--history'] : []), ...(peer ? ['--peer', JSON.stringify(peer)] : []))
+// The conversation's Conclave tools, scoped to its own conversation.
+export function conclaveChatMcpServer(home: string, conversationId: string, { history = false }: { history?: boolean } = {}): McpServer {
+  return mcpCommand('--home', home, '--conversation', conversationId, ...(history ? ['--history'] : []))
 }
 
 // One of the user's MCP servers as an agent is handed it. Conclave's launcher (mcp-main --run) starts a

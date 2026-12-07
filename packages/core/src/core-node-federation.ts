@@ -125,14 +125,6 @@ export class CoreNodeFederation {
     return client.call(method, params)
   }
 
-  async workspaceCount(node: RoutedNode): Promise<number | null> {
-    const client = this.clients.get(node.id)
-    if (!client?.compatible) return null
-    const hello = await client.connect()
-    if (!hello.features?.includes('workspace-activity')) return null
-    return (await client.call('workspace.activity', { spaceId: DEFAULT_SPACE_ID, countsOnly: true })).runningCount
-  }
-
   async onRoute<M extends RpcMethod>(route: FederatedRoute, method: M, params: unknown): Promise<RpcResult<M>> {
     const node = this.nodes.list().find(entry => entry.id === route.nodeId)
     if (!node || !isCoreNode(node)) throw new Rejection('node-offline')

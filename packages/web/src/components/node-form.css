@@ -1,0 +1,15 @@
+.space-form { max-width: min(38rem, calc(100vw - 2rem)); }
+.space-form > header, .node-form footer {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+}
+.node-form footer { justify-content: flex-end; }
+.node-form { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
+.node-form label { display: grid; gap: var(--space-1); color: var(--text-muted); font-size: 0.875rem; }
+.node-form .input { width: 100%; min-width: 0; color: var(--text); }
+.node-form .node-check-field { display: flex; align-items: center; gap: var(--space-2); color: var(--text); }
+.node-field-group { display: grid; gap: var(--space-1); }
+.node-field-title { color: var(--text-muted); font-size: 0.875rem; }
+.node-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.node-field-span { grid-column: 1 / -1; }
+.space-form-error { color: var(--danger); }
+@media (max-width: 600px) { .node-field-grid { grid-template-columns: minmax(0, 1fr); } }

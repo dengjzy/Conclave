@@ -26,7 +26,7 @@ function Reschedule({ run }: { run: ScheduledRun }) {
       </button>
       {open && (
         <SchedulePicker
-          title={t('OverviewView.changeScheduledTime')}
+          title={t('schedules.changeScheduledTime')}
           initial={run.notBefore}
           submitLabel={t('FileEditor.save')}
           onSchedule={async (notBefore) => (await rescheduleRun(run.id, notBefore)) !== null}

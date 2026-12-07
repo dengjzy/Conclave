@@ -1,16 +1,12 @@
-import { randomUUID } from 'node:crypto'
-import { WebSocketServer } from 'ws'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { conclavePaths, writeCoreEndpoint } from '@conclave/protocol/node'
-import { Node, WorkflowDefinition, rpcSchemas, PROTOCOL_VERSION, type McpServerInput } from '@conclave/protocol'
-import { CoreDatabase } from './core-database'
-import { NodeMesh } from './node-mesh'
+import { conclavePaths } from '@conclave/protocol/node'
+import { type McpServerInput } from '@conclave/protocol'
 import { CredentialStore } from './credential-store'
 import { mcpCommand } from './mcp-command'
 import { McpHttpSession } from './mcp-http'
@@ -91,68 +87,15 @@ describe('the launcher of a user\'s MCP server', () => {
     ])
   })
 
-  it('applies the Servo node rules at the stdio boundary before invoking a tool', async () => {
-    const sample = Node.parse(JSON.parse(readFileSync(new URL('../../../templates/nodes/servo-gui.json', import.meta.url), 'utf8')))
-    const service = sample.mcpServices[0]!
-    const names = service.readOnlyRules.map(rule => rule.tool)
-    const script = `require('node:readline').createInterface({input:process.stdin}).on('line', line => {
-      const m=JSON.parse(line)
-      const result=m.method==='tools/list' ? {tools:JSON.parse(process.argv[1]).map(name=>({name}))} : {called:m.params.name}
-      process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n')
-    })`
-    const tasks = new CoreDatabase(conclavePaths(home).database)
-    const db = tasks.database()
-    const mesh = new NodeMesh(db,home)
-    mesh.save({...sample,transport:{kind:'local'},
-      mcpServices:[{...service,stdioCommand:[process.execPath,'-e',script,JSON.stringify([...names,'os_flash'])]}]})
-    const binding={runId:randomUUID(),stepRunId:randomUUID()}
-    const wf=WorkflowDefinition.parse({id:'servo',name:'Servo',steps:[{key:'inspect',kind:'agent',title:'Inspect',
-      agent:{permissionMode:'readOnly',mcpNodeIds:[sample.id]}}]})
-    db.prepare("INSERT INTO work_runs(id,space_id,workflow_id,request_id,status,data_json,created_at,updated_at) VALUES(?,'lab','servo',?,'running',?,0,0)")
-      .run(binding.runId,randomUUID(),JSON.stringify({workflowSnapshot:wf}))
-    db.prepare("INSERT INTO step_runs(id,run_id,space_id,step_key,attempt,status,host_node_id,lease_node_ids_json,started_at) VALUES(?,?,'lab','inspect',1,'running','local',?,1)")
-      .run(binding.stepRunId,binding.runId,JSON.stringify([sample.id]))
-    expect(mesh.acquire(binding.runId,binding.stepRunId)).toBe(true)
-    const cases: [string, Record<string, unknown>, boolean][] = [
-      ['env_status',{},true],['adb_ui_inspect',{},true],['adb_devices',{},true],
-      ['adb_devices',{action:'connect'},false],['uart_read',{},true],['uart_read',{enableLogging:true},false],
-      ['uart_read',{enableLogging:false},false],['collect_logs',{},false],['collect_logs',{mode:'quick'},true],
-      ['collect_logs',{mode:'triage'},false],['servo_power',{state:'query'},true],['servo_power',{state:'off'},false],
-      ['servo_gbb',{mode:'get_hw'},true],['servo_gbb',{mode:'set_hw'},false],
-      ['servo_flash_fw',{action:'status'},true],['servo_flash_fw',{action:'flash'},false],['os_flash',{},false],['env_status',{},false]
-    ]
-    const calls=cases.map(([name,args],i)=>({id:i+2,jsonrpc:'2.0',method:'tools/call',params:{name,arguments:args}}))
-    const ws=new WebSocketServer({host:'127.0.0.1',port:0})
-    await new Promise<void>(resolve=>ws.once('listening',resolve))
-    const endpoint=ws.address()
-    if (!endpoint || typeof endpoint==='string') throw Error('missing-mcp-endpoint')
-    await writeCoreEndpoint({port:endpoint.port,token:'test',pid:process.pid,protocolVersion:PROTOCOL_VERSION},home)
-    let checks=0
-    ws.on('connection',socket=>socket.on('message',frame=>{
-      const request=JSON.parse(frame.toString())
-      try {
-        const method=request.method
-        let result
-        if (method==='system.hello') result={protocolVersion:PROTOCOL_VERSION,serverVersion:'test'}
-        else {
-          const params=rpcSchemas['nodes.resolveMcp'].params.parse(request.params)
-          // The last request arrives from a still-live agent after its board was reassigned.
-          if (++checks===cases.length+1) mesh.releaseStep(binding.stepRunId)
-          result=mesh.resolveNodeMcp(params.id,params)
-        }
-        socket.send(JSON.stringify({jsonrpc:'2.0',id:request.id,result}))
-      } catch(error) {socket.send(JSON.stringify({jsonrpc:'2.0',id:request.id,error:{code:-32602,message:String(error)}}))}
-    }))
-    try {
-      const replies=await exchange('node',[{id:1,jsonrpc:'2.0',method:'tools/list'},...calls],1+calls.length,
-        {flags:['--node',sample.id,'--node-service',service.id,'--workflow-step',JSON.stringify(binding)],stepwise:true})
-      expect(replies[0]).toMatchObject({result:{tools:names.map(name=>({name}))}})
-      cases.forEach(([name,,allowed],i)=>expect(replies[i+1]).toMatchObject(allowed ? {result:{called:name}} : {error:{code:-32602}}))
-      expect(replies.at(-1)).toMatchObject({error:{message:'workflow-mcp-inactive'}})
-    } finally {
-      ws.close()
-      tasks.close()
-    }
+  it('accepts the old --peer switch without injecting a peer or saved-view tool', async () => {
+    const { command, args } = mcpCommand('--home', home, '--peer', '{}')
+    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    const exited = new Promise(resolve => child.once('exit', resolve))
+    child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n')
+    const replies = []
+    for await (const line of readline.createInterface({ input: child.stdout })) replies.push(JSON.parse(line))
+    expect(await exited).toBe(0)
+    expect(replies).toMatchObject([{ id: 1, result: { tools: [{ name: 'show_preview' }] } }])
   })
 
   it('carries messages to a server over HTTP with its headers and session', async () => {

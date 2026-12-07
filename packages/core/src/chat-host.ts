@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { agentDescriptor, CONCLAVE_REQUEST_PREFIX, isConclaveRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type ConversationDoing, type ConversationRequest } from '@conclave/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
-import { ChatLog, type LoggedRecord, type PeerTurn } from './chat-log'
+import { ChatLog, type LoggedRecord } from './chat-log'
 import { clip } from './chat-items'
 import type { ConclaveAsk, ConclaveResolution } from './conclave-requests'
 import { adapterOf } from './agents'
@@ -22,15 +22,7 @@ const HISTORY_CACHE = 20
 export type ChatStage = { conversationId: string; stageId: string; agent: AgentKind; options: ChatStageOptions; ended?: boolean }
 
 // Where a chat stage's news goes: to the clients watching it, and into the conversation's records.
-export type PeerWriteGate = (stage: ChatStage, write: () => Promise<unknown>) => Promise<unknown> | undefined
-export type PeerChatObserver = {
-  tracks?(stage: ChatStage, ref: string): boolean
-  turn(stage: ChatStage, ref: string, settled: boolean, failed: boolean): void
-  exit(stage: ChatStage): void
-}
-
 export type ChatSink = {
-  peer?: PeerChatObserver
   // Changed items after their messages have been persisted, for background work on finished rounds.
   settled?(stage: ChatStage, items: ChatItem[]): void
   items(conversationId: string, items: ChatItem[]): void
@@ -69,8 +61,6 @@ type Live = ChatStage & {
   // Until the daemon's buffer has been read, live output waits here.
   attached: boolean
   queued: Array<{ offset: number; data: string }>
-  peerRequestId: string | null
-  confirmedPeerRef: string | null
   exitedEarly: { code: number } | null
   stderr: string
   activity: ChatTurnActivity
@@ -148,7 +138,6 @@ export class ChatHost {
     const driver = createDriver(stage)
     const { records, end } = log.read()
     records.forEach((record) => driver.apply(record))
-    const lastPrompt = records.findLast(record => record.dir === 'out' && record.ref)
     const live: Live = {
       ...stage,
       sessionId,
@@ -157,8 +146,6 @@ export class ChatHost {
       framer: new LineFramer(Math.max(consumed, end)),
       attached: false,
       queued: [],
-      peerRequestId: lastPrompt?.dir === 'out' && lastPrompt.ref?.startsWith('peer:') ? this.rpcId(lastPrompt.frame) : null,
-      confirmedPeerRef: records.findLast(record => record.peerTurn)?.peerTurn?.ref ?? null,
       exitedEarly: null,
       stderr: '',
       activity: driver.activity(),
@@ -368,16 +355,6 @@ export class ChatHost {
     await sent
   }
 
-  async sendPeer(conversationId: string, text: string, ref: string, gate: PeerWriteGate): Promise<void> {
-    const live = this.running(conversationId)
-    if (!this.isIdle(live) || live.exitedEarly) throw new Rejection('peer-chat-not-idle')
-    const prompt = live.driver.send(text)
-    const sent = gate(live, () => this.dispatch(live, prompt, ref))
-    if (!sent) return
-    this.flush(live)
-    await sent
-  }
-
   // Drops the waiting message with this ref, or all of them.
   cancelQueued(conversationId: string, ref?: string): void {
     const live = this.running(conversationId)
@@ -575,41 +552,17 @@ export class ChatHost {
       const at = this.now()
       const before = live.driver.activity()
       const previousRef = live.driver.activeTurnRef?.()
-      const responseRevision = live.driver.items.responseRevision
       live.driver.apply({ dir: 'in', at, frame })
       const nextRef = live.driver.activeTurnRef?.()
       if (live.attached && nextRef && nextRef !== previousRef) this.sink.prompt?.(live, nextRef)
       this.watchFrame(live, frame, at)
       if (before !== 'idle' && live.driver.activity() === 'idle') this.watchEnded(live, at)
       const kept = live.driver.logged(frame, true)
-      const evidence = this.turnEvidence(live, previousRef, frame, responseRevision)
-      if (kept !== null || evidence) records.push({ dir: 'in', at, frame: kept, end: line.end, ...(evidence ? { peerTurn: evidence } : {}) })
+      if (kept !== null) records.push({ dir: 'in', at, frame: kept, end: line.end })
     }
     live.log.append(records)
-    for (const { peerTurn } of records) {
-      if (peerTurn) this.sink.peer?.turn(live, peerTurn.ref, peerTurn.settled, peerTurn.failed)
-    }
     if (lines.length) live.lastActive = this.now()
     if (end !== null) this.sink.offset(live.stageId, end)
-  }
-
-  private turnEvidence(live: Live, ref: string | null | undefined, frame: unknown, before: number): PeerTurn | undefined {
-    if (!ref) return
-    const turn = live.driver.items.get(`turn:${ref}`)
-    const settled = turn?.kind === 'turn'
-    if (ref.startsWith('peer:')) {
-      if (live.confirmedPeerRef !== ref) {
-        // RPC-based agents acknowledge the exact prompt request. Stream agents emit an
-        // assistant item while holding that turn. A pipe write establishes neither fact.
-        const accepted = live.peerRequestId === null ? live.driver.items.responseRevision !== before :
-          this.rpcId(frame) === live.peerRequestId && typeof frame === 'object' && frame !== null &&
-          (Object.hasOwn(frame, 'result') || ('type' in frame && frame.type === 'response' && 'success' in frame && frame.success === true))
-        if (!accepted) return
-        live.confirmedPeerRef = ref
-      } else if (!settled) return
-    } else if (!settled || !this.sink.peer?.tracks?.(live, ref)) return
-    const quota = live.driver.items.get(`limit:${ref}`)?.kind === 'usageLimit'
-    return { ref, settled: settled && !quota, failed: settled && !quota && turn.state !== 'completed', ...(quota ? { quota } : {}) }
   }
 
   // Sends what the driver says is owed (the handshake, say), and a queued message the agent can
@@ -635,7 +588,6 @@ export class ChatHost {
 
   // Logged and applied before it is written, so a crash in between cannot send it twice.
   private dispatch(live: Live, message: ChatOutgoing, ref?: string, images: readonly ChatImage[] = [], references?: ChatReference[]): Promise<unknown> {
-    if (ref) live.peerRequestId = ref.startsWith('peer:') ? this.rpcId(message.logged) : null
     if (ref && live.driver.activity() === 'idle') this.sink.prompt?.(live, ref)
     this.record(live, { dir: 'out', at: this.now(), frame: message.logged, ...(ref ? { ref } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}) })
     const turns = adapterOf(live.agent).turns
@@ -705,7 +657,6 @@ export class ChatHost {
     live.started?.reject(this.startFailure(live, live.driver.failure() ?? 'exited'))
     live.started = null
     this.lives.delete(live.sessionId)
-    this.sink.peer?.exit(live)
     this.remember(live.stageId, live.driver)
     this.sink.activity(live.conversationId)
     // Everything is in the log now; the daemon can let go of the output it kept.

@@ -1,7 +1,4 @@
-import type { McpToolFilterRule, WorkflowMcpBinding } from '@conclave/protocol'
-import { withMcpCore } from './mcp-core-connection'
 import { spawn } from 'node:child_process'
-import { nodeCommand, nodeUrl, headers } from './node-transport'
 import readline from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { conclavePaths, planLaunch } from '@conclave/protocol/node'
@@ -17,7 +14,7 @@ import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from './provider-launch'
 // handed straight to it; an address is reached over HTTP, this process carrying the messages.
 // readOnly: the agent sees and calls only the server's read-only tools (see ReadOnlyToolFilter), so
 // this process carries a command's messages too.
-export async function runUserMcp(home: string, name: string, readOnly = false, rules?: readonly McpToolFilterRule[], authorize?: () => Promise<void>): Promise<void> {
+export async function runUserMcp(home: string, name: string, readOnly = false): Promise<void> {
   const paths = conclavePaths(home)
   const credentials = new CredentialStore(paths.credentials)
   await credentials.load()
@@ -25,7 +22,7 @@ export async function runUserMcp(home: string, name: string, readOnly = false, r
   await store.load()
   const server = store.resolve(name)
   if (!server) throw new Error(`Conclave 里没有名为 ${name} 的 MCP 服务器`)
-  const filter = guardedFilter(readOnly ? new ReadOnlyToolFilter(rules) : null, authorize)
+  const filter = readOnly ? new ReadOnlyToolFilter() : null
   if (server.transport.type === 'stdio') await runCommand(server.transport, filter)
   else await bridge(server.transport, filter)
 }
@@ -33,66 +30,6 @@ export async function runUserMcp(home: string, name: string, readOnly = false, r
 type AgentMessage = Record<string,unknown>
 type Pass = {forward:AgentMessage} | {reply:AgentMessage}
 type McpFilter = {fromAgent(message:AgentMessage): Pass | Promise<Pass>; fromServer(message:AgentMessage):AgentMessage}
-
-function guardedFilter(filter: ReadOnlyToolFilter | null, authorize?: () => Promise<void>): McpFilter | null {
-  if (!authorize) return filter
-  return {
-    async fromAgent(message) {
-      if (message.method === 'tools/call') {
-        try { await authorize() } catch {
-          return {reply:{jsonrpc:'2.0',id:message.id,error:{code:-32602,message:'workflow-mcp-inactive'}}}
-        }
-      }
-      return filter?.fromAgent(message) ?? {forward:message}
-    },
-    fromServer(message) { return filter?.fromServer(message) ?? message }
-  }
-}
-
-async function boundConfig<T>(resolve: () => Promise<T>) {
-  const config = await resolve()
-  const signature = JSON.stringify(config)
-  return {config, authorize: async () => {
-    if (JSON.stringify(await resolve()) !== signature) throw new Error('workflow-mcp-configuration-changed')
-  }}
-}
-
-export async function runResourceMcp(home: string, id: string, binding: WorkflowMcpBinding, readOnly: boolean): Promise<void> {
-  const {config,authorize} = await boundConfig(() => withMcpCore(home,rpc => rpc.call('resources.resolveMcp',{id,...binding})))
-  const {resource,node} = config
-  const connector = resource.connector
-  if (!connector) throw new Error('resource-connector-missing')
-  const restricted = readOnly || config.readOnly
-  const filter = guardedFilter(restricted ? new ReadOnlyToolFilter(connector.readOnlyRules) : null,authorize)
-  if (connector.mcpStdio) {
-    const { command, args, envKeys } = connector.mcpStdio
-    const launch = nodeCommand(node, [command, ...args])
-    const cleanEnv = serverEnv(process.env)
-    const env = Object.fromEntries(envKeys.flatMap(key => cleanEnv[key] === undefined ? [] : [[key, cleanEnv[key]]]))
-    return runCommand({ type: 'stdio', command: launch.command, args: launch.args, cwd: launch.cwd ?? null, env }, filter)
-  }
-  if (connector.mcpHttpUrl) return bridge({ type: 'http', url: connector.mcpHttpUrl, headers: {} }, filter)
-  if (connector.mcpServerName) return runUserMcp(home, connector.mcpServerName, restricted, connector.readOnlyRules,authorize)
-  throw new Error('resource-mcp-unavailable')
-}
-
-export async function runNodeMcp(home: string, nodeId: string, serviceId: string, binding: WorkflowMcpBinding, readOnly: boolean): Promise<void> {
-  const paths = conclavePaths(home)
-  const {config,authorize} = await boundConfig(() => withMcpCore(home,rpc => rpc.call('nodes.resolveMcp',{id:nodeId,...binding})))
-  const {node} = config
-  const service = node.mcpServices.find(s => s.id === serviceId)
-  if (!service) throw new Error('node-service-not-found')
-  const filter = guardedFilter(readOnly || config.readOnly ? new ReadOnlyToolFilter(service.readOnlyRules) : null,authorize)
-  if (service.stdioCommand) {
-    const launch = nodeCommand(node,service.stdioCommand)
-    return runCommand({type:'stdio',command:launch.command,args:launch.args,cwd:launch.cwd ?? null,env:{}},filter)
-  }
-  if (!service.httpPath || node.transport.kind !== 'http') throw new Error('node-service-needs-http-transport')
-  const credentials = new CredentialStore(paths.credentials)
-  await credentials.load()
-  return bridge({type:'http',url:nodeUrl(node,service.httpPath).href,
-    headers:headers(node,key => credentials.get('node',key)?.payload.token)},filter)
-}
 
 const writeLine = (message: unknown) => process.stdout.write(`${JSON.stringify(message)}\n`)
 

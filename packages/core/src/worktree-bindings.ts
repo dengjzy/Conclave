@@ -32,3 +32,8 @@ export function boundBranches(db: DatabaseSync) {
     .all()
     .map((row) => ({ repo: String(row.repo), branch: String(row.branch) }))
 }
+
+export function hasUnfinishedAllocation(db: DatabaseSync, dir: string): boolean {
+  return Boolean(db.prepare(`SELECT 1 FROM worktree_allocations a JOIN step_runs s ON s.id=a.step_run_id
+    WHERE a.worktree_path=? AND s.status NOT IN ('succeeded','failed','cancelled')`).get(dir))
+}

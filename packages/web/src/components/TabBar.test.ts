@@ -1,29 +1,11 @@
 import { expect, it } from 'vitest'
-import { chat, id, matter, render, seedSpace, space } from '../../test/workbench-fixture'
-import { useCore } from '../core-store'
-import { agentLabel } from '../labels'
-import { usePreferences } from '../preferences'
-import type { WorkTab } from '../workspace-tabs'
-import { TabBar } from './TabBar'
+import { WorkspaceTabs, type WorkTab } from '../workspace-tabs'
 
-it('shows the host for remote tabs and local tabs with a matching remote label', () => {
-  seedSpace()
-  const title = `${chat.title} · ${agentLabel(chat.agent)}`
-  const tabs: WorkTab[] = [{ kind: 'matter', id: matter.id }, { kind: 'conversation', id: chat.id }]
-  const showTabs = (tabs: WorkTab[]) => usePreferences.setState({
-    workspaceTabs: { [space.id]: { page: 'overview', active: null, tabs } }
-  })
-  showTabs(tabs)
-  const local = render(TabBar, {})
-  expect(local).toContain('aria-label="Prepare release" title="Prepare release"')
-  expect(local).toContain(`aria-label="${title}" title="${title} (runs on Local)"`)
-  expect(local).not.toContain('class="work-tab-host"')
+const line = { kind: 'conversation', id: 'line-1' } as const
+const terminal = { kind: 'terminal', id: 'pty-1' } as const
+const draft: WorkTab = { kind: 'draft', id: 'draft-1', paths: ['/repo'], from: null, target: null }
+const parse = (tabs: unknown[], active: string | null = null, page = 'conversations') => WorkspaceTabs.parse({ page, tabs, active })
 
-  useCore.setState({ conversations: { [chat.id]: chat, [id(11)]: { ...chat, id: id(11), nodeId: 'ubuntu-build' } } })
-  showTabs([...tabs, { kind: 'conversation', id: id(11) }])
-  const matching = render(TabBar, {})
-  expect(matching).toContain('class="work-tab-host">Local</span>')
-  expect(matching).toContain('class="work-tab-host">ubuntu-build</span>')
-  expect(matching).toContain(`title="${title} (runs on ubuntu-build)"`)
-  expect(matching).toContain(`aria-label="Close tab ${title} · ubuntu-build"`)
+it('keeps the active free draft while discarding retired tabs', () => {
+  expect(parse([{ kind: 'matter', id: 'old' }, { ...line, label: 'Room member' }, draft, terminal], 'draft:draft-1', 'map')).toEqual({ page: 'map', tabs: [draft, terminal], active: 'draft:draft-1' })
 })

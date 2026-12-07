@@ -1,315 +1,264 @@
-import { wire, seedSpace, id, space, matter, run, workflow, resource, node, lease, trigger } from '../test/workbench-fixture'
+import { wire, seedSpace, id, space, chat, node } from '../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { refreshSpace, saveWorkbench, switchSpace, useCore } from './core-store'
+import { activeSpaceSnapshot, refreshSpace, saveWorkbench, switchSpace, useCore } from './core-store'
+import { usePreferences } from './preferences'
 
-type Catalog = ReturnType<typeof useCore.getState>
-const catalog = { matters: [matter], runs: [run], workflows: [workflow], resources: [resource], nodes: [node], leases: [lease], triggers: [trigger] }
-const methods = { matters: 'matters.list', runs: 'runs.list', workflows: 'workflows.list', resources: 'resources.list', nodes: 'nodes.list', leases: 'nodes.leases', triggers: 'triggers.list' } as const
+const state = useCore.getState
+const terminal = { id: id(70), sessionId: 'session-70', cwd: '/repo', title: 'Space shell', createdAt: 1, spaceId: space.id }
 
-function reply(connection: ReturnType<typeof wire>, data: Partial<Pick<Catalog, keyof typeof catalog>> = catalog) {
-  for (const [key, rows] of Object.entries({ ...catalog, ...data })) {
-    const method = Object.entries(methods).find(([field]) => field === key)?.[1]
-    if (method) connection.respond(method, rows)
-  }
+function paired() { return wire(['core-node-federation']) }
+function reply(client: ReturnType<typeof wire>, nodes = [node], terminals = [terminal]) {
+  client.respond('nodes.list', nodes)
+  if (client.sent.some(frame => frame.method === 'terminals.list')) client.respond('terminals.list', terminals)
 }
 
-it('loads matters from the current core with the proper scope', async () => {
+it('makes only active calls on a paired Core', async () => {
   seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.matters)?.params).toEqual({ spaceId: space.id })
+  const client = paired()
+  const pending = refreshSpace()
+  expect(client.sent.map(frame => [frame.method, frame.params])).toEqual([['nodes.list', { spaceId: space.id }], ['terminals.list', { spaceId: space.id }]])
   reply(client)
-  await reading
-  expect(useCore.getState().matters[0]?.title).toBe('Prepare release')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  await pending
 })
 
-it('clears cached matters when the next snapshot is empty', async () => {
+it('does not require federation for the local Node catalog', async () => {
   seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  reply(client, { matters: [] })
-  await reading
-  expect(useCore.getState().matters).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
-})
-
-it('retains the last good space snapshot on malformed matters', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.matters, [{ ...catalog.matters[0], stage: null }])
-  await reading
-  expect(useCore.getState().matters).toEqual(catalog.matters)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
-})
-
-it('loads resources from the current core with the proper scope', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.resources)?.params).toEqual({ spaceId: space.id })
+  const pending = refreshSpace()
+  expect(client.sent.map(frame => frame.method)).toEqual(['nodes.list'])
   reply(client)
-  await reading
-  expect(useCore.getState().resources[0]?.uriOrPath).toBe('/repo')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  await pending
 })
 
-it('clears cached resources when the next snapshot is empty', async () => {
+it('loads nodes from the current Core with the proper scope', async () => {
   seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  reply(client, { resources: [] })
-  await reading
-  expect(useCore.getState().resources).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
-})
-
-it('retains the last good space snapshot on malformed resources', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.resources, [{ ...catalog.resources[0], kind: 'ssh' }])
-  await reading
-  expect(useCore.getState().resources).toEqual(catalog.resources)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
-})
-
-it('loads nodes from the current core with the proper scope', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.nodes)?.params).toEqual({ spaceId: space.id })
-  reply(client)
-  await reading
-  expect(useCore.getState().nodes[0]?.label).toBe('Bench')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  const pending = refreshSpace()
+  expect(client.sent[0]?.params).toEqual({ spaceId: space.id })
+  reply(client, [{ ...node, label: 'Updated node' }])
+  await pending
+  expect(state().nodes[0]?.label).toBe('Updated node')
 })
 
 it('clears cached nodes when the next snapshot is empty', async () => {
   seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  reply(client, { nodes: [] })
-  await reading
-  expect(useCore.getState().nodes).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
+  const pending = refreshSpace()
+  reply(client, [])
+  await pending
+  expect(state().nodes).toEqual([])
 })
 
-it('retains the last good space snapshot on malformed nodes', async () => {
+it('retains the last good nodes after a malformed response', async () => {
   seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.nodes, [{ ...catalog.nodes[0], status: 'lost' }])
-  await reading
-  expect(useCore.getState().nodes).toEqual(catalog.nodes)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
+  const pending = refreshSpace()
+  client.respond('nodes.list', [{ ...node, status: 'obsolete' }])
+  await pending
+  expect(state().nodes).toEqual([node])
+  expect(state().error).toBeTruthy()
 })
 
-it('loads workflows from the current core with the proper scope', async () => {
+it('loads scoped terminals from a paired Core', async () => {
   seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.workflows)?.params).toEqual({ spaceId: space.id })
+  const client = paired()
+  const pending = refreshSpace()
   reply(client)
-  await reading
-  expect(useCore.getState().workflows[0]?.name).toBe('Release workflow')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  await pending
+  expect(state().terminals).toEqual([terminal])
 })
 
-it('clears cached workflows when the next snapshot is empty', async () => {
+it('keeps local terminals without a paired Core', async () => {
   seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  reply(client, { workflows: [] })
-  await reading
-  expect(useCore.getState().workflows).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
-})
-
-it('retains the last good space snapshot on malformed workflows', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.workflows, [{ ...catalog.workflows[0], steps: [] }])
-  await reading
-  expect(useCore.getState().workflows).toEqual(catalog.workflows)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
-})
-
-it('loads runs from the current core with the proper scope', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.runs)?.params).toEqual({ spaceId: space.id })
+  useCore.setState({ terminals: [terminal] })
+  const pending = refreshSpace()
   reply(client)
-  await reading
-  expect(useCore.getState().runs[0]?.requestId).toBe('release-request')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  await pending
+  expect(state().terminals).toEqual([terminal])
 })
 
-it('clears cached runs when the next snapshot is empty', async () => {
+it('retains terminals after a malformed terminal result', async () => {
   seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  reply(client, { runs: [] })
-  await reading
-  expect(useCore.getState().runs).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
+  const client = paired()
+  useCore.setState({ terminals: [terminal] })
+  const pending = refreshSpace()
+  client.respond('nodes.list', [node])
+  client.respond('terminals.list', [{ ...terminal, sessionId: 42 }])
+  await pending
+  expect(state().terminals).toEqual([terminal])
 })
 
-it('retains the last good space snapshot on malformed runs', async () => {
+it('clears closed terminals on the next paired snapshot', async () => {
   seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.runs, [{ ...catalog.runs[0], status: 'paused' }])
-  await reading
-  expect(useCore.getState().runs).toEqual(catalog.runs)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
+  const client = paired()
+  useCore.setState({ terminals: [terminal], activeTerminalId: terminal.id })
+  const pending = refreshSpace()
+  reply(client, [node], [])
+  await pending
+  expect(state()).toMatchObject({ terminals: [], activeTerminalId: null })
 })
 
-it('loads triggers from the current core with the proper scope', async () => {
+it('tracks the active terminal by ID rather than by snapshot order', async () => {
   seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.triggers)?.params).toEqual({ spaceId: space.id })
+  const other = { ...terminal, id: id(71) }
+  useCore.setState({ terminals: [other, terminal], activeTerminalId: terminal.id })
+  const client = paired()
+  const pending = refreshSpace()
+  reply(client, [node], [terminal, other])
+  await pending
+  expect(state().activeTerminalId).toBe(terminal.id)
+})
+
+it('preserves the terminal tab still present after refresh', async () => {
+  seedSpace()
+  const client = paired()
+  const tab = { kind: 'terminal', id: terminal.id } as const
+  usePreferences.setState({ workspaceTabs: { [space.id]: { page: 'conversations', tabs: [tab], active: `terminal:${terminal.id}` } } })
+  const pending = refreshSpace()
   reply(client)
-  await reading
-  expect(useCore.getState().triggers[0]?.name).toBe('Ship')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  await pending
+  expect(usePreferences.getState().workspaceTabs[space.id]?.tabs).toEqual([tab])
 })
 
-it('clears cached triggers when the next snapshot is empty', async () => {
+it('drops a saved terminal tab only if it is absent in the scoped snapshot', async () => {
   seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  reply(client, { triggers: [] })
-  await reading
-  expect(useCore.getState().triggers).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
+  const client = paired()
+  const line = { kind: 'conversation', id: chat.id } as const
+  usePreferences.setState({ workspaceTabs: { [space.id]: { page: 'conversations', tabs: [{ kind: 'terminal', id: terminal.id }, line], active: null } } })
+  const pending = refreshSpace()
+  reply(client, [node], [])
+  await pending
+  expect(usePreferences.getState().workspaceTabs[space.id]?.tabs).toEqual([line])
 })
 
-it('retains the last good space snapshot on malformed triggers', async () => {
+it('restores a saved active Line when nodes finish loading', async () => {
   seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.triggers, [{ ...catalog.triggers[0], source: { kind: 'timer' } }])
-  await reading
-  expect(useCore.getState().triggers).toEqual(catalog.triggers)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
-})
-
-it('loads leases from the current core with the proper scope', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  expect(client.sent.find(row => row.method === methods.leases)?.params).toEqual({})
+  usePreferences.setState({ workspaceTabs: { [space.id]: { page: 'conversations', tabs: [{ kind: 'conversation', id: chat.id }], active: `conversation:${chat.id}` } } })
+  const pending = refreshSpace()
   reply(client)
-  await reading
-  expect(useCore.getState().leases[0]?.holderLabel).toBe('Release owner')
-  expect(useCore.getState().workflowRevision).toBe(1)
+  await pending
+  expect(state().selectedConversationId).toBe(chat.id)
 })
 
-it('clears cached leases when the next snapshot is empty', async () => {
+it('falls back to the only known space instead of requesting an unknown scope', async () => {
   seedSpace()
+  usePreferences.setState({ activeSpaceId: 'unknown' })
   const client = wire()
-  const reading = refreshSpace()
-  reply(client, { leases: [] })
-  await reading
-  expect(useCore.getState().leases).toEqual([])
-  expect(useCore.getState().error).toBeNull()
-  expect(useCore.getState().workflowRevision).toBe(1)
-})
-
-it('retains the last good space snapshot on malformed leases', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  client.respond(methods.leases, [{ ...catalog.leases[0], status: 'lost' }])
-  await reading
-  expect(useCore.getState().leases).toEqual(catalog.leases)
-  expect(useCore.getState().error).toBeTruthy()
-  expect(useCore.getState().workflowRevision).toBe(0)
-})
-
-it('filters leases belonging to runs outside this space', async () => {
-  seedSpace()
-  const client = wire()
-  const reading = refreshSpace()
-  reply(client, { leases: [
-    lease,
-    { ...lease, id: id(30), runId: id(29), status: 'unverified' },
-    { ...lease, id: id(31), runId: id(29), status: 'released' },
-    { ...lease, id: id(32), runId: id(29), nodeId: 'private' }
-  ] })
-  await reading
-  expect(useCore.getState().leases).toEqual([lease])
-  expect(useCore.getState().nodeOccupancy).toEqual({ [node.id]: 2 })
-  expect(useCore.getState().runs).toEqual([run])
-  expect(useCore.getState().workflowRevision).toBe(1)
-})
-
-it('retains an active matter while it still exists in the snapshot', async () => {
-  seedSpace()
-  useCore.setState({ selectedMatterId: matter.id })
-  const client = wire()
-  const reading = refreshSpace()
+  const pending = refreshSpace()
   reply(client)
-  await reading
-  expect(useCore.getState().selectedMatterId).toBe(matter.id)
-  expect(useCore.getState().matters).toEqual([matter])
+  await pending
+  expect(client.sent[0]?.params).toEqual({ spaceId: space.id })
 })
 
-it('returns to the board when another client deletes the selected matter', async () => {
+it('prefers the default space if an old preference no longer resolves', async () => {
   seedSpace()
-  useCore.setState({ selectedMatterId: matter.id })
+  usePreferences.setState({ activeSpaceId: 'unknown' })
+  useCore.setState({ spaces: [space, { ...space, id: 'default' }] })
+  expect(activeSpaceSnapshot().space.id).toBe('default')
+})
+
+it('does not apply a stale scope response after switching away', async () => {
+  seedSpace()
   const client = wire()
-  const reading = refreshSpace()
-  reply(client, { matters: [] })
-  await reading
-  expect(useCore.getState().selectedMatterId).toBeNull()
-  expect(useCore.getState().matters).toEqual([])
+  useCore.setState({ spaces: [space, { ...space, id: 'other' }] })
+  const pending = refreshSpace()
+  const next = wire()
+  switchSpace('other')
+  reply(client)
+  await pending
+  expect(state().nodes).toEqual([])
+  expect(next.sent[0]?.params).toEqual({ spaceId: 'other' })
+  reply(next, [])
 })
 
 it('does not apply replies from a replaced connection', async () => {
   seedSpace()
   const first = wire()
-  const reading = refreshSpace()
+  const pending = refreshSpace()
   const second = wire()
-  reply(first, { matters: [] })
-  await reading
-  expect(useCore.getState().rpc).toBe(second.rpc)
-  expect(useCore.getState().matters).toEqual([matter])
-  expect(useCore.getState().workflowRevision).toBe(0)
+  reply(first, [])
+  await pending
+  expect(state()).toMatchObject({ rpc: second.rpc, nodes: [node] })
 })
 
-it('does not resurrect the first space after switching away', async () => {
+it('keeps a newer refresh from being overwritten by a slower one', async () => {
   seedSpace()
-  useCore.setState({ spaces: [space, { ...space, id: 'other' }] })
-  const first = wire()
-  const reading = refreshSpace()
-  const next = wire()
-  switchSpace('other')
-  reply(first)
-  await reading
-  expect(useCore.getState().matters).toEqual([])
-  expect(useCore.getState().nodes).toEqual([])
-  expect(next.sent[0]?.params).toEqual({ spaceId: 'other' })
+  const client = wire()
+  const first = refreshSpace()
+  const second = refreshSpace()
+  reply(client, [{ ...node, label: 'New' }])
+  await second
+  const stale = client.sent[0]
+  client.rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: stale?.id, result: [node] }))
+  await first
+  expect(state().nodes[0]?.label).toBe('New')
 })
 
-it('applies overlapping drawer saves to the latest acknowledged workbench', async () => {
+it('makes no calls without a connection', async () => {
+  seedSpace()
+  await refreshSpace()
+  expect(state()).toMatchObject({ nodes: [node], error: null, rpc: null })
+})
+
+it('saves a new space without changing the active space', async () => {
+  seedSpace()
+  const client = wire()
+  const save = saveWorkbench('new', { name: 'New Space' })
+  client.respond('workbenchesV2.save', { ...space, id: 'new', name: 'New Space' })
+  await save
+  expect(state().spaces.map(row => row.id)).toEqual([space.id, 'new'])
+  expect(usePreferences.getState().activeSpaceId).toBe(space.id)
+})
+
+it('retains other spaces on an acknowledged update', async () => {
+  seedSpace()
+  const client = wire()
+  useCore.setState({ spaces: [space, { ...space, id: 'other' }] })
+  const save = saveWorkbench(space.id, { name: 'New name' })
+  client.respond('workbenchesV2.save', { ...space, name: 'New name' })
+  await save
+  expect(state().spaces.map(row => [row.id, row.name])).toEqual([[space.id, 'New name'], ['other', space.name]])
+})
+
+it('does not overwrite a newer space row on a delayed save reply', async () => {
+  seedSpace()
+  const client = wire()
+  const save = saveWorkbench(space.id, { name: 'Writer one' })
+  useCore.setState({ spaces: [{ ...space, name: 'Writer two', updatedAt: 3 }] })
+  client.respond('workbenchesV2.save', { ...space, name: 'Writer one', updatedAt: 2 })
+  await save
+  expect(state().spaces[0]?.name).toBe('Writer two')
+})
+
+it('does not save an invalid blank space name', async () => {
+  seedSpace()
+  const client = wire()
+  expect(await saveWorkbench(space.id, { name: '' })).toBeNull()
+  expect(client.sent).toEqual([])
+  expect(state().spaces).toEqual([space])
+})
+
+it('keeps local data on a rejected node change', async () => {
+  seedSpace()
+  const client = wire()
+  const pending = saveWorkbench(space.id, { defaultNodeId: 'private' })
+  client.rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: client.sent[0]?.id, error: { code: -32000, message: 'node-space-forbidden', data: { reason: 'node-space-forbidden' } } }))
+  expect(await pending).toBeNull()
+  expect(state().spaces).toEqual([space])
+})
+
+it('keeps the Line catalog when refreshing nodes', async () => {
+  seedSpace()
+  const client = wire()
+  const pending = refreshSpace()
+  reply(client)
+  await pending
+  expect(state().conversations).toEqual({ [chat.id]: chat })
+})
+
+it('applies overlapping space saves to the latest acknowledged workbench', async () => {
   seedSpace()
   const client = wire()
   const nodeChange = saveWorkbench(space.id, { defaultNodeId: node.id })
@@ -323,4 +272,19 @@ it('applies overlapping drawer saves to the latest acknowledged workbench', asyn
   client.respond('workbenchesV2.save', { ...updated, name: 'Release desk', updatedAt: 3 })
   await fieldChange
   expect(useCore.getState().spaces[0]).toMatchObject({ defaultNodeId: node.id, name: 'Release desk' })
+})
+
+it('restores the saved work for the destination space rather than the previous one', async () => {
+  seedSpace()
+  const otherChat = { ...chat, id: id(73), spaceId: 'other' }
+  useCore.setState({ spaces: [space, { ...space, id: 'other' }], conversations: { [chat.id]: chat, [otherChat.id]: otherChat } })
+  usePreferences.setState({ workspaceTabs: {
+    [space.id]: { page: 'conversations', tabs: [{ kind: 'conversation', id: chat.id }], active: `conversation:${chat.id}` },
+    other: { page: 'conversations', tabs: [{ kind: 'conversation', id: otherChat.id }], active: `conversation:${otherChat.id}` }
+  } })
+  const client = wire()
+  switchSpace('other')
+  expect(client.sent[0]?.params).toEqual({ spaceId: 'other' })
+  reply(client, [])
+  await expect.poll(() => state().selectedConversationId).toBe(otherChat.id)
 })

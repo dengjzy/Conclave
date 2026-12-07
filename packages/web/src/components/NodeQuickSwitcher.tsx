@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { setSection, useActiveSpace, useCore } from '../core-store'
 import { t } from '../i18n'
-import { spaceNodes } from '../matter-board'
-import { nodeCapacity, nodeTransportText, saveDefaultNode } from '../workspace-nodes'
+import { spaceNodes, nodeTransportText, saveDefaultNode } from '../workspace-nodes'
 import { ChevronDownIcon } from './icons'
 import { Popover } from './Popover'
 import './nodes-hub.css'
@@ -11,7 +10,6 @@ export function NodeQuickSwitcher() {
   const { space } = useActiveSpace()
   const all = spaceNodes(useCore(s => s.nodes), space.id)
   const nodes = all.filter(node => node.transport.kind !== 'core')
-  const occupancy = useCore(s => s.nodeOccupancy)
   const current = nodes.find(node => node.id === space.defaultNodeId)
   const [openSpace, setOpenSpace] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -27,10 +25,10 @@ export function NodeQuickSwitcher() {
   return (
     <div className="menu-anchor node-switcher">
       <button type="button" className="button node-switcher-trigger" data-testid="node-switcher"
-        title={current && t(`Matter.node${current.status}`)}
+        title={current && t(`Nodes.status.${current.status}`)}
         aria-haspopup="dialog" aria-expanded={open} aria-label={label + ' · ' + (current?.label ?? space.defaultNodeId)}
         onClick={() => setOpenSpace(open ? null : space.id)}>
-        <span className="node-dot" data-status={online > 0 ? 'online' : 'unknown'} data-held={Boolean(current && occupancy[current.id])} />
+        <span className="node-dot" data-status={online > 0 ? 'online' : 'unknown'} />
         <span className="node-switcher-name">{t('Shell.nodesOnline', { count: online })}</span>
         <ChevronDownIcon />
       </button>
@@ -42,20 +40,18 @@ export function NodeQuickSwitcher() {
           <div className="node-options">
             {nodes.map(node => {
               const selected = node.id === space.defaultNodeId
-              const held = occupancy[node.id] ?? 0
-              const status = t(`Matter.node${node.status}`)
+              const status = t(`Nodes.status.${node.status}`)
               const availability = node.status === 'online' ? t('Nodes.idle') : status
-              const details = [nodeTransportText(node), nodeCapacity(node, held)]
+              const details = [nodeTransportText(node)]
               if (selected && node.status !== 'online') details.push(status)
-              if (selected && held > 0 && node.leaseMode === 'exclusive') details.push(t('Nodes.inUse'))
-              if (node.supportsAgentHost) details.push(t('Matter.hostAgent'))
+              if (node.supportsAgentHost) details.push(t('Nodes.agentHost'))
               return (
                 <button key={node.id} type="button" className="node-option" data-node-id={node.id}
                   aria-pressed={selected} disabled={saving} onClick={() => void select(node.id)}>
                   <span className="node-option-title">
-                    <span className="node-dot" data-status={node.status} data-held={held > 0} aria-label={status} />
+                    <span className="node-dot" data-status={node.status} aria-label={status} />
                     <strong>{node.label}</strong>
-                    <span className="node-badge">{selected ? t('Nodes.currentDefault') : held ? t('Nodes.inUse') : availability}</span>
+                    <span className="node-badge">{selected ? t('Nodes.currentDefault') : availability}</span>
                   </span>
                   <span className="node-description">{details.join(' · ')}</span>
                 </button>

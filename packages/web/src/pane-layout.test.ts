@@ -1,18 +1,10 @@
 import { expect, it } from 'vitest'
-import { paneLeaves, WorkspaceTabState } from '@conclave/protocol'
-import { closePane, equalPanes, initialPanes, replacePane, swapPane } from './pane-layout'
+import { WorkspaceTabs } from './workspace-tabs'
 
-it('splits, swaps and collapses nested panes while retaining targets and the main room', () => {
-  const state = initialPanes(false)
-  const tree = replacePane(state.tree, 'source', first => ({
-    type: 'split', axis: 'vertical', ratio: 0.4, first, second: { type: 'pane', id: 'extra', kind: 'terminal', target: '90d0ac4a-a124-48fe-a8b8-4c4f6b711053' }
-  }))
-  expect(paneLeaves(tree).map(p => p.id)).toEqual(['room', 'source', 'extra', 'results'])
-  const moved = swapPane(tree, 'extra')
-  expect(paneLeaves(moved).map(p => p.id)).toEqual(['room', 'source', 'results', 'extra'])
-  const equal = equalPanes(moved)
-  expect(equal).toMatchObject({ ratio: 0.5, second: { ratio: 0.5 } })
-  expect(closePane(equal, 'room')).toEqual(equal)
-  const collapsed = closePane(equal, 'extra')
-  expect(WorkspaceTabState.parse({ ...state, tree: collapsed }).tree).toMatchObject({ second: { type: 'split' } })
+const line = { kind: 'conversation', id: 'line-1' } as const
+const terminal = { kind: 'terminal', id: 'pty-1' } as const
+const parse = (tabs: unknown[], active: string | null = null, page = 'conversations') => WorkspaceTabs.parse({ page, tabs, active })
+
+it('drops retired room layouts but preserves free Line and PTY tabs', () => {
+  expect(parse([{ kind: 'room', id: 'room-1', panes: ['room'] }, line, terminal], 'room:room-1')).toEqual({ page: 'conversations', tabs: [line, terminal], active: null })
 })

@@ -93,6 +93,7 @@ fn run() -> io::Result<()> {
                     error.kind(),
                     io::ErrorKind::Interrupted
                         | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::ConnectionReset
                         | io::ErrorKind::BrokenPipe
                 ) => {}
             Err(error) => break Err(error),

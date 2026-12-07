@@ -18,7 +18,7 @@ const DEFAULTS = {
   maxConcurrentAgents: 20,
   agentConcurrency: Object.fromEntries(AGENT_KINDS.map((kind) => [kind, DEFAULT_AGENT_CONCURRENCY])),
   wireLog: false,
-  readHistory: true,
+  readHistory: false,
   autoArchiveDays: null,
   resetAnnouncements: true
 } satisfies ResolvedChatSettings

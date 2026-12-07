@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { WorkflowDefinition, type Terminal } from '@conclave/protocol'
-import { chat, id, lease, matter, node, render, run, seedSpace, space, wire } from '../../test/workbench-fixture'
+import type { Terminal } from '@conclave/protocol'
+import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { saveDefaultNode } from '../workspace-nodes'
@@ -11,21 +11,13 @@ import { NodeQuickSwitcher } from './NodeQuickSwitcher'
 it('isolates node cards by space and does not surface workflow queues', () => {
   seedSpace()
   const otherNode = { ...node, id: 'other', label: 'Private worker', allowedSpaces: ['other'] }
-  const otherRun = { ...run, id: id(11), spaceId: 'other' }
-  useCore.setState({
-    nodes: [node, otherNode], runs: [{ ...run, currentStepKey: 'review' }, otherRun],
-    leases: [lease, { ...lease, id: id(12), runId: otherRun.id, holderLabel: 'Other owner' }]
-  })
+  useCore.setState({ nodes: [node, otherNode] })
   const html = render(NodesHubView, {})
   expect(html).toContain(node.label)
-  expect(html).not.toContain(matter.title)
   expect(html).not.toContain('Run queue')
   expect(html).toContain('Test connection')
   expect(html).toContain('Connect node')
-  expect(html).not.toContain(lease.holderLabel)
   expect(html).not.toContain('Private worker')
-  expect(html).not.toContain('Other owner')
-  expect(html).not.toContain(otherRun.id)
 })
 
 it('offers live sessions and terminals for the selected node in the active space', () => {
@@ -54,31 +46,24 @@ it('offers live sessions and terminals for the selected node in the active space
   expect(html).not.toMatch(/Local session|Outside session|Outside shell|Ended shell/)
 })
 
-it('renders the current node with a held-lease indicator in both languages', () => {
+it('renders the current node with no held-lease indicator in both languages', () => {
   seedSpace()
-  useCore.setState({ spaces: [{ ...space, defaultNodeId: node.id }], nodeOccupancy: { [node.id]: 1 } })
+  useCore.setState({ spaces: [{ ...space, defaultNodeId: node.id }] })
   const html = render(NodeQuickSwitcher, {})
   expect(html).toContain('Switch default node')
   expect(html).toContain(node.label)
-  expect(html).toContain('data-held="true"')
+  expect(html).not.toContain('data-held=')
   setLocale('zh-CN')
   expect(render(NodeQuickSwitcher, {})).toContain('切换工作台默认节点')
   expect(render(NodesHubView, {})).toContain('活动会话与终端')
 })
 
-it('does not expose Gate actions even when a workflow waits for approval', () => {
+it('shows a paired Core route without workflow controls', () => {
   seedSpace()
-  useCore.setState({ runs: [{ ...run, status: 'succeeded' }] })
-  expect(render(NodesHubView, {})).not.toContain('node-run-queue')
-  useCore.setState({ runs: [{
-    ...run, currentStepKey: 'agent',
-    workflowSnapshot: WorkflowDefinition.parse({
-      ...run.workflowSnapshot, steps: [{ kind: 'agent', key: 'agent', title: 'Prepare release', agent: {} }]
-    })
-  }] })
+  useCore.setState({ nodes: [{ ...node, transport: { kind: 'core', url: 'http://127.0.0.1:4444' } }] })
   const html = render(NodesHubView, {})
-  expect(html).not.toContain('Waiting for approval')
-  expect(html).not.toContain('run-gate-action')
+  expect(html).toContain('127.0.0.1:4444')
+  expect(html).not.toMatch(/node-run-queue|Waiting for approval|run-gate-action/)
 })
 
 it('saves the selected default using the active workbench configuration', async () => {

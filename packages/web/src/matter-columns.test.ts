@@ -1,38 +1,25 @@
-import { space, matter, id } from '../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { visibleMatters, matterStages } from './matter-board'
+import { WorkspaceTabs } from './workspace-tabs'
 
-it("keeps configured stages when empty", () => {
-  const columns = matterStages(space, [])
-  expect(columns).toEqual(space.stages)
-  expect(columns).not.toBe(space.stages)
-  expect(visibleMatters([], space.id)).toEqual([])
+const line = { kind: 'conversation', id: 'line-1' } as const
+const parse = (tabs: unknown[], active: string | null = null, page = 'conversations') => WorkspaceTabs.parse({ page, tabs, active })
+
+it('opens Lines for a saved overview page', () => {
+  expect(parse([line], 'conversation:line-1', 'overview')).toEqual({ page: 'conversations', tabs: [line], active: 'conversation:line-1' })
 })
 
-it("uses a visible incoming stage exactly once", () => {
-  const item = { ...matter, stage: 'legacy' }
-  const columns = matterStages(space, [item, item])
-  expect(columns).toHaveLength(3)
-  expect(columns[2]).toEqual({ key: 'legacy', title: 'legacy' })
-  expect(space.stages).toHaveLength(2)
+it('opens Lines for a saved matters page', () => {
+  expect(parse([line], 'conversation:line-1', 'matters')).toEqual({ page: 'conversations', tabs: [line], active: 'conversation:line-1' })
 })
 
-it("does not create an extra column for archived imports", () => {
-  const archived = { ...matter, stage: 'retired', archivedAt: 5 }
-  expect(matterStages(space, [archived])).toEqual(space.stages)
-  expect(visibleMatters([archived, matter], space.id)).toEqual([matter])
+it('opens Lines for a saved delivery page', () => {
+  expect(parse([line], 'conversation:line-1', 'delivery')).toEqual({ page: 'conversations', tabs: [line], active: 'conversation:line-1' })
 })
 
-it("always has an open column for a blank space", () => {
-  const columns = matterStages({ stages: [] }, [])
-  expect(columns).toHaveLength(1)
-  expect(columns[0]?.key).toBe('open')
-  expect(columns[0]?.title).toBe('Open')
+it('opens Lines for a saved assembly page', () => {
+  expect(parse([line], 'conversation:line-1', 'assembly')).toEqual({ page: 'conversations', tabs: [line], active: 'conversation:line-1' })
 })
 
-it("preserves stage-specific filtering in each workbench", () => {
-  const rows = [matter, { ...matter, spaceId: 'other', id: id(22) }]
-  expect(visibleMatters(rows, space.id, 'draft')).toEqual([matter])
-  expect(visibleMatters(rows, space.id, 'review')).toEqual([])
-  expect(visibleMatters(rows, 'other')).toEqual([rows[1]])
+it('opens Lines for a saved workbench page', () => {
+  expect(parse([line], 'conversation:line-1', 'workbench')).toEqual({ page: 'conversations', tabs: [line], active: 'conversation:line-1' })
 })

@@ -17,7 +17,7 @@ import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { MIGRATIONS, CoreDatabase } from './core-database'
 import { applyLegacyMigrations } from './legacy-database'
-import { WorkflowCatalog } from './workflow-catalog'
+import { HistoricalWorkbenchRows } from '../test/historical-workbench-rows'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 
@@ -586,7 +586,7 @@ describe('ScheduleService', () => {
       core.close()
       core = new CoreDatabase(database)
       const rows = () => {
-        const catalog = new WorkflowCatalog(core.database())
+        const catalog = new HistoricalWorkbenchRows(core.database())
         const matter = catalog.matter(taskId)
         return { matter, runs: catalog.runs({ spaceId: matter.spaceId, matterId: matter.id }).map(workRun => ({
           workRun, steps: catalog.steps(workRun.id).map(step => ({ step, artifacts: catalog.artifacts({ spaceId: matter.spaceId, stepRunId: step.id }) }))

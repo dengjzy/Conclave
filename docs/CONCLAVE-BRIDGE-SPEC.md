@@ -1,6 +1,6 @@
 # Conclave Bridge Specification (`conclave-bridge`)
 
-> Status: Draft v1 (`feat/vnext`)
+> Status: Entry and Exit implemented (`feat/vnext`)
 > Purpose: Decouple all external intake sources, business-specific views, and multi-channel delivery/publishing from Conclave Core.
 
 ---
@@ -139,7 +139,7 @@ Conclave passes the JSON payload above via HTTP POST (for `webhook`) or stdin (f
 
 ## 5. Module Extraction Map (Conclave → `conclave-bridge`)
 
-Existing modules on `feat/refactor` slated for extraction out of Conclave Core into `conclave-bridge`:
+Historical modules retired from Conclave Core in Wave 4B (their SQLite migrations are retained):
 
 | Current Conclave Module(s) | Destination | Notes |
 | --- | --- | --- |

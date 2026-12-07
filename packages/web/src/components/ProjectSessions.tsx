@@ -4,7 +4,7 @@ import { activeSpaceSnapshot, perform, selectConversation, useActiveSpace, useCo
 import { t } from '../i18n'
 import { agentLabel, messageTime } from '../labels'
 import { CopyButton } from './CopyButton'
-import { SpaceFormDialog } from './MatterBoard'
+import { SpaceFormDialog } from './SpaceFormDialog'
 import { AgentIcon, FolderIcon, RefreshIcon, SearchIcon } from './icons'
 
 const sessionStatus = {

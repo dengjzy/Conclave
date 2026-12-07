@@ -6,10 +6,8 @@ import { expect, it } from 'vitest'
 import { Matter, WorkbenchSpaceV2, WorkflowSpaceInput, ResourceInput, WorkflowDefinition, TriggerInput } from '@conclave/protocol'
 import { applyLegacyMigrations } from './legacy-database'
 import { MIGRATIONS, migrateCoreDatabase } from './core-database'
-import { WorkflowCatalog } from './workflow-catalog'
-import { NodeMesh } from './node-mesh'
+import { HistoricalWorkbenchRows } from '../test/historical-workbench-rows'
 import { backfillWorkflowHistory } from './workflow-history'
-import { WorkflowTriggers } from './workflow-triggers'
 
 it('imports a shared workspace repository once and preserves v2 edits on a second history import', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'conclave-history-'))
@@ -56,7 +54,7 @@ it('imports a shared workspace repository once and preserves v2 edits on a secon
   }
 })
 
-function withPhaseA(check: (db: DatabaseSync, catalog: WorkflowCatalog) => void): void {
+function withPhaseA(check: (db: DatabaseSync, catalog: HistoricalWorkbenchRows) => void): void {
   const db = new DatabaseSync(':memory:')
   try {
     db.exec('PRAGMA foreign_keys=ON')
@@ -68,8 +66,7 @@ function withPhaseA(check: (db: DatabaseSync, catalog: WorkflowCatalog) => void)
     db.exec(`INSERT INTO conversations(id,task_id,space_id,title,title_locked,agent,workspace_path,managed_workspace,created_at,updated_at)
       VALUES('39d74061-3ed9-4804-8188-23f5bdc6cb21','2b69a250-4cf0-42af-8144-f6a00d389776','lab','Original chat',0,'claude','/tmp/chat',0,1,2)`)
     migrateCoreDatabase(db, 72)
-    new NodeMesh(db, tmpdir())
-    check(db, new WorkflowCatalog(db))
+    check(db, new HistoricalWorkbenchRows(db))
   } finally { db.close() }
 }
 
@@ -174,12 +171,12 @@ it('moves imported steps and artifacts with a legacy task when the old space is 
 it('keeps v2 bindings in their original space when the legacy task moves to another', () => {
   withPhaseA((db, catalog) => {
     catalog.saveWorkflow(WorkflowDefinition.parse({ id: 'verify', name: 'Verify', spaceId: 'lab', steps: [{ key: 'check', kind: 'gate', title: 'Check', gate: { prompt: 'Ready?' } }] }))
-    const triggers = new WorkflowTriggers(catalog, () => { throw new Error('unexpected run') }, () => {})
-    const rule = triggers.save(TriggerInput.parse({ name: 'Verify lab', workflowId: 'verify', spaceId: 'lab', matterId: taskId, source: { kind: 'manual' } }))
+    const rule = TriggerInput.parse({ name: 'Verify lab', workflowId: 'verify', spaceId: 'lab', matterId: taskId, source: { kind: 'manual' } })
+    db.prepare("INSERT INTO triggers(id,space_id,name,data_json,created_at,updated_at) VALUES('rule','lab','Verify lab',?,3,3)").run(JSON.stringify(rule))
     db.prepare("UPDATE tasks SET space_id='default', title='Moved', updated_at=3 WHERE id=?").run(taskId)
     migrateCoreDatabase(db)
     expect(catalog.matter(taskId)).toMatchObject({ title: 'Initial', spaceId: 'lab' })
-    expect(triggers.get(rule.id).matterId).toBe(taskId)
+    expect(db.prepare("SELECT json_extract(data_json,'$.matterId') AS matter FROM triggers WHERE id='rule'").get()?.matter).toBe(taskId)
     const [moved] = catalog.matters('default')
     expect(moved).toMatchObject({ title: 'Moved', spaceId: 'default' })
     expect(catalog.runs({ matterId: moved!.id, spaceId: 'default' })).toHaveLength(1)

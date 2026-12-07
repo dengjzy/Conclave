@@ -22,24 +22,24 @@ describe('ChatSettingsStore', () => {
 
   it('suggests the next message and lets scheduled runs edit, unless the user changed that, and keeps it', async () => {
     const store = new ChatSettingsStore(file, (settings) => changes.push(settings))
-    expect(await store.load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await store.load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: false, autoArchiveDays: null, resetAnnouncements: true })
 
     await store.update({ promptSuggestions: false })
     await store.update({ unattendedMode: 'bypass' })
     expect(changes).toEqual([
-      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true },
-      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true }
+      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: false, autoArchiveDays: null, resetAnnouncements: true },
+      { promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: false, autoArchiveDays: null, resetAnnouncements: true }
     ])
 
     const reopened = new ChatSettingsStore(file, () => {})
-    expect(await reopened.load()).toEqual({ promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await reopened.load()).toEqual({ promptSuggestions: false, titleNaming: 'first', titleModels: {}, unattendedMode: 'bypass', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: false, autoArchiveDays: null, resetAnnouncements: true })
   })
 
   it('falls back to the default for a file it cannot read', async () => {
     writeFileSync(file, '{"promptSuggestions": "nope", "unattendedMode": "yolo"}')
-    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: false, autoArchiveDays: null, resetAnnouncements: true })
     writeFileSync(file, 'not json')
-    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: true, autoArchiveDays: null, resetAnnouncements: true })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toEqual({ promptSuggestions: true, titleNaming: 'first', titleModels: {}, unattendedMode: 'acceptEdits', maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: false, readHistory: false, autoArchiveDays: null, resetAnnouncements: true })
   })
 
   it('keeps per-agent limits when another agent changes, and rejects invalid limits', async () => {
@@ -63,9 +63,11 @@ describe('ChatSettingsStore', () => {
     expect(() => ChatSettings.parse({ promptSuggestions: true, autoArchiveDays: 0 })).toThrow()
   })
 
-  it('lets agents read the user\'s history until the user turns it off', async () => {
+  it('requires an explicit history opt-in and persists both choices', async () => {
     const store = new ChatSettingsStore(file, () => {})
-    expect((await store.load()).readHistory).toBe(true)
+    expect((await store.load()).readHistory).toBe(false)
+    await store.update({ readHistory: true })
+    expect((await new ChatSettingsStore(file, () => {}).load()).readHistory).toBe(true)
     await store.update({ readHistory: false })
     expect((await new ChatSettingsStore(file, () => {}).load()).readHistory).toBe(false)
   })
@@ -115,8 +117,8 @@ describe('ChatSettingsStore', () => {
     const store = new ChatSettingsStore(file, () => {})
     await store.load()
     await store.update({ resetAnnouncements: false })
-    expect(store.current().readHistory).toBe(true)
-    await store.update({ readHistory: false })
-    expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ readHistory: false, resetAnnouncements: false })
+    expect(store.current().readHistory).toBe(false)
+    await store.update({ readHistory: true })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ readHistory: true, resetAnnouncements: false })
   })
 })

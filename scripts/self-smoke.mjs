@@ -8,6 +8,7 @@
 //   --repo <path>              the checkout to start (default: this repository)
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import assert from 'node:assert/strict'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,7 +23,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention', 'line-bridge']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'remote-node-workspace', 'session-retention', 'line-bridge']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -140,30 +141,21 @@ async function main() {
     if (!(await call('conversations.get', { id: line.id })).peerCliEnabled) throw new Error('line peer CLI setting was not stored')
 
     const space = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
-    const stages = space.stages.map(stage => stage.key === 'done' ? { ...stage, semantic: 'done' } : stage)
-    await call('workbenchesV2.save', { ...space, stages })
-    const storedSpace = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
-    if (!storedSpace.stages.some(stage => stage.key === 'done' && stage.semantic === 'done')) throw new Error('stage semantic missing')
-    const matter = await call('matters.save', { title: 'Protocol smoke', spaceId: 'default', stage: 'open' })
-    const views = await call('savedViews.list', { spaceId: matter.spaceId })
-    const seed = views.find(view => view.query.dataset === 'matters' && view.count === 1)
-    if (!seed) throw new Error('saved workbench defaults or matter counts missing')
-    const recipe = await call('launchRecipes.save', { spaceId: matter.spaceId, expectedRevision: 0, name: 'Smoke recipe', preferredLayout: 'room' })
-    const draft = { spaceId: matter.spaceId, query: seed.query, layout: seed.layout, slots: seed.slots, launchRecipeId: recipe.id }
-    const view = await call('savedViews.save', { ...draft, name: 'Smoke view', expectedRevision: 0 })
-    const preview = await call('savedViews.preview', draft)
-    if (view.revision !== 1 || preview.count !== 1 || preview.rows[0]?.matterId !== matter.id) throw new Error('saved view query lost the matter')
-    await call('savedViews.delete', { spaceId: matter.spaceId, id: view.id, expectedRevision: view.revision })
-    await call('launchRecipes.delete', { spaceId: matter.spaceId, id: recipe.id, expectedRevision: recipe.revision })
-    const definition = await call('workflows.save', {
-      id: 'smoke-gate', spaceId: 'default', name: 'Smoke approval', onSuccessStage: 'done',
-      steps: [{ key: 'approve', title: 'Approve', kind: 'gate', gate: { prompt: 'Ready?' } }]
-    })
-    const request = { spaceId: matter.spaceId, matterId: matter.id, requestId: 'smoke', workflowId: definition.id }
-    const workflowRun = await call('runs.start', request)
-    if ((await call('runs.start', request)).id !== workflowRun.id) throw new Error('runs.start duplicated a request')
-    const steps = await call('runs.steps', { runId: workflowRun.id })
-    if (steps.length !== 1 || steps[0].stepKey !== 'approve') throw new Error('approval step missing')
+    assert.equal(space.id, 'default')
+    for (const [method, params, reason] of [
+      ['savedViews.list', { spaceId: space.id }, 'saved-views-retired'],
+      ['workspace.paneState', { spaceId: space.id, tabId: 'smoke' }, 'workspace-panes-retired'],
+      ['toolkits.list', { spaceId: space.id, tabId: 'smoke' }, 'workspace-toolkits-retired'],
+      ['deliveries.targets', { spaceId: space.id }, 'delivery-ledger-retired'],
+      ['intake.list', { spaceId: space.id }, 'assembly-hub-retired'],
+      ['workspace.activity', { spaceId: space.id }, 'workspace-activity-retired'],
+      ['runs.list', { spaceId: space.id }, 'workflow-runs-retired'],
+      ['peer.messages', { runId: line.id }, 'peer-bus-retired']
+    ]) {
+      await assert.rejects(call(method, params), new RegExp(`\\(${reason}\\)$`))
+    }
+    const oldIntake = new URL(`/api/intake/${line.id}`, url)
+    assert.equal((await fetch(oldIntake, { method: 'POST', headers: { Authorization: `Bearer ${endpoint.token}` }, body })).status, 404)
     if (!(await call('nodes.list')).some(node => node.id === 'local')) throw new Error('local node missing')
     const health = await fetch(`http://127.0.0.1:${endpoint.port}/health`, { headers: { Authorization: `Bearer ${endpoint.token}` } })
     if (!health.ok || !(await health.json()).ok) throw new Error('Core health check failed')
@@ -176,34 +168,15 @@ async function main() {
 
     const secondSpace = { ...space, id: 'smoke-secondary', name: 'Smoke secondary' }
     await call('workbenchesV2.save', secondSpace)
-    const isolatedViews = await call('savedViews.list', { spaceId: secondSpace.id })
-    if (!isolatedViews.length || isolatedViews.some(row => row.count !== 0 || row.spaceId !== secondSpace.id)) throw new Error('saved workbench views crossed spaces')
     const terminal = await call('terminals.open', { nodeId: 'local', spaceId: secondSpace.id, cwd: home })
-    const [homeActivity, secondActivity, delivery, defaultTerminals] = await Promise.all([
-      call('workspace.activity', { spaceId: matter.spaceId }),
-      call('workspace.activity', { spaceId: secondSpace.id }),
-      call('workspace.delivery', { spaceId: matter.spaceId }),
-      call('terminals.list', { spaceId: matter.spaceId })
+    const [defaultTerminals, secondTerminals] = await Promise.all([
+      call('terminals.list', { spaceId: space.id }), call('terminals.list', { spaceId: secondSpace.id })
     ])
-    if (homeActivity.runningCount !== 1 || secondActivity.runningCount !== 1 || homeActivity.terminals.length !== 0 ||
-        secondActivity.terminals[0]?.id !== terminal.id || defaultTerminals.some(row => row.id === terminal.id))
-      throw new Error('terminal activity was missing or crossed a space boundary')
-    if (delivery.artifacts.length || delivery.commits.length) throw new Error('delivery should start empty')
+    assert.ok(secondTerminals.some(row => row.id === terminal.id))
+    assert.ok(!defaultTerminals.some(row => row.id === terminal.id))
     await call('terminals.close', { id: terminal.id })
-
-    const until = async (status) => {
-      for (let i = 0; i < 200; i++) {
-        if ((await call('runs.get', { id: workflowRun.id })).status === status) return
-        await new Promise((resolve) => setTimeout(resolve, 50))
-      }
-      throw new Error('run did not reach ' + status)
-    }
-    await until('waiting_human')
-    await call('runs.approve', { stepRunId: steps[0].id })
-    await until('succeeded')
-    if ((await call('matters.get', { id: matter.id })).stage !== 'done') throw new Error('successful workflow did not advance its matter')
     for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
-    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · idempotent run · approved gate · completed matter · space-scoped activity and delivery`)
+    console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · deduplicated Line entry · explicit v19 rejections · node health · space-scoped PTY`)
     return 0
   } catch (error) {
     console.error(`self-smoke: failed · ${error instanceof Error ? error.message : String(error)}`)

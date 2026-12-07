@@ -123,7 +123,7 @@ export async function submitIntake(event, { store, conclaveUrl = DEFAULT_CONCLAV
       throw new Error(`Conclave Entry returned HTTP ${response.status}`)
     }
     const line = await readJson(response.body ?? [], 502)
-    lineId = line?.lineId ?? line?.id ?? line?.line?.id
+    lineId = line?.lineId ?? line?.id ?? line?.line?.id ?? line?.conversation?.id
     if (typeof lineId !== 'string' || !lineId.trim()) throw new Error('Conclave Entry did not return a Line ID')
   } catch (error) {
     store.finishIntake(externalId, 'failed', null, error.message)

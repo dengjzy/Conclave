@@ -1,4 +1,4 @@
-import type { ToolSelection, WorkbenchSpaceV2, ChatReference, SkillRef, TurnCheckpoint } from '@conclave/protocol'
+import type { ToolSelection, ChatReference, SkillRef, TurnCheckpoint } from '@conclave/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import type { CheckpointStore } from './checkpoint-store'
 import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
@@ -12,7 +12,7 @@ import { canReuseConversation, DEFAULT_ACCOUNT, type ConversationConfiguration, 
 import type { AttachmentStore } from './attachment-store'
 import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog } from './chat-catalog'
-import { ChatHost, type ChatStage, type PeerChatObserver, type PeerWriteGate } from './chat-host'
+import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
@@ -133,20 +133,6 @@ export class ConversationService {
   recoverDeletions(): Promise<void> { return this.deletion.recover() }
   cleanupNative(agent: AgentKind, session: NativeSession): Promise<void> { return this.deletion.cleanupNative(agent, session) }
   async registerNative(agent: AgentKind, session: NativeSession, processSessionId: string): Promise<void> { this.deletion.registerNative(agent, session, processSessionId) }
-  private peerChat?: PeerChatObserver
-
-  observePeerChat(observer: PeerChatObserver): void { this.peerChat = observer }
-
-  async sendPeer(id: string, text: string, ref: string, gate: PeerWriteGate): Promise<void> {
-    await this.serially(id, async () => {
-      const conversation = this.writable(id)
-      await this.gitGuard?.(conversation.projectPaths)
-      await this.continue(id)
-      this.writable(id)
-      await this.chats.sendPeer(id, text, ref, gate)
-    })
-  }
-
   // Core's chat settings say; main hands them over before any stage starts.
   private promptSuggestions = false
   private readonly retiring = new Set<string>()
@@ -256,11 +242,6 @@ export class ConversationService {
     }, sessionsRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
-      peer: {
-        tracks: (stage, ref) => this.peerChat?.tracks?.(stage, ref) ?? false,
-        turn: (stage, ref, settled, failed) => this.peerChat?.turn(stage, ref, settled, failed),
-        exit: (stage) => this.peerChat?.exit(stage)
-      },
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
       items: (conversationId, items) => {
         this.rememberMode(conversationId, items)
@@ -400,15 +381,6 @@ export class ConversationService {
   private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>) | null = null
   // The user's MCP servers an agent's start gets beside Conclave's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
-  private workflowLaunch?: (id: string) => {
-    servers: AgentMcpServer[]
-    command(command: AgentCommand): Pick<AgentCommand, 'command' | 'args'>
-  } | null
-  private workflowSpace?: (conversationId: string) => WorkbenchSpaceV2 | null
-  setWorkflowLaunch(provider: NonNullable<ConversationService['workflowLaunch']>, space?: NonNullable<ConversationService['workflowSpace']>): void {
-    this.workflowLaunch = provider
-    this.workflowSpace = space
-  }
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
@@ -428,8 +400,6 @@ export class ConversationService {
   }
 
   private resolveAccountFor(conversation: Pick<Conversation, 'id' | 'agent' | 'spaceId' | 'preferredAccount'>, agent: AgentKind): string | undefined {
-    const workflowSpace = this.workflowSpace?.(conversation.id)
-    if (workflowSpace) return workflowSpace.agentAccounts[agent]
     const fromSpace = this.workbenches?.defaultsFor(conversation.spaceId, agent).preferredAccount
     if (fromSpace) return fromSpace
     if (agent === conversation.agent && conversation.preferredAccount) return conversation.preferredAccount
@@ -691,11 +661,7 @@ export class ConversationService {
       return start.deferStart ? this.get(id) : this.start(id, agent, '', false)
     }
     if (projectPaths.length > MAX_CONVERSATION_PROJECTS) throw new Rejection('too-many-projects')
-    const workflowSpace = this.workflowSpace?.(id)
-    const spaceDefaults = workflowSpace ? {
-      spaceId: workflowSpace.id, preferredAccount: workflowSpace.agentAccounts[agent] ?? null,
-      modelProvider: workflowSpace.modelProvider, mcpServers: workflowSpace.mcpServers
-    } : this.workbenches?.defaultsFor(start.spaceId, agent)
+    const spaceDefaults = this.workbenches?.defaultsFor(start.spaceId, agent)
     const effectiveModelProvider = start.modelProvider === null ? undefined : start.modelProvider ?? spaceDefaults?.modelProvider ?? undefined
     const effectiveMcpServers = start.mcpServers !== undefined
       ? start.mcpServers
@@ -1215,8 +1181,6 @@ export class ConversationService {
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
-    const workflowLaunch = this.workflowLaunch?.(id)
-    if (workflowLaunch) userMcp.push(...workflowLaunch.servers)
     const { options } = this.chatStage(current, stage, forkAt, userMcp)
     const { launch } = adapterOf(agent)
     const agentStage = this.agentStage(id, stage)
@@ -1257,7 +1221,6 @@ export class ConversationService {
         if (prepared.args) command.args = [...command.args, ...prepared.args]
         if (prepared.env) env = { ...env, ...prepared.env }
       }
-      if (workflowLaunch) Object.assign(command, workflowLaunch.command(command))
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       const spawned = await agentCliAccess.use(agent, () => {
         if (account) this.accounts?.validateLaunch?.(agent, account.id)

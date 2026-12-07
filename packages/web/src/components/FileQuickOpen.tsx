@@ -11,7 +11,7 @@ import { isDarkTheme, onThemeChange } from '../appearance'
 import { FileTypeIcon } from './FileTypeIcon'
 import { SearchIcon } from './icons'
 import { usePreferences } from '../preferences'
-import { spaceNodes } from '../matter-board'
+import { spaceNodes } from '../workspace-nodes'
 import { localNodeLabel } from '../workspace-nodes'
 import { composerDraft } from '../composer-drafts'
 import { LINE_PAGES, linePageLabel, workTabKey } from '../workspace-tabs'
@@ -84,7 +84,7 @@ export function FileQuickOpen() {
       if (node.supportsAgentHost) actions.push({ key: 'chat:' + node.id, label: t('Shell.openOnNode', { node: label }), run: () => openConversationDraft(node.transport.kind === 'local' ? undefined : [], null, node.id) })
     }
     for (const tab of tabs ?? []) {
-      if (tab.kind !== 'draft' || tab.matter) continue
+      if (tab.kind !== 'draft') continue
       const title = composerDraft(tab.id).text.trim().split('\n')[0]?.slice(0, 80) || tab.from?.title
       const label = title ? t('LineShell.draftTitle', { title }) : t('Shell.readyDraft')
       actions.push({ key: workTabKey(tab), label, run: () => activateWorkTab(tab) })

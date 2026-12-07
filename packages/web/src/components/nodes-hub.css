@@ -10,12 +10,12 @@
   border-radius: 50%; background: var(--status-pending);
 }
 .node-dot[data-status='online'] { background: var(--status-done); }
-.node-dot[data-status='degraded'], .node-dot[data-held='true'] { background: var(--warning); }
+.node-dot[data-status='degraded'] { background: var(--warning); }
 .node-switcher > .menu {
   width: min(20rem, calc(100vw - 16px)); min-width: 0; max-height: min(26rem, calc(100dvh - 72px));
   padding: var(--space-2); border-radius: var(--radius-lg); box-shadow: var(--shadow-float);
 }
-.node-switcher-heading, .node-switcher-footer, .node-option-title, .node-card-state, .node-run-queue header, .run-gate-action {
+.node-switcher-heading, .node-switcher-footer, .node-option-title {
   display: flex; align-items: center; gap: var(--space-2);
 }
 .node-switcher-heading, .node-switcher-footer {
@@ -93,7 +93,7 @@
 .node-detail-launch { flex-wrap: nowrap; }
 .node-runtime { padding: var(--space-3) var(--space-4); }
 .node-runtime > header { flex-wrap: wrap; }
-.node-detail h2, .node-run-queue h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.node-detail h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .node-runtime-status { display: flex; align-items: center; gap: var(--space-1); margin: 0 auto 0 0; color: var(--text-muted); font-size: 12px; }
 .node-inspection-grid {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -124,15 +124,7 @@
 .node-provider-routes .plugin-actions { margin: 0; }
 .node-provider-routes .provider-checks { order: 1; width: 100%; }
 .node-route-settings .provider-settings-form { max-width: 100%; padding: 0; }
-.node-catalog .settings-row { flex-wrap: wrap; }
-.node-catalog .settings-row-label { overflow-wrap: anywhere; }
-.node-catalog .settings-row-control {
-  display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center;
-}
-.node-catalog .settings-row-control .button { padding-inline: var(--space-2); }
 .node-probe-result { order: 1; flex-basis: 100%; font-size: 12px; color: var(--text-muted); }
-.node-card-summary { display: grid; gap: var(--space-1); }
-.node-card-state { flex-wrap: wrap; font-size: 12px; }
 .node-session-panel { flex: 1; }
 .node-hub-views {
   display: flex; flex-wrap: wrap; gap: var(--space-1);
@@ -141,7 +133,6 @@
 .node-hub-views [aria-pressed='true'] { background: var(--accent-bg); color: var(--accent); }
 .node-session-content { padding: var(--space-3) var(--space-4); }
 .node-session-content > p { margin: 0 0 var(--space-3); }
-.node-session-content > .workflow-settings-group { margin: var(--space-3) 0 0; }
 .node-live-sessions {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3); margin-block-end: var(--space-3);
@@ -207,21 +198,6 @@
 .project-session-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
 .project-session-offline { padding-inline: var(--space-4); }
 .node-conversation-offline { padding: var(--space-2) var(--space-3); color: var(--text-muted); font-size: 12px; }
-.nodes-hub .workflow-lease-head { justify-content: flex-start; flex-wrap: wrap; }
-.nodes-hub .workflow-settings-form { background: var(--surface); }
-.node-run-queue h3 small { font-size: 12px; color: var(--text-muted); font-weight: 400; }
-.node-run-queue article { padding-block: var(--space-3); border-top: 1px solid var(--border); }
-.node-run-queue header { justify-content: space-between; }
-.node-run-queue header > div { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
-.node-run-queue header .link-button { width: fit-content; font-weight: 600; text-align: start; }
-.node-run-queue header .link-button + strong { font-size: 12px; font-weight: 400; color: var(--text-muted); }
-.run-gate-action {
-  justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-3);
-  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
-  color: var(--text); border-radius: var(--radius); font-size: 12px;
-}
-.run-gate-action .button { flex: none; color: var(--text); border-color: var(--warning); }
-.node-run-queue .run-gate-action { margin-top: var(--space-2); }
 @media (max-width: 900px) {
   .node-switcher-prefix { display: none; }
   .node-switcher .node-switcher-trigger { padding-inline: var(--space-2); gap: var(--space-1); }

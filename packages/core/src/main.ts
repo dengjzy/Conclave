@@ -1,11 +1,8 @@
 import { CoreNodeFederation } from './core-node-federation'
 import { FederatedRoutes } from './federated-routes'
+import { NodeRegistry } from './node-registry'
+import { SpaceStore } from './space-store'
 import { migrateCoreDatabase } from './core-database'
-import { WorkflowCatalog } from './workflow-catalog'
-import { WorkflowServices } from './workflow-services'
-import { RunEngine } from './run-engine'
-import { PeerBus } from './peer-bus'
-import { NodeMesh } from './node-mesh'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -21,8 +18,6 @@ import { ChatTurnStore } from './chat-turn-store'
 import { SmallModelStore } from './small-model-store'
 import { CheckpointStore } from './checkpoint-store'
 import { openSharedDatabase } from './sqlite-transaction'
-import { OutboxStore } from './outbox-store'
-import { OutboxWorker } from './outbox-worker'
 import { AcpRegistryService } from './acp-registry'
 import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
@@ -56,7 +51,7 @@ import { ShellPrompt } from './shell-prompt'
 import { TerminalService } from './terminal-service'
 import { ProjectConfigStore } from './project-config'
 import { WorktreeSetup } from './worktree-setup'
-import { archivedCheckouts } from './worktree-bindings'
+import { archivedCheckouts, hasUnfinishedAllocation } from './worktree-bindings'
 import { WorktreeService } from './worktree-service'
 import { AwakeConfigStore } from './awake-config'
 import { ComputerAwakeService } from './computer-awake-service'
@@ -82,7 +77,6 @@ await mkdir(paths.skills, { recursive: true, mode: 0o700 })
 
 const sharedDb = openSharedDatabase(paths.database)
 migrateCoreDatabase(sharedDb)
-const catalog = new WorkflowCatalog(sharedDb)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const daemon = new DaemonClient(paths.daemonSocket)
@@ -97,8 +91,6 @@ const turns = new ChatTurnStore(paths.database, {
 const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
 const checkpoints = new CheckpointStore(sharedDb)
-const outbox = new OutboxStore(sharedDb)
-const outboxWorker = new OutboxWorker(outbox)
 const attachments = new AttachmentStore(paths.attachments)
 let server: RpcServer | null = null
 let awake: ComputerAwakeService | null = null
@@ -151,13 +143,11 @@ const conversations: ConversationService = new ConversationService(
   projects,
   attachments,
   // Read at each agent start, so turning history off holds from the next start.
-  (id) => conclaveChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, peer: peers.binding(id) }),
+  (id) => conclaveChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory }),
   paths.worktrees,
   wire
 )
 conversations.setCheckpoints(checkpoints)
-
-conversations.setWorkbenches(catalog)
 
 const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
 const credentials = new CredentialStore(paths.credentials)
@@ -339,17 +329,14 @@ conversations.setSkillsProvider(async (agent, selected) => {
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
   return bundle ? { dir: bundle.dir } : null
 })
-const runChanged = (runId: string) => server?.broadcast('runs.changed', { runId })
-const mesh = new NodeMesh(sharedDb, paths.home, { credential: key => credentials.get('node', key)?.payload.token, runChanged })
-const runEngine = new RunEngine(sharedDb, mesh, conversations, paths.home, runChanged)
-worktrees.setRunWorktreeUsage(dir => runEngine.usesWorktree(dir))
-const peers = new PeerBus(outbox, outboxWorker, conversations, paths.sessions, path.join(paths.home, 'peer-artifacts'), runChanged,
-  (stepRunId, reason) => runEngine.failPeerAttempt(stepRunId, reason))
-const workflowServices = new WorkflowServices(catalog, mesh, runEngine, peers,
-  (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }),
-  spaceId => server?.broadcast('savedViews.changed', { spaceId }))
-const federation = new CoreNodeFederation(mesh, new FederatedRoutes(sharedDb), credentials,
-  id => workflowServices.changed('node', id), (node, status) => mesh.setConnectionStatus(node, status),
+const nodes = new NodeRegistry(sharedDb, key => credentials.get('node', key)?.payload.token)
+const spaces = new SpaceStore(sharedDb, nodes)
+conversations.setWorkbenches(spaces)
+const worktreeInUse = (dir: string) => hasUnfinishedAllocation(sharedDb, dir)
+worktrees.setRunWorktreeUsage(worktreeInUse)
+const nodeChanged = (id: string) => server?.broadcast('workbenchV2.changed', { entity: 'node', id })
+const federation = new CoreNodeFederation(nodes, new FederatedRoutes(sharedDb), credentials,
+  nodeChanged, (node, status) => nodes.setConnectionStatus(node, status),
   () => server?.connections ?? [], () => terminals.list())
 const initialChatSettings = await chatSettings.load()
 conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
@@ -385,8 +372,6 @@ daemon.onConnect(() => {
     .then(async ({ sessions }) => {
       await cliMaintenance.reconcile(sessions)
       await conversations.reconcile(sessions, listedAt)
-      peers.recover()
-      runEngine.startScheduler()
       await conversations.recoverDeletions()
       conversations.recoverInitialMessages()
       await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
@@ -442,11 +427,10 @@ try {
     host: targetHost,
     port: targetPort,
     token,
-    webhook: (id, req, res) => workflowServices.intake.receive(id, req, res),
     handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, workflowServices, federation, paths.home)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, { nodes, spaces, db: sharedDb, worktreeInUse, changed: (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }) }, federation, paths.home)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
@@ -471,7 +455,7 @@ async function registerInboxLines(): Promise<void> {
   const existing = conversations.listAll()
   const workspaces = new Set([...projects.recent(), ...existing.filter(line => line.archivedAt == null).flatMap(line => line.projectPaths)])
   const registered = new Set(existing.map(line => line.origin?.externalId))
-  const defaultAgent = catalog.space(DEFAULT_SPACE_ID).defaultAgent ?? undefined
+  const defaultAgent = spaces.space(DEFAULT_SPACE_ID).defaultAgent ?? undefined
   for (const workspace of workspaces) {
     for (const request of await scanLineInbox(workspace)) {
       const externalId = request.origin?.externalId
@@ -492,11 +476,6 @@ function scanInboxes(): void {
 }
 const lineInboxTimer = setInterval(scanInboxes, 5_000).unref()
 scanInboxes()
-workflowServices.toolkits.start(federation, spaceId => server?.broadcast('toolkits.changed', { spaceId }))
-workflowServices.triggers.start()
-workflowServices.intake.start()
-const peerTimer = setInterval(() => peers.sweep(), 1000)
-peerTimer.unref()
 daemon.start()
 await awake.start()
 refreshAwake()
@@ -531,13 +510,8 @@ async function shutdown(): Promise<void> {
     return
   }
   shuttingDown = true
-  clearInterval(peerTimer)
   clearInterval(lineInboxTimer)
   await lineInboxScan
-  await workflowServices.toolkits.stop()
-  workflowServices.triggers.stop()
-  await workflowServices.intake.stop()
-  await runEngine.stopScheduler()
   conversations.closeInitialMessages()
   announcements.stop()
   await schedules.stop()
@@ -545,7 +519,6 @@ async function shutdown(): Promise<void> {
   await usage.stop()
   await analytics.close()
   autoArchive.stop()
-  await outboxWorker.close()
   await plugins.close()
   awake?.stop()
   cliMaintenance.close()

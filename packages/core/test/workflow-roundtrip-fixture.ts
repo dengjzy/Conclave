@@ -4,25 +4,25 @@ import path from 'node:path'
 import { expect } from 'vitest'
 import { MatterInput, ResourceInput, WorkflowSpaceInput, WorkflowDefinition, Node } from '@conclave/protocol'
 import { CoreDatabase } from '../src/core-database'
-import { WorkflowCatalog } from '../src/workflow-catalog'
+import { HistoricalWorkbenchRows } from './historical-workbench-rows'
 import { NodeRegistry } from '../src/node-registry'
 
 export function reopenCatalog<T>(
-  save: (catalog: WorkflowCatalog) => T,
-  read: (catalog: WorkflowCatalog, saved: T) => T
+  save: (catalog: HistoricalWorkbenchRows) => T,
+  read: (catalog: HistoricalWorkbenchRows, saved: T) => T
 ): T {
   const dir = mkdtempSync(path.join(tmpdir(), 'conclave-roundtrip-'))
   const file = path.join(dir, 'core.db')
   let handle = new CoreDatabase(file)
   try {
-    const catalog = new WorkflowCatalog(handle.database())
+    const catalog = new HistoricalWorkbenchRows(handle.database())
     new NodeRegistry(handle.database())
     catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio' }))
     const saved = save(catalog)
     expect(handle.database().prepare('PRAGMA foreign_key_check').all()).toEqual([])
     handle.close()
     handle = new CoreDatabase(file)
-    const restored = read(new WorkflowCatalog(handle.database()), saved)
+    const restored = read(new HistoricalWorkbenchRows(handle.database()), saved)
     expect(restored).toEqual(saved)
     expect(handle.database().prepare('PRAGMA user_version').get()?.user_version).toBe(78)
     return restored
@@ -34,7 +34,7 @@ export function reopenCatalog<T>(
 
 export const repoId = '84dd2dcc-0fa5-479c-a6a0-0d8146092154'
 
-export function saveResource(catalog: WorkflowCatalog, fields: object) {
+export function saveResource(catalog: HistoricalWorkbenchRows, fields: object) {
   return catalog.saveResource(
     ResourceInput.parse({
       id: repoId,
@@ -102,7 +102,6 @@ export function roundtripNode(fields: object) {
     (cat, saved) => {
       const nodes = new NodeRegistry(cat.db)
       expect(nodes.list().map((node) => node.id)).toEqual(['local', 'worker'])
-      expect(nodes.leases(saved.id)).toEqual([])
       return nodes.get(saved.id)
     }
   )
@@ -123,9 +122,7 @@ export function roundtripWorkflow(fields: object) {
         })
       ),
     (cat, saved) => {
-      expect(cat.workflows('studio')).toEqual([saved])
-      expect(cat.workflows('default').length).toBe(saved.spaceId === null ? 1 : 0)
-      return cat.workflow(saved.id)
+      return WorkflowDefinition.parse(JSON.parse(String(cat.db.prepare('SELECT definition_json FROM workflows WHERE id=?').get(saved.id)?.definition_json)))
     }
   )
 }

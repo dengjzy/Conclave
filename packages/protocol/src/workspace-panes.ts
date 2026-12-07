@@ -44,14 +44,19 @@ export type RoomMessage = z.infer<typeof RoomMessage>
 const Scope = z.object({ spaceId: SpaceId, tabId: z.string().min(1).max(150) })
 const Revision = z.number().int().nonnegative()
 const Saved = z.object({ revision: Revision, state: WorkspaceTabState })
+const roomStream = { params: Scope, result: z.array(RoomMessage) }
+const summon = {
+  params: Scope.extend({ matterId: z.string().uuid().optional(), id: RoomMessage.shape.id, conversationId: RoomMessage.shape.conversationId, text: z.string().trim().min(1).max(16000) }),
+  result: RoomMessage
+}
 export const workspacePaneMethods = {
   'workspace.paneState': { params: Scope.extend({ initial: WorkspaceTabState.optional() }), result: Saved.nullable() },
   'workspace.savePanes': { params: Scope.extend({ revision: Revision, state: WorkspaceTabState }), result: Saved },
-  'workspace.roomMessages': { params: Scope, result: z.array(RoomMessage) },
-  'workspace.summon': {
-    params: Scope.extend({ matterId: z.string().uuid().optional(), id: RoomMessage.shape.id, conversationId: RoomMessage.shape.conversationId, text: z.string().trim().min(1).max(16000) }),
-    result: RoomMessage
-  },
+  'workspace.roomMessages': roomStream,
+  'workspace.summon': summon,
+  // Retired room API names also receive a retirement rejection rather than method-not-found.
+  'workspace.roomStream': roomStream,
+  'workspace.summonMember': summon,
   'workspace.testReview': {
     params: z.object({ id: z.string().uuid(), matterId: z.string().uuid().optional() }),
     result: z.object({ check: z.object({ command: z.string(), passed: z.boolean(), summary: z.string(), at: z.number() }), folders: z.array(FolderChanges) }).nullable()

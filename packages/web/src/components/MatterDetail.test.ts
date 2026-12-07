@@ -1,148 +1,58 @@
-import { WorkflowDefinition } from '@conclave/protocol'
-import { render, seedSpace, space, node, matter, run, trigger, resource, workflow, id } from '../../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { useCore } from '../core-store'
-import { MatterDetail } from './MatterDetail'
+import { chat } from '../../test/workbench-fixture'
+import { lineStatus } from '../conversation-history'
 
-const view = () => render(MatterDetail, { id: matter.id })
+const day = 24 * 60 * 60 * 1000
+const now = 3 * day
 
-it("edits persisted title, body and stage in place", () => {
-  seedSpace()
-  const html = view()
-  expect(html).toContain("Prepare release")
-  expect(html).toContain("Collect evidence")
-  expect(html).toContain("Draft")
-  expect(html).toContain("Review")
-  expect(html).toContain("Title")
-  expect(html).toContain("Description")
-  expect(html).not.toContain("No workflows")
+it('labels active turn without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ chat: { turn: 'running' } } }, false, now)).toBe('running')
 })
 
-it("lists scoped workflows and the launch action", () => {
-  seedSpace()
-  const html = view()
-  expect(html).toContain("Release workflow")
-  expect(html).toContain("workflow-select")
-  expect(html).toContain("run-start")
-  expect(html).toContain("Start")
-  expect(html).toContain("Workflow runs")
-  expect(html).not.toContain("No workflows")
+it('labels turn waiting for input without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ chat: { turn: 'awaiting' } } }, false, now)).toBe('waiting')
 })
 
-it("disables launching when no workflows are available", () => {
-  seedSpace()
-  useCore.setState({ workflows: [] })
-  const html = view()
-  expect(html).toContain("No workflows")
-  expect(html).toContain("run-start")
-  expect(html).toContain("disabled")
-  expect(html).toContain("Prepare release")
+it('labels recent idle turn without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ chat: { turn: 'idle' } } }, false, now)).toBe('review')
 })
 
-it("shows artifacts alongside the matter", () => {
-  seedSpace()
-  const html = view()
-  expect(html).toContain("Artifacts")
-  expect(html).toContain("No artifacts yet")
-  expect(html).toContain("matter-inspector")
-  expect(html).toContain("Prepare release")
+it('labels unseen reply without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{} }, true, now)).toBe('review')
 })
 
-it("keeps unrelated runs off the timeline", () => {
-  seedSpace()
-  useCore.setState({ runs: [{ ...run, matterId: id(33), workflowSnapshot: { ...workflow, name: 'Other run' } }] })
-  const html = view()
-  expect(html).toContain("Workflow runs")
-  expect(html).toContain("Start")
-  expect(html).toContain("Prepare release")
-  expect(html).not.toContain("Other run")
-  expect(html).not.toContain("Cancel run")
+it('labels old idle turn without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: 1, chat: { turn: 'idle' } }, false, now)).toBe('idle')
 })
 
-it("opens manual triggers attached to this matter", () => {
-  seedSpace()
-  const html = view()
-  expect(html).toContain("Triggers")
-  expect(html).toContain("Ship")
-  expect(html).toContain("Run now")
-  expect(html).toContain("checked")
+it('labels unstarted draft without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ sessionId: null } }, false, now)).toBe('idle')
 })
 
-it("does not offer other matters triggers", () => {
-  seedSpace()
-  useCore.setState({ triggers: [{ ...trigger, matterId: id(4) }] })
-  const html = view()
-  expect(html).toContain("Prepare release")
-  expect(html).toContain("Workflow runs")
-  expect(html).toContain("Start")
-  expect(html).not.toContain("Triggers")
-  expect(html).not.toContain("Ship")
+it('labels last command succeeded without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ lastExit: { code: 0, at: now } } }, false, now)).toBe('review')
 })
 
-it("shows disabled triggers without offering to fire them", () => {
-  seedSpace()
-  useCore.setState({ triggers: [{ ...trigger, enabled: false }] })
-  const html = view()
-  expect(html).toContain("Ship")
-  expect(html).toContain("Triggers")
-  expect(html).toContain("disabled")
-  expect(html).toContain("Run now")
+it('labels failed exit without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ lastExit: { code: 1, at: now } } }, false, now)).toBe('idle')
 })
 
-it("displays selected resources as editable associations", () => {
-  seedSpace()
-  useCore.setState({ matters: [{ ...matter, resourceIds: [resource.id] }] })
-  const html = view()
-  expect(html).toContain("Resources")
-  expect(html).toContain("Release repo")
-  expect(html).toContain("checked")
-  expect(html).toContain("Prepare release")
+it('labels offline run without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ nodeOffline: true, chat: { turn: 'running' } } }, false, now)).toBe('idle')
 })
 
-it("uses saved custom field values for editable space fields", () => {
-  seedSpace()
-  useCore.setState({ spaces: [{ ...space, fields: [{ key: 'board', label: 'Motherboard', type: 'text', required: true }] }], matters: [{ ...matter, customFields: { board: 'Atlas' } }] })
-  const html = view()
-  expect(html).toContain("Motherboard")
-  expect(html).toContain("Atlas")
-  expect(html).toContain("required")
-  expect(html).toContain("Prepare release")
+it('labels offline wait without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ nodeOffline: true, chat: { turn: 'awaiting' } } }, false, now)).toBe('idle')
 })
 
-it("renders canonical select option values and localized labels", () => {
-  seedSpace()
-  useCore.setState({ spaces: [{ ...space, fields: [{ key: 'team', label: 'Team', type: 'select', required: false, options: [{ value: 'fw', label: 'Firmware' }] }] }] })
-  const html = view()
-  expect(html).toContain("Team")
-  expect(html).toContain("Firmware")
-  expect(html).toContain("value=\"fw\"")
-  expect(html).toContain("Draft")
+it('labels unseen offline line without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ nodeOffline: true } }, true, now)).toBe('review')
 })
 
-it("exposes run-node-select and warns when linked resources live on another node", () => {
-  seedSpace()
-  useCore.setState({
-    spaces: [{ ...space, defaultNodeId: 'remote-1' }],
-    nodes: [
-      { id: 'local', label: 'Local', transport: { kind: 'local' }, leaseMode: 'shared', maxConcurrency: 4, supportsAgentHost: true, allowedSpaces: null, sharedMountRoot: null, capabilities: [], mcpServices: [], idleProbe: null, status: 'online', lastSeenAt: null },
-      { id: 'remote-1', label: 'Remote GPU', transport: { kind: 'ssh', host: 'gpu.local' }, leaseMode: 'shared', maxConcurrency: 4, supportsAgentHost: true, allowedSpaces: [space.id], sharedMountRoot: null, capabilities: [], mcpServices: [], idleProbe: null, status: 'online', lastSeenAt: null }
-    ],
-    matters: [{ ...matter, resourceIds: [resource.id] }]
-  })
-  const html = view()
-  expect(html).toContain('run-node-select')
-  expect(html).toContain('Remote GPU')
-  expect(html).toContain('Local')
-  expect(html).toContain('role="note"')
+it('labels day-old idle turn without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - day, chat: { turn: 'idle' } }, false, now)).toBe('idle')
 })
 
-it('offers the configured remote host when the workbench default is local', () => {
-  seedSpace()
-  useCore.setState({
-    nodes: [{ ...node, id: 'local', label: 'Local' }, node],
-    workflows: [WorkflowDefinition.parse({
-      ...workflow, steps: [{ kind: 'agent', key: 'run', title: 'Run', agent: { hostNodeId: node.id } }]
-    })]
-  })
-  expect(view()).toContain('<option value="' + node.id + '" selected="">')
+it('labels recently started agent without a Matter stage', () => {
+  expect(lineStatus({ ...chat, updatedAt: now - 1, ...{ starting: true } }, false, now)).toBe('running')
 })

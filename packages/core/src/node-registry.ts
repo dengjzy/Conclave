@@ -1,10 +1,8 @@
-import { randomUUID } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { Node, NodeLease } from '@conclave/protocol'
-import { z } from 'zod'
+import { Node, WorkerIdentity } from '@conclave/protocol'
+import { commandBytes, headers, nodeUrl } from './node-transport'
 import { Rejection } from './rejection'
 import { runInTransaction } from './sqlite-transaction'
-import { recomputeStepAndRunState } from './run-state'
 
 type Row = Record<string, SQLOutputValue>
 const json = (value: SQLOutputValue | undefined) => (value == null ? null : JSON.parse(String(value)))
@@ -26,24 +24,8 @@ export function unpackNode(row: Row) {
     lastSeenAt: row.last_seen_at
   })
 }
-const unpackLease = (row: Row) =>
-  NodeLease.parse({
-    id: row.id,
-    nodeId: row.node_id,
-    runId: row.run_id,
-    stepRunId: row.step_run_id,
-    holderLabel: row.holder_label,
-    status: row.status,
-    acquiredAt: row.acquired_at,
-    heartbeatAt: row.heartbeat_at,
-    expiresAt: row.expires_at,
-    releasedAt: row.released_at,
-    verifyNote: row.verify_note
-  })
-const ttl = 120_000
-
 export class NodeRegistry {
-  constructor(protected readonly db: DatabaseSync, private readonly runChanged?: (runId: string) => void) {
+  constructor(private readonly db: DatabaseSync, private readonly credential?: (key: string) => string | undefined) {
     if (!db.prepare("SELECT id FROM nodes WHERE id='local'").get()) {
       this.save(
         Node.parse({
@@ -118,8 +100,7 @@ export class NodeRegistry {
         UNION ALL SELECT 1 FROM workflows w,json_tree(w.definition_json,'$.steps') n WHERE n.value=?
           AND (n.key IN ('nodeId','hostNodeId') OR n.path GLOB '*.leaseNodeIds' OR n.path GLOB '*.mcpNodeIds')
         LIMIT 1`).get(id, id, id, id)
-      if (used) throw new Rejection('node-in-use')
-      this.db.prepare("DELETE FROM node_leases WHERE node_id=? AND status='released'").run(id)
+      if (used || this.db.prepare('SELECT 1 FROM node_leases WHERE node_id=?').get(id)) throw new Rejection('node-in-use')
       this.db.prepare('DELETE FROM nodes WHERE id=?').run(id)
     })
   }
@@ -130,125 +111,29 @@ export class NodeRegistry {
       )
       .get(id)
   }
-  leases(nodeId?: string) {
-    return this.db
-      .prepare('SELECT * FROM node_leases WHERE (? IS NULL OR node_id=?) ORDER BY acquired_at,id')
-      .all(nodeId ?? null, nodeId ?? null)
-      .map(unpackLease)
-  }
-  protected lease(id: string) {
-    const row = this.db.prepare('SELECT * FROM node_leases WHERE id=?').get(id)
-    if (!row) throw new Rejection('lease-not-found')
-    return unpackLease(row)
-  }
-  protected step(id: string) {
-    const row = this.db.prepare('SELECT * FROM step_runs WHERE id=?').get(id)
-    if (!row) throw new Rejection('step-run-not-found')
-    return row
-  }
-  acquire(runId: string, stepRunId: string) {
-    return runInTransaction(this.db, () => {
-      const step = this.step(stepRunId)
-      if (step.run_id !== runId) throw new Rejection('lease-run-mismatch')
-      if (
-        step.node_verification_pending ||
-        step.human_pending ||
-        ['succeeded', 'failed', 'cancelled'].includes(String(step.status))
-      )
-        return false
-      const nodeIds = z.array(z.string()).parse(json(step.lease_node_ids_json))
-      const nodes = [...new Set(nodeIds)].map((id) => this.get(id))
-      for (const node of nodes) {
-        if (node.allowedSpaces && !node.allowedSpaces.includes(String(step.space_id)))
-          throw new Rejection('node-space-forbidden')
-        const open = this.db
-          .prepare(
-            "SELECT step_run_id,status FROM node_leases WHERE node_id=? AND released_at IS NULL AND status IN ('unverified','active')"
-          )
-          .all(node.id)
-        const mine = open.find((lease) => lease.step_run_id === stepRunId)
-        if (mine?.status === 'unverified') return false
-        if (!mine && open.length >= (node.leaseMode === 'exclusive' ? 1 : node.maxConcurrency)) return false
+  async testConnection(id: string): Promise<Node> {
+    const node = this.get(id)
+    let status: Node['status'] = 'online'
+    try {
+      if (node.transport.kind === 'http') {
+        const response = await fetch(nodeUrl(node, 'health'), { headers: headers(node, this.credential), signal: AbortSignal.timeout(15_000), redirect: 'error' })
+        if (!response.ok || !WorkerIdentity.safeParse(await response.json().catch(() => null)).success) status = 'degraded'
+      } else if (node.transport.kind !== 'local') {
+        await commandBytes(node, ['true'], '', 10_000)
       }
-      const now = Date.now()
-      for (const node of nodes) {
-        const renewed = this.db
-          .prepare(
-            "UPDATE node_leases SET expires_at=?,heartbeat_at=? WHERE node_id=? AND step_run_id=? AND status='active' AND released_at IS NULL"
-          )
-          .run(now + ttl, now, node.id, stepRunId)
-        if (!renewed.changes)
-          this.db
-            .prepare(
-              `INSERT INTO node_leases (id,node_id,run_id,step_run_id,holder_label,status,acquired_at,heartbeat_at,expires_at)
-           VALUES(?,?,?,?,?,'active',?,?,?)`
-            )
-            .run(randomUUID(), node.id, runId, stepRunId, String(step.step_key), now, now, now + ttl)
-      }
-      recomputeStepAndRunState(this.db, runId, stepRunId)
-      return true
-    })
+    } catch (error) {
+      if (error instanceof Error && error.message === 'node-credential-unavailable') throw error
+      status = 'offline'
+    }
+    this.setConnectionStatus(node, status)
+    return this.get(id)
   }
 
-  protected heartbeat(stepRunId: string) {
+  setConnectionStatus(node: Node, status: Node['status']): void {
+    // A probe of the old address may finish after an operator edits the node.
     const now = Date.now()
-    this.db
-      .prepare(
-        "UPDATE node_leases SET heartbeat_at=?,expires_at=? WHERE step_run_id=? AND status='active' AND released_at IS NULL"
-      )
-      .run(now, now + ttl, stepRunId)
-  }
-
-  releaseStep(stepRunId: string) {
-    runInTransaction(this.db, () => {
-      if (this.db.prepare("SELECT 1 FROM node_leases WHERE step_run_id=? AND status='unverified'").get(stepRunId))
-        return
-      this.db
-        .prepare("UPDATE node_leases SET status='released',released_at=? WHERE step_run_id=? AND status='active'")
-        .run(Date.now(), stepRunId)
-      recomputeStepAndRunState(this.db, String(this.step(stepRunId).run_id), stepRunId)
-    })
-  }
-  private markUnverified(stepRunId: string, note: string) {
-    const runId = String(this.step(stepRunId).run_id)
-    const leases = this.db
-      .prepare("UPDATE node_leases SET status='unverified',verify_note=? WHERE step_run_id=? AND status='active'")
-      .run(note, stepRunId)
-    const step = this.db.prepare('UPDATE step_runs SET node_verification_pending=1 WHERE id=? AND node_verification_pending=0').run(stepRunId)
-    if (!step.changes && !leases.changes) return
-    recomputeStepAndRunState(this.db, runId, stepRunId)
-    return runId
-  }
-  unverifyStep(stepRunId: string, note: string) {
-    const changed = runInTransaction(this.db, () => this.markUnverified(stepRunId, note))
-    if (changed) this.runChanged?.(changed)
-  }
-  expire() {
-    const changed = runInTransaction(this.db, () => {
-      const rows = this.db
-        .prepare("SELECT DISTINCT step_run_id FROM node_leases WHERE status='active' AND expires_at<=?")
-        .all(Date.now())
-      return new Set(rows.map(row => this.markUnverified(String(row.step_run_id), 'lease-expired')))
-    })
-    for (const runId of changed) if (runId) this.runChanged?.(runId)
-  }
-  forceReleaseLease(id: string, note: string, onlyIfUnverified = false) {
-    if (!note.trim()) throw new Rejection('lease-release-note-required')
-    const changed = runInTransaction(this.db, () => {
-      const lease = this.lease(id)
-      if (lease.status === 'released' || (onlyIfUnverified && lease.status !== 'unverified')) return
-      this.db
-        .prepare("UPDATE node_leases SET status='released',released_at=?,verify_note=? WHERE id=?")
-        .run(Date.now(), note.slice(0, 1000), id)
-      if (
-        !this.db.prepare("SELECT 1 FROM node_leases WHERE step_run_id=? AND status='unverified'").get(lease.stepRunId)
-      ) {
-        this.db.prepare('UPDATE step_runs SET node_verification_pending=0 WHERE id=?').run(lease.stepRunId)
-      }
-      recomputeStepAndRunState(this.db, lease.runId, lease.stepRunId)
-      return lease.runId
-    })
-    if (changed) this.runChanged?.(changed)
-    return Boolean(changed)
+    const result = this.db.prepare(`UPDATE nodes SET status=?, last_seen_at=CASE WHEN ?='offline' THEN last_seen_at ELSE ? END,
+      updated_at=? WHERE id=? AND transport_json=?`).run(status, status, now, now, node.id, JSON.stringify(node.transport))
+    if (!result.changes) throw new Rejection('node-changed')
   }
 }

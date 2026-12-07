@@ -1,4 +1,3 @@
-import { useRoomMention } from './WorkspacePeerRoom'
 import { getLocale, t, tr } from '../i18n'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, spaceIdOf, type ChatImage, type ChatItem, type ChatQueued, type Conversation } from '@conclave/protocol'
@@ -304,13 +303,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const written = writtenMessage.text
   // steer: into the running turn now; otherwise a message while the agent works waits its turn.
   // The user's own command expands into the input to be read over, rather than going.
-  const sendRoomMention = useRoomMention()
   const send = async (steer = false, message = written) => {
-    if (!attached.images.length && message.trimStart().startsWith('@')) {
-      const result = await sendRoomMention(message)
-      if (result === 'sent') setText('')
-      if (result !== 'ordinary') return
-    }
     if (message.trim() === '/schedule') {
       setText('')
       setScheduleOpen(true)

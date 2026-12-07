@@ -27,7 +27,6 @@ export class ChatItems {
   private readonly changed = new Set<string>()
   private deltas = new Map<string, string>()
   private notices = 0
-  responseRevision = 0
   private readonly references = new Map<string, ChatReference[]>()
 
   rememberReferences(ref: string, references: ChatReference[]): void {
@@ -41,7 +40,6 @@ export class ChatItems {
   }
 
   put(body: ChatItemBody, at: number): ChatItem {
-    if (body.kind === 'assistant' || body.kind === 'reasoning' || (body.kind === 'tool' && !this.items.has(body.id))) this.responseRevision++
     if (body.kind === 'user') {
       const references = body.references ?? this.references.get(body.id)
       if (references) body = { ...body, references: validChatReferences(body.text, references) }
@@ -62,7 +60,6 @@ export class ChatItems {
     if (!text || !item || (item.kind !== 'assistant' && item.kind !== 'reasoning')) {
       return
     }
-    this.responseRevision++
     this.items.set(id, { ...item, text: item.text + text })
     this.deltas.set(id, (this.deltas.get(id) ?? '') + text)
   }

@@ -1,56 +1,28 @@
-import { space, seedSpace, render } from '../test/workbench-fixture'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 import { setLocale } from './i18n'
-import { TopBar } from './components/TopBar'
-import { MatterBoard } from './components/MatterBoard'
-import { runStatusText } from './matter-board'
+import { GlobalPage, LINE_PAGES, linePageLabel } from './workspace-tabs'
 
-it("localizes board entry actions in English", () => {
-  seedSpace()
-  setLocale('en')
-  const board = render(MatterBoard, {})
-  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('data-testid="topbar-new-conversation" aria-label="New conversation"')
-  expect(board).toContain('All matters')
-  expect(board).toContain('New conversation')
+it('limits the workbench destinations to Lines, Branch Map and Nodes', () => {
+  expect(LINE_PAGES).toEqual(['conversations', 'map', 'nodes'])
 })
 
-it("localizes board entry actions in Chinese", () => {
-  seedSpace()
+it('localizes the English Line label', () => {
+  expect(linePageLabel('conversations')).toBe('Lines')
+})
+
+it('localizes the English map label', () => {
+  expect(linePageLabel('map')).toBe('Branch Map')
+})
+
+it('localizes the Chinese Line and map labels', () => {
   setLocale('zh-CN')
-  const board = render(MatterBoard, {})
-  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('data-testid="topbar-new-conversation" aria-label="新会话"')
-  expect(board).toContain('全部事项')
-  expect(board).toContain('新会话')
+  expect(LINE_PAGES.map(linePageLabel)).toEqual(['工作线', '分支图', '节点'])
 })
 
-it("preserves user-defined titles across locale changes", () => {
-  seedSpace()
+it('keeps route identifiers locale-independent', () => {
   setLocale('zh-CN')
-  const board = render(MatterBoard, {})
-  expect(board).toContain(space.name)
-  expect(board).toContain('Draft')
-  expect(board).toContain('Prepare release')
+  expect(GlobalPage.parse('nodes')).toBe('nodes')
+  expect(GlobalPage.safeParse('节点').success).toBe(false)
 })
 
-it("localizes workflow wait conditions distinctly", () => {
-  setLocale('en')
-  expect(runStatusText('waiting_human')).toBe('Waiting for approval')
-  expect(runStatusText('waiting_verification')).toBe('Needs verification')
-})
-
-it.each([
-  ['queued', 'Queued', '排队中'],
-  ['running', 'Running', '执行中'],
-  ['waiting_peer', 'Waiting for peer', '等待协作者'],
-  ['waiting_node', 'Waiting for node', '等待节点'],
-  ['waiting_verification', 'Needs verification', '待核实'],
-  ['waiting_human', 'Waiting for approval', '等待人工确认'],
-  ['succeeded', 'Succeeded', '已完成'],
-  ['failed', 'Failed', '失败'],
-  ['cancelled', 'Cancelled', '已取消']
-] as const)('switches the %s label without changing the persisted status', (status, en, zh) => {
-  setLocale('zh-CN')
-  expect(runStatusText(status)).toBe(zh)
-  setLocale('en')
-  expect(runStatusText(status)).toBe(en)
-})
+afterEach(() => setLocale('en'))

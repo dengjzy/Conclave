@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ConversationInitialMessage } from '@conclave/protocol'
 import { CoreDatabase, MIGRATIONS, migrateCoreDatabase } from './core-database'
-import { WorkflowCatalog } from './workflow-catalog'
+import { HistoricalWorkbenchRows } from '../test/historical-workbench-rows'
 import { applyLegacyMigrations } from './legacy-database'
 import { ProjectRegistry } from './project-registry'
 import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
@@ -140,7 +140,7 @@ describe('historical database migrations', () => {
     const projects = new ProjectRegistry(file)
     expect(projects.recent()).toEqual(['/code/app'])
     projects.close()
-    const catalog = new WorkflowCatalog(store.database())
+    const catalog = new HistoricalWorkbenchRows(store.database())
     expect(catalog.matters('default').map(row => row.stage).sort()).toEqual(['done', 'pending', 'pending'])
     expect(catalog.resources('default').map(row => row.uriOrPath)).toEqual(['/code/app'])
     expect(store.database().prepare('SELECT task_id, path, worktree_path, branch FROM _legacy_task_repos ORDER BY task_id').all()).toEqual([
@@ -159,7 +159,7 @@ describe('historical database migrations', () => {
     const db = upgraded.database()
     expect(db.prepare("SELECT path FROM _legacy_task_repos WHERE task_id='B' ORDER BY position").all()).toEqual([{ path: '/z' }, { path: '/a' }])
     expect(db.prepare("SELECT task_id FROM _legacy_task_dependencies WHERE depends_on='A'").all()).toEqual([{ task_id: 'B' }])
-    const catalog = new WorkflowCatalog(db)
+    const catalog = new HistoricalWorkbenchRows(db)
     const matter = catalog.matters('default').find(row => row.title === 'B')!
     expect(matter.resourceIds.map(id => catalog.resource(id).uriOrPath)).toEqual(['/z', '/a'])
     upgraded.close()
@@ -175,7 +175,7 @@ describe('historical database migrations', () => {
       expect(db.database().prepare('SELECT id, auto_run FROM _legacy_tasks ORDER BY id').all()).toEqual([
         { id: 'automatic', auto_run: 1 }, { id: 'manual', auto_run: 0 }
       ])
-      expect(new WorkflowCatalog(db.database()).matters('default')).toHaveLength(2)
+      expect(new HistoricalWorkbenchRows(db.database()).matters('default')).toHaveLength(2)
       db.close()
     }
   })
@@ -217,7 +217,7 @@ describe('historical database migrations', () => {
     update.run('{not json', 'malformed')
     old.close()
     const upgraded = new CoreDatabase(file)
-    const matters = new WorkflowCatalog(upgraded.database()).matters('default')
+    const matters = new HistoricalWorkbenchRows(upgraded.database()).matters('default')
     expect(matters.find(row => row.title === 'valid')?.externalRef).toMatchObject({ connectorId: 'jira/team', externalKey: 'PROJ-1', url: source.url })
     expect(matters.find(row => row.title === 'malformed')?.externalRef).toBeNull()
     expect(upgraded.database().prepare("SELECT source FROM _legacy_tasks WHERE id='malformed'").get()?.source).toBe('{not json')
@@ -321,7 +321,7 @@ describe('historical database migrations', () => {
     const upgraded = new CoreDatabase(file)
     const db = upgraded.database()
     expect(JSON.parse(String(db.prepare('SELECT plan FROM _legacy_tasks').get()?.plan))).toEqual(plan)
-    const catalog = new WorkflowCatalog(db)
+    const catalog = new HistoricalWorkbenchRows(db)
     const matter = catalog.matters('default')[0]!
     expect(matter.title).toBe('Chat me')
     const run = catalog.runs({ spaceId: matter.spaceId, matterId: matter.id })[0]!
@@ -345,7 +345,7 @@ describe('historical database migrations', () => {
 
     const store = new CoreDatabase(file)
     const db = store.database()
-    expect(new WorkflowCatalog(db).matters('default')[0]).toMatchObject({
+    expect(new HistoricalWorkbenchRows(db).matters('default')[0]).toMatchObject({
       body: '旧的导入内容', externalRef: { connectorId: 'jira/default', externalKey: 'PROJ-1' }
     })
     expect(db.prepare("SELECT key FROM dismissed_issues WHERE provider='jira' AND instance='default'").all()).toEqual([{ key: 'PROJ-2' }])
@@ -383,7 +383,7 @@ describe('historical database migrations', () => {
     raw.close()
     const tasks = new CoreDatabase(file)
     const runs = new AgentRunStore(file)
-    expect(new WorkflowCatalog(tasks.database()).matters('default')[0]?.stage).toBe('done')
+    expect(new HistoricalWorkbenchRows(tasks.database()).matters('default')[0]?.stage).toBe('done')
     // Nothing is made up for work done before: which done tasks were accepted cannot be told apart.
     expect(runs.list()).toEqual([])
     runs.close()

@@ -70,8 +70,8 @@ export const CORE_FEATURES = [
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
-  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'remote-node-workspace', 'workspace-activity',
-  'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention'
+  'mcp-servers', 'node-connection-test', 'core-node-federation', 'remote-node-workspace',
+  'session-retention'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation

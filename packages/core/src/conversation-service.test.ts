@@ -14,7 +14,7 @@ import { NodeRegistry } from './node-registry'
 import { CoreDatabase } from './core-database'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { WorkflowCatalog } from './workflow-catalog'
+import { SpaceStore } from './space-store'
 import { WorkflowSpaceInput, type ModelProviderInput } from '@conclave/protocol'
 import { adapterOf } from './agents'
 
@@ -816,8 +816,8 @@ describe('ConversationService', () => {
   })
 
   it('retains space attribution while a conversation is renamed and archived', async () => {
-    const catalog = new WorkflowCatalog(tasks.database())
-    catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio' }))
+    const catalog = new SpaceStore(tasks.database(), new NodeRegistry(tasks.database()))
+    catalog.save(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio' }))
     service.setWorkbenches(catalog)
     const draft = await service.create('claude', [], false, { spaceId: 'studio', deferStart: true })
     expect(draft.spaceId).toBe('studio')
@@ -1162,8 +1162,8 @@ describe('ConversationService', () => {
   })
 
   function workspace(extra: object = {}) {
-    const catalog = new WorkflowCatalog(tasks.database())
-    const space = catalog.saveSpace(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio', ...extra }))
+    const catalog = new SpaceStore(tasks.database(), new NodeRegistry(tasks.database()))
+    const space = catalog.save(WorkflowSpaceInput.parse({ id: 'studio', name: 'Studio', ...extra }))
     service.setWorkbenches(catalog)
     return { catalog, space }
   }
@@ -1247,10 +1247,10 @@ describe('ConversationService', () => {
   it('keeps a space until its conversation has been removed', async () => {
     const { catalog, space } = workspace()
     const chat = await service.create('claude', [root], false, { spaceId: space.id, deferStart: true })
-    expect(() => catalog.remove('workbench_spaces_v2', space.id)).toThrow('space-in-use')
+    expect(() => catalog.delete(space.id)).toThrow('space-in-use')
     expect(catalog.spaces().map(s => s.id)).toContain(space.id)
     await service.delete(chat.id)
-    catalog.remove('workbench_spaces_v2', space.id)
+    catalog.delete(space.id)
     expect(catalog.spaces().map(s => s.id)).toEqual(['default'])
     expect(store.get(chat.id)).toBeNull()
   })

@@ -93,7 +93,9 @@ function cli(args, options = {}) {
 
 test('webhook and GitHub intake write Markdown, honor trusted routing, and create one Line per ID', async (t) => {
   const f = await fixture(t)
-  const core = await mockConclave(t)
+  const core = await mockConclave(t, (response, calls) => {
+    response.end(JSON.stringify({ conversation: { id: `line-${calls.length}` }, duplicate: false }))
+  })
   const connectorToken = secret()
   const conclaveToken = secret()
   const config = {

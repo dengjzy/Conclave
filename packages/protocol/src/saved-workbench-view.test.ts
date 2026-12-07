@@ -47,7 +47,7 @@ it('puts the same config on preview and revision-checked saves', () => {
   expect(rpcSchemas['savedViews.preview'].params.parse(preview)).toEqual(preview)
   expect(rpcSchemas['savedViews.delete'].params.safeParse({ spaceId, id, expectedRevision: 0 }).success).toBe(false)
   expect(rpcNotificationSchemas['savedViews.changed'].parse({ spaceId })).toEqual({ spaceId })
-  expect(CORE_FEATURES).toContain('workbench-saved-views')
+  expect(CORE_FEATURES).not.toContain('workbench-saved-views')
 })
 
 it('keeps recipes declarative and validates the agent and layout suggestions', () => {

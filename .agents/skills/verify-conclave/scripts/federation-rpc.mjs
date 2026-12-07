@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, stat } from 'node:fs/promises'
@@ -143,14 +144,9 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     await until(() => output.join('').includes('PTY-42:29 97:' + b.sampleRepo), 'remote PTY output and resize')
 
     const remoteOnly = await secondary.call('terminals.open', { cwd: b.sampleRepo, spaceId: 'default' })
-    const activity = await until(async () => {
-      const active = await primary.call('workspace.activity', { spaceId: 'default' })
-      return active.runningCount === 2 && active
-    }, 'paired Core count includes its independently opened terminal')
-    assert.deepEqual(activity.terminals.map(({ id }) => id), [terminal.id])
-    const secondActivity = await primary.call('workspace.activity', { spaceId: otherSpace.id })
-    assert.equal(secondActivity.runningCount, 2)
-    assert.deepEqual(secondActivity.terminals, [])
+    assert.deepEqual((await primary.call('terminals.list', byNode)).map(({ id }) => id), [terminal.id])
+    await assert.rejects(primary.call('terminals.list', { ...byNode, spaceId: otherSpace.id }), { reason: 'node-not-in-space' })
+    assert.ok((await secondary.call('terminals.list', {})).some(({ id }) => id === remoteOnly.id))
     await secondary.call('terminals.close', { id: remoteOnly.id })
 
     const conversation = await primary.call('conversations.create', {
@@ -159,7 +155,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.equal(conversation.nodeId, remoteNode)
     assert.equal(conversation.spaceId, 'default')
     assert.ok(conversation.remoteId !== conversation.id)
-    assert.equal(conversation.workspacePath, b.sampleRepo)
+    assert.equal(conversation.workspacePath, await realpath(b.sampleRepo))
     const id = conversation.id
     const deltas = []
     const subscribers = []
@@ -189,10 +185,6 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.equal((await primary.call('conversations.get', { id })).nodeOffline, true)
     assert.ok((await primary.call('conversations.watchChat', { id })).items.some(assistant('Remote Pi: federation second turn')))
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.nodeOffline))
-    const offlineActivity = await primary.call('workspace.activity', { spaceId: 'default' })
-    assert.equal(offlineActivity.runningCount, 0)
-    assert.deepEqual(offlineActivity.terminals, [])
-    assert.deepEqual(offlineActivity.conversations, [])
     await assert.rejects(primary.call('sessions.write', { ...sessionRef, data: 'echo blocked\r' }))
     await assert.rejects(primary.call('conversations.send', { id, text: 'offline message is blocked' }))
     const restartedB = await resume('secondary')
@@ -212,10 +204,6 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     listenTerminal()
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.remoteId === terminal.remoteId))
     assert.ok((await primary.call('conversations.list', byNode)).some((item) => item.id === id && item.remoteId === conversation.remoteId))
-    const restoredActivity = await until(async () => {
-      const active = await primary.call('workspace.activity', { spaceId: 'default' })
-      return active.terminals.some(row => row.id === terminal.id) && active
-    }, 'workspace activity restored its scoped terminal after Core restart')
     await until(async () => (await primary.call('sessions.attach', sessionRef)).buffer.includes('OFFLINE-42'), 'PTY replay across primary restart')
     await primary.call('sessions.write', { ...sessionRef, data: "printf 'REATTACHED-%s\\n' $((6*7))\r" })
     await until(() => output.join('').includes('REATTACHED-42'), 'live I/O after primary and secondary restart')
@@ -227,7 +215,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     })
     assert.notEqual(handedOff.id, id)
     assert.equal(handedOff.spaceId ?? 'default', 'default')
-    assert.equal(handedOff.workspacePath, a.sampleRepo)
+    assert.equal(handedOff.workspacePath, await realpath(a.sampleRepo))
     assert.ok(!handedOff.nodeId || handedOff.nodeId === 'local')
     const handoffEvidence = await until(async () => {
       const { items } = await primary.call('conversations.watchChat', { id: handedOff.id })
@@ -247,8 +235,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       terminal: { id: live.id, remoteId: live.remoteId, remoteSession: liveRemote.sessionId }, handoff: handedOff.id
     }
     await writeJson(path.join(evidence, 'rpc-result.json'), {
-      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence,
-      activity: { runningCount: activity.runningCount, secondSpaceCount: secondActivity.runningCount, offlineCount: offlineActivity.runningCount, restoredCount: restoredActivity.runningCount }
+      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence
     })
   } finally {
     primary.close()

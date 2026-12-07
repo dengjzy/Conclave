@@ -3,13 +3,12 @@ import type { ChatEdit, InspectorFile } from './inspector-file'
 import { mergeCliStatuses } from './agent-cli-state'
 import { t } from './i18n'
 import {
-  accountsSupported, activeAccount, isHelper, usageAccount, RpcError, USAGE_WINDOW_KINDS, MAX_CONVERSATION_PROJECTS, connectRpc,
+  accountsSupported, activeAccount, isHelper, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
   coreUrl, spaceIdOf, WorkbenchSpaceV2, WorkflowSpaceInput, type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
   type ModelProvider, type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
-  type Environment, type ScheduledRun, type Conversation, type Matter, type WorkRun, type Resource,
-  type WorkflowDefinition, type TriggerRule, type Node, type NodeLease, type LaunchRecipe, type SavedWorkbenchView
+  type Environment, type ScheduledRun, type Conversation, type Node
 } from '@conclave/protocol'
 import { useMemo } from 'react'
 import { create } from 'zustand'
@@ -29,29 +28,15 @@ import { filterConversationsForSpace } from './workbench-filter'
 import { replaySummaryChanges } from './attention-summaries'
 import { DEFAULT_WORKSPACE, isLineTab, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
-import { savedViewName } from './workbench-view-text'
 import { workspaceFeatureSupported } from './workspace-capabilities'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
 export type Section = GlobalPage | 'terminal'
-export type WorkspaceDrawerSection = 'workflow' | 'space' | 'resources'
 
 const initialSpace = WorkbenchSpaceV2.parse({ id: 'default', name: '通用工作台', createdAt: 0, updatedAt: 0 })
-const emptySpaceData = {
-  matters: Array<Matter>(), runs: Array<WorkRun>(), workflows: Array<WorkflowDefinition>(), resources: Array<Resource>(),
-  triggers: Array<TriggerRule>(), nodes: Array<Node>(), leases: Array<NodeLease>()
-}
-
-export type CoreState = typeof emptySpaceData & {
-  nodeOccupancy: Record<string, number>
-  workspaceDrawerOpen: boolean
-  workspaceDrawerSection: WorkspaceDrawerSection
+export type CoreState = {
+  nodes: Node[]
   spaces: WorkbenchSpaceV2[]
-  selectedMatterId: string | null
-  newMatterOpen: boolean
-  workbenchDialogOpen: boolean
-  editingSpaceId: string | null
-  workflowRevision: number
   connection: ConnectionState
   rpc: RpcConnection | null
   conversations: Record<string, Conversation>
@@ -63,12 +48,9 @@ export type CoreState = typeof emptySpaceData & {
   conversationDraftProjects: { paths: readonly string[] } | null
   conversationDraftFrom: { key: string; title: string; configuration: ConversationConfiguration } | null
   conversationDraftTarget: { nodeId: string; agent?: AgentKind; provider?: string } | null
-  conversationDraftMatter: { id: string; recipe: LaunchRecipe | null } | null
-  conversationDraftLabel: string | null
   projectSessionNodeId: string | null
   selectedNodeId: string | null
   terminalWorkTabId: string | null
-  matterDraftTitle: string
   conversationInspectorOpen: boolean
   conversationInspectorTab: InspectorTab
   conversationPlan: string | null
@@ -118,12 +100,9 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftProjects: null,
   conversationDraftFrom: null,
   conversationDraftTarget: null,
-  conversationDraftMatter: null,
-  conversationDraftLabel: null,
   projectSessionNodeId: null,
   selectedNodeId: null,
   terminalWorkTabId: null,
-  matterDraftTitle: '',
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
   conversationPlan: null,
@@ -159,16 +138,8 @@ export const useCore = create<CoreState>()(() => ({
   skillRepos: [],
   mcpServers: [],
   modelProviders: [],
-  ...emptySpaceData,
-  nodeOccupancy: {},
-  workspaceDrawerOpen: false,
-  workspaceDrawerSection: 'workflow',
-  spaces: [initialSpace],
-  selectedMatterId: null,
-  newMatterOpen: false,
-  workbenchDialogOpen: false,
-  editingSpaceId: null,
-  workflowRevision: 0
+  nodes: [],
+  spaces: [initialSpace]
 }))
 
 useCore.subscribe((next, previous) => {
@@ -195,19 +166,10 @@ function rememberWorkTab(tab: WorkTab, companions: WorkTab[] = [], activate = tr
   }))
 }
 
-const clearSelection = { selectedMatterId: null, selectedConversationId: null, conversationDraft: false, conversationDraftMatter: null, conversationDraftLabel: null, terminalWorkTabId: null, inspectorFile: null }
+const clearSelection = { selectedConversationId: null, conversationDraft: false, terminalWorkTabId: null, inspectorFile: null }
 
 function showGlobalPage(page: GlobalPage, patch: Partial<CoreState> = {}): void {
   useCore.setState({ ...clearSelection, section: page, settingsOpen: false, ...patch })
-}
-
-export function selectMatter(id: string | null) {
-  if (id === null) { setSection('matters'); return }
-  const state = useCore.getState()
-  const matter = state.matters.find(row => row.id === id)
-  if (matter && matter.spaceId !== usePreferences.getState().activeSpaceId) return
-  rememberWorkTab({ kind: 'matter', id })
-  showGlobalPage('matters', { selectedMatterId: id, newMatterOpen: false })
 }
 
 export function setSection(section: Section): void {
@@ -227,17 +189,7 @@ export function setSection(section: Section): void {
     else openNewConversationDraft()
     return
   }
-  if (section === 'terminal') return
-  if (section === 'map' || section === 'nodes') {
-    useCore.setState({ section, settingsOpen: false, selectedMatterId: null, terminalWorkTabId: null })
-    return
-  }
-  updateWorkspace(layout => ({ ...layout, page: section, active: null }))
-  showGlobalPage(section)
-}
-
-export function setNewMatterOpen(open: boolean, title = '') {
-  useCore.setState({ newMatterOpen: open, matterDraftTitle: title, ...(open ? { error: null } : {}) })
+  if (section !== 'terminal') useCore.setState({ section, settingsOpen: false, terminalWorkTabId: null })
 }
 
 export function showInspectorFile(kind: InspectorFile['kind'], id: string, project: string, file: string, edit: ChatEdit | null = null): void {
@@ -474,18 +426,10 @@ export function filesContext(s: CoreState): { key: string; scope: FileScope | nu
   if (s.settingsOpen) return { key: 'settings', scope: null }
   if (s.section === 'terminal') return { key: `terminal:${s.terminalWorkTabId ?? ''}`, scope: null }
   if (s.section === 'conversations') {
-    if (s.conversationDraftMatter && s.conversationDraftTarget?.nodeId === 'local') {
-      const roots = s.conversationDraftProjects?.paths ?? []
-      return { key: `matter-draft:${s.conversationDraftMatter.id}`, scope: roots.length ? { conversationId: null, roots } : null }
-    }
     const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
     return { key: `conversation:${s.selectedConversationId ?? ''}`, scope: conversation && !conversation.nodeId ? { conversationId: conversation.id, roots: conversation.projectPaths } : null }
   }
-  if (s.section !== 'matters') return { key: s.section, scope: null }
-  const matter = s.matters.find(row => row.id === s.selectedMatterId)
-  const roots = s.resources.filter(resource => matter?.resourceIds.includes(resource.id) && resource.nodeId === 'local' &&
-    (resource.kind === 'directory' || resource.kind === 'git_repo')).map(resource => resource.uriOrPath)
-  return { key: `matter:${s.selectedMatterId ?? ''}`, scope: roots.length ? { conversationId: null, roots } : null }
+  return { key: s.section, scope: null }
 }
 
 // The folders the files panel shows: the ones the user picked while they look at the same thing,
@@ -658,31 +602,19 @@ export async function refreshSpace() {
   const spaceId = activeSpaceSnapshot().space.id
   const terminalRevision = terminalCatalogRevision
   try {
-    const [matters, runs, workflows, resources, nodes, leases, triggers, terminalRows] = await Promise.all([
-      rpc.call('matters.list', { spaceId }), rpc.call('runs.list', { spaceId }), rpc.call('workflows.list', { spaceId }),
-      rpc.call('resources.list', { spaceId }), rpc.call('nodes.list', { spaceId }), rpc.call('nodes.leases', {}),
-      rpc.call('triggers.list', { spaceId }),
+    const [nodes, terminalRows] = await Promise.all([
+      rpc.call('nodes.list', { spaceId }),
       rpc.features.includes('core-node-federation') ? rpc.call('terminals.list', { spaceId }).catch(() => null) : null
     ])
     if (sequence !== loadSequence || rpc !== useCore.getState().rpc || activeSpaceSnapshot().space.id !== spaceId) return
     const terminals = terminalRevision === terminalCatalogRevision ? terminalRows : null
-    const occupancy = new Map(nodes.map(node => [node.id, 0]))
-    const runIds = new Set(runs.map(run => run.id))
-    for (const lease of leases) {
-      const count = occupancy.get(lease.nodeId)
-      if (count !== undefined && lease.status !== 'released') occupancy.set(lease.nodeId, count + 1)
-    }
     useCore.setState(s => ({
-      matters, runs, workflows, resources, nodes, triggers,
-      ...(terminals ? { terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals) } : {}),
-      nodeOccupancy: Object.fromEntries(occupancy), leases: leases.filter(lease => runIds.has(lease.runId)),
-      selectedMatterId: matters.some(row => row.id === s.selectedMatterId) ? s.selectedMatterId : null,
-      workflowRevision: s.workflowRevision + 1
+      nodes,
+      ...(terminals ? { terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals) } : {})
     }))
-    const matterIds = new Set(matters.map(matter => matter.id))
     const terminalIds = terminals && new Set(terminals.map(terminal => terminal.id))
     for (const tab of workspaceOf().tabs) {
-      if ((tab.kind === 'matter' && !matterIds.has(tab.id)) || (tab.kind === 'terminal' && terminalIds && !terminalIds.has(tab.id))) {
+      if (tab.kind === 'terminal' && terminalIds && !terminalIds.has(tab.id)) {
         closeWorkTab(workTabKey(tab))
       }
     }
@@ -694,11 +626,11 @@ export async function refreshSpace() {
 
 function resetSpace() {
   ++loadSequence
-  showGlobalPage('conversations', { newMatterOpen: false, matterDraftTitle: '' })
+  showGlobalPage('conversations')
   useCore.setState(s => {
     const terminals = visibleTerminals(s.terminals)
     return {
-      ...emptySpaceData, nodeOccupancy: {}, workbenchDialogOpen: false, editingSpaceId: null, workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', conversationDraftProjects: null, conversationDraftFrom: null, conversationDraftTarget: null, projectSessionNodeId: null, selectedNodeId: null, filesFolders: null,
+      nodes: [], conversationDraftProjects: null, conversationDraftFrom: null, conversationDraftTarget: null, projectSessionNodeId: null, selectedNodeId: null, filesFolders: null,
       terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals),
       ...(terminals.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
     }
@@ -743,23 +675,6 @@ export async function saveWorkbench(id: string, patch: Partial<RpcParams<'workbe
   }
 }
 
-export function openWorkbenchDialog(spaceId: string | null = null): void {
-  dismissError()
-  useCore.setState({ workbenchDialogOpen: true, editingSpaceId: spaceId, workspaceDrawerOpen: false })
-}
-
-export function openWorkspaceDrawer(section: WorkspaceDrawerSection | 'fields' = 'workflow'): void {
-  useCore.setState({ workspaceDrawerOpen: true, workspaceDrawerSection: section === 'fields' ? 'space' : section, settingsOpen: false, settingsSection: null, workbenchDialogOpen: false, editingSpaceId: activeSpaceSnapshot().space.id, error: null })
-}
-
-export function closeWorkspaceDrawer(): void {
-  useCore.setState({ workspaceDrawerOpen: false, editingSpaceId: null })
-}
-
-export function closeWorkbenchDialog(): void {
-  useCore.setState({ workbenchDialogOpen: false, workspaceDrawerOpen: false, editingSpaceId: null })
-}
-
 export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null, nodeId?: string, agent?: AgentKind, provider?: string): void {
   const { space } = activeSpaceSnapshot()
   const tab: WorkTab = {
@@ -773,47 +688,6 @@ export function openConversationDraft(projects?: readonly string[], from: CoreSt
     saveComposerDraft(legacy, EMPTY_DRAFT)
   }
   activateWorkTab(tab)
-}
-
-export function openMatterWorkspace(matter: Matter, recipe?: LaunchRecipe | null): void {
-  const { space } = activeSpaceSnapshot()
-  const state = useCore.getState()
-  if (matter.spaceId !== space.id || !state.matters.some(row => row.id === matter.id)) return
-  const existing = workspaceOf().tabs.find(tab => {
-    if (tab.kind === 'draft') return tab.matter?.id === matter.id
-    if (tab.kind !== 'conversation' || tab.matterId !== matter.id) return false
-    const conversation = state.conversations[tab.id]
-    return conversation && conversation.deletion?.state !== 'running'
-  })
-  if (existing) {
-    activateWorkTab(existing)
-    return
-  }
-  const suggestion = recipe?.spaceId === space.id ? recipe : null
-  const recommendedNodeId = suggestion?.recommendedNodeId ?? space.defaultNodeId
-  const recommended = state.nodes.find(node => node.id === recommendedNodeId && node.status === 'online' && node.supportsAgentHost)
-  const nodeId = recommended?.id ?? 'local'
-  const resources = matter.resourceIds.flatMap(id => state.resources.filter(resource =>
-    resource.id === id && resource.nodeId === nodeId && (resource.kind === 'directory' || resource.kind === 'git_repo')))
-  const paths = resources.length ? resources.map(resource => resource.uriOrPath) : nodeId === 'local'
-    ? space.projectPaths : recommended?.sharedMountRoot ? [recommended.sharedMountRoot] : []
-  activateWorkTab({
-    kind: 'draft', id: crypto.randomUUID(), paths: [...new Set(paths)].slice(0, MAX_CONVERSATION_PROJECTS), from: null,
-    target: { nodeId, agent: suggestion?.defaultAgent ?? undefined }, matter: { id: matter.id, recipe: suggestion }
-  })
-}
-
-export function openWorkbenchViewCoauthor(view: SavedWorkbenchView, agent: AgentKind | undefined, instruction: string): void {
-  const { space } = activeSpaceSnapshot()
-  const task = instruction.trim()
-  if (view.spaceId !== space.id || !task) return
-  const id = crypto.randomUUID()
-  const name = savedViewName(view)
-  saveComposerDraft(id, {
-    ...EMPTY_DRAFT,
-    text: t('ViewCoauthor.prompt', { name, id: view.id, revision: view.revision, instruction: task })
-  })
-  activateWorkTab({ kind: 'draft', id, paths: [], from: null, target: { nodeId: 'local', agent }, label: name })
 }
 
 export function showProjectSessions(nodeId = 'local'): void {
@@ -843,9 +717,6 @@ export function closeConversationDraft(): void {
 export function activateWorkTab(tab: WorkTab): void {
   const state = useCore.getState()
   switch (tab.kind) {
-    case 'matter':
-      if (state.matters.some(matter => matter.id === tab.id)) selectMatter(tab.id)
-      break
     case 'conversation': {
       const chat = state.conversations[tab.id]
       if (chat && chat.deletion?.state !== 'running') selectConversation(tab.id, true)
@@ -858,8 +729,7 @@ export function activateWorkTab(tab: WorkTab): void {
       rememberWorkTab(tab)
       useCore.setState({
         ...clearSelection, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: tab.id,
-        conversationDraftProjects: { paths: tab.paths }, conversationDraftFrom: tab.from, conversationDraftTarget: tab.target,
-        conversationDraftMatter: tab.matter ?? null, conversationDraftLabel: tab.label ?? null
+        conversationDraftProjects: { paths: tab.paths }, conversationDraftFrom: tab.from, conversationDraftTarget: tab.target
       })
       break
   }
@@ -888,7 +758,7 @@ export function completeConversationDraft(draftId: string, created: Conversation
   const draftKey = `draft:${draftId}`
   const draft = layout.tabs.find(tab => tab.kind === 'draft' && tab.id === draftId)
   if (!draft || draft.kind !== 'draft') return
-  const tab: WorkTab = { kind: 'conversation', id: created.id, workspaceId: draft.id, recipeId: draft.matter?.recipe?.id, matterId: draft.matter?.id, label: draft.label }
+  const tab: WorkTab = { kind: 'conversation', id: created.id }
   const active = layout.active === draftKey
   updateWorkspace(current => ({
     ...current, tabs: current.tabs.filter(each => workTabKey(each) !== workTabKey(tab)).map(each => workTabKey(each) === draftKey ? tab : each),
@@ -903,7 +773,7 @@ function restoreWorkspace(): void {
   const state = useCore.getState()
   if (!tab || !isLineTab(tab) || state.section !== 'conversations' || state.settingsOpen) return
   const current = {
-    matter: state.selectedMatterId, conversation: state.selectedConversationId,
+    conversation: state.selectedConversationId,
     terminal: state.terminalWorkTabId, draft: state.conversationDraft ? state.conversationDraftKey : null
   }
   if (current[tab.kind] !== tab.id) activateWorkTab(tab)
@@ -924,7 +794,7 @@ export function setSettingsOpen(open: boolean, section: string | null = null): v
     setSection('nodes')
     return
   }
-  useCore.setState({ settingsOpen: open, settingsSection: section, ...(open && { workspaceDrawerOpen: false, editingSpaceId: null }) })
+  useCore.setState({ settingsOpen: open, settingsSection: section })
   if (!open) restoreWorkspace()
 }
 export function setSchedulesOpen(open: boolean): void { setSettingsOpen(open, 'schedules') }
@@ -1305,9 +1175,8 @@ export function startCoreConnection(): void {
         }
         rpc.on('workbenchV2.changed', ({ entity }) => {
           if (entity === 'space') void reloadSpaces().then(refreshSpace).catch(error => showError(String(error)))
-          else void refreshSpace()
+          else if (entity === 'node') void refreshSpace()
         })
-        rpc.on('runs.changed', () => void refreshSpace())
         await reloadSpaces()
         const conversations = await rpc.call('conversations.list', { includeTasks: true })
         const usage = await rpc.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] }).catch(() => null)
@@ -1337,7 +1206,7 @@ export function startCoreConnection(): void {
           const remote = chat?.nodeId && spaceIdOf(chat) === spaceId && !chat.workflowManaged
           const split = panes?.includes(focus.chat) && panes.every(id => splitPartner(state.conversations[id], spaceId))
           if ((split || remote) && !usePreferences.getState().workspaceTabs[spaceId] &&
-              !state.selectedMatterId && !state.settingsOpen && !state.newMatterOpen && !state.workbenchDialogOpen && !state.workspaceDrawerOpen) {
+              !state.settingsOpen) {
             selectConversation(focus.chat)
           }
           focus.chat = null

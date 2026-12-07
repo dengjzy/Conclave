@@ -17,16 +17,14 @@ export function nodeTransportText(node: Node) {
       return t('Nodes.coreTransport') + ' · ' + url.host + (url.pathname === '/' ? '' : url.pathname)
     }
     case 'custom_command':
-      return t('WorkflowSettings.transportCmd') + ' · ' + transport.command
+      return t('Nodes.transportCmd') + ' · ' + transport.command
     case 'local':
-      return t('WorkflowSettings.transportLocal')
+      return t('Nodes.transportLocal')
   }
 }
 
-export function nodeCapacity(node: Node, held: number) {
-  return node.leaseMode === 'exclusive'
-    ? t('WorkflowSettings.exclusive')
-    : t('Nodes.sharedCapacity', { held, max: node.maxConcurrency })
+export function spaceNodes(nodes: readonly Node[], spaceId: string): Node[] {
+  return nodes.filter(node => node.allowedSpaces === null || node.allowedSpaces.includes(spaceId))
 }
 
 export async function saveDefaultNode(space: WorkbenchSpaceV2, nodeId: string) {
@@ -34,7 +32,7 @@ export async function saveDefaultNode(space: WorkbenchSpaceV2, nodeId: string) {
 }
 
 export function localNodeLabel() {
-  return t('WorkflowSettings.transportLocal')
+  return t('Nodes.transportLocal')
 }
 
 export function useFederationSupported() {

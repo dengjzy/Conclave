@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect } from 'vitest'
 import { MIGRATIONS, migrateCoreDatabase } from '../src/core-database'
 import { applyLegacyMigrations } from '../src/legacy-database'
-import { WorkflowCatalog } from '../src/workflow-catalog'
+import { HistoricalWorkbenchRows } from './historical-workbench-rows'
 
 export function upgradeFrom(version: number, table: string): string[] {
   const db = new DatabaseSync(':memory:')
@@ -22,7 +22,7 @@ export function upgradeFrom(version: number, table: string): string[] {
       created_at: 3,
       updated_at: 7
     })
-    const catalog = new WorkflowCatalog(db)
+    const catalog = new HistoricalWorkbenchRows(db)
     expect(catalog.matter(id)).toMatchObject({
       title: 'Owner',
       body: 'Details',

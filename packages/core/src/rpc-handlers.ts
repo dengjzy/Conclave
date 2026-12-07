@@ -1,11 +1,9 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { NodeRegistry } from './node-registry'
+import type { SpaceStore } from './space-store'
+import { retiredRpcHandlers } from './retired-rpc'
 import { isCoreNode, type CoreNodeFederation } from './core-node-federation'
-import { readPanes, savePanes, roomStream, RoomSummons } from './workspace-pane-store'
-import { latestWorkspaceCheck } from './workspace-test-review'
-import { probeApp } from './external-apps'
 import { checkNodeHealth } from './node-health'
-import type { WorkflowServices } from './workflow-services'
-import { requireWorkbenchViewAccess } from './workbench-view-permissions'
-import { readWorkRun } from './run-records'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
@@ -59,7 +57,6 @@ import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { AcpRegistryService } from './acp-registry'
-import { workspaceActivity, workspaceDelivery } from './workspace-observations'
 import { conversationLineContext, createLineEntry, loadExitActions, runLineExit } from './line-bridge'
 import { syncLineIndex } from './line-index'
 
@@ -104,13 +101,19 @@ export function createRpcHandlers(
   analytics?: UsageAnalytics,
   automation?: UsageAutomation,
   acpRegistry?: AcpRegistryService,
-  workflowServices?: WorkflowServices,
+  topology?: {
+    nodes: NodeRegistry
+    spaces: SpaceStore
+    db: DatabaseSync
+    worktreeInUse: (dir: string) => boolean
+    changed: (entity: 'node' | 'space', id: string) => void
+  },
   federation?: CoreNodeFederation,
   home = conclaveHome()
 ): RpcHandlers {
-  const v2 = (): WorkflowServices => {
-    if (!workflowServices) throw new Rejection('workflow-runs-unavailable')
-    return workflowServices
+  const registry = () => {
+    if (!topology) throw new Rejection('node-registry-unavailable')
+    return topology
   }
   const acpRegistryService = (): AcpRegistryService => {
     if (!acpRegistry) throw new Rejection('acp-registry-unavailable')
@@ -120,12 +123,11 @@ export function createRpcHandlers(
     if (!cliMaintenance) throw new Rejection('agent-cli-maintenance-unavailable')
     return cliMaintenance
   }
-  const git = new GitService({ branches: () => boundBranches(v2().catalog.db), inUse: dir => v2().engine.usesWorktree(dir) }, conversations, gitFavorites, gitChanged)
+  const git = new GitService({ branches: () => topology ? boundBranches(topology.db) : [], inUse: dir => topology?.worktreeInUse(dir) ?? false }, conversations, gitFavorites, gitChanged)
   const requireProjectConfigs = (): ProjectConfigStore => {
     if (!projectConfigs) throw new Rejection('project-config-unavailable')
     return projectConfigs
   }
-  const summons = new RoomSummons()
   const terminalOpens = new Map<string, number>()
   conversations.setGitGuard((dirs) => git.guardAgent(dirs))
   conversations.setGitPreparation((dirs, run) => git.withRepositories(dirs, run))
@@ -194,10 +196,9 @@ export function createRpcHandlers(
   const target = (scope: NodeScope, connection: Connection) => {
     if (scope.nodeId && scope.nodeId !== 'local' && !federation) throw new Rejection('node-federation-unavailable')
     const node = federation?.target(scope, connection)
-    if (node) v2().catalog.requireSpace(scope.spaceId ?? DEFAULT_SPACE_ID)
+    if (node) registry().spaces.requireSpace(scope.spaceId ?? DEFAULT_SPACE_ID)
     return node
   }
-  const toolkitCatalog = () => ({ servers: mcpServers?.list() ?? [], repos: skills?.list() ?? [] })
   const convRoute = (id: string, connection: Connection) =>
     connection.federated ? undefined : federation?.routes.get('conversation', id)
   const forwardImages = (remote: CoreNodeFederation, route: FederatedRoute, images: string[] | undefined) =>
@@ -206,14 +207,6 @@ export function createRpcHandlers(
       append: (chunk) => remote.onRoute(route, 'attachments.append', chunk),
       commit: (uploadId) => remote.onRoute(route, 'attachments.commit', { uploadId })
     }) : images
-  const deliveryMatter = (matterId: string | undefined, conversationId: string, connection: Connection) => {
-    if (!matterId) return null
-    const matter = v2().catalog.matter(matterId)
-    const route = convRoute(conversationId, connection)
-    const spaceId = route?.spaceId ?? spaceIdOf(conversations.get(conversationId))
-    if (spaceId !== matter.spaceId) throw new Rejection('delivery-matter-mismatch')
-    return matter
-  }
   const termRoute = (id: string, connection: Connection) =>
     connection.federated ? undefined : federation?.routes.get('terminal', id)
   const routed = <M extends RpcMethod>(method: M, input: { id: string }, connection: Connection,
@@ -247,31 +240,20 @@ export function createRpcHandlers(
     return federation.saveConversation(route.nodeId, route.spaceId, fresh)
   }
   const inspect = async ({ id }: RpcParsedParams<'nodes.inspect'>) => {
-    const node = v2().mesh.get(id)
+    const node = registry().nodes.get(id)
     if (isCoreNode(node)) {
       if (!federation) throw new Rejection('node-federation-unavailable')
       return federation.inspect(node)
     }
-    const result = await v2().mesh.testConnection(id)
-    v2().changed('node', id)
+    const result = await registry().nodes.testConnection(id)
+    registry().changed('node', id)
     return result
   }
-  const checkViewAccess = (input: { spaceId: string; conversationId?: string }, write = false) =>
-    requireWorkbenchViewAccess(input, id => conversations.get(id), write)
   const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
-    'workspace-panes': Boolean(workflowServices),
-    'workspace-toolkits': Boolean(workflowServices && skills && mcpServers),
-    'delivery-ledger': Boolean(workflowServices),
-    'assembly-hub': Boolean(workflowServices),
+    'node-connection-test': Boolean(topology),
     'session-retention': Boolean(sessionImports),
-    'workspace-activity': Boolean(workflowServices),
-    'workbench-saved-views': Boolean(workflowServices),
-    'workflow-runs-v2': Boolean(workflowServices),
-    'node-connection-test': Boolean(workflowServices),
     'core-node-federation': Boolean(federation),
     'remote-node-workspace': Boolean(federation),
-    'workflow-completion-stage': Boolean(workflowServices),
-    'workbench-stage-semantics': Boolean(workflowServices),
     plugins: Boolean(plugins),
     'plugin-recommendations': Boolean(plugins),
     'git-plugins': Boolean(plugins),
@@ -295,7 +277,7 @@ export function createRpcHandlers(
         if (existing) return { conversation: existing, deduplicated: true }
       }
       if (!node || !federation) {
-        const agent = input.agent ?? workflowServices?.catalog.space(spaceId ?? DEFAULT_SPACE_ID).defaultAgent ?? undefined
+        const agent = input.agent ?? topology?.spaces.space(spaceId ?? DEFAULT_SPACE_ID).defaultAgent ?? undefined
         return createLineEntry({ ...input, spaceId, agent }, conversations)
       }
       const result = await federation.onNode(node, 'lines.create', input)
@@ -313,13 +295,12 @@ export function createRpcHandlers(
     return syncLineIndex(context.conversation, context.messages, context.location.branch, context)
   })
   return {
-    'nodes.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveNodeMcp(id, binding),
-    'resources.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveResourceMcp(id, binding),
+    ...retiredRpcHandlers,
     'nodes.list': ({ spaceId }) =>
-      v2().mesh.list().filter(node => !spaceId || node.allowedSpaces === null || node.allowedSpaces.includes(spaceId))
+      registry().nodes.list().filter(node => !spaceId || node.allowedSpaces === null || node.allowedSpaces.includes(spaceId))
         .map(node => federation?.describe(node) ?? node),
     'nodes.get': ({ id }) => {
-      const node = v2().mesh.get(id)
+      const node = registry().nodes.get(id)
       return federation?.describe(node) ?? node
     },
     'nodes.testConnection': inspect,
@@ -334,222 +315,30 @@ export function createRpcHandlers(
         compatible: true, environment: checked, modelProviders: modelProviders?.list() ?? []
       } }
     },
-    'nodes.save': ({ token, ...node }) => federation
-      ? federation.save(node, token)
-      : v2().edit('node', () => v2().mesh.save(node)),
+    'nodes.save': ({ token, ...node }) => {
+      if (federation) return federation.save(node, token)
+      const saved = registry().nodes.save(node)
+      registry().changed('node', saved.id)
+      return saved
+    },
     'nodes.delete': ({ id }) => {
       if (federation) return federation.remove(id)
-      v2().mesh.delete(id)
-      v2().changed('node', id)
+      registry().nodes.delete(id)
+      registry().changed('node', id)
       return OK
     },
-    'nodes.leases': ({ nodeId }) => v2().mesh.leases(nodeId),
-    'nodes.verifyLease': async ({ leaseId }) => {
-      const released = await v2().mesh.verifyLease(leaseId)
-      v2().changed('lease', leaseId)
-      return { released }
+    'workbenchesV2.list': () => registry().spaces.spaces(),
+    'workbenchesV2.save': input => {
+      const saved = registry().spaces.save(input)
+      registry().changed('space', saved.id)
+      return saved
     },
-    'nodes.forceReleaseLease': ({ leaseId, note }) => {
-      v2().mesh.forceReleaseLease(leaseId, note)
-      v2().changed('lease', leaseId)
-      return OK
-    },
-    'resources.list': ({ spaceId }) => v2().catalog.resources(spaceId),
-    'resources.get': ({ id }) => v2().catalog.resource(id),
-    'resources.save': input => v2().edit('resource', () => v2().catalog.saveResource(input)),
-    'resources.delete': ({ id }) => {
-      v2().remove('resource', id)
-      return OK
-    },
-    'matters.list': ({ spaceId }) => v2().catalog.matters(spaceId),
-    'matters.get': ({ id }) => v2().catalog.matter(id),
-    'matters.save': async input => {
-      const imageIds = new Set(input.media?.flatMap(media => media.attachmentId ? [media.attachmentId] : []))
-      for (const id of imageIds) {
-        if (!await attachments.store.info(id)) throw new Rejection('attachment-not-found', `No image ${id}`)
-      }
-      return v2().edit('matter', () => v2().catalog.saveMatter(input))
-    },
-    'matters.delete': ({ id }) => {
-      v2().remove('matter', id)
-      return OK
-    },
-    'workflows.list': ({ spaceId }) => v2().catalog.workflows(spaceId),
-    'workflows.get': ({ id }) => v2().catalog.workflow(id),
-    'workflows.save': input => v2().edit('workflow', () => v2().catalog.saveWorkflow(input)),
-    'workflows.delete': ({ id }) => {
-      v2().remove('workflow', id)
-      return OK
-    },
-    'workbenchesV2.list': () => v2().catalog.spaces(),
-    'workbenchesV2.save': input => v2().edit('space', () => v2().catalog.saveSpace(input)),
     'workbenchesV2.delete': ({ id }) => {
       if (terminalOpens.has(id)) throw new Rejection('space-in-use')
-      v2().remove('space', id)
+      registry().spaces.delete(id)
+      registry().changed('space', id)
       return OK
     },
-    'savedViews.list': (input) => {
-      checkViewAccess(input)
-      return v2().savedViews.list(input.spaceId)
-    },
-    'savedViews.preview': (input) => {
-      checkViewAccess(input)
-      return v2().savedViews.preview(input.spaceId, input)
-    },
-    'savedViews.save': (input) => {
-      checkViewAccess(input, true)
-      return v2().savedViews.save(input)
-    },
-    'savedViews.delete': (input) => {
-      checkViewAccess(input, true)
-      v2().savedViews.delete(input)
-      return OK
-    },
-    'toolkits.list': input => v2().toolkits.list(input, toolkitCatalog()),
-    'toolkits.save': input => v2().toolkits.saveBundle(input, toolkitCatalog()),
-    'toolkits.activate': input => { v2().toolkits.activate(input); return OK },
-    'toolkits.configureSession': ({ id, selection }, connection) => {
-      if (!connection.federated) throw new Rejection('paired-node-required')
-      conversations.setToolSelection(id, selection)
-      return OK
-    },
-    'toolkits.mount': (input, connection) => {
-      const id = input.conversationId
-      const route = id && convRoute(id, connection)
-      const chat = id ? route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id) : null
-      if (chat && spaceIdOf(chat) !== input.spaceId) throw new Rejection('conversation-space-mismatch')
-      v2().toolkits.mount(input)
-      if (chat) {
-        const selection = v2().toolkits.selection({ ...input, agent: chat.agent }, toolkitCatalog())
-        if (route) v2().toolkits.queueSession(route.id, selection)
-        else conversations.setToolSelection(chat.id, selection)
-      }
-      return OK
-    },
-    'toolkits.remove': ({ spaceId, id }) => { v2().toolkits.remove('bundle', spaceId, id); return OK },
-    'externalApps.save': input => v2().toolkits.saveApp(input),
-    'externalApps.remove': ({ spaceId, id }) => { v2().toolkits.remove('app', spaceId, id); return OK },
-    'externalApps.probe': ({ spaceId, id }) => v2().toolkits.probe(spaceId, id),
-    'externalApps.resources': ({ spaceId, nodeId }, connection) => {
-      if (connection.federated && nodeId !== 'local') throw new Rejection('nested-node-federation')
-      return v2().toolkits.resources(spaceId, nodeId)
-    },
-    'externalApps.nodeHealth': ({ url }, connection) => {
-      if (!connection.federated) throw new Rejection('paired-node-required')
-      return probeApp(url)
-    },
-    'externalApps.scanDirectory': (input, connection) => {
-      if (!connection.federated) throw new Rejection('paired-node-required')
-      return v2().toolkits.scanner.scan(input)
-    },
-    'launchRecipes.list': (input) => {
-      checkViewAccess(input)
-      return v2().savedViews.recipes(input.spaceId)
-    },
-    'launchRecipes.save': (input) => {
-      checkViewAccess(input, true)
-      return v2().savedViews.saveRecipe(input)
-    },
-    'launchRecipes.delete': (input) => {
-      checkViewAccess(input, true)
-      v2().savedViews.deleteRecipe(input)
-      return OK
-    },
-    'triggers.list': ({ spaceId }) => v2().triggers.list(spaceId),
-    'triggers.get': ({ id }) => v2().triggers.get(id),
-    'triggers.save': input => v2().triggers.save(input),
-    'triggers.delete': ({ id }) => {
-      v2().triggers.remove(id)
-      return OK
-    },
-    'triggers.fire': ({ id, eventId }) => v2().triggers.fire(id, eventId),
-    'runs.start': input => v2().engine.start(input),
-    'runs.get': ({ id }) => readWorkRun(v2().catalog.db, id),
-    'runs.list': input => v2().catalog.runs(input),
-    'runs.steps': ({ runId }) => v2().catalog.steps(runId),
-    'runs.worktrees': ({ runId }) => v2().catalog.worktrees(runId),
-    'runs.approve': ({ stepRunId }) => v2().engine.approve(stepRunId),
-    'runs.retry': ({ stepRunId }) => v2().engine.retry(stepRunId),
-    'runs.verifyStep': ({ stepRunId, note, outcome }) => v2().engine.verifyStep(stepRunId, note, outcome),
-    'runs.setHumanPending': ({ stepRunId, pending }) => v2().engine.setHumanPending(stepRunId, pending),
-    'runs.cancel': ({ id }) => v2().engine.cancel(id),
-    'artifacts.get': ({ id }) => v2().catalog.artifact(id),
-    'artifacts.list': input => v2().catalog.artifacts(input),
-    'workspace.paneState': scope => {
-      v2().catalog.requireSpace(scope.spaceId)
-      return readPanes(v2().catalog.db, scope)
-    },
-    'workspace.savePanes': input => {
-      v2().catalog.requireSpace(input.spaceId)
-      return savePanes(v2().catalog.db, input)
-    },
-    'workspace.roomMessages': (scope, connection) => {
-      v2().catalog.requireSpace(scope.spaceId)
-      return roomStream(v2().catalog.db, scope, async id => {
-        const route = convRoute(id, connection)
-        if (route && federation) return federation.isOffline(route) ? [] : federation.onRoute(route, 'conversations.messages', { id: route.remoteId }).catch(() => [])
-        return conversations.listAll().some(chat => chat.id === id && spaceIdOf(chat) === scope.spaceId) ? conversations.messages(id) : []
-      })
-    },
-    'workspace.summon': (input, connection) => {
-      v2().catalog.requireSpace(input.spaceId)
-      if (input.matterId && v2().catalog.matter(input.matterId).spaceId !== input.spaceId) throw new Rejection('workspace-matter-mismatch')
-      const id = input.conversationId
-      const route = convRoute(id, connection)
-      const remote = route && federation
-      const chat = remote ? remote.conversations({ spaceId: input.spaceId }).find(row => row.id === id) : conversations.get(id)
-      if (!chat) throw new Rejection('workspace-peer-unavailable')
-      return summons.send(v2().catalog.db, input, chat, async () => {
-        const message = { ref: input.id, text: input.text, queue: true }
-        if (remote && route) {
-          try {
-            await remote.onRoute(route, 'conversations.continue', { id: route.remoteId })
-            await remote.onRoute(route, 'conversations.send', { id: route.remoteId, ...message })
-          } catch (error) {
-            if (remote.isOffline(route)) throw new Rejection('node-offline')
-            throw error
-          }
-        } else {
-          await conversations.continue(id)
-          await userActed(id, () => conversations.send(id, message.text, [], true, false, message.ref))
-        }
-      })
-    },
-    'workspace.testReview': async ({ id, matterId }, connection) => {
-      const matter = deliveryMatter(matterId, id, connection)
-      const review = await routed('workspace.testReview', { id }, connection, async () => {
-        const check = latestWorkspaceCheck(id, conversations.chatPage(id).items, terminals.list())
-        if (!check) return null
-        if (check.terminalId) {
-          const output = await terminals.read(id, check.terminalId, 1500).catch(() => null)
-          if (output?.output.trim()) check.summary = output.output.trim()
-        }
-        return { check, folders: await conversations.changes(id) }
-      })
-      if (matter && review) v2().deliveries.captureReview(matter.spaceId, matter.id, id, review)
-      return review
-    },
-    'workspace.activity': ({ spaceId, countsOnly }, connection) => workspaceActivity(
-      v2().catalog, spaceId, countsOnly ?? false, sessions, environment, conversations.listAll(), terminals.list(),
-      v2().mesh.list().map(node => federation?.describe(node) ?? node), connection.federated ? undefined : federation
-    ),
-    'deliveries.targets': ({ spaceId }) => v2().deliveries.targets(spaceId),
-    'deliveries.saveTarget': input => v2().deliveries.saveTarget(input),
-    'deliveries.removeTarget': input => v2().deliveries.removeTarget(input),
-    'deliveries.list': input => v2().deliveries.list(input),
-    'deliveries.materials': ({ spaceId, matterId }) => v2().deliveries.materials(spaceId, matterId),
-    'deliveries.draft': input => v2().deliveries.draft(input),
-    'deliveries.preview': input => v2().deliveries.preview(input),
-    'deliveries.confirm': input => v2().deliveries.confirm(input),
-    'deliveries.backfill': input => v2().deliveries.backfill(input),
-    'deliveries.ingest': input => v2().deliveries.ingest(input),
-    'workspace.delivery': ({ spaceId }, connection) => workspaceDelivery(
-      v2().catalog, conversations, spaceId, connection.federated ? undefined : federation
-    ),
-    'peer.messages': ({ runId }) => v2().peers.messages(runId),
-    'peer.list': input => v2().peers.list(input),
-    'peer.send': input => v2().peers.send(input),
-    'peer.done': input => v2().peers.done(input),
     'plugins.recommended': () => pluginService().recommended(),
     'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
     'plugins.list': () => pluginService().list(),
@@ -576,13 +365,9 @@ export function createRpcHandlers(
     'git.compare': (input, connection) => routedGit('git.compare', input, connection, () => git.compare(input, input.ref, input.direct)),
     'git.execute': async ({ deliveryMatterId, ...input }, connection) => {
       const remote = input.kind === 'conversation' && Boolean(convRoute(input.id, connection))
-      const matter = input.kind === 'conversation' ? deliveryMatter(deliveryMatterId, input.id, connection) : null
-      if (matter && input.action.kind !== 'commit') throw new Rejection('delivery-matter-mismatch')
+      if (deliveryMatterId) throw new Rejection('delivery-ledger-retired')
       const result = await routedGit('git.execute', input, connection, () => git.execute(input, input.action))
       if (remote) gitChanged()
-      if (matter && result.commit && input.action.kind === 'commit') {
-        v2().deliveries.recordCommit({ spaceId: matter.spaceId, matterId: matter.id, project: input.project, message: input.action.message, sha: result.commit })
-      }
       return result
     },
     'git.outgoing': (input, connection) => routedGit('git.outgoing', input, connection, () => git.outgoing(input, input.remote, input.name)),
@@ -640,11 +425,6 @@ export function createRpcHandlers(
     'mcpServers.probe': ({ name }) => mcpServerStore().probe(name),
     'mcpServers.importable': () => mcpServerStore().importable(),
     'mcpServers.import': ({ items, agents }) => mcpServerStore().import(items, agents),
-    'intake.list': async ({ spaceId }) => v2().intake.list(spaceId),
-    'intake.save': async input => v2().intake.save(input),
-    'intake.check': async ({ spaceId, id }) => v2().intake.check(spaceId, id),
-    'intake.remove': async ({ spaceId, id }) => v2().intake.remove(spaceId, id),
-    'intake.webhookKey': async ({ spaceId, id }) => v2().intake.webhookKey(spaceId, id),
     'sessionImports.prunePreview': ({ retentionDays }) => imports().previewRetention(retentionDays),
     'sessionImports.prune': ({ retentionDays, fingerprint }) => imports().pruneRetention(retentionDays, fingerprint),
     'sessionImports.list': async (scope, connection) => {
@@ -847,13 +627,12 @@ export function createRpcHandlers(
     'conversations.configuration': (input, connection) => routed('conversations.configuration', input, connection, () => conversations.configuration(input.id)),
     'conversations.helper': ({ id }, connection) => convRoute(id, connection) ? null : conversations.helper(id),
     'conversations.create': async ({ agent, projectPaths, allowBypass, nodeId, spaceId, toolkit, toolSelection, ...start }, connection) => {
-      const selected = toolkit ? v2().toolkits.selection({ ...toolkit, agent, spaceId: spaceId ?? DEFAULT_SPACE_ID }, toolkitCatalog()) ?? undefined
-        : connection.federated ? toolSelection : undefined
-      const options = { ...start, toolSelection: selected }
+      if (toolkit) throw new Rejection('workspace-toolkits-retired')
+      const options = { ...start, toolSelection: connection.federated ? toolSelection : undefined }
       const node = target({ nodeId, spaceId }, connection)
       if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
-      const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...start, toolSelection: selected })
+      const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options })
       return federation.saveConversation(node.id, spaceId, remote)
     },
     'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId }, connection) => {
@@ -1001,10 +780,8 @@ export function createRpcHandlers(
     'conversations.search': ({ query }) => conversations.search(query),
     'conversations.changes': ({ id }) => conversations.changes(id),
     'conversations.diff': async ({ deliveryMatterId, ...input }, connection) => {
-      const matter = deliveryMatter(deliveryMatterId, input.id, connection)
-      const result = await routed('conversations.diff', input, connection, () => conversations.diff(input.id, input.project, input.file))
-      if (matter && result.diff) v2().deliveries.capturePatch(matter.spaceId, matter.id, input.id, input.project, input.file, result.diff)
-      return result
+      if (deliveryMatterId) throw new Rejection('delivery-ledger-retired')
+      return routed('conversations.diff', input, connection, () => conversations.diff(input.id, input.project, input.file))
     },
     'conversations.checkpoints': ({ id }) => conversations.checkpoints(id),
     'conversations.diffCheckpoint': ({ id, fromRef, toRef }) => conversations.diffCheckpoint(id, fromRef, toRef),
@@ -1034,7 +811,7 @@ export function createRpcHandlers(
     },
     'terminals.open': async ({ cwd, colorPrompt, nodeId, spaceId }, connection) => {
       const node = target({ nodeId, spaceId }, connection)
-      if (spaceId && workflowServices) workflowServices.catalog.requireSpace(spaceId)
+      if (spaceId) topology?.spaces.requireSpace(spaceId)
       const owner = spaceId ?? DEFAULT_SPACE_ID
       terminalOpens.set(owner, (terminalOpens.get(owner) ?? 0) + 1)
       try {

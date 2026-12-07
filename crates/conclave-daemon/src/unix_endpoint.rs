@@ -76,7 +76,12 @@ impl Endpoint {
 
     pub fn accept(&self) -> io::Result<UnixStream> {
         let (stream, _) = self.listener.accept()?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        // macOS inherits O_NONBLOCK from the listener; the per-client reader expects blocking IO.
+        stream
+            .set_nonblocking(false)
+            .and_then(|()| stream.set_write_timeout(Some(Duration::from_secs(5))))
+            // A startup probe may disconnect before we configure its accepted socket.
+            .map_err(|error| io::Error::new(io::ErrorKind::ConnectionAborted, error))?;
         Ok(stream)
     }
 }

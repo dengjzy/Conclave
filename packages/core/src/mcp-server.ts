@@ -2,13 +2,10 @@ import readline from 'node:readline'
 import { stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { isPreviewImage, PREVIEW_EXTENSIONS, RpcError, SHOW_PREVIEW_TOOL, spaceIdOf, type Conversation, type PeerBinding, type RpcConnection } from '@conclave/protocol'
+import { isPreviewImage, PREVIEW_EXTENSIONS, RpcError, SHOW_PREVIEW_TOOL, type Conversation, type RpcConnection } from '@conclave/protocol'
 import { withMcpCore } from './mcp-core-connection'
-import { peerToolsOverCore } from './mcp-peer-tools'
 import { HISTORY_ARGUMENTS, HISTORY_TOOL_SPECS, historyToolsOverCore, type HistoryTools } from './mcp-history-tools'
 import { TERMINAL_ARGUMENTS, TERMINAL_TOOL_SPECS, terminalToolsOverCore, type TerminalTools } from './mcp-terminal-tools'
-import { workbenchViewToolsOverCore } from './mcp-workbench-view-tools'
-import { workbenchViewPermission } from './workbench-view-permissions'
 
 export type ToolOutcome = {
   text: string
@@ -17,7 +14,7 @@ export type ToolOutcome = {
 }
 
 // A tools-only MCP server over stdio, giving an agent Conclave's own tools: showing a file it wrote in
-// the chat, terminals of its own in the app's panel, and, unless the user turned it off, reading their
+// the chat, terminals of its own in the app's panel, and, if the user enabled it, reading their
 // history in Conclave.
 // Messages are newline-delimited JSON-RPC 2.0; stdout is the channel, so logs go to stderr.
 
@@ -55,8 +52,6 @@ const PREVIEW_TOOL = {
 } as const
 
 export type McpTools = {
-  peer?: ReturnType<typeof peerToolsOverCore>
-  workbenchViews?: ReturnType<typeof workbenchViewToolsOverCore>
   planOnly?: boolean
   initialized?: () => Promise<void>
   // The client has its tools: an agent that loads the server alongside its session (OpenCode) can
@@ -66,7 +61,7 @@ export type McpTools = {
   preview: (path: string) => Promise<void>
   // Terminals of the conversation's own in the app's panel.
   terminal?: TerminalTools
-  // The user's conversations and tasks, read-only; there unless turned off.
+  // The user's conversations, read-only and opt-in.
   history?: HistoryTools
 }
 
@@ -97,7 +92,7 @@ const describe = (error: unknown) => error instanceof RpcError && error.reason
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, terminal, history, peer, workbenchViews, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, terminal, history, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: PREVIEW_TOOL,
@@ -115,24 +110,6 @@ function toolTable({ preview, terminal, history, peer, workbenchViews, planOnly 
       }
     }
   ]
-  const viewTools = (workbenchViews ?? []).filter(tool => !planOnly || tool.readOnly)
-  for (const tool of [...(peer ?? []), ...viewTools]) {
-    const spec = {
-      name: tool.name, description: tool.description, inputSchema: z.toJSONSchema(tool.input, { io: 'input' }),
-      ...('readOnly' in tool ? { annotations: { readOnlyHint: tool.readOnly } } : {})
-    }
-    entries.push({
-      spec,
-      run: async (raw) => {
-        try {
-          tool.input.parse(raw)
-          return textResult(JSON.stringify(await tool.call(raw)))
-        } catch (error) {
-          return textResult(describe(error), true)
-        }
-      }
-    })
-  }
   if (terminal) {
     for (const { kind, ...spec } of TERMINAL_TOOL_SPECS) {
       if (planOnly && !spec.annotations.readOnlyHint) continue
@@ -230,29 +207,18 @@ export function conversationToolLimits(conversation: Pick<Conversation, 'workspa
 // A server started for a conversation has the terminal tools, acting for that conversation alone;
 // one without has the preview tool alone. `history` adds the tools that read the user's history.
 // Each call connects anew, so a core restart between calls is harmless.
-export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, listed?: () => Promise<void>, peer?: PeerBinding): Promise<void> {
+export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, listed?: () => Promise<void>): Promise<void> {
   const withCore = <T>(work: (rpc: RpcConnection) => Promise<T>) => withMcpCore(home, work)
   const scope = conversationId ? await withCore(async (rpc) => {
     const conversation = await rpc.call('conversations.get', { id: conversationId })
     const automated = Boolean(conversation.taskId || conversation.parentConversationId || conversation.discussionId || conversation.squadRunId || conversation.routineId)
-    return {
-      ...conversationToolLimits(conversation),
-      automated,
-      spaceId: spaceIdOf(conversation),
-      workbenchPermission: workbenchViewPermission(conversation)
-    }
+    return { ...conversationToolLimits(conversation), automated }
   }) : null
-  const boundPeer = peer && peer.conversationId === conversationId &&
-    await withCore(rpc => rpc.call('peer.list', peer)).then(() => true, () => false)
   const handle = createMcpHandler({
     planOnly: planOnly || scope?.readOnly,
     initialized,
     ...(listed ? { listed } : {}),
     preview: checkPreviewFile,
-    ...(boundPeer && peer ? { peer: peerToolsOverCore(withCore, peer) } : {}),
-    ...(conversationId && scope && scope.workbenchPermission !== 'none' ? {
-      workbenchViews: workbenchViewToolsOverCore(withCore, { conversationId, spaceId: scope.spaceId }, !planOnly && scope.workbenchPermission === 'write')
-    } : {}),
     ...(conversationId ? {
       terminal: terminalToolsOverCore(withCore, conversationId)
     } : {}),

@@ -169,7 +169,6 @@ type RpcServerOptions = {
   port: number
   token: string
   handlers: RpcHandlers
-  webhook?: (id: string, request: IncomingMessage, response: ServerResponse) => Promise<void>
 }
 
 export function createRpcServer(options: RpcServerOptions) {
@@ -218,12 +217,6 @@ export function createRpcServer(options: RpcServerOptions) {
       await handleLineEntryRequest(req, res, token, handlers['lines.create'])
       return
     }
-    const webhook = /^\/api\/intake\/([a-f0-9-]{36})$/.exec(pathname)
-    if (webhook && options.webhook) {
-      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }).end(); return }
-      await options.webhook(webhook[1]!, req, res).catch(() => res.writeHead(500).end())
-      return
-    }
     if (pathname === '/health') {
       const ok = bearerMatches(req, token)
       res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -262,6 +255,10 @@ export function createRpcServer(options: RpcServerOptions) {
       return
     }
 
+    if (pathname.startsWith('/api/')) {
+      res.writeHead(404).end()
+      return
+    }
     if (pathname === '/' || pathname === '/conclave' || pathname === '/conclave/') {
       if (hasValidTokenInUrl || isLoopback) {
         res.setHeader('Set-Cookie', `conclave_token=${token}; Path=/; SameSite=Lax`)

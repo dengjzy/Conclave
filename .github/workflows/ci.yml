@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  workflow-journeys:
-    name: ${{ matrix.backend == 'rust' && 'Workflow recovery and browser journeys' || 'Workflow recovery and browser journeys (TypeScript)' }}
+  line-journeys:
+    name: ${{ matrix.backend == 'rust' && 'Line bridge and browser journeys' || 'Line bridge and browser journeys (TypeScript)' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -46,12 +46,8 @@ jobs:
           node ./bin/conclave.mjs zero-gcc "$archive" 2>&1 | tee "$RUNNER_TEMP/zero-gcc.log"
       - name: Verify federation over real Core and Daemon processes
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs "$RUNNER_TEMP/federation-rpc-evidence"
-      - name: Recover an accepted worker job and streaming chat across a core restart
-        run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-reconnect.mjs "$RUNNER_TEMP/reconnect-evidence"
-      - name: Deliver peer artifacts through agent MCP processes
-        run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-peer.mjs "$RUNNER_TEMP/peer-evidence"
-      - name: Check Servo argument filters from a read-only workflow agent
-        run: node --import tsx .agents/skills/verify-conclave/scripts/workflow-servo.mjs "$RUNNER_TEMP/servo-evidence"
+      - name: Round-trip real Bridge intake and a persisted exit receipt
+        run: node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs "$RUNNER_TEMP/bridge-evidence"
       - name: Install Playwright Chromium
         run: |
           sudo apt-get update
@@ -71,11 +67,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: workflow-evidence-${{ matrix.backend }}
+          name: line-evidence-${{ matrix.backend }}
           path: |
-            ${{ runner.temp }}/reconnect-evidence/reconnect.json
-            ${{ runner.temp }}/peer-evidence/peer-run.json
-            ${{ runner.temp }}/servo-evidence/servo-results.json
+            ${{ runner.temp }}/bridge-evidence/bridge-result.json
             ${{ runner.temp }}/lines-evidence/doctor.json
             ${{ runner.temp }}/lines-evidence/result.json
             ${{ runner.temp }}/lines-evidence/browser-errors.json

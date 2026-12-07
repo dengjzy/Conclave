@@ -63,7 +63,7 @@ describe('new conversation from current settings', () => {
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: configuration }))
     await opening
     const state = useCore.getState()
-    expect(state).toMatchObject({ conversationDraft: true, selectedConversationId: null, selectedMatterId: null, conversationDraftProjects: { paths: configuration.projectPaths }, conversationDraftFrom: { title: source.title, configuration } })
+    expect(state).toMatchObject({ conversationDraft: true, selectedConversationId: null,  conversationDraftProjects: { paths: configuration.projectPaths }, conversationDraftFrom: { title: source.title, configuration } })
     expect(state.conversations).toEqual({ [source.id]: source })
     expect(composerDraft(null).text).toBe('ordinary draft')
     expect(composerDraft(source.id).images).toHaveLength(1)

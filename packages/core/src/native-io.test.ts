@@ -1,11 +1,11 @@
-import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveNativeBinary } from '@conclave/protocol/node'
 import { expect, it, vi } from 'vitest'
 import { findFilesIn } from './agent-transcripts'
 import { hashNativeFile, scanNativeFiles } from './native-io'
-import { snapshot } from './node-transport'
+import { createHash } from 'node:crypto'
 
 function expectsNativeIo(): boolean {
   return Boolean(resolveNativeBinary('conclave-io'))
@@ -40,17 +40,17 @@ it('discovers the same transcript paths and metadata with the sidecar and TypeSc
   }
 })
 
-it('verifies installed artifact snapshots and rejects a corrupted file at the same digest', async () => {
+it('hashes Line artifacts and detects changed bytes', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'conclave-native-hash-'))
   try {
     const bytes = Buffer.from('abc')
     const digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
-    const file = await snapshot(root, bytes, digest)
-    if (expectsNativeIo()) expect(await hashNativeFile(file)).toBe(digest)
-    expect(await snapshot(root, bytes, digest)).toBe(file)
-    await chmod(file, 0o600)
+    const file = path.join(root, 'line.md')
+    await writeFile(file, bytes)
+    const hash = async () => await hashNativeFile(file) ?? createHash('sha256').update(await import('node:fs/promises').then(fs => fs.readFile(file))).digest('hex')
+    expect(await hash()).toBe(digest)
     await writeFile(file, 'wrong contents')
-    await expect(snapshot(root, bytes, digest)).rejects.toThrow('artifact-digest-mismatch')
+    expect(await hash()).not.toBe(digest)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

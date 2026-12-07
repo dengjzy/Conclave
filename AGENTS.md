@@ -1,10 +1,10 @@
 # Conclave
 
-Matter and workflow manager for multi-agent work. See docs/ARCHITECTURE.md for the architecture diagram and implementation details.
+Line workbench for multi-agent work. See docs/ARCHITECTURE.md for the architecture diagram and implementation details.
 
 ## Process boundaries
 
-- **daemon** owns every agent process and PTY. **core** owns workflows, git and persistence, and serves the built Web client over HTTP. **web** is a browser client only, and so is core's MCP server (`mcp-main.ts`), a process of its own that agents start.
+- **daemon** owns every agent process and PTY. **core** owns Lines, node routing, git and persistence, and serves the built Web client over HTTP. **web** is a browser client only, and so is core's MCP server (`mcp-main.ts`), a process of its own that agents start.
 - **web** uses React, Vite, xterm.js and CodeMirror. It calls core over WebSocket; task logic, git and PTY ownership stay out of the client. Closing a browser tab must not stop an agent.
 - The Rust daemon is preferred when its binary is available. The TypeScript daemon is the source fallback, and only it loads `node-pty`. Core may invoke the Rust IO sidecar for filesystem scans and hashing. Core and web must stay free of Electron imports.
 - Conclave does not host or proxy an embedded browser. Running the Web client does not create embedded browser tabs; agents use their own native browser capabilities or user-configured MCP servers directly.
@@ -14,7 +14,7 @@ Matter and workflow manager for multi-agent work. See docs/ARCHITECTURE.md for t
 - `packages/protocol` is the single source of truth. Define a new RPC method or notification there as a zod schema, then implement it in `core/src/rpc-handlers.ts`.
 - Clients and core can be on different versions. Adding an optional field is safe. A breaking change bumps `PROTOCOL_VERSION`, or `DAEMON_PROTOCOL_VERSION` for the daemon wire.
 - Index `rpcSchemas` / `daemonSchemas` with a generic method name. Indexing the raw `rpcMethods` widens to a union of every schema.
-- Run and step transitions live in core. Web submits commands through the typed protocol and renders the resulting state.
+- Agent and Line state transitions live in core. Web submits commands through the typed protocol and renders the resulting state.
 - What an agent is and can do lives in its descriptor (`protocol/src/agents`) and adapter (`core/src/agents`); code elsewhere asks those, never `agent === '<id>'`. See docs/ARCHITECTURE.md, 新增 Agent.
 
 ## Safety

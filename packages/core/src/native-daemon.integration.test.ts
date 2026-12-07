@@ -204,7 +204,7 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
     const socketPath = conclavePaths(home).daemonSocket
     const env = { TMPDIR: os.tmpdir() }
     // A listener exited without accepting a connection or unlinking the socket.
-      execFileSync('python3', ['-c', 'import socket, sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen()', socketPath])
+    execFileSync('python3', ['-c', 'import socket, sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen()', socketPath])
     try {
       const daemon = await startDaemon(backend, { home, env })
       try {
@@ -212,12 +212,22 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
         expect(path.dirname(socketPath)).toBe(os.tmpdir())
         expect(fresh.mode & 0o777).toBe(0o600)
         expect((await stat(home)).mode & 0o777).toBe(0o700)
-        const reuse = launchDaemon(backend, home, env, ['--reuse-existing'])
-        await expect(reuse.ended).resolves.toBe(0)
-        expect(reuse.output()).toContain('reusing existing daemon')
-        const duplicate = launchDaemon(backend, home, env)
-        await expect(duplicate.ended).resolves.not.toBe(0)
-        expect(duplicate.output()).toContain('already serving')
+        expect((await daemon.client.request('info', {})).pid).toBe(daemon.child.pid)
+        const probe = async (args: string[]) => {
+          const attempt = launchDaemon(backend, home, env, args)
+          try {
+            await expect.poll(() => attempt.child.exitCode, { timeout: 5000, interval: 25 })
+              .not.toBeNull()
+            return { code: await attempt.ended, output: attempt.output() }
+          } finally {
+            attempt.child.kill('SIGTERM')
+            await attempt.ended
+          }
+        }
+        expect(await probe(['--reuse-existing'])).toMatchObject({ code: 0, output: expect.stringContaining('reusing existing daemon') })
+        const duplicate = await probe([])
+        expect(duplicate.code).not.toBe(0)
+        expect(duplicate.output).toContain('already serving')
         expect((await daemon.client.request('info', {})).pid).toBe(daemon.child.pid)
       } finally { await daemon.close() }
     } finally {
@@ -226,30 +236,46 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
     }
   }, 20_000)
 
-  it.runIf(unix)('leaves a blocked socket alone and its queued connection intact', async () => {
+  it.runIf(unix)('never replaces a queued listener on an inconclusive or successful probe', async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), 'conclave-daemon-blocked-'))
     const socketPath = conclavePaths(home).daemonSocket
-    const source = `import socket, sys, time
-s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(0)
+    // Darwin reports ECONNREFUSED for a full queue. Leave room there to exercise reuse of a
+    // live listener with pending connections; Linux exercises the ambiguous EAGAIN path.
+    const saturated = process.platform === 'linux'
+    const source = `import socket, sys
+s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(int(sys.argv[3]))
 clients=[]
-for _ in range(256):
+for _ in range(int(sys.argv[2])):
   c=socket.socket(socket.AF_UNIX); c.setblocking(False)
   try: c.connect(sys.argv[1]); clients.append(c)
   except BlockingIOError: break
-print('blocked', flush=True)
-time.sleep(30)
+clients[0].sendall(b'queued')
+print('ready', flush=True)
+sys.stdin.readline()
+peer,_=s.accept()
+print(peer.recv(6).decode(), flush=True)
 `
-    const stub = spawn('python3', ['-u', '-c', source, socketPath], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const stub = spawn('python3', ['-u', '-c', source, socketPath, saturated ? '256' : '1', saturated ? '1' : '16'], { stdio: ['pipe', 'pipe', 'inherit'] })
+    const stopped = once(stub, 'close')
     try {
-      const [ready] = await once(stub.stdout, 'data')
-      expect(String(ready)).toContain('blocked')
+      const [ready] = await Promise.race([once(stub.stdout, 'data'), stopped])
+      expect(String(ready)).toContain('ready')
       const original = (await stat(socketPath)).ino
       const daemon = launchDaemon(backend, home, undefined, ['--reuse-existing'])
-      await expect(daemon.ended).resolves.not.toBe(0)
-      expect(daemon.output()).toContain('refusing to replace')
-      expect((await stat(socketPath)).ino).toBe(original)
+      try {
+        const exit = await Promise.race([daemon.ended, new Promise((_, reject) => setTimeout(() => reject(new Error('Daemon did not exit after probing the fixture')), 6000).unref())])
+        if (saturated) expect(exit).not.toBe(0)
+        else expect(exit).toBe(0)
+        expect(daemon.output()).toContain(saturated ? 'refusing to replace' : 'reusing existing daemon')
+        expect((await stat(socketPath)).ino).toBe(original)
+        const reading = once(stub.stdout, 'data')
+        stub.stdin.end('accept\n')
+        const [queued] = await reading
+        expect(String(queued)).toContain('queued')
+      } finally { daemon.child.kill('SIGTERM'); await daemon.ended }
     } finally {
       stub.kill('SIGTERM')
+      await stopped
       await rm(home, { recursive: true, force: true })
     }
   }, 15_000)

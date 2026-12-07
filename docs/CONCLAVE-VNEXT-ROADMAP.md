@@ -37,9 +37,11 @@ Every phase must keep `pnpm check` (`lint:arch` + `typecheck` + `test`) green an
 - Upgrade `session-imports` into lightweight read-only external session following (`Follow, Not Copy`) with `heldElsewhere` safety.
 - Add generic Entry (`POST /api/lines`) and Exit (`~/.conclave/exits.json` + `line.completed` webhook) endpoints.
 
-### Phase 4: Safe Extraction of Heavy Workbench Modules to `conclave-bridge`
+### Phase 4: Safe Extraction of Heavy Workbench Modules to `conclave-bridge` (Wave 4B)
 Following `AGENTS.md`'s *Removing a feature* checklist strictly (keeping SQLite schemas readable and handling wire compatibility cleanly):
 - Extract `intake-sources` / `AssemblyHub` and `delivery-ledger` into the standalone `conclave-bridge` repo.
 - Remove `SavedWorkbenchView`, `LaunchRecipe`, `mcp-workbench-view-tools`, `WorkspaceToolkits`, `WorkspaceStoryboard`, and heavy 9-pane `WorkspaceCanvas`.
 - Retire `RunEngine` / `PeerBus` / `NodeMesh` exclusive-lease machinery in favor of `CoreNodeFederation` + free Agent-to-Agent CLI + optional file-based playbooks.
 - Update `CORE_FEATURES`, Feature Map, `self:smoke`, and tests together.
+
+Wave 4B keeps v19 retirement responses and historical SQLite migrations. Core runs only the lightweight node and space registries for topology; `conclave-bridge/` owns external intake and receipts. The [Line bridge](../.agents/skills/verify-conclave/features/15-line-bridge.md) and [Line workbench](../.agents/skills/verify-conclave/features/16-line-workbench.md) journeys verify the replacement paths.

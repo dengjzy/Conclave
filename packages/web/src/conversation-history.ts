@@ -39,7 +39,7 @@ export function toggleLineFilter(current: LineFilter, next: LineFilter): LineFil
 }
 
 export function lineNodeLabel(nodeId: string, nodes: readonly Pick<Node, 'id' | 'label'>[]): string {
-  return nodeId === 'local' ? t('WorkflowSettings.transportLocal') : nodes.find(node => node.id === nodeId)?.label ?? nodeId
+  return nodeId === 'local' ? t('Nodes.transportLocal') : nodes.find(node => node.id === nodeId)?.label ?? nodeId
 }
 
 export const historyKey = (entry: ConversationHistoryEntry): string => `${entry.kind}:${entry.value.id}`

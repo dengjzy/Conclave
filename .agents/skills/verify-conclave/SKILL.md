@@ -50,7 +50,7 @@ Run the [Line workbench journey](features/16-line-workbench.md) with local Playw
 /path/to/playwright-python .agents/skills/verify-conclave/scripts/line-workbench-web.py --out /tmp/conclave-lines-evidence
 ```
 
-A new profile opens Lines in the default space. The older `workspace-shell.py`, `workflow-web.py`, `saved-workbench-web.py` and `wave-w3.py` drivers describe the pre-Wave 3B browser shell. Use the workflow wire drivers for retained Core behavior.
+A new profile opens Lines in the default space. Use Quick Search to switch spaces.
 
 ## Core federation
 

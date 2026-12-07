@@ -1,93 +1,37 @@
-import { createServer } from 'node:http'
-import { DatabaseSync } from 'node:sqlite'
+import { CoreDatabase } from './core-database'
 import { expect, it } from 'vitest'
-import { migrateCoreDatabase } from './core-database'
-import { IntakeSources } from './intake-sources'
-import { intakeEvents } from './intake-feed'
-import { WorkflowCatalog } from './workflow-catalog'
+import { retiredError, retiredWireFixture, scope, scopedRef } from '../test/retired-wire-fixture'
 
-it('upgrades a populated v76 database atomically and preserves existing records when reopening', () => {
-  const db = new DatabaseSync(':memory:')
-  try {
-    migrateCoreDatabase(db, 76)
-    const spaces = db.prepare('SELECT * FROM workbench_spaces_v2').all()
-    expect(spaces.length).toBeGreaterThan(0)
-    const views = db.prepare('SELECT * FROM saved_workbench_views').all()
-    migrateCoreDatabase(db)
-    migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(78)
-    expect(db.prepare('SELECT * FROM workbench_spaces_v2').all()).toEqual(spaces)
-    expect(db.prepare('SELECT * FROM saved_workbench_views').all()).toEqual(views)
-    expect(db.prepare('SELECT name FROM sqlite_schema').all().map(r => r.name)).toEqual(expect.arrayContaining([
-      'workspace_panes', 'external_app_outputs', 'toolkit_bundles', 'delivery_records', 'intake_sources']))
-  } finally { db.close() }
+const core = retiredWireFixture()
+
+it('intake.list', async () => {
+  expect(await core.call('intake.list', scope, 'intake_sources')).toEqual(retiredError('assembly-hub-retired'))
 })
 
-it('polls an issue list once across concurrent checks and reuses its HTTP cursor after restart', async () => {
-  const db = new DatabaseSync(':memory:')
-  const seen: Array<string | undefined> = []
-  const server = createServer((req, res) => {
-    seen.push(req.headers['if-none-match'])
-    if (req.headers['if-none-match'] === '"batch1"') res.writeHead(304).end()
-    else res.writeHead(200, { etag: '"batch1"' }).end(JSON.stringify([{ id: 18, title: 'Night export', metadata: { correlationId: 'same-write' } }]))
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const addr = server.address()
-  if (!addr || typeof addr === 'string') throw new Error('Expected loopback address')
-  const events: unknown[] = []
-  try {
-    migrateCoreDatabase(db)
-    const catalog = new WorkflowCatalog(db)
-    const intake = new IntakeSources(catalog, event => events.push(event))
-    const source = intake.save({ spaceId: 'default', name: 'Studio feed', kind: 'github', url: 'http://127.0.0.1:' + addr.port,
-      intervalMinutes: 10, enabled: true, triggerId: null })
-    await Promise.all([intake.check('default', source.id), intake.check('default', source.id)])
-    const reopened = new IntakeSources(catalog, event => events.push(event))
-    expect((await reopened.check('default', source.id)).cursor).toBe('etag:"batch1"')
-    expect(seen).toEqual([undefined, '"batch1"'])
-    expect(events).toEqual([expect.objectContaining({ title: 'Night export', correlationId: 'same-write', spaceId: 'default' })])
-    expect(() => intake.remove('other', source.id)).toThrow('source-not-found')
-    expect(() => intake.save({ ...source, revision: 0 })).toThrow('revision-conflict')
-  } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); db.close() }
+it('does not enroll a new poller', async () => {
+  expect(await core.call('intake.save', { ...scope, name: 'Legacy feed', kind: 'rss', url: 'https://example.test/feed', intervalMinutes: 30, enabled: true }, 'intake_sources')).toEqual(retiredError('assembly-hub-retired'))
 })
 
-it('reads Atom and RSS without resolving external entities', () => {
-  expect(intakeEvents('rss', '<feed><entry><id>42</id><title>Review &amp; ship</title><summary><![CDATA[Output]]></summary></entry></feed>'))
-    .toEqual([{ eventId: '42', title: 'Review & ship', body: 'Output', correlationId: undefined }])
-  expect(intakeEvents('rss', '<rss><channel><item><link>urn:1</link><title>Update</title></item></channel></rss>')[0]?.eventId).toBe('urn:1')
-  expect(() => intakeEvents('rss', '<!DOCTYPE feed><feed/>')).toThrow('DTD')
+it('does not check a legacy source', async () => {
+  expect(await core.call('intake.check', scopedRef, 'intake_sources')).toEqual(retiredError('assembly-hub-retired'))
 })
 
-it.each(['disabled', 'revised', 'rotated'] as const)('rechecks a %s webhook before accepting a received body', async change => {
-  const db = new DatabaseSync(':memory:')
-  migrateCoreDatabase(db)
-  const events: string[] = []
-  const intake = new IntakeSources(new WorkflowCatalog(db), event => events.push(event.eventId))
-  const source = intake.save({ spaceId: 'default', name: 'Review link', kind: 'webhook', url: null,
-    intervalMinutes: 5, enabled: true, triggerId: null })
-  const auth = intake.webhookKey(source.spaceId, source.id)
-  const server = createServer((req, res) => {
-    req.once('data', () => {
-      if (change === 'rotated') intake.webhookKey(source.spaceId, source.id)
-      else intake.save({ ...source, enabled: change !== 'disabled', name: 'Reconfigured' })
-    })
-    void intake.receive(source.id, req, res)
-  })
+it('does not erase legacy configuration', async () => {
+  expect(await core.call('intake.remove', scopedRef, 'intake_sources')).toEqual(retiredError('assembly-hub-retired'))
+})
+
+it('does not issue a legacy credential', async () => {
+  expect(await core.call('intake.webhookKey', scopedRef, 'intake_sources')).toEqual(retiredError('assembly-hub-retired'))
+})
+
+it('reopens an old polling source with its revision and cursor unchanged', async () => {
+  const config = JSON.stringify({ name: 'Incoming feed', enabled: true, kind: 'rss', url: 'https://example.test/feed', intervalMinutes: 30 })
+  core.db.prepare('INSERT INTO intake_sources (id,space_id,config,revision,cursor,checked_at) VALUES (?,?,?,?,?,?)')
+    .run(scopedRef.id, scope.spaceId, config, 2, 'cursor-before-upgrade', 10)
+  expect(await core.call('intake.check', scopedRef, 'intake_sources')).toEqual(retiredError('assembly-hub-retired'))
+  const reopened = new CoreDatabase(core.file)
   try {
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Expected loopback HTTP address')
-    const response = await fetch('http://127.0.0.1:' + address.port, {
-      method: 'POST', body: JSON.stringify({ eventId: 'review', title: 'Review output' }),
-      headers: { Authorization: 'Bearer ' + auth.key }
-    })
-    expect(response.status).toBe(change === 'rotated' ? 401 : 409)
-    expect(events).toEqual([])
-    expect(intake.list(source.spaceId)[0]?.cursor).toBeNull()
-    await response.body?.cancel()
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>(resolve => server.close(() => resolve()))
-    db.close()
-  }
+    expect(reopened.database().prepare('SELECT config, revision, cursor, checked_at FROM intake_sources WHERE id=?').get(scopedRef.id))
+      .toEqual({ config, revision: 2, cursor: 'cursor-before-upgrade', checked_at: 10 })
+  } finally { reopened.close() }
 })

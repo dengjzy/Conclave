@@ -16,7 +16,7 @@ import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention', 'line-bridge']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'remote-node-workspace', 'session-retention', 'line-bridge']
 const START_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 
@@ -128,8 +128,6 @@ async function writeFakeClaudeShim(scratchDir) {
   const shimPath = path.join(binDir, 'claude')
   const script = `#!/usr/bin/env node
 import readline from 'node:readline'
-import { existsSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
 
 if (process.argv.includes('--version')) {
   console.log('2.1.282 (Claude Code)')
@@ -171,34 +169,6 @@ rl.on('line', (line) => {
   }
   if (frame.type === 'user') {
     const text = 'Fake Claude sandbox response.'
-    if (JSON.stringify(frame.message).includes('verify-workflow-reconnect')) {
-      const marker = flag => path.join(process.env.CONCLAVE_HOME, 'chat-reconnect-' + flag)
-      const stream = event => emit({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null })
-      const until = (flag, ready) => {
-        const timer = setInterval(() => {
-          if (!existsSync(marker(flag))) return
-          clearInterval(timer)
-          ready()
-        }, 25)
-      }
-      stream({ type: 'message_start', message: { id: 'reconnect' } })
-      stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
-      until('before', () => {
-        stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'before/' } })
-        until('gap', () => {
-          stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'gap/' } })
-          writeFileSync(marker('buffered'), '')
-          until('after', () => {
-            stream({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'after' } })
-            setTimeout(() => {
-              emit({ type: 'assistant', message: { id: 'reconnect', role: 'assistant', content: [{ type: 'text', text: 'before/gap/after' }] } })
-              emit({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, session_id: sessionId })
-            }, 80)
-          })
-        })
-      })
-      return
-    }
     emit({
       type: 'assistant',
       uuid: 'fake-msg-' + Date.now(),

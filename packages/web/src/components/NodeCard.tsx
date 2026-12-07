@@ -2,25 +2,7 @@ import { useState } from 'react'
 import type { Node } from '@conclave/protocol'
 import { perform, refreshSpace, useActiveSpace, useCore } from '../core-store'
 import { t } from '../i18n'
-import { nodeCapacity, nodeTransportText, saveDefaultNode } from '../workspace-nodes'
-
-export function NodeCardSummary({ node }: { node: Node }) {
-  const held = useCore(s => s.nodeOccupancy[node.id] ?? 0)
-  const { space } = useActiveSpace()
-  return (
-    <div className="node-card-summary">
-      <div className="node-card-state">
-        <span className="node-dot" data-status={node.status} data-held={held > 0} />
-        {t(`Matter.node${node.status}`)}
-        {held > 0 && <span className="node-badge">{t('Nodes.inUse')}</span>}
-        {space.defaultNodeId === node.id && <span className="node-badge node-default">{t('Nodes.currentDefault')}</span>}
-        {node.transport.kind === 'core' && <span className="node-badge">{t(node.hasCredential ? 'Nodes.credentialReady' : 'Nodes.credentialMissing')}</span>}
-      </div>
-      <div className="node-description">{nodeTransportText(node)}</div>
-      <div className="node-description">{nodeCapacity(node, held)}{node.supportsAgentHost && ' · ' + t('Matter.hostAgent')}</div>
-    </div>
-  )
-}
+import { saveDefaultNode } from '../workspace-nodes'
 
 export function NodeCardActions({ node, onProbe }: { node: Node; onProbe?: () => void }) {
   const { space } = useActiveSpace()
@@ -33,7 +15,7 @@ export function NodeCardActions({ node, onProbe }: { node: Node; onProbe?: () =>
     try {
       const tested = await perform(rpc => rpc.call('nodes.testConnection', { id: node.id }))
       if (tested) {
-        setResult(t('Nodes.testResult', { status: t(`Matter.node${tested.status}`) }))
+        setResult(t('Nodes.testResult', { status: t(`Nodes.status.${tested.status}`) }))
         onProbe?.()
         await refreshSpace()
       }

@@ -1,7 +1,4 @@
-import { MatterInput, WorkflowDefinition } from '@conclave/protocol'
-import { WorkflowCatalog } from './workflow-catalog'
-import { RunEngine } from './run-engine'
-import { NodeMesh } from './node-mesh'
+import { syncLineIndex } from './line-index'
 import { mkdirSync, mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -103,27 +100,22 @@ describe('Provider Wire Replay', () => {
     tasks.close()
   })
 
-  it('attaches a recorded Pi turn to its matter and preserves the report after a restart', async () => {
+  it('regenerates Line Markdown from recorded Pi messages after reopening SQLite', async () => {
     const { root, tasks, convStore, projects, conversations } = makeHarness('pi-rpc-turn.jsonl')
+    const repo = path.join(root, 'workspace')
+    mkdirSync(repo)
     try {
-      const db = tasks.database()
-      const catalog = new WorkflowCatalog(db)
-      const matter = catalog.saveMatter(MatterInput.parse({ spaceId: 'default', title: 'Read file', stage: 'new' }))
-      catalog.saveWorkflow(WorkflowDefinition.parse({ id: 'report', name: 'Report',
-        steps: [{ key: 'read', kind: 'agent', title: 'Read', agent: { agent: 'pi' }, outputs: [{ name: 'answer', kind: 'report' }] }] }))
-      const engine = new RunEngine(db, new NodeMesh(db, root), conversations, root)
-      const run = engine.start({ spaceId: 'default', matterId: matter.id, workflowId: 'report', requestId: 'replay' })
-      await vi.waitFor(async () => {
-        await engine.tick()
-        expect(catalog.runs({ spaceId: 'default', matterId: matter.id })[0]?.status).toBe('succeeded')
-      }, { timeout: 5000 })
-      const reopened = new CoreDatabase(path.join(root, 'conclave.db'))
+      const line = await conversations.create('pi', [repo], false)
+      const ask = 'Read hello.txt and reply with its exact contents plus PI_WIRE_OK.'
+      await conversations.send(line.id, ask)
+      await vi.waitFor(() => expect(conversations.messages(line.id).some(m => m.role === 'assistant' && m.complete)).toBe(true))
+      const reopened = new ConversationStore(path.join(root, 'conclave.db'))
       try {
-        const history = new WorkflowCatalog(reopened.database())
-        const [artifact] = history.artifacts({ spaceId: 'default', matterId: matter.id, runId: run.id })
-        expect(artifact?.kind).toBe('report')
-        expect(artifact?.stepRunId).toBe(history.steps(run.id)[0]?.id)
-        expect(readFileSync(artifact!.uriOrPath, 'utf8')).toContain('PI_WIRE_OK')
+        const persisted = reopened.get(line.id)
+        expect(persisted?.agent).toBe('pi')
+        const index = await syncLineIndex(persisted!, reopened.messages(line.id))
+        expect(readFileSync(index.indexPath, 'utf8')).toContain(ask)
+        expect(readFileSync(path.join(index.worksDir, 'work-1.md'), 'utf8')).toContain('PI_WIRE_OK')
       } finally { reopened.close() }
     } finally { projects.close(); convStore.close(); tasks.close() }
   })

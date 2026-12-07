@@ -1,46 +1,42 @@
-import { seedSpace, space, chat, matter, node, resource, wire, id } from '../test/workbench-fixture'
+import { seedSpace, space, chat, node, wire, id } from '../test/workbench-fixture'
 import { expect, it } from 'vitest'
-import { useCore, selectMatter, selectConversation, setSection, openWorkspaceDrawer, closeWorkspaceDrawer, setSettingsOpen, openConversationDraft, closeConversationDraft, openNewConversationDraft, conversationDraftVisible, filesContext, filesScope, showFilesPanel, showInspectorFile, showConversationChanges, showConversationPlan, openWorkbenchDialog, closeWorkbenchDialog, setSchedulesOpen, setNewMatterOpen, switchSpace, openBeside, closeSplitPane, toggleSplit, openUsageCard, installAgentCli } from './core-store'
+import {
+  activeSpaceSnapshot, activateWorkTab, closeConversationDraft, closeSplitPane, closeWorkTab, completeConversationDraft,
+  conversationDraftVisible, filesContext, filesScope, installAgentCli, openBeside, openConversationDraft,
+  openNewConversationDraft, openUsageCard, resumeTerminalTab, selectConversation, setSchedulesOpen, setSection,
+  setSettingsOpen, showConversationChanges, showConversationPlan, showFilesPanel, showInspectorFile, showNodeDetails,
+  showProjectSessions, switchSpace, toggleSplit, useCore
+} from './core-store'
 import { usePreferences } from './preferences'
-import { activateWorkTab, closeWorkTab, completeConversationDraft, openMatterWorkspace, resumeTerminalTab } from './core-store'
 import { conversationSurface } from './components/chat-surface'
-import { LaunchRecipe } from '@conclave/protocol'
 import { WorkspaceTabs } from './workspace-tabs'
 
 const state = useCore.getState
 const prefs = usePreferences.getState
 
-it("opens on Lines", () => {
-  expect(state().section).toBe('conversations')
-  expect(state().selectedMatterId).toBeNull()
-  expect(state().newMatterOpen).toBe(false)
+it('opens on Lines', () => {
+  expect(state()).toMatchObject({ section: 'conversations', selectedConversationId: null, conversationDraft: false })
 })
 
-it("opens the selected matter from its row", () => {
+it('selects a Line by its stable ID', () => {
   seedSpace()
-  selectMatter(matter.id)
-  expect(state().selectedMatterId).toBe(matter.id)
-  expect(state().selectedConversationId).toBeNull()
-  expect(state().conversationDraft).toBe(false)
+  selectConversation(chat.id)
+  expect(state()).toMatchObject({ selectedConversationId: chat.id, conversationDraft: false })
+  expect(prefs().workspaceTabs[space.id]?.active).toBe(`conversation:${chat.id}`)
 })
 
-it("returns to the board without losing the catalog", () => {
+it('closes the active Line tab without deleting its record', () => {
   seedSpace()
-  selectMatter(matter.id)
-  selectMatter(null)
-  expect(state().selectedMatterId).toBeNull()
-  expect(state().section).toBe('matters')
-  expect(state().matters).toEqual([matter])
+  selectConversation(chat.id)
+  closeWorkTab(`conversation:${chat.id}`)
+  expect(state()).toMatchObject({ section: 'conversations', selectedConversationId: null, conversations: { [chat.id]: chat } })
 })
 
-it("clears the matter and unread marker on opening a conversation", () => {
+it('clears the Line unread marker on opening its conversation', () => {
   seedSpace()
-  selectMatter(matter.id)
   useCore.setState({ unseen: { [chat.id]: true } })
   selectConversation(chat.id)
-  expect(state().unseen).toEqual({})
-  expect(state().selectedConversationId).toBe(chat.id)
-  expect(state().selectedMatterId).toBeNull()
+  expect(state()).toMatchObject({ selectedConversationId: chat.id, unseen: {} })
 })
 
 it("ignores a conversation selected from another space", () => {
@@ -59,30 +55,17 @@ it("opens an empty draft without leaving a conversation row", () => {
   expect(Object.keys(state().conversations)).toEqual([chat.id])
 })
 
-it('opens a matter directly into an unstarted draft with a persisted recipe', () => {
+it('restores draft target and project without any legacy RPCs', () => {
   seedSpace()
-  const client = wire()
-  const recipe = LaunchRecipe.parse({ id: 'edit', spaceId: space.id, revision: 3, name: 'Editing', preferredLayout: 'tiled', defaultAgent: 'claude' })
-  const mounted = { ...matter, resourceIds: [resource.id] }
-  useCore.setState({ matters: [mounted] })
-  openMatterWorkspace(mounted, recipe)
+  const { sent } = wire()
+  openConversationDraft(['/worktree'], null, node.id, 'pi', 'provider')
   const key = state().conversationDraftKey
-  expect(state().conversationDraftMatter).toEqual({ id: matter.id, recipe })
-  expect(state().conversationDraftProjects).toEqual({ paths: [resource.uriOrPath] })
-  expect(state().conversationDraftTarget).toEqual({ nodeId: 'local', agent: 'claude' })
-  const saved = WorkspaceTabs.parse(prefs().workspaceTabs[space.id])
-  expect(saved.tabs).toMatchObject([{ kind: 'draft', id: key, matter: { id: matter.id, recipe } }])
-  expect(client.sent).toEqual([])
-  setSection('matters')
-  openMatterWorkspace(mounted, { ...recipe, revision: 4, defaultAgent: 'codex' })
-  expect(state().conversationDraftKey).toBe(key)
-  expect(state().conversationDraftMatter?.recipe?.revision).toBe(3)
-  completeConversationDraft(key, chat)
-  setSection('matters')
-  openMatterWorkspace(mounted)
-  expect(state().selectedConversationId).toBe(chat.id)
-  expect(prefs().workspaceTabs[space.id]?.tabs).toMatchObject([{ kind: 'conversation', id: chat.id, matterId: matter.id }])
-  useCore.setState({ rpc: null })
+  const [saved] = WorkspaceTabs.parse(prefs().workspaceTabs[space.id]).tabs
+  expect(saved).toEqual({ kind: 'draft', id: key, paths: ['/worktree'], from: null, target: { nodeId: node.id, agent: 'pi', provider: 'provider' } })
+  setSection('map')
+  activateWorkTab(saved!)
+  expect(state().conversationDraftTarget).toEqual({ nodeId: node.id, agent: 'pi', provider: 'provider' })
+  expect(sent).toEqual([])
 })
 
 it("preserves a visible draft until explicitly replaced", () => {
@@ -124,7 +107,7 @@ it("hides drafts while settings are in front", () => {
 
 it("closes a free draft back to Lines, not a retired page", () => {
   seedSpace()
-  setSection('delivery')
+  setSection('map')
   openConversationDraft()
   closeConversationDraft()
   expect(state().section).toBe('conversations')
@@ -139,48 +122,40 @@ it("opens schedules as a settings section", () => {
   expect(state().section).toBe('conversations')
 })
 
-it("returns from settings to an open matter", () => {
+it('returns from settings to the same Line', () => {
   seedSpace()
-  selectMatter(matter.id)
+  selectConversation(chat.id)
   setSettingsOpen(true, 'usage')
   setSettingsOpen(false)
-  expect(state().selectedMatterId).toBe(matter.id)
-  expect(state().settingsOpen).toBe(false)
-  expect(state().settingsSection).toBeNull()
+  expect(state()).toMatchObject({ selectedConversationId: chat.id, settingsOpen: false, settingsSection: null })
 })
 
-it("opens a space edit form for the chosen identifier", () => {
+it('opens the chosen node details in the active space', () => {
   seedSpace()
-  openWorkbenchDialog(space.id)
-  expect(state().workbenchDialogOpen).toBe(true)
-  expect(state().editingSpaceId).toBe(space.id)
-  expect(state().error).toBeNull()
+  showNodeDetails(node.id)
+  expect(state()).toMatchObject({ section: 'nodes', selectedNodeId: node.id, projectSessionNodeId: null })
+  expect(activeSpaceSnapshot().space).toEqual(space)
 })
 
-it("resets the edit target when adding another space", () => {
+it('routes imported project sessions to the chosen node', () => {
   seedSpace()
-  openWorkbenchDialog(space.id)
-  openWorkbenchDialog(null)
-  expect(state().workbenchDialogOpen).toBe(true)
-  expect(state().editingSpaceId).toBeNull()
+  showProjectSessions(node.id)
+  expect(state()).toMatchObject({ section: 'nodes', selectedNodeId: node.id, projectSessionNodeId: node.id })
 })
 
-it("dismisses a space form without mutating the catalog", () => {
+it('clears the imported session target when opening node details', () => {
   seedSpace()
-  openWorkbenchDialog(space.id)
-  closeWorkbenchDialog()
-  expect(state().workbenchDialogOpen).toBe(false)
-  expect(state().editingSpaceId).toBeNull()
-  expect(state().spaces).toEqual([space])
+  showProjectSessions(node.id)
+  showNodeDetails('local')
+  expect(state()).toMatchObject({ section: 'nodes', selectedNodeId: 'local', projectSessionNodeId: null, spaces: [space] })
 })
 
-it("closes a new matter form after selecting its saved row", () => {
+it('activates the new Line when its draft is saved', () => {
   seedSpace()
-  setNewMatterOpen(true)
-  selectMatter(matter.id)
-  expect(state().newMatterOpen).toBe(false)
-  expect(state().selectedMatterId).toBe(matter.id)
-  expect(state().matters).toEqual([matter])
+  openConversationDraft(['/repo'])
+  completeConversationDraft(state().conversationDraftKey, chat)
+  expect(state()).toMatchObject({ selectedConversationId: chat.id, conversationDraft: false })
+  expect(prefs().workspaceTabs[space.id]?.active).toBe(`conversation:${chat.id}`)
 })
 
 it("follows the selected conversation projects in Files", () => {
@@ -191,27 +166,24 @@ it("follows the selected conversation projects in Files", () => {
   expect(filesScope(state())?.conversationId).toBe(chat.id)
 })
 
-it("opens local directories attached to matters in Files", () => {
+it('does not invent a project scope while viewing the Branch Map', () => {
   seedSpace()
-  useCore.setState({ matters: [{ ...matter, resourceIds: [resource.id] }] })
-  selectMatter(matter.id)
-  expect(filesContext(state()).key).toBe('matter:' + matter.id)
-  expect(filesScope(state())?.roots).toEqual(['/repo'])
-  expect(filesScope(state())?.conversationId).toBeNull()
+  selectConversation(chat.id)
+  setSection('map')
+  expect(filesContext(state())).toEqual({ key: 'map', scope: null })
 })
 
-it("keeps a remote resource path out of the local file picker", () => {
+it('keeps a remote Line path out of the local file picker', () => {
   seedSpace()
-  useCore.setState({ resources: [{ ...resource, nodeId: node.id }], matters: [{ ...matter, resourceIds: [resource.id] }] })
-  selectMatter(matter.id)
+  useCore.setState({ conversations: { [chat.id]: { ...chat, nodeId: node.id } } })
+  selectConversation(chat.id)
   expect(filesContext(state()).scope).toBeNull()
-  expect(state().resources[0]?.nodeId).toBe(node.id)
-  expect(state().selectedMatterId).toBe(matter.id)
+  expect(state().selectedConversationId).toBe(chat.id)
 })
 
-it("keeps an explicitly chosen folder scoped to the selected matter", () => {
+it("keeps an explicitly chosen folder scoped to the selected Line", () => {
   seedSpace()
-  selectMatter(matter.id)
+  selectConversation(chat.id)
   showFilesPanel({ conversationId: null, roots: ['/tmp/example'] })
   expect(filesScope(state())?.roots).toEqual(['/tmp/example'])
   expect(state().filesPanelOpen).toBe(true)
@@ -254,20 +226,16 @@ it("remembers the selected usage account agent", () => {
   expect(state().conversationDraft).toBe(false)
 })
 
-it("clears stale titles, leases and drafts while switching", () => {
+it('clears nodes and draft targets while switching spaces', () => {
   seedSpace()
-  openConversationDraft(['/secret'])
+  openConversationDraft(['/secret'], null, node.id)
   switchSpace('other')
-  expect(state().matters).toEqual([])
-  expect(state().leases).toEqual([])
-  expect(state().nodes).toEqual([])
-  expect(state().conversationDraftProjects).toBeNull()
+  expect(state()).toMatchObject({ nodes: [], conversationDraftProjects: null, conversationDraftTarget: null })
   expect(prefs().activeSpaceId).toBe('other')
 })
 
 it("saves split partners by space when leaving and returning", () => {
   seedSpace()
-  setSection('matters')
   useCore.setState({ conversations: { [chat.id]: chat, [id(20)]: { ...chat, id: id(20) } } })
   selectConversation(chat.id)
   openBeside(id(20))
@@ -292,7 +260,7 @@ it('keeps an independent work tab list per space and never closes a terminal fro
   expect(state().section).toBe('conversations')
   useCore.setState({ rpc: null })
 
-  selectMatter(matter.id)
+  selectConversation(chat.id)
   openConversationDraft(['/first'])
   const first = prefs().workspaceTabs[space.id]?.tabs.find(tab => tab.kind === 'draft')
   openConversationDraft(['/second'])
@@ -359,24 +327,19 @@ it('restores a local split when the most recently active conversation belongs to
 
 it('clears old selections when a synchronized browser preference changes spaces', () => {
   seedSpace()
-  selectMatter(matter.id)
+  selectConversation(chat.id)
   showFilesPanel({ conversationId: null, roots: ['/private'] })
   usePreferences.setState({ activeSpaceId: 'another' })
-  expect(state().selectedMatterId).toBeNull()
-  expect(state().filesFolders).toBeNull()
-  expect(state().runs).toEqual([])
-  expect(state().triggers).toEqual([])
-  expect(state().resources).toEqual([])
+  expect(state()).toMatchObject({ selectedConversationId: null, filesFolders: null, nodes: [] })
 })
 
 it('opens a space conversation from the nodes hub and keeps the focused conversation on a second click', () => {
   seedSpace()
   const other = { ...chat, id: id(79), spaceId: 'other', updatedAt: chat.updatedAt + 1 }
   useCore.setState({ conversations: { [chat.id]: chat, [other.id]: other } })
-  selectMatter(matter.id)
+  selectConversation(chat.id)
   setSection('nodes')
   expect(filesContext(state())).toEqual({ key: 'nodes', scope: null })
-  expect(state().selectedMatterId).toBeNull()
   setSection('conversations')
   expect(state().selectedConversationId).toBe(chat.id)
   openConversationDraft(['/sample'])
@@ -386,22 +349,19 @@ it('opens a space conversation from the nodes hub and keeps the focused conversa
   expect(conversationDraftVisible(state())).toBe(true)
 })
 
-it('resets the workspace configuration target when switching spaces', () => {
+it('does not carry node detail selection across spaces', () => {
   seedSpace()
-  openWorkspaceDrawer('resources')
-  expect(state()).toMatchObject({ workspaceDrawerOpen: true, workspaceDrawerSection: 'resources', editingSpaceId: space.id })
-  closeWorkspaceDrawer()
-  expect(state().workspaceDrawerOpen).toBe(false)
-  openWorkspaceDrawer('fields')
+  showNodeDetails(node.id)
+  expect(state().selectedNodeId).toBe(node.id)
   switchSpace('private')
-  expect(state()).toMatchObject({ workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', editingSpaceId: null })
+  expect(state()).toMatchObject({ selectedNodeId: null, projectSessionNodeId: null, section: 'conversations' })
 })
 
 it('routes a node deep link to Nodes without replacing the active Line', () => {
   seedSpace()
   selectConversation(chat.id)
   setSettingsOpen(true, 'nodes')
-  expect(state()).toMatchObject({ section: 'nodes', settingsOpen: false, workspaceDrawerOpen: false, selectedConversationId: chat.id })
+  expect(state()).toMatchObject({ section: 'nodes', settingsOpen: false, selectedConversationId: chat.id })
   setSettingsOpen(true, 'agents')
   expect(state()).toMatchObject({ settingsOpen: true, settingsSection: 'agents' })
   setSettingsOpen(false)

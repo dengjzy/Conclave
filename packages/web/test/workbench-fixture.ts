@@ -48,10 +48,10 @@ export const artifact = Artifact.parse({ id: id(7), spaceId: space.id, matterId:
 export const message = PeerMessage.parse({ id: id(8), runId: run.id, spaceId: space.id, fromStepRunId: step.id, toStepRunId: id(9), fromPeer: 'worker', toPeer: 'reviewer', hopNumber: 1, idempotencyKey: 'review', requestFingerprint: 'abcd', body: 'Review ready', status: 'queued', createdAt: 3 })
 export const chat = Conversation.parse({ id: id(10), spaceId: space.id, title: 'Side chat', titleLocked: true, agent: 'claude', workspacePath: '/repo', projectPaths: ['/repo'], managedWorkspace: false, sessionId: 'session', createdAt: 1, updatedAt: 1 })
 
-export function wire() {
+export function wire(features: string[] = []) {
   const sent: Array<{ id: number; method: string; params: Record<string, unknown> }> = []
   const client = createRpcClient(frame => sent.push(JSON.parse(frame)))
-  const rpc: RpcConnection = { ...client, features: ['workflow-runs-v2'], close: () => {}, closed: new Promise(() => {}) }
+  const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
   const respond = (method: string, result: unknown) => {
     const frame = sent.findLast(frame => frame.method === method)
     if (!frame) throw new Error('Missing call to ' + method)
@@ -63,7 +63,7 @@ export function wire() {
 
 export function seedSpace() {
   usePreferences.setState({ activeSpaceId: space.id })
-  useCore.setState({ spaces: [space], matters: [matter], nodes: [node], leases: [lease], workflows: [workflow], runs: [run], resources: [resource], triggers: [trigger], conversations: { [chat.id]: chat } })
+  useCore.setState({ spaces: [space], nodes: [node], conversations: { [chat.id]: chat } })
 }
 
 export function render<P extends object>(component: ComponentType<P>, props: P) {

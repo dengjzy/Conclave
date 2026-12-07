@@ -1,93 +1,47 @@
-import { WorkflowDefinition } from '@conclave/protocol'
-import { render, seedSpace, space, trigger, resource, workflow, wire } from '../../test/workbench-fixture'
 import { expect, it } from 'vitest'
+import { node, render, seedSpace } from '../../test/workbench-fixture'
+import { Node } from '@conclave/protocol'
+import { NodesHubView } from './NodesHubView'
 import { useCore } from '../core-store'
-import { WorkflowSettings } from './WorkflowSettings'
 
-const view = () => render(WorkflowSettings, {})
-
-it("shows both persisted workflow and trigger records", () => {
+it('offers direct terminals for a local host', () => {
   seedSpace()
-  const html = view()
-  expect(html).toContain("Release workflow")
-  expect(html).toContain("Ship")
-  expect(html).toContain("Sign off")
-  expect(html).toContain("manual")
-  expect(html).toContain("workflow-list")
-  expect(html).toContain("trigger-list")
+  useCore.setState({ nodes: [{ ...node, id: 'local' }] })
+  expect(render(NodesHubView, {})).toMatch(/data-testid="node-open-terminal"/)
 })
 
-it("labels a disabled trigger with its current workflow", () => {
+it('shows connection testing on the nodes page', () => {
   seedSpace()
-  useCore.setState({ triggers: [{ ...trigger, enabled: false }] })
-  const html = view()
-  expect(html).toContain("Disabled")
-  expect(html).toContain("Ship")
-  expect(html).toContain("Release workflow")
-  expect(html).toContain("manual")
+  expect(render(NodesHubView, {})).toContain('Test connection')
 })
 
-it("isolates empty catalogs and leaves both creation paths available", () => {
+it('does not offer a terminal for an HTTP worker', () => {
   seedSpace()
-  useCore.setState({ triggers: [], workflows: [] })
-  const html = view()
-  expect(html).toContain("workflow-new")
-  expect(html).toContain("trigger-new")
-  expect(html).not.toContain("Sign off")
-  expect(html).not.toContain("Ship")
-  expect(html).not.toContain("Release workflow")
+  useCore.setState({ nodes: [Node.parse({ ...node, transport: { kind: 'http', url: 'http://localhost:9876' } })] })
+  expect(render(NodesHubView, {})).not.toContain('data-testid="node-open-terminal"')
 })
 
-it("displays watcher trigger source without exposing credentials", () => {
+it('labels a node backup without a trigger control', () => {
   seedSpace()
-  useCore.setState({ triggers: [{ ...trigger, source: { kind: 'watcher', resourceId: resource.id } }] })
-  const html = view()
-  expect(html).toContain("watcher")
-  expect(html).toContain("Ship")
-  expect(html).toContain("Release workflow")
-  expect(html).toContain("Sign off")
-  expect(html).not.toContain("manual")
+  useCore.setState({ nodes: [{ ...node, label: 'Backup desk' }] })
+  const html = render(NodesHubView, {})
+  expect(html).toContain('Backup desk')
+  expect(html).not.toContain('Trigger')
 })
 
-it("displays Peer Bus status in workflow summaries", () => {
+it('does not offer an offline node’s shell', () => {
   seedSpace()
-  useCore.setState({
-    workflows: [WorkflowDefinition.parse({ ...workflow, id: 'wf-peer', name: 'Peer team', spaceId: space.id, peerPolicy: { enabled: true, maxHops: 8 } })]
-  })
-  const html = view()
-  expect(html).toContain("Peer team")
-  expect(html).toContain("Peer Bus")
+  useCore.setState({ nodes: [{ ...node, status: 'offline' }] })
+  expect(render(NodesHubView, {})).toContain('Offline')
 })
 
-it('opens the drawer on the saved visual editor and keeps advanced JSON collapsed', () => {
+it('provides a node-scoped session view', () => {
   seedSpace()
-  const { rpc } = wire()
-  useCore.setState({
-    rpc: { ...rpc, features: [...rpc.features, 'workflow-completion-stage'] },
-    workflows: [{ ...workflow, onSuccessStage: 'review' }]
-  })
-  const html = render(WorkflowSettings, { drawer: true })
-  expect(html).toContain('data-testid="workflow-gate-prompt" value="Approve release?"')
-  expect(html).toContain('<details class="workflow-advanced" data-testid="workflow-json">')
-  expect(html).toContain('data-testid="workflow-success-stage"')
-  expect(html).toContain('<option value="review" selected="">Review</option>')
-  expect(render(WorkflowSettings, {})).not.toContain('data-testid="workflow-form"')
+  expect(render(NodesHubView, {})).toContain('active-sessions-tab')
 })
 
-it('exposes scoped lane hosts and preserves the saved Peer Bus timeout', () => {
+it('does not show an opted-in private node in another space', () => {
   seedSpace()
-  useCore.setState({
-    workflows: [WorkflowDefinition.parse({
-      ...workflow, peerPolicy: { enabled: true, maxHops: 6, maxWallClockMs: 15000 },
-      steps: [{ kind: 'parallel', key: 'team', title: 'Team', lanes: [
-        { key: 'dev', title: 'Develop', agent: { hostNodeId: 'lab-node' } },
-        { key: 'reviewer', title: 'Review', agent: {} }
-      ] }]
-    })]
-  })
-  const html = render(WorkflowSettings, { drawer: true })
-  expect(html.match(/data-testid="workflow-lane-key"/g)).toHaveLength(2)
-  expect(html.match(/data-testid="workflow-agent-node"/g)).toHaveLength(2)
-  expect(html).toContain('15000')
-  expect(html).not.toContain('data-testid="workflow-success-stage"')
+  useCore.setState({ nodes: [{ ...node, allowedSpaces: ['private'] }] })
+  expect(render(NodesHubView, {})).not.toContain('data-node-id="lab-node"')
 })

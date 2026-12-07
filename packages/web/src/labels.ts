@@ -102,7 +102,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'conversation-not-found': t('labels.conversationNotFound'),
   'conversation-running': t('labels.thisConversationSAgentIsStartingTryAgain'),
   'agent-capacity': t('labels.agentConcurrencyLimitReachedWaitForOtherConversations'),
-  'matter-revision-conflict': t('Matter.revisionConflict'),
+  'matter-revision-conflict': t('labels.legacyMatterRevisionConflict'),
   'conversation-same-agent': t('labels.chooseAnotherAgentForHandoff'),
   'invalid-workspace': t('labels.projectMustBeAnExistingAbsoluteDirectory'),
   'too-many-projects': t('labels.upTo10ProjectsPerConversation'),

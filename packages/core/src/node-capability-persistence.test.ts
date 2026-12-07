@@ -48,7 +48,6 @@ it.each(['unknown', 'online', 'offline', 'degraded'] as const)(
         expect(initial.capabilities[0]?.idempotentByCallerRunId).toBe(false)
         expect(initial.capabilities[0]?.timeoutMs).toBe(600000)
         const edited = registry.save({ ...initial, label: 'Renamed rig' })
-        expect(registry.leases(edited.id)).toEqual([])
         return edited
       },
       (catalog, saved) => new NodeRegistry(catalog.db).get(saved.id)

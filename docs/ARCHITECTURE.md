@@ -25,7 +25,7 @@
 ┌────────────────▼───────────────────────────┐
 │  core    纯 Node 服务，不依赖 Electron       │
 │   ├─ CoreDatabase / ConversationStore  持久化 │
-│   ├─ WorkflowCatalog / RunEngine / NodeMesh │
+│   ├─ SpaceStore / NodeRegistry / Federation │
 │   ├─ ConversationService  会话与移交       │
 │   ├─ ChatHost  聊天界面的 agent 协议与记录    │
 │   └─ RpcServer     推送 changed 等          │
@@ -42,7 +42,7 @@
 
 | 包 | 职责 |
 |---|---|
-| `packages/protocol` | v19 RPC、事件、工作流与会话的 Zod 契约、客户端，另有 daemon v3 的 Node 子入口。 |
+| `packages/protocol` | v19 RPC、事件与会话的 Zod 契约（含退役方法的兼容 schema）、客户端，另有 daemon v3 的 Node 子入口。 |
 | `packages/core` | SQLite 迁移、空间目录、工作流调度、Gate、租约与产物，管理 Git、会话、预约、用量及 MCP。 |
 | `packages/daemon` | 进程宿主，独立进程：Agent 跑在 stdio 管道上，终端面板的 shell 跑在 PTY 里；缓存最近输出，供重新连接时回放 |
 | `packages/web` | Vite、React、CodeMirror 和 xterm.js。通过 WebSocket 渲染空间看板、事项执行记录和会话，保留工具抽屉与设置。 |
@@ -70,49 +70,17 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 插件先解压到临时目录再改名到位。Windows 的杀毒软件可能暂时占用刚写入的文件，`patient-rename.ts` 对 EPERM、EACCES、EBUSY 最多重试 10 秒；其他平台直接报告失败。
 
-## 2. 空间、事项与工作流
+## 2. Line、空间与节点
 
-客户端与 core 使用协议 19，daemon 使用协议 3。空间配置经 `workbenchesV2.*` 保存。切换空间按空间 ID 加载事项、资源、工作流和节点，自由会话沿用 `conversations.space_id`。第 75 版迁移为历史用户终端记录补齐默认空间，新终端保留创建时的空间。会话终端沿用所属会话，安装和登录等全局工具终端可保留全局作用域。终端与 Agent 持续由 daemon 托管。
+Web 默认进入 **Lines**；Branch Map 显示主线和 Off-main，Nodes 用于配对、检查和浏览项目会话。Quick Search 可切换空间。侧栏、未发送草稿、已选 Line 和分屏随空间隔离；终端仍由 daemon 持有，刷新不结束进程。
 
-### 全局导航与标签页
+`workbenchesV2.*` 保留为轻量空间配置接口。`SpaceStore` 读取已有 `workbench_spaces_v2`，保留默认节点、目录、Agent、账号、模型及 MCP 偏好，但不构建工作流或初始化视图。`NodeRegistry` 与 `CoreNodeFederation` 独立提供节点注册、`nodes.testConnection` 和远程路由。`nodes.inspect` 同时检查 Core、daemon、PTY、Agent CLI 和模型路线。
 
-56px 顶栏提供总览、收件与事项、节点与会话、交付。窄屏在抽屉中显示全局导航。顶栏「新建」菜单提供「新建事项」和「新会话」。用 `⌘K` 可打开会话历史、搜索标签页、事项、会话、节点和当前项目文件，也可预填新事项。40px 标签栏保留上次使用的全局页以及打开的事项、会话草稿、会话和终端。「新会话」直接打开会话草稿。浏览器按空间保存标签页顺序、选中项和已有分屏，重新加载数据后从实际记录恢复。
+### v19 兼容与历史数据库
 
-会话或终端记录的 `nodeId` 指定运行 Agent 或终端的机器，默认是本机。标签页显示远端节点名称。本机与远端的标签页文字相同时，也显示本机名称以便区分。悬停可查看运行节点。关闭标签页只更新浏览器布局。下次打开终端标签页时通过 `sessions.attach` 重接原 PTY。终端工具面板提供单独的结束操作。正文区下方的「快捷工具」提供打开终端、节点、文件、端口、排程、防休眠、额度和全局设置的入口。
+保存视图、启动预设、重型窗格与房间、工具包、交付台账、Assembly Hub、工作流和 Peer Bus 已退役。`system.hello` 不再声明其功能。协议仍为 v19：旧请求用原 schema 验证，然后返回相应的 `*-retired` 拒绝。旧 `/api/intake/:id` 已删除；Core 不再运行工作流调度、触发器、Peer Outbox 或平台 intake 轮询。Conclave 自带 MCP 只提供 `show_preview`、`terminal_*` 以及显式开启的只读 `history_*`，不影响用户配置的 MCP。
 
-节点页按选中节点显示 `nodes.inspect` 的节点运行检查，包括 Core、daemon、PTY、Agent CLI 和模型路线，同时显示当前空间的活动会话和运行队列。项目会话页按节点和工作目录显示外部索引，支持导入、同步和只读预览。顶栏节点菜单经 `workbenchesV2.save` 保存默认执行节点。`nodes.testConnection` 测试连接并保存状态。运行队列订阅 `runs.changed` 并显示 Gate 与租约操作。
-
-声明 `workspace-activity` 的 Core 提供 `workspace.activity` 和 `workspace.delivery`。总览从本机 daemon 与已配对 Core 汇总活会话数，跨节点汇总只请求计数，明细和产物按空间返回。交付从现有 Artifact、Run worktree 和会话 Git 起点读回真实产物、提交及来源。
-
-### 窗格、工具与交付（旧 Web 入口）
-
-Wave 3B 隐藏旧 Web 导航；以下服务与兼容协议仍由 Core 提供。
-
-SQLite 77 通过事务追加 W3 表，协议保持 19。能力由 Core 的 `system.hello` 按实际服务广播。
-
-- `workspace-panes` 按空间与标签页保存分屏树、比例、焦点、详情栏以及单窗格或多窗格布局。布局写入检查修订号。发给成员的消息按节点和会话寻址并持久化，离线消息保留待发送状态。标签页重用草稿输入框和 daemon 的终端会话。分镜时间码跟随事项媒体，通过事项修订号保护编辑。Core 从检查终端和结构化工具结果读取测试状态，再交给 Git 提交流程。
-- `workspace-toolkits` 管理工具包、标签页已启用的工具及各节点的外部应用。标签页继承工作台及启动预设的推荐设置，也可单独调整。Core 在资源目录边界内扫描并按 SHA-256 检测版本，保存节点、资源、相对路径、所属事项和标签页。外部应用由系统浏览器或协议处理程序打开。已配对 Core 检查远端服务并扫描目录。
-- `delivery-ledger` 将交付目标、选定材料和账号保存到独立交付记录。记录从草稿进入预览，确认后发送。回执记录 URL、提交或平台 ID。Webhook 携带幂等键与交付关联 ID，接收端以幂等键去重。不确定的交付结果待人工核实。文件归档限定在配置的资源目录。手动发布可通过登记链接完成。
-- `assembly-hub` 的设置页包含「数据来源」「目录与视图」「交付与发布」「工具与应用」「节点、账号与用量」五个分类。`#settings/<section>` 和 `#assembly/<section>` 可直接打开对应的设置页。GitHub/GitLab Issue API、RSS/Atom 轮询记录间隔、游标、上次检查和失败原因。Webhook 仅从 `POST /api/intake/<id>` 接收，使用每个连接独立的 Bearer 密钥。请求 JSON 包含 `eventId`、`title`，可附 `body` 和 `correlationId`。轮询和推送均会按交付关联 ID 过滤事件，再去重并判断是否触发工作流。
-- `session-retention` 提供本机外部日志预览和清理。Core 在具备文件型日志目录的适配器上筛选，按保留期选取最多 100 份，排除已导入、Core 管理、Git 工作目录内、符号链接和多硬链文件。提交清理时复核清单摘要、文件身份并反馈实际删除字节。
-
-### 声明式工作台视图
-
-`workbench-saved-views` 声明 `savedViews.*` 和 `launchRecipes.*`。SQLite 76 为 `SavedWorkbenchView` 与 `LaunchRecipe` 建立独立表。新空间按模板获得默认视图，已有空间升级时补齐。Matter 的标签、媒体引用和渠道排期通过可选字段兼容旧记录，渠道计划各有独立的 ID 与状态。
-
-Core 先按空间读取数据，再校验查询和布局引用，执行过滤、排序及计数。事项、来源与交付共用字段绑定和渲染契约。频道发布计划按事项聚合成封面卡，排期按每条计划投影。总览使用 `savedViews.list` 的实时计数，收件与事项用 `savedViews.preview` 渲染编辑中的配置。Web 根据配置选择表格、看板、画廊、排期或分组列表。
-
-Web 和同空间的 Conclave MCP 工具共用 Core 写入路径，`expectedRevision` 检测并发编辑。成功写入时推送 `savedViews.changed`。点击「开始处理」会从选定视图读取启动预设和事项上下文，保存会话草稿并聚焦输入。首条消息提交后才创建会话并启动 Agent。切换、编辑、删除视图或更新预设时，现有标签页和 daemon 进程继续运行。
-
-`WorkflowCatalog` 持久化空间、Matter、Resource 和工作流定义。`runs.start` 按请求 ID 去重，保存不可变的工作流快照。RunEngine 调度 agent、parallel、exec 和 gate 步骤。每次尝试独立保存 StepRun、执行节点、租约、会话和具名输出。审批保存输入摘要，后续执行使用同一版本。Peer Bus 经 MCP 在步骤之间投递消息。前端收到 `runs.changed` 后按 Run 读取最新步骤与投递状态。
-
-顶栏的「设置」打开全局设置。相邻的「工作台设置」按钮和命令面板同名命令打开当前空间的 `WorkspaceDrawer`，工作台切换菜单、看板和节点菜单也可打开此抽屉。工作流与节点页可编辑并行分支的节点和 Agent、Peer Bus、Gate 与触发器。阶段与字段页和新建工作台向导共享表单。支持 `workbench-stage-semantics` 的 core 会保存阶段的可选 `semantic`（pending、running、review、done、custom）。支持 `workflow-completion-stage` 的 core 识别工作流的可选 `onSuccessStage`，运行成功后按执行快照将事项移入该阶段。旧工作流和旧空间的可选字段可以缺省。
-
-资源与数据库页管理本空间的目录、数据库 URI、节点、MCP 服务与只读规则。手动、定时与文件监听触发器使用同一运行引擎。底部快捷工具的齿轮、Ctrl+,、命令面板与抽屉的「全局设置」都可打开设置页。Agent、账号、模型商、MCP、Skills、插件、权限、并发、会话命令与导入、外观和调试都在全局配置。用量预测、社区重置公告和预约由用量与排程服务负责。
-
-### 从协议 18 升级
-
-先备份停机数据库，再用新版 core 与 Web 一起启动。SQLite 73 在同一事务中对账第 72 版后旧界面写入的空间、任务、任务会话与能力运行，之后把退役表改名为 `_legacy_*`。会话 ID、聊天、预约、用量、终端和 v2 历史继续沿用。旧客户端和直接使用旧任务、Flow、能力或工作台 RPC 的集成需切换至 `matters.*`、`runs.*`、`workflows.*`、`workbenchesV2.*`。旧任务及例程预约到期时记录退役原因。恢复到旧应用版本需要配套的升级前备份。
+历史 SQLite 表、索引及迁移原样保留。v73 继续将 v72 中旧界面的增量写入对账，再归档为 `_legacy_*`；v76–78 继续迁移视图、窗格、工具和交付表及 Line 元数据。不自动删除历史记录、释放历史租约或清理历史 worktree。备份停机数据库后再升级；旧版本若需恢复运行，应使用对应升级前备份。
 
 ## 3. Worktree 与 Git
 
@@ -153,11 +121,11 @@ Agent 的命令从不经过 shell，Windows 上也一样，而 npm、pnpm 装的
 ### Agent 并发
 
 
-设置 → 运行 可以限制同时运行的 Agent 进程总数（默认 20）和每款 Agent 的进程数（默认各 6）。自由会话和工作流的 Agent 步骤共用额度；等待你批准的 Agent 也占额度，终端面板和外部浏览器宿主不占。调低上限不会结束已运行的进程。手动启动超过上限时会提示等待或预约；预约保存在 core 中，额度满时留在等待队列，不消耗失败重试次数，有会话结束便再次尝试。正在运行的进程由 daemon 持有，core 重启后会重新接管并计入额度。
+设置 → 运行 可以限制同时运行的 Agent 进程总数（默认 20）和每款 Agent 的进程数（默认各 6）。自由会话共用额度；等待你批准的 Agent 也占额度，终端面板和外部浏览器宿主不占。调低上限不会结束已运行的进程。手动启动超过上限时会提示等待或预约；预约保存在 core 中，额度满时留在等待队列，不消耗失败重试次数，有会话结束便再次尝试。正在运行的进程由 daemon 持有，core 重启后会重新接管并计入额度。
 
 ### 页面与关闭
 
-关闭 Web 页面保留 daemon 中的 Agent 进程，重新连接后通过持久化会话与聊天增量恢复。侧栏显示当前空间的事项及会话，中栏显示看板、当前会话或事项；事项右栏显示产物与 Peer 记录，文件、Git、端口、终端可以独立打开。
+关闭 Web 页面保留 daemon 中的 Agent 进程，重新连接后通过持久化会话与聊天增量恢复。侧栏显示当前空间的 Lines，中栏显示当前对话或 Branch Map，文件、Git、端口和终端可以独立打开。
 
 ### 界面语言
 
@@ -279,6 +247,8 @@ Web 默认打开「工作线」，保留跨节点双栏、终端抽屉和检视�
 声明 `line-bridge` 的 Core 在会话检视器提供 `line.md` 和「入口/出口」。读取、复制和手动执行出口都是人的操作，不给 Agent 增加工具或提示。用户可显式开启 Agent 自由互通，或打开预填审查备注的移交草稿。
 
 ### Line 进出桥接
+
+独立进程 [`conclave-bridge/`](../conclave-bridge/README.md) 负责外部 intake、去重、发布及 SQLite 交付回执。Core 不解析平台特有的请求，也不内置发布逻辑，仅处理下述 Entry/Exit 契约。
 
 Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer 认证的 `POST /api/lines` 或 `lines.create` 导入工作区。`origin.externalId` 使同一 Core 已知的未归档 Line 可以去重。用过的工作区也可以在 `.conclave/inbox/` 放入 Markdown 文件，由所在节点登记。默认首条内容留在输入框，等待用户提交。指定 `autoStart` 时通过 `conversations.submit` 投递正文或原始文件路径。
 
@@ -508,7 +478,7 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 涉及 RPC 或跨进程数据的新功能先在 `packages/protocol` 定义 schema，再实现 core/daemon，最后由 Web 通过 RPC 接入。前端不得直接越过 core 操作服务端文件、Git 或 PTY；模型与推理选项以当前 Agent 的实时目录为准，不能拿上一阶段的旧状态覆盖。仅文档或局部展示修改不需要为此虚构协议变更。
 
-维护时可从 `ConversationService`、`ChatHost`、`RunEngine`、`NodeMesh`、`PeerBus` 和 `OutboxWorker` 跟踪会话、工作流及副作用。数据库变更使用增量迁移，保留旧记录可读性。进程恢复、权限、发送去重或 worktree 生命周期的修改应覆盖相应回归测试；UI 及构建改动还需构建检查。
+维护时可从 `ConversationService`、`ChatHost`、`CoreNodeFederation` 和 `NodeRegistry` 跟踪会话和节点。数据库变更使用增量迁移，保留旧记录可读性。进程恢复、权限、发送去重或 worktree 生命周期的修改应覆盖相应回归测试；UI 及构建改动还需构建检查。
 
 [CI](../.github/workflows/ci.yml) 在 PR 和 main 推送时运行这些检查，不发布应用或安装包。SDK 与外部来源插件的打包验证仍是独立能力，见 [插件开发指南](PLUGINS.md)。
 
@@ -518,10 +488,6 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 - **Windows**：有针对平台分支的单元测试，尚未做 Windows 实机验证，也没有 Windows CI；named pipe 没有设 ACL。
 
 ## 11. 节点与恢复
-
-节点传输、租约和不可变产物由 core 管理。HTTP Worker 把实例 ID、已接单 UUID 和关闭墓碑写入独立 SQLite 库。端点通过 `X-Conclave-Worker-Instance` 核对请求实例。启动方式为 `node --import tsx packages/core/src/mesh-worker-main.ts --node <node.json> --directory <worker-state>`，认证使用 `CONCLAVE_NODE_TOKEN`。工作流 Agent 的进程和 PTY 仍由 daemon 托管。启用 Peer Bus 后，MCP 工具绑定到具体 Run、StepRun、会话及 peerId。Outbox 按收件方串行投递，聊天日志中的 stage 和消息 ref 用于重连对账。
-
-SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon 通过固定的远端启动程序传入节点配置的工作目录和命令参数。在远端 Agent 中使用 Core MCP，需要远端能访问启动参数中的 MCP 文件、`core.json` 和其中的 RPC 地址。作为会话项目的路径需要在 Core 和宿主上均可见。Git 工作树由 core 在本机分配。使用本机 Agent 访问远程台架服务时，只需在节点上部署对应服务。按参数过滤只读工具的配置见[远程节点样板](../templates/nodes/servo-gui.json)。
 
 ### Core 联邦节点
 
@@ -537,7 +503,7 @@ SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon �
 
 Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解压自检、用户服务和配对命令见 [工作台与节点](WORKBENCH-NODES.md)。
 
-浏览器、Peer、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。
+浏览器、Bridge 进出、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。
 
 
 ### Rust 守护进程与 IO 辅助程序

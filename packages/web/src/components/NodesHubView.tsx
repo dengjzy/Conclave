@@ -1,19 +1,19 @@
 import { useState } from 'react'
 import { canReuseConversation, DEFAULT_SPACE_ID, type Node, type NodeInspection } from '@conclave/protocol'
 import {
-  activeSpaceSnapshot, openConversationDraft, openTerminal, selectConversation, showTerminal,
+  activeSpaceSnapshot, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, showTerminal,
   showNodeDetails, showProjectSessions, useActiveSpace, useCore, useModelProvidersSupported, useSessionImportSupported
 } from '../core-store'
 import { t } from '../i18n'
 import { detectedAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
-import { spaceNodes } from '../matter-board'
-import { nodeCapacity, nodeTransportText, useFederationSupported, useNodeInspection } from '../workspace-nodes'
-import { SpaceFormDialog } from './MatterBoard'
+import { nodeTransportText, spaceNodes, useFederationSupported, useNodeInspection } from '../workspace-nodes'
+import { SpaceFormDialog } from './SpaceFormDialog'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { NodeCardActions } from './NodeCard'
 import { ProjectSessions } from './ProjectSessions'
-import { NodeCatalog } from './WorkflowSettings'
+import { NodeEditor } from './NodeEditor'
+import { askConfirm } from '../confirm-dialog'
 import { AgentIcon, PlusIcon, TerminalIcon } from './icons'
 import './nodes-hub.css'
 
@@ -21,11 +21,11 @@ function nodeKind(node: Node) {
   if (node.transport.kind === 'core') return t(node.hasCredential ? 'Nodes.credentialReady' : 'Nodes.credentialMissing')
   if (node.transport.kind === 'ssh') return 'SSH'
   if (node.transport.kind === 'http') return 'HTTP'
-  return t(node.transport.kind === 'local' ? 'WorkflowSettings.transportLocal' : 'WorkflowSettings.transportCmd')
+  return t(node.transport.kind === 'local' ? 'Nodes.transportLocal' : 'Nodes.transportCmd')
 }
 
-function NodeDot({ node, held }: { node: Node; held?: boolean }) {
-  return <span className="node-dot" data-status={node.status} data-held={held} aria-hidden="true" />
+function NodeDot({ node }: { node: Node }) {
+  return <span className="node-dot" data-status={node.status} aria-hidden="true" />
 }
 
 function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspection }) {
@@ -41,7 +41,7 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
     <div className="node-inspection-grid" data-testid="node-inspection">
       <div className="node-check">
         <span>{t('Nodes.connection')}</span>
-        <strong><NodeDot node={node} />{t(`Matter.node${node.status}`)}</strong>
+        <strong><NodeDot node={node} />{t(`Nodes.status.${node.status}`)}</strong>
         <small>{nodeTransportText(node)}</small>
       </div>
       <div className="node-check">
@@ -162,13 +162,13 @@ function NodeDetail({ node, project, edit, erase, busy }: {
         <header>
           <h2>{t('Nodes.runtimeChecks')}</h2>
           {!runtimeExpanded && <p className="node-runtime-status">
-            <NodeDot node={node} />{t(`Matter.node${node.status}`)}
+            <NodeDot node={node} />{t(`Nodes.status.${node.status}`)}
             {inspection?.core && <> · {t(inspection.core.pty ? 'Nodes.runtimeReady' : 'Nodes.runtimeUnavailable', { runtime: 'PTY' })}</>}
           </p>}
           <div className="node-runtime-controls">
             {runtimeExpanded && <>
               <NodeCardActions node={node} onProbe={refresh} />
-              <button type="button" className="button ghost" data-testid="node-edit" disabled={busy} onClick={edit}>{t('WorkflowSettings.edit')}</button>
+              <button type="button" className="button ghost" data-testid="node-edit" disabled={busy} onClick={edit}>{t('Nodes.edit')}</button>
               {!local && <button type="button" className="button ghost" data-testid="node-delete" disabled={busy} onClick={erase}>{t('ConfirmDialog.delete')}</button>}
             </>}
             {project && <button type="button" className="link-button" aria-expanded={showRuntime}
@@ -194,25 +194,31 @@ export function NodesHubView() {
   const nodes = spaceNodes(useCore(s => s.nodes), space.id)
   const selectedNodeId = useCore(s => s.selectedNodeId)
   const project = useCore(s => s.projectSessionNodeId !== null)
-  const occupancy = useCore(s => s.nodeOccupancy)
   const selected = nodes.find(node => node.id === selectedNodeId) ?? nodes.find(node => node.id === space.defaultNodeId) ?? nodes[0]
   const select = (id: string) => project ? showProjectSessions(id) : showNodeDetails(id)
+  const [editor, setEditor] = useState<{ node?: Node }>()
+  const [busy, setBusy] = useState(false)
+  const closeEditor = () => setEditor(undefined)
+  const erase = async (node: Node) => {
+    if (!await askConfirm({ message: t('Nodes.deleteNamed', { name: node.label }), danger: true })) return
+    setBusy(true)
+    try {
+      if (await perform(rpc => rpc.call('nodes.delete', { id: node.id }))) await refreshSpace()
+    } finally { setBusy(false) }
+  }
   return (
     <section className="nodes-hub" data-testid="nodes-hub" aria-label={t('Shell.nodes')}>
-      <NodeCatalog nodes={nodes} onNodeCreated={id => { if (activeSpaceSnapshot().space.id === space.id) select(id) }}
-        renderCatalog={({ add, edit, erase, busy, editor, closeEditor }) => (
         <div className="node-master-detail">
           <section className="node-directory node-surface" aria-label={t('Nodes.directory')} data-testid="node-list">
             <h2>{t('Nodes.directory')}</h2>
             <div className="node-directory-list" role="group" aria-label={t('Nodes.target')}>
               {nodes.map(node => {
-                const held = occupancy[node.id] ?? 0
                 return (
                   <button key={node.id} type="button" className="settings-row node-directory-row" data-node-id={node.id} data-testid="node-select"
                     aria-pressed={selected?.id === node.id} onClick={() => select(node.id)}>
-                    <span className="node-directory-label"><NodeDot node={node} held={held > 0} /><strong>{node.label}</strong><span className="node-badge">{nodeKind(node)}</span></span>
+                    <span className="node-directory-label"><NodeDot node={node} /><strong>{node.label}</strong><span className="node-badge">{nodeKind(node)}</span></span>
                     <span className="node-description">{nodeTransportText(node)}</span>
-                    <small>{t(`Matter.node${node.status}`)} · {nodeCapacity(node, held)}{held > 0 && ' · ' + t('Nodes.inUse')}</small>
+                    <small>{t(`Nodes.status.${node.status}`)}</small>
                     {space.defaultNodeId === node.id && <span className="node-badge node-default">{t('Nodes.currentDefault')}</span>}
                   </button>
                 )
@@ -222,12 +228,17 @@ export function NodesHubView() {
               onChange={event => select(event.target.value)}>
               {nodes.map(node => <option key={node.id} value={node.id}>{node.label}</option>)}
             </select>}
-            <button type="button" className="button node-add" data-testid="node-new" disabled={busy} onClick={add}><PlusIcon />{t('Nodes.connectNode')}</button>
+            <button type="button" className="button node-add" data-testid="node-new" onClick={() => setEditor({})}><PlusIcon />{t('Nodes.connectNode')}</button>
           </section>
-          {selected && <NodeDetail key={selected.id} node={selected} project={project} edit={() => edit(selected)} erase={() => erase(selected)} busy={busy} />}
-          {editor && <SpaceFormDialog title={t('Nodes.nodeConfiguration')} close={closeEditor}>{editor}</SpaceFormDialog>}
+          {selected && <NodeDetail key={selected.id} node={selected} project={project}
+            edit={() => setEditor({ node: selected })} erase={() => void erase(selected)} busy={busy} />}
+          {editor && <SpaceFormDialog title={t('Nodes.nodeConfiguration')} close={closeEditor}>
+            <NodeEditor node={editor.node} close={closeEditor} saved={id => {
+              closeEditor()
+              if (activeSpaceSnapshot().space.id === space.id) select(id)
+            }} />
+          </SpaceFormDialog>}
         </div>
-      )} />
     </section>
   )
 }
