@@ -1,7 +1,7 @@
 import { t, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { IMAGE_MIME_TYPES, MAX_CHAT_IMAGES, type ChatImage } from '@conclave/protocol'
-import { copyImageToClipboard, imageFilesOf, uploadImageFiles, useImageUrl } from '../attachment-images'
+import { copyImageToClipboard, imageFilesOf, uploadImageFiles, useImageUrl, type AttachmentScope } from '../attachment-images'
 import { useCore } from '../core-store'
 import { fitChatImage } from '../image-fit'
 import { useNearView } from '../near-view'
@@ -111,9 +111,9 @@ export function ChatAddMenu({ disabled, onAdd }: { disabled?: boolean; onAdd: (f
 }
 
 // Every thumbnail can be opened or copied; one in the composer can also be removed.
-function Thumb({ image, onOpen, onRemove }: { image: ChatImage; onOpen: () => void; onRemove?: () => void }) {
+function Thumb({ image, scope, onOpen, onRemove }: { image: ChatImage; scope?: AttachmentScope; onOpen: () => void; onRemove?: () => void }) {
   const frame = useRef<HTMLButtonElement>(null)
-  const url = useImageUrl(useNearView(frame) ? image.id : '')
+  const url = useImageUrl(useNearView(frame) ? image.id : '', scope)
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -160,20 +160,21 @@ function Thumb({ image, onOpen, onRemove }: { image: ChatImage; onOpen: () => vo
 
 // A row of small thumbnails, each opening the viewer: a message's images, or the composer's with
 // their actions on each.
-export function ChatImageStrip({ images, uploading = 0, onRemove }: { images: readonly ChatImage[]; uploading?: number; onRemove?: (id: string) => void }) {
+export function ChatImageStrip({ images, scope, uploading = 0, onRemove }: { images: readonly ChatImage[]; scope?: AttachmentScope; uploading?: number; onRemove?: (id: string) => void }) {
   const [viewing, setViewing] = useState<number | null>(null)
   if (images.length === 0 && uploading === 0) return null
   return (
     <>
       <div className="chat-images">
         {images.map((image, index) => (
-          <Thumb key={image.id} image={image} onOpen={() => setViewing(index)} onRemove={onRemove && (() => onRemove(image.id))} />
+          <Thumb key={image.id} image={image} scope={scope} onOpen={() => setViewing(index)} onRemove={onRemove && (() => onRemove(image.id))} />
         ))}
         {uploading > 0 && <span className="image-uploading" role="status">{tr('ChatImages.uploadingImages', { uploading: uploading })}</span>}
       </div>
       {viewing !== null && images.length > 0 && (
         <ImageViewer
           images={images.map((image) => ({ ...image, name: '' }))}
+          scope={scope}
           index={Math.min(viewing, images.length - 1)}
           onIndex={setViewing}
           onClose={() => setViewing(null)}

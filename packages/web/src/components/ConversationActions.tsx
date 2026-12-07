@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import {
-  canReuseConversation, ChatPermissionMode, type AgentKind, type ChatReference, type ChatImage,
+  canReuseConversation, ChatPermissionMode, spaceIdOf, type AgentKind, type ChatReference, type ChatImage,
   type ChatItem, type Conversation
 } from '@conclave/protocol'
 import { completeConversationDraft, openBeside, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
@@ -15,6 +15,7 @@ import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from '../installed-agents'
 import { askConfirm } from '../confirm-dialog'
+import { localizeChatImages } from '../attachment-images'
 
 // Every way into a handoff ends in the conversation's composer, with the agent picked there (by
 // default the other one here), to be sent from it with whatever the user adds.
@@ -102,9 +103,12 @@ export async function sendToNewConversation(conversation: Conversation, text: st
 // A new conversation holding this one's chat up to a message, opened once core has it. A fork
 // before one of the user's messages leaves that message in the new chat's input, to change or send.
 export async function forkConversation(id: string, item: ChatItem): Promise<void> {
+  const origin = useCore.getState().conversations[id]
+  const images = item.kind === 'user' ? await localizeChatImages(item.images, origin?.nodeId ? { nodeId: origin.nodeId, spaceId: spaceIdOf(origin) } : {}) : []
+  if (!images) return
   const forked = await perform((rpc) => rpc.call('conversations.fork', { id, stageId: item.stageId, itemId: item.id }))
   if (!forked) return
-  if (item.kind === 'user') offerDraft(forked.id, { text: item.text, images: item.images, references: item.references })
+  if (item.kind === 'user') offerDraft(forked.id, { text: item.text, images, references: item.references })
   selectConversation(forked.id)
 }
 

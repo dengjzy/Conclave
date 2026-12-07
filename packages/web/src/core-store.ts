@@ -30,6 +30,7 @@ import { replaySummaryChanges } from './attention-summaries'
 import { DEFAULT_WORKSPACE, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
 import { savedViewName } from './workbench-view-text'
+import { workspaceFeatureSupported } from './workspace-capabilities'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
 export type Section = GlobalPage | 'conversations' | 'terminal'
@@ -988,8 +989,12 @@ export function useChatOptionsSupported(): boolean {
 }
 
 // Whether a chat message can carry images.
-export function useChatImagesSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('chat-images') ?? false)
+export function useChatImagesSupported(nodeId?: string): boolean {
+  return useCore((s) => workspaceFeatureSupported(s.rpc?.features, 'chat-images', nodeId))
+}
+
+export function useRemoteWorkspaceSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('remote-node-workspace') ?? false)
 }
 
 // Whether core can look a file up by name in the projects (projects.findFile).
@@ -1016,8 +1021,8 @@ export function useConversationWorktreesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-worktrees') ?? false)
 }
 
-export function useStartBranchSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('conversation-start-branch') ?? false)
+export function useStartBranchSupported(nodeId?: string): boolean {
+  return useCore((s) => workspaceFeatureSupported(s.rpc?.features, 'conversation-start-branch', nodeId))
 }
 
 // Whether core keeps conversations pinned to the top of the list.

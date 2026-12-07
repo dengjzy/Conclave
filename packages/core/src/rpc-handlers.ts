@@ -20,6 +20,8 @@ import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
 import type { AttachmentStore } from './attachment-store'
 import type { AttachmentUploads } from './attachment-uploads'
+import { forwardAttachments } from './federated-attachments'
+import type { FederatedRoute } from './federated-routes'
 import type { SessionHost } from './daemon-client'
 import { findFiles, searchFiles } from './file-search'
 import { ConversationFiles, fileScope, type FileScope } from './conversation-files'
@@ -61,7 +63,7 @@ import { workspaceActivity, workspaceDelivery } from './workspace-observations'
 
 type ConversationMutation = 'conversations.setAdditionalProjects' | 'conversations.rename' |
   'conversations.setPinned' | 'conversations.setArchived' | 'conversations.continue' |
-  'conversations.handoff' | 'conversations.submit' | 'conversations.stop'
+  'conversations.handoff' | 'conversations.stop'
 type GitMethod = Extract<RpcMethod, `git.${string}`>
 type FileMethod = Extract<RpcMethod, `files.${string}`>
 type NodeScope = { nodeId?: string; spaceId?: string }
@@ -195,6 +197,12 @@ export function createRpcHandlers(
   const toolkitCatalog = () => ({ servers: mcpServers?.list() ?? [], repos: skills?.list() ?? [] })
   const convRoute = (id: string, connection: Connection) =>
     connection.federated ? undefined : federation?.routes.get('conversation', id)
+  const forwardImages = (remote: CoreNodeFederation, route: FederatedRoute, images: string[] | undefined) =>
+    images?.length ? forwardAttachments(attachments.store, images, {
+      begin: (size) => remote.onRoute(route, 'attachments.begin', { size }),
+      append: (chunk) => remote.onRoute(route, 'attachments.append', chunk),
+      commit: (uploadId) => remote.onRoute(route, 'attachments.commit', { uploadId })
+    }) : images
   const deliveryMatter = (matterId: string | undefined, conversationId: string, connection: Connection) => {
     if (!matterId) return null
     const matter = v2().catalog.matter(matterId)
@@ -764,6 +772,13 @@ export function createRpcHandlers(
       const parent = pathModule.dirname(realTarget) !== realTarget ? pathModule.dirname(realTarget) : null
       return { current: realTarget, parent, directories }
     }),
+    'fs.createDirectory': (input, connection) => routedNode('fs.createDirectory', input, connection, async () => {
+      const { mkdir } = await import('node:fs/promises')
+      const { resolve } = await import('node:path')
+      const path = resolve(input.path)
+      const created = await mkdir(path, { recursive: true })
+      return { path, created: created !== undefined }
+    }),
     'fs.validatePath': (input, connection) => routedNode('fs.validatePath', input, connection, async () => {
       const { stat, realpath } = await import('node:fs/promises')
       const pathModule = await import('node:path')
@@ -857,18 +872,25 @@ export function createRpcHandlers(
       await conversations.setOption(input.id, input.option, input.value)
       return OK
     }),
-    'conversations.send': (input, connection) => {
+    'conversations.send': async (input, connection) => {
       const { id, text, images, queue, steer, ref, references } = input
-      if (images?.length && convRoute(id, connection)) throw new Rejection('node-remote-attachment-unsupported')
-      return routed('conversations.send', input, connection, () => userActed(id, async () => {
+      const route = convRoute(id, connection)
+      if (route && federation) {
+        const mapped = await forwardImages(federation, route, images)
+        return federation.onRoute(route, 'conversations.send', { ...input, id: route.remoteId, images: mapped })
+      }
+      return userActed(id, async () => {
         await conversations.send(id, text, images, queue, steer, ref, references)
         return OK
-      }))
+      })
     },
-    'conversations.submit': (input, connection) => {
+    'conversations.submit': async (input, connection) => {
       const { id, ...message } = input
-      if (message.images?.length && convRoute(id, connection)) throw new Rejection('node-remote-attachment-unsupported')
-      return updateRemote('conversations.submit', input, connection, () => userActed(id, () => conversations.submit(id, message)))
+      const route = convRoute(id, connection)
+      if (!route || !federation) return userActed(id, () => conversations.submit(id, message))
+      const images = await forwardImages(federation, route, message.images)
+      const fresh = await federation.onRoute(route, 'conversations.submit', { ...message, id: route.remoteId, images })
+      return federation.saveConversation(route.nodeId, route.spaceId, fresh)
     },
     'conversations.cancelQueued': (input, connection) => routed('conversations.cancelQueued', input, connection, () => { conversations.cancelQueued(input.id, input.ref); return OK }),
     'conversations.sendQueued': (input, connection) => routed('conversations.sendQueued', input, connection, () => userActed(input.id, async () => { await conversations.sendQueued(input.id, input.ref, input.now); return OK })),
@@ -945,16 +967,14 @@ export function createRpcHandlers(
       return OK
     },
     'attachments.commit': ({ uploadId }, connection) => attachments.uploads.commit(connection, uploadId),
-    'attachments.stat': async ({ id }) => {
-      const info = await attachments.store.info(id)
-      if (!info) {
-        throw new Rejection('attachment-not-found', `no image ${id}`)
-      }
+    'attachments.stat': (input, connection) => routedNode('attachments.stat', input, connection, async () => {
+      const info = await attachments.store.info(input.id)
+      if (!info) throw new Rejection('attachment-not-found', `no image ${input.id}`)
       return info
-    },
-    'attachments.read': async ({ id, offset, length }) => ({
-      data: Buffer.from(await attachments.store.read(id, offset, length)).toString('base64')
     }),
+    'attachments.read': (input, connection) => routedNode('attachments.read', input, connection, async () => ({
+      data: Buffer.from(await attachments.store.read(input.id, input.offset, input.length)).toString('base64')
+    })),
     'ports.list': () => ports.list(),
     'ports.stop': async (ref) => { await ports.stop(ref); return OK },
     'terminals.list': (scope, connection) => {

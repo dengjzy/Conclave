@@ -72,8 +72,10 @@ function MentionOption({ entry, id, active, onHover, onPick }: {
 // one picked in as a mention, its icon and short name, written out for the agent as the message goes
 // (see writeMentions); Tab on a folder opens it to pick inside, and elsewhere picks too; Esc puts
 // the list away until the text changes.
-export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent, conversationId, onSchedule }: {
+export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent, conversationId, nodeId, spaceId, onSchedule }: {
   conversationId?: string
+  nodeId?: string
+  spaceId?: string
   value: MentionedText
   setText: SetText
   setValue: (value: MentionedText) => void
@@ -105,9 +107,10 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   const range = supported ? mentionQuery(text, Math.min(caret, text.length)) : null
   const query = range?.query ?? null
   const rootsKey = roots.join('\0')
-  const [fileResult, setFileResult] = useState<{ query: string; roots: string; matches: ProjectFileMatch[] } | null>(null)
-  const files = fileResult?.query === query && fileResult.roots === rootsKey ? fileResult.matches : NO_FILES
-  const filesLoading = query !== null && fileMentions && Boolean(rpc && rootsKey) && (fileResult?.query !== query || fileResult.roots !== rootsKey)
+  const searchKey = JSON.stringify([nodeId, spaceId, rootsKey, query])
+  const [fileResult, setFileResult] = useState<{ key: string; matches: ProjectFileMatch[] } | null>(null)
+  const files = fileResult?.key === searchKey ? fileResult.matches : NO_FILES
+  const filesLoading = query !== null && fileMentions && Boolean(rpc && rootsKey) && fileResult?.key !== searchKey
   const [projects, setProjects] = useState<string[] | null>(null)
   const dark = useSyncExternalStore(onThemeChange, isDarkTheme, () => false)
 
@@ -123,29 +126,29 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     let current = true
     const timer = setTimeout(() => {
       // Not through perform: a failed search only offers nothing.
-      rpc.call('projects.searchFiles', { roots: rootsKey.split('\0'), query }).then(
-        (found) => current && setFileResult({ query, roots: rootsKey, matches: found }),
-        () => current && setFileResult({ query, roots: rootsKey, matches: [] })
+      rpc.call('projects.searchFiles', { roots: rootsKey.split('\0'), query, nodeId, spaceId }).then(
+        (found) => current && setFileResult({ key: searchKey, matches: found }),
+        () => current && setFileResult({ key: searchKey, matches: [] })
       )
     }, SEARCH_DELAY_MS)
     return () => {
       current = false
       clearTimeout(timer)
     }
-  }, [query, rootsKey, rpc, fileMentions])
+  }, [query, rootsKey, rpc, fileMentions, nodeId, spaceId, searchKey])
 
   const asking = query !== null
   useEffect(() => {
-    if (!asking || !rpc || projects !== null) return
+    if (!asking || !rpc || nodeId || projects !== null) return
     let current = true
     rpc.call('projects.recent', {}).then((found) => current && setProjects(found), () => current && setProjects([]))
     return () => { current = false }
-  }, [asking, rpc, projects])
+  }, [asking, rpc, projects, nodeId])
 
   const entries = useMemo(() => {
     if (query === null) return { files: [], projects: [], conversations: [] }
     const fileRows = rootsKey ? files.map((match) => fileEntry(match, cwd, roots.length > 1, dark)) : []
-    const projectRows = matchProjects(projects ?? [], query).map((projectPath): MentionEntry => ({
+    const projectRows = matchProjects(nodeId ? rootsKey ? rootsKey.split('\0') : [] : projects ?? [], query).map((projectPath): MentionEntry => ({
       key: `project:${projectPath}`,
       group: 'projects',
       target: { kind: 'project', path: projectPath, relative: null },
@@ -161,10 +164,10 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
       opens: null, icon: <ChatIcon />
     })) : []
     return { files: fileRows, projects: projectRows, conversations: conversationRows }
-  }, [query, files, projects, cwd, rootsKey, roots.length, conversations, conversationId, references, dark, getLocale()])
+  }, [query, files, projects, cwd, rootsKey, roots.length, conversations, conversationId, references, nodeId, dark, getLocale()])
   const tabs: { id: MentionGroup; label: string; loading: boolean }[] = [
     { id: 'files', label: t('ChatMentionMenu.files'), loading: filesLoading },
-    { id: 'projects', label: t('ChatMentionMenu.projects'), loading: projects === null },
+    { id: 'projects', label: t('ChatMentionMenu.projects'), loading: !nodeId && projects === null },
     ...(references ? [{ id: 'conversations' as const, label: t('ChatMentionMenu.conversations'), loading: false }] : [])
   ]
   const isAlarmQuery = (q: string | null) => {

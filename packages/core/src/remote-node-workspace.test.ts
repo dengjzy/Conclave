@@ -1,29 +1,36 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { connectRpc, DEFAULT_SPACE_ID, type GitTarget, type ModelProviderInput } from '@conclave/protocol'
+import { crc32, deflateSync } from 'node:zlib'
+import { ATTACHMENT_CHUNK_BYTES, connectRpc, DEFAULT_SPACE_ID, type GitTarget, type ModelProviderInput } from '@conclave/protocol'
 import { readCoreEndpoint } from '@conclave/protocol/node'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { AttachmentStore } from './attachment-store'
+import { AttachmentUploads } from './attachment-uploads'
 import { CoreNodeClient } from './core-node-client'
+import { forwardAttachments } from './federated-attachments'
 
-const fixtureUrl = new URL('../../../.agents/skills/verify-conclave/scripts/fixtures/', import.meta.url)
+const rootUrl = new URL('../../../', import.meta.url)
+const fixtureUrl = new URL('.agents/skills/verify-conclave/scripts/fixtures/', rootUrl)
 const { sandboxEnvironment }: { sandboxEnvironment(home: string): NodeJS.ProcessEnv } =
   await import(new URL('sandbox-environment.mjs', fixtureUrl).href)
+const { daemonLaunch }: { daemonLaunch(root: string, env: NodeJS.ProcessEnv): { command: string; args: string[] } } =
+  await import(new URL('scripts/daemon-launch.mjs', rootUrl).href)
 const { startModelEndpoint }: { startModelEndpoint(): Promise<{
   provider: ModelProviderInput
   requests: { prompt: string; model: string; stream: boolean }[]
   close(): Promise<void>
 }> } = await import(new URL('federation-model.mjs', fixtureUrl).href)
 
-const closeCore: (() => Promise<void>)[] = []
+const closeProcesses: (() => Promise<void>)[] = []
 
-async function startCore(cwd: string, coreHome: string) {
-  const entry = fileURLToPath(new URL('./main.ts', import.meta.url))
-  const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), entry], {
-    cwd, env: { ...sandboxEnvironment(coreHome), CONCLAVE_HOST: '127.0.0.1', CONCLAVE_PORT: '0' },
+function startProcess(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const child = spawn(command, args, {
+    cwd, env,
     stdio: ['ignore', 'pipe', 'pipe']
   })
   let output = ''
@@ -33,14 +40,21 @@ async function startCore(cwd: string, coreHome: string) {
     child.once('close', () => resolve())
     child.once('error', error => { output += error.message })
   })
-  closeCore.push(async () => {
+  closeProcesses.push(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
     if (!await Promise.race([ended.then(() => true), delay(2000, false, { ref: false })])) {
       child.kill('SIGKILL')
       await ended
     }
   })
+  return { ended, output: () => output }
+}
 
+async function startCore(cwd: string, coreHome: string, env = sandboxEnvironment(coreHome)) {
+  const entry = fileURLToPath(new URL('./main.ts', import.meta.url))
+  const { ended, output } = startProcess(process.execPath, ['--import', import.meta.resolve('tsx'), entry], cwd, {
+    ...env, CONCLAVE_HOST: '127.0.0.1', CONCLAVE_PORT: '0'
+  })
   const endpoint = await Promise.race([
     (async () => {
       const deadline = Date.now() + 10_000
@@ -49,13 +63,52 @@ async function startCore(cwd: string, coreHome: string) {
         if (found) return found
         await delay(25, undefined, { ref: false })
       }
-      throw new Error(`Core did not start:\n${output}`)
+      throw new Error(`Core did not start:\n${output()}`)
     })(),
-    ended.then(() => { throw new Error(`Core exited before startup:\n${output}`) })
+    ended.then(() => { throw new Error(`Core exited before startup:\n${output()}`) })
   ])
   const url = `http://127.0.0.1:${endpoint.port}`
   const client = await connectRpc(`ws://127.0.0.1:${endpoint.port}/?token=${endpoint.token}`)
   return { client, url, token: endpoint.token }
+}
+
+async function imageCapablePi(home: string) {
+  const bin = join(home, 'bin')
+  const source = await readFile(new URL('fake-pi.mjs', fixtureUrl), 'utf8')
+  const shim = source.replace('let model = models[0]', `for (const entry of models) entry.input = ['text', 'image']\nlet model = models[0]`)
+  if (shim === source) throw new Error('Expected fake Pi to initialize a selected model')
+  await mkdir(bin, { recursive: true })
+  await writeFile(join(bin, 'pi'), shim, { mode: 0o755 })
+  const env = sandboxEnvironment(home)
+  return { ...env, PATH: [bin, env.PATH ?? env.Path].filter(Boolean).join(delimiter) }
+}
+
+function pngAttachment(width: number, height: number) {
+  const chunk = (type: string, data: Buffer) => {
+    const content = Buffer.concat([Buffer.from(type), data])
+    const length = Buffer.alloc(4)
+    const checksum = Buffer.alloc(4)
+    length.writeUInt32BE(data.byteLength)
+    checksum.writeUInt32BE(crc32(content))
+    return Buffer.concat([length, content, checksum])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2], 8)
+  const pixels = Buffer.alloc(height * (1 + width * 3))
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels, { level: 0 })), chunk('IEND', Buffer.alloc(0))
+  ])
+}
+
+async function uploadImage(client: Awaited<ReturnType<typeof connectRpc>>, bytes: Buffer) {
+  const { uploadId } = await client.call('attachments.begin', { size: bytes.byteLength })
+  for (let offset = 0; offset < bytes.byteLength; offset += ATTACHMENT_CHUNK_BYTES) {
+    await client.call('attachments.append', { uploadId, offset, data: bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES).toString('base64') })
+  }
+  return client.call('attachments.commit', { uploadId })
 }
 
 async function createRepo(cwd: string, role: 'primary' | 'peer') {
@@ -83,6 +136,55 @@ async function createRepo(cwd: string, role: 'primary' | 'peer') {
   return { repo, folder, relative, file, text, base, head: git('rev-parse', 'HEAD') }
 }
 
+describe('attachment forwarding transports', () => {
+  it('streams an image through the peer upload store in bounded chunks', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'conclave-transfer-'))
+    try {
+      const peerDir = join(home, 'peer')
+      await mkdir(peerDir)
+      const local = new AttachmentStore(home)
+      const uploads = new AttachmentUploads(new AttachmentStore(peerDir))
+      const owner = { onClose: () => () => {} }
+      const bytes = pngAttachment(512, 384)
+      const { id, size } = await local.put(bytes)
+      const offsets: number[] = []
+      const received = await forwardAttachments(local, [id, id], {
+        begin: async (size) => ({ uploadId: uploads.begin(owner, size) }),
+        append: async ({ uploadId, offset, data }) => {
+          offsets.push(offset)
+          uploads.append(owner, uploadId, offset, data)
+        },
+        commit: (uploadId) => uploads.commit(owner, uploadId)
+      })
+      expect(received).toEqual([id])
+      expect(size).toBeGreaterThan(ATTACHMENT_CHUNK_BYTES)
+      expect(offsets).toEqual([0, ATTACHMENT_CHUNK_BYTES])
+      await expect(readFile(join(peerDir, id))).resolves.toEqual(bytes)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('validates all attachments before opening an upload even when metadata is cached', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'conclave-transfer-'))
+    try {
+      const store = new AttachmentStore(home)
+      const image = await store.put(pngAttachment(16, 12))
+      const missing = await store.put(pngAttachment(24, 24))
+      await rm(join(home, missing.id))
+      let uploadCount = 0
+      await expect(forwardAttachments(store, [image.id, missing.id], {
+        begin: async () => { uploadCount += 1; return { uploadId: 'unexpected' } },
+        append: async () => {},
+        commit: async () => image
+      })).rejects.toMatchObject({ reason: 'attachment-not-found' })
+      expect(uploadCount).toBe(0)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('remote node workspace RPCs', () => {
   const nodeScope = { nodeId: 'peer', spaceId: 'peer-workspace' }
   let scratch: string
@@ -94,17 +196,20 @@ describe('remote node workspace RPCs', () => {
   let localTarget: GitTarget
   let remoteTarget: GitTarget
   let peerTarget: GitTarget
+  let peerEnvironment: NodeJS.ProcessEnv
 
   beforeAll(async () => {
     scratch = await realpath(await mkdtemp(join(tmpdir(), 'conclave-remote-workspace-')))
     const primaryCwd = join(scratch, 'primary-cwd')
     const peerCwd = join(scratch, 'peer-cwd')
+    const peerHome = join(scratch, 'peer-core')
     const [local, remote] = await Promise.all([createRepo(primaryCwd, 'primary'), createRepo(peerCwd, 'peer')])
     localRepo = local
     peerRepo = remote
+    peerEnvironment = await imageCapablePi(peerHome)
     const [primaryCore, peerCore] = await Promise.all([
       startCore(primaryCwd, join(scratch, 'primary-core')),
-      startCore(peerCwd, join(scratch, 'peer-core'))
+      startCore(peerCwd, peerHome, peerEnvironment)
     ])
     primary = primaryCore
     peer = peerCore
@@ -133,7 +238,7 @@ describe('remote node workspace RPCs', () => {
     primary?.client.close()
     peer?.client.close()
     try {
-      await Promise.all([...closeCore.map(close => close()), model?.close()])
+      await Promise.all([...closeProcesses.map(close => close()), model?.close()])
     } finally {
       if (scratch) await rm(scratch, { recursive: true, force: true })
     }
@@ -181,7 +286,29 @@ describe('remote node workspace RPCs', () => {
     const denied = { reason: 'node-not-in-space' }
     await expect(primary.client.call('files.list', { ...scope, roots: [peerRepo.repo], path: peerRepo.repo })).rejects.toMatchObject(denied)
     await expect(primary.client.call('fs.validatePath', { ...scope, path: peerRepo.repo })).rejects.toMatchObject(denied)
+    await expect(primary.client.call('fs.createDirectory', { ...scope, path: join(peerRepo.repo, 'denied') })).rejects.toMatchObject(denied)
     await expect(primary.client.call('projects.branches', { ...scope, path: peerRepo.repo })).rejects.toMatchObject(denied)
+  })
+
+  it.each(['primary', 'peer'] as const)('creates directories on the %s Core', async (owner) => {
+    const remotely = owner === 'peer'
+    const scope = remotely ? nodeScope : {}
+    const name = `created on ${owner}`
+    const path = join('project', name, 'nested')
+    const repo = remotely ? peerRepo.repo : localRepo.repo
+    const otherRepo = remotely ? localRepo.repo : peerRepo.repo
+    const resolved = join(repo, name, 'nested')
+    try {
+      await expect(primary.client.call('fs.createDirectory', { ...scope, path: ` ${path} ` })).resolves.toEqual({ path: resolved, created: true })
+      await expect(primary.client.call('fs.createDirectory', { ...scope, path })).resolves.toEqual({ path: resolved, created: false })
+      expect((await stat(resolved)).isDirectory()).toBe(true)
+      await expect(stat(join(otherRepo, name))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(primary.client.call('fs.listDirectories', { ...scope, path: join('project', name) })).resolves.toMatchObject({
+        directories: [{ name: 'nested', path: resolved, isGit: false }]
+      })
+    } finally {
+      await rm(join(repo, name), { recursive: true, force: true })
+    }
   })
 
   it('browses and searches the remote working directory', async () => {
@@ -251,11 +378,70 @@ describe('remote node workspace RPCs', () => {
     await expect(client.call('git.status', localTarget)).resolves.toMatchObject({ git: true, head })
   }, 15_000)
 
+  it('forwards images on submit and send and reads them from the owner Core', async () => {
+    const { command, args } = daemonLaunch(fileURLToPath(rootUrl), peerEnvironment)
+    const daemon = startProcess(command, args, peerRepo.repo, peerEnvironment)
+    await Promise.race([
+      expect.poll(async () => (await peer.client.call('system.nodeHealth', {})).daemon, { timeout: 8_000 }).toBe(true),
+      daemon.ended.then(() => { throw new Error(`Peer daemon exited before startup:\n${daemon.output()}`) })
+    ])
+    const { client } = primary
+    const draft = await client.call('conversations.create', {
+      agent: 'pi', deferStart: true, projectPaths: [peerRepo.repo], ...nodeScope
+    })
+    if (!draft.remoteId) throw new Error('Expected a peer conversation')
+    const peerId = draft.remoteId
+    const firstBytes = pngAttachment(512, 384)
+    const secondBytes = pngAttachment(16, 12)
+    const first = await uploadImage(client, firstBytes)
+    const second = await uploadImage(client, secondBytes)
+    const notFound = { reason: 'attachment-not-found' }
+    const missing = `${'a'.repeat(64)}.png`
+    const submit = { id: draft.id, ref: randomUUID(), text: 'First message with an image' }
+    await expect(client.call('conversations.submit', { ...submit, images: [first.id, missing] })).rejects.toMatchObject(notFound)
+    await expect(peer.client.call('attachments.stat', { id: first.id })).rejects.toMatchObject(notFound)
+    const initial = await client.call('conversations.submit', { ...submit, images: [first.id] })
+    expect(initial).toMatchObject({ id: draft.id, initialMessage: { ref: submit.ref, images: [{ id: first.id }] } })
+    await expect.poll(() => peer.client.call('conversations.get', { id: peerId }), { timeout: 12_000 }).toMatchObject({
+      initialMessage: { phase: 'sent', ref: submit.ref }, chat: { turn: 'idle' }
+    })
+
+    const send = { id: draft.id, ref: randomUUID(), text: 'Follow-up message with an image' }
+    await expect(client.call('conversations.send', { ...send, images: [second.id, missing] })).rejects.toMatchObject(notFound)
+    await expect(peer.client.call('attachments.stat', { id: second.id })).rejects.toMatchObject(notFound)
+    await expect(client.call('conversations.send', { ...send, images: [second.id] })).resolves.toEqual({ ok: true })
+    const { items } = await peer.client.call('conversations.watchChat', { id: peerId })
+    const userItems = items.filter(item => item.kind === 'user')
+    expect(userItems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: `u:${submit.ref}`, images: [expect.objectContaining({ id: first.id })] }),
+      expect.objectContaining({ id: `u:${send.ref}`, images: [expect.objectContaining({ id: second.id })] })
+    ]))
+    for (const [image, expected] of [[first, firstBytes], [second, secondBytes]] as const) {
+      await expect(peer.client.call('attachments.stat', { id: image.id })).resolves.toEqual(image)
+      const chunks: Buffer[] = []
+      for (let offset = 0; offset < image.size; offset += ATTACHMENT_CHUNK_BYTES) {
+        const length = Math.min(ATTACHMENT_CHUNK_BYTES, image.size - offset)
+        const { data } = await peer.client.call('attachments.read', { id: image.id, offset, length })
+        chunks.push(Buffer.from(data, 'base64'))
+      }
+      expect(Buffer.concat(chunks)).toEqual(expected)
+    }
+
+    const peerBytes = pngAttachment(24, 24)
+    const peerImage = await uploadImage(peer.client, peerBytes)
+    await expect(client.call('attachments.stat', { id: peerImage.id })).rejects.toMatchObject(notFound)
+    await expect(client.call('attachments.stat', { ...nodeScope, id: peerImage.id })).resolves.toEqual(peerImage)
+    await expect(client.call('attachments.read', { ...nodeScope, id: peerImage.id, offset: 0, length: peerImage.size })).resolves.toEqual({
+      data: peerBytes.toString('base64')
+    })
+  }, 30_000)
+
   it('rejects explicit nested node routing and ignores federated conversation routes on paired connections', async () => {
     const nested = new CoreNodeClient(primary.url, primary.token, () => {}, () => {})
     try {
       await expect(nested.call('files.list', { ...nodeScope, roots: [peerRepo.repo], path: peerRepo.repo })).rejects.toMatchObject({ reason: 'nested-node-federation' })
       await expect(nested.call('fs.validatePath', { ...nodeScope, path: peerRepo.repo })).rejects.toMatchObject({ reason: 'nested-node-federation' })
+      await expect(nested.call('fs.createDirectory', { ...nodeScope, path: join(peerRepo.repo, 'nested') })).rejects.toMatchObject({ reason: 'nested-node-federation' })
       await expect(nested.call('projects.branches', { ...nodeScope, path: peerRepo.repo })).rejects.toMatchObject({ reason: 'nested-node-federation' })
       await expect(nested.call('files.read', { conversationId: remoteTarget.id, path: peerRepo.file })).rejects.toMatchObject({ reason: 'conversation-not-found' })
       await expect(nested.call('git.status', remoteTarget)).rejects.toMatchObject({ reason: 'conversation-not-found' })

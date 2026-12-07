@@ -241,7 +241,7 @@ export function ProjectPicker({
       )}
       {browserModalOpen && (
         <FolderBrowserModal
-          initialPath={paths[0] || '/home/swrd/workspace'}
+          initialPath={paths[0]}
           onSelect={(pickedPath) => {
             setBrowserModalOpen(false)
             add(pickedPath)

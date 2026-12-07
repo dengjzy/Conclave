@@ -1,8 +1,9 @@
 import { useRoomMention } from './WorkspacePeerRoom'
 import { getLocale, t, tr } from '../i18n'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation } from '@conclave/protocol'
-import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
+import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, spaceIdOf, type ChatImage, type ChatItem, type ChatQueued, type Conversation } from '@conclave/protocol'
+import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
+import { localizeChatImages } from '../attachment-images'
 import { agentEntries, conclaveEntries, type CommandEntry } from '../chat-commands'
 import { composeMessage, parseQuotes, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
 import { takeDraft } from '../chat-drafts'
@@ -201,9 +202,11 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const { text } = value
   const [busy, setBusy] = useState(false)
   const quotes = useQuotes(id)
-  const remote = Boolean(conversation.nodeId && conversation.nodeId !== 'local')
+  const remote = conversation.nodeId === 'local' ? undefined : conversation.nodeId
   const offline = Boolean(conversation.nodeOffline)
-  const imagesSupported = useChatImagesSupported() && !remote
+  const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
+  const workspaceScope = remote ? { nodeId: remote, spaceId: spaceIdOf(conversation) } : {}
+  const imagesSupported = useChatImagesSupported(remote)
   const optionsSupported = useChatOptionsSupported()
   const schedulesSupported = useSchedulesSupported()
   const scheduleImagesSupported = useScheduleImagesSupported()
@@ -238,7 +241,8 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const starting = Boolean(conversation.starting) || (stopped && busy) || Boolean(initialPending)
   const initialHint = initialPending ? initialMessage.phase === 'failed' ? t('ChatComposer.retryTheFirstMessageAboveFirst') : initialMessage.phase === 'accepted' ? t('ChatComposer.firstMessageAccepted') : initialMessage.phase === 'sending' ? t('ChatComposer.sendingFirstMessage') : t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null
   const canTake = !offline && (idle || queueable || stopped) && !busy && !starting && !surface.sendBlocker && !conversation.delegation?.writing && attached.uploading === 0
-  const canSend = canTake && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
+  const hasImages = imagesSupported && attached.images.length > 0
+  const canSend = canTake && (text.trim() !== '' || hasImages || quotes.length > 0)
   // What the agent guesses comes next, as Claude Code shows it: grey in the empty input, Tab or →
   // takes it, typing anything else puts it away for good.
   const [dismissed, setDismissed] = useState<string | null>(null)
@@ -250,7 +254,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const canSteer = !handingOff && queueable && steerable && canSend
   // Not held by this conversation's turn: the new one runs beside it.
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact
-  const canSendNew = !offline && reusable && !handingOff && !busy && !starting && attached.uploading === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
+  const canSendNew = !offline && reusable && !handingOff && !busy && !starting && attached.uploading === 0 && (text.trim() !== '' || hasImages || quotes.length > 0)
   const canSchedule = !remote && !handingOff && schedulesSupported && agentDescriptor(conversation.agent).capabilities.unattended && !conversation.routineId && !conversation.helperOf
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const scheduleCommand = useMemo((): CommandEntry | null => canSchedule ? ({
@@ -288,8 +292,9 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     value,
     setText,
     setValue,
-    roots: remote ? [] : conversation.projectPaths,
-    cwd: remote ? null : conversation.workspacePath,
+    roots: !remote || remoteWorkspaceSupported ? conversation.projectPaths : [],
+    cwd: conversation.workspacePath,
+    ...workspaceScope,
     agent: conversation.agent,
     onSchedule: canSchedule ? () => setScheduleOpen(true) : undefined
   })
@@ -319,7 +324,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     const clean = stripTrailingEmptyListItem(message.trim())
     const quoting = quotes.length > 0 && !clean.startsWith('/')
     const composed = quoting ? composeMessage(quotes, clean) : clean
-    if (!canTake || (composed === '' && attached.images.length === 0) || (steer && !canSteer)) return
+    if (!canTake || (composed === '' && !hasImages) || (steer && !canSteer)) return
     const rpc = useCore.getState().rpc
     // Selection can create an empty helper before its composer receives the first message.
     if (conversation.helperOf && stopped && !conversation.lastExit && !conversation.initialMessage && rpc?.features.includes('durable-initial-message')) {
@@ -362,7 +367,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     const clean = stripTrailingEmptyListItem(written.trim())
     const quoting = quotes.length > 0 && !clean.startsWith('/')
     const composed = quoting ? composeMessage(quotes, clean) : clean
-    if (!canSendNew || (composed === '' && attached.images.length === 0)) return
+    if (!canSendNew || (composed === '' && !hasImages)) return
     setBusy(true)
     const went = await sendToNewConversation(conversation, composed, imagesSupported ? attached.images : [], messageReferences(writtenMessage, composed))
     setBusy(false)
@@ -396,7 +401,11 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const releaseQueued = (ref: string) => void perform((rpc) => rpc.call('conversations.sendQueued', { id, ...(ref ? { ref } : {}) }))
   const sendQueuedNow = (ref: string) => void perform((rpc) => rpc.call('conversations.sendQueued', { id, ...(ref ? { ref } : {}), now: true }))
   const editQueued = async (entry: ChatQueued) => {
-    if (await cancelQueued(entry.ref)) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const images = await localizeChatImages(entry.images, workspaceScope)
+      if (!images || !await cancelQueued(entry.ref)) return
       const parsed = parseQuotes(entry.text)
       if (parsed.quotes.length) setQuotes(id, [...parsed.quotes, ...quotes])
       const restored = readMentionedText(parsed.body, chatReferencesIn(entry.text, parsed.body, entry.references))
@@ -404,7 +413,9 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
         const prefix = restored.text + (restored.text && current.text ? '\n\n' : '')
         return { text: prefix + current.text, mentions: [...restored.mentions, ...current.mentions.map((mention) => ({ ...mention, start: mention.start + prefix.length, end: mention.end + prefix.length }))] }
       })
-      attached.setImages((current) => mergeImages(entry.images, current))
+      attached.setImages((current) => mergeImages(images, current))
+    } finally {
+      setBusy(false)
     }
   }
   const interrupt = () => void perform((rpc) => rpc.call('conversations.interrupt', { id }))

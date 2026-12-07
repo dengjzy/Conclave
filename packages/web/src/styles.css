@@ -3628,48 +3628,45 @@ div.inspector-empty > p { margin: 0 0 8px; }
   height: 16px;
 }
 
-.folder-browser-quick {
+.folder-browser-navigation,
+.folder-browser-create {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: var(--space-2);
 }
 
-.folder-browser-quick .button {
-  font-size: 12px;
-  padding: 4px 8px;
+.folder-browser-navigation > .button,
+.folder-browser-create > .button {
+  flex-shrink: 0;
+}
+
+.folder-browser-create > .input {
+  flex: 1;
+  min-width: 0;
 }
 
 .folder-browser-breadcrumbs {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--fill);
   overflow-x: auto;
-}
-
-.folder-browser-root {
-  font-weight: 600;
-  color: var(--accent);
+  white-space: nowrap;
 }
 
 .folder-browser-crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  display: flex;
+  gap: var(--space-1);
 }
 
-.folder-browser-sep {
-  color: var(--text-muted);
+.folder-browser-separator {
+  color: var(--text-3);
 }
 
-.folder-browser-crumb .link-button {
-  color: var(--accent);
-}
-
-.folder-browser-crumb .link-button.is-current {
-  color: var(--text);
+.folder-browser-breadcrumbs [aria-current] {
   font-weight: 600;
 }
 
@@ -3728,6 +3725,12 @@ div.inspector-empty > p { margin: 0 0 8px; }
   min-width: 0;
 }
 
+.folder-browser-row-main svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
 .folder-browser-row-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3752,6 +3755,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .folder-browser-actions {
   display: flex;
+  margin-inline-start: auto;
   gap: 8px;
 }
 

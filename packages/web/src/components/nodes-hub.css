@@ -156,7 +156,14 @@
 .node-picker { max-width: 12rem; min-width: 0; width: auto; }
 .composer-node-picker, .terminal-node-picker { max-width: 9rem; min-height: 28px; padding-block: 0; font-size: 12px; }
 .draft-provider-picker:empty { display: none; }
-.draft-remote-directory { max-width: 24rem; width: 100%; }
+.draft-remote-directory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  width: min(100%, 32rem);
+}
+.draft-remote-directory > .input { flex: 1 1 12rem; min-width: 0; }
 .project-session-toolbar {
   display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center;
   padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border);

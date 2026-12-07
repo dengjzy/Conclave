@@ -2,7 +2,7 @@ import { RoomTranscript, WorkspaceRoom } from './WorkspacePeerRoom'
 import { getLocale, t, tr } from '../i18n'
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  CODEX_IMAGE_GENERATION, cursorProviderError, isPlanApproval, isPreviewTool, chatReferencesIn,
+  CODEX_IMAGE_GENERATION, cursorProviderError, isPlanApproval, isPreviewTool, chatReferencesIn, spaceIdOf,
   parseForkMessage, parseHandoffMessage, toolImagePath, type AgentKind, type Conversation, type ChatItem,
   type ConversationStage
 } from '@conclave/protocol'
@@ -16,7 +16,8 @@ import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
 import { formatTokens, isSubagent, thoughtFor, workedFor } from '../chat-tools'
-import { perform, useCore } from '../core-store'
+import { perform, useCore, useRemoteWorkspaceSupported } from '../core-store'
+import type { AttachmentScope } from '../attachment-images'
 import { shownAccountName } from '../agent-accounts'
 import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
 import { forkConversation } from './ConversationActions'
@@ -63,6 +64,7 @@ const PINNED_SLACK = 48
 const AWAY_SLACK = 240
 // A message this close under the top edge already counts as the one in view.
 const IN_VIEW_SLACK = 8
+const TranscriptAttachmentScope = createContext<AttachmentScope | undefined>(undefined)
 
 // What a turn sent and received, when the agent counted: "↑ 42k ↓ 6.8k".
 function tokensText(item: Extract<ChatItem, { kind: 'turn' }>): string {
@@ -211,7 +213,7 @@ function UserQuotes({ quotes }: { quotes: ReturnType<typeof parseQuotes>['quotes
 }
 
 // A long message the user sent, such as a task's first prompt, shows its start until opened.
-function UserMessage({ item, pending = false }: { item: UserItem; pending?: boolean }) {
+function UserMessage({ item, scope, pending = false }: { item: UserItem; scope?: AttachmentScope; pending?: boolean }) {
   const [open, setOpen] = useDisclosure(`message:${itemKey(item)}`)
   const { byStage, current } = useContext(ChatAgent)
   const handoff = parseHandoffMessage(item.text)
@@ -239,7 +241,7 @@ function UserMessage({ item, pending = false }: { item: UserItem; pending?: bool
     <>
       <div className="chat-user" data-clipped={(long && !open) || undefined} data-steer={item.steer || undefined}>
         {item.steer && <span className="chat-user-steer" title={t('ConversationChat.messageInsertedDuringTheTurn')}>{t('ConversationChat.additionalInstructions')}</span>}
-        <ChatImageStrip images={item.images} />
+        <ChatImageStrip images={item.images} scope={scope} />
         {quotes.length > 0 && <UserQuotes quotes={quotes} />}
         <ChatUserText text={body} references={chatReferencesIn(item.text, body, item.references)} />
       </div>
@@ -255,7 +257,7 @@ function UserMessage({ item, pending = false }: { item: UserItem; pending?: bool
   )
 }
 
-function InitialMessageEntry({ id, agent, message, showMessage }: { id: string; agent: AgentKind; message: InitialMessage; showMessage: boolean }) {
+function InitialMessageEntry({ id, agent, message, scope, showMessage }: { id: string; agent: AgentKind; message: InitialMessage; scope?: AttachmentScope; showMessage: boolean }) {
   const rpc = useCore((state) => state.rpc)
   const [retrying, setRetrying] = useState(false)
   const retry = async () => {
@@ -266,7 +268,7 @@ function InitialMessageEntry({ id, agent, message, showMessage }: { id: string; 
   return (
     <>
       {showMessage && <div className="chat-entry" data-user>
-        <UserMessage pending item={{ kind: 'user', id: `u:${message.ref}`, stageId: 'pending', revision: 0, at: message.at, text: message.text, images: message.images, references: message.references }} />
+        <UserMessage pending scope={scope} item={{ kind: 'user', id: `u:${message.ref}`, stageId: 'pending', revision: 0, at: message.at, text: message.text, images: message.images, references: message.references }} />
       </div>}
       {message.phase === 'failed' || message.phase === 'uncertain' ? (
         <div className="chat-initial-error chat-notice" data-level="error" role="alert">
@@ -398,16 +400,17 @@ function TurnStandalone({ conversationId, item }: { conversationId: string; item
 function Item({ conversationId, item, completedAt, blockKey }: { conversationId: string; item: ChatItem; completedAt: number | undefined; blockKey: string }) {
   const ending = useContext(Endings).get(blockKey)
   const compact = useContext(ChatVariant) === 'compact'
+  const scope = useContext(TranscriptAttachmentScope)
   switch (item.kind) {
     case 'user':
-      return <UserMessage item={item} />
+      return <UserMessage item={item} scope={scope} />
     case 'assistant':
       return <AssistantReply conversationId={conversationId} item={item} completedAt={completedAt} ending={ending} blockKey={blockKey} />
     case 'reasoning':
       return <Reasoning item={item} />
     case 'tool':
       if (isPreviewTool(item.name)) return <ChatPreviewCard conversationId={conversationId} item={item} />
-      return item.images?.length || toolImagePath(item) || item.name === CODEX_IMAGE_GENERATION ? <ChatShotCard item={item} /> : <ChatToolCard item={item} />
+      return item.images?.length || toolImagePath(item) || item.name === CODEX_IMAGE_GENERATION ? <ChatShotCard item={item} scope={scope} /> : <ChatToolCard item={item} />
     case 'approval':
       return isPlanApproval(item) ? <ChatPlanLine item={item} /> : <ChatRequestLine item={item} />
     case 'question':
@@ -607,6 +610,9 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
 export function ConversationChat({ conversation, surface, onHandoff, variant = 'full' }: { conversation: Conversation; surface?: ChatSurface; onHandoff?: (agent?: AgentKind) => void; variant?: 'full' | 'compact' }) {
   const { id } = conversation
   const initialMessage = useInitialMessage(conversation)
+  const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
+  const attachmentScope = useMemo(() => remoteWorkspaceSupported && conversation.nodeId && conversation.nodeId !== 'local'
+    ? { nodeId: conversation.nodeId, spaceId: spaceIdOf(conversation) } : undefined, [remoteWorkspaceSupported, conversation.nodeId, conversation.spaceId])
   const width = usePreferences((s) => s.chatWidth)
   const typeface = useChatTypeface()
   const view = useRef<HTMLDivElement>(null)
@@ -944,6 +950,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   return (
     <ChatVariant.Provider value={variant}>
     <FoldedTurns.Provider value={foldedTurns}>
+    <TranscriptAttachmentScope.Provider value={attachmentScope}>
     <ChatSurfaceContext.Provider value={shown}>
     <ChatAgent.Provider value={agentInfo}>
     <ChatPaths.Provider value={shorten}>
@@ -998,7 +1005,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
         })}
         {peerTurns.has('') && <RoomTranscript rows={peerTurns.get('')} />}
         {initialMessage && (
-          <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} showMessage={!items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
+          <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} scope={conversation.initialMessage ? attachmentScope : undefined} showMessage={!items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
         )}
         {(turn === 'running' || turn === 'awaiting') && (
           <ChatWorking
@@ -1052,6 +1059,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </ChatPaths.Provider>
     </ChatAgent.Provider>
     </ChatSurfaceContext.Provider>
+    </TranscriptAttachmentScope.Provider>
     </FoldedTurns.Provider>
     </ChatVariant.Provider>
   )
