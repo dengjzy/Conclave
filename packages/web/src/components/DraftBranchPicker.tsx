@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { useCallback, useEffect, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { ProjectBranches } from '@conclave/protocol'
 import { useCore } from '../core-store'
 import { shortRef } from '../git-refs'
@@ -9,18 +9,25 @@ import { Popover } from './Popover'
 import { projectName } from './ProjectPicker'
 
 // The primary project's branches, asked of core when it is picked and again each time the list opens.
-export function useProjectBranches(project: string | null): { options: ProjectBranches | null; refresh: () => void } {
+export function useProjectBranches(project: string | null, { nodeId, spaceId }: { nodeId?: string; spaceId?: string } = {}): { options: ProjectBranches | null; refresh: () => void } {
   const rpc = useCore((s) => s.rpc)
-  const [options, setOptions] = useState<ProjectBranches | null>(null)
+  const request = useRef(0)
+  const key = JSON.stringify([project, nodeId, spaceId])
+  const [result, setResult] = useState<{ key: string; options: ProjectBranches | null } | null>(null)
   const refresh = useCallback(() => {
     if (!rpc || !project) return
-    void rpc.call('projects.branches', { path: project }).then((next) => setOptions(next.path === project ? next : null), () => setOptions(null))
-  }, [rpc, project])
+    const asked = ++request.current
+    const settle = (options: ProjectBranches | null) => {
+      if (asked === request.current) setResult({ key, options })
+    }
+    void rpc.call('projects.branches', { path: project, nodeId, spaceId }).then(settle, () => settle(null))
+  }, [rpc, project, nodeId, spaceId, key])
   useEffect(() => {
-    setOptions(null)
+    setResult(null)
     refresh()
+    return () => { request.current++ }
   }, [refresh])
-  return { options, refresh }
+  return { options: result?.key === key ? result.options : null, refresh }
 }
 
 // Which branch a new conversation starts on, beside its primary project. With a worktree, the

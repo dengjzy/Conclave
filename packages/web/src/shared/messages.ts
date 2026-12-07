@@ -61,6 +61,20 @@ export const MESSAGES = {
   "Nodes.importAndOpen": {"zh": "导入并打开", "en": "Import and open"},
   "Nodes.syncAndOpen": {"zh": "同步并打开", "en": "Sync and open"},
   "Nodes.remoteDirectory": {"zh": "远程工作目录（可选）", "en": "Remote working directory (optional)"},
+  "Nodes.browseRemoteDirectory": {"zh": "浏览远端目录", "en": "Browse remote directories"},
+  "FolderBrowser.selectDirectory": {"zh": "选择目录 / 打开项目", "en": "Select a directory"},
+  "FolderBrowser.currentPath": {"zh": "当前目录路径", "en": "Current directory path"},
+  "FolderBrowser.home": {"zh": "家目录", "en": "Home directory"},
+  "FolderBrowser.parent": {"zh": "返回上一级", "en": "Parent directory"},
+  "FolderBrowser.loading": {"zh": "正在加载目录…", "en": "Loading directories…"},
+  "FolderBrowser.readFailed": {"zh": "读取目录失败", "en": "Could not read directory"},
+  "FolderBrowser.empty": {"zh": "当前目录下无子文件夹", "en": "No subfolders"},
+  "FolderBrowser.newFolder": {"zh": "新建文件夹", "en": "New folder"},
+  "FolderBrowser.folderName": {"zh": "文件夹名称", "en": "Folder name"},
+  "FolderBrowser.createFailed": {"zh": "新建文件夹失败", "en": "Could not create folder"},
+  "FolderBrowser.nativePicker": {"zh": "系统原生窗口", "en": "System folder picker"},
+  "FolderBrowser.cancel": {"zh": "取消", "en": "Cancel"},
+  "FolderBrowser.selectCurrent": {"zh": "选择当前目录", "en": "Select current directory"},
   "Nodes.handoffSource": {"zh": "原会话 · {node}", "en": "Continued from {node}"},
   "Nodes.sessionCleanup": {"zh": "外部会话清理", "en": "External session cleanup"},
   "Nodes.sessionCleanupDescription": {"zh": "清理保存在本机磁盘上的外部会话文件。", "en": "Clean up external session files saved on this machine."},
@@ -7094,6 +7108,10 @@ export const MESSAGES = {
   "dashboardModel.month": {
     "zh": "{value1}月",
     "en": "Month {value1}"
+  },
+  "desktopBridge.enterFolderPath": {
+    "zh": "请输入项目或文件夹的绝对路径",
+    "en": "Enter the absolute path to a project or folder"
   },
   "desktopBridge.thisClientCannotOpenFilesWithTheSystem": {
     "zh": "当前客户端不支持系统打开",

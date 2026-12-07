@@ -1,7 +1,7 @@
 import { t, tr } from '../i18n'
 import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { CODEX_IMAGE_GENERATION, toolImagePath, type ChatItem } from '@conclave/protocol'
-import { useImageUrl } from '../attachment-images'
+import { useImageUrl, type AttachmentScope } from '../attachment-images'
 import { useNearView } from '../near-view'
 import { ChatFindExpansion, useDisclosure } from '../chat-disclosure'
 import { itemKey } from '../chat-state'
@@ -29,9 +29,9 @@ function useCropped(frame: RefObject<HTMLElement | null>, ratio: number): boolea
   return cropped
 }
 
-function ToolShot({ image, onOpen }: { image: NonNullable<ToolItem['images']>[number]; onOpen: () => void }) {
+function ToolShot({ image, scope, onOpen }: { image: NonNullable<ToolItem['images']>[number]; scope?: AttachmentScope; onOpen: () => void }) {
   const frame = useRef<HTMLButtonElement>(null)
-  const url = useImageUrl(useNearView(frame) ? image.id : '')
+  const url = useImageUrl(useNearView(frame) ? image.id : '', scope)
   const cropped = useCropped(frame, image.height / image.width)
   return (
     <button ref={frame} type="button" className="chat-browser-shot" data-cropped={cropped || undefined} style={{ aspectRatio: `${image.width} / ${image.height}` }} aria-label={cropped ? t('ChatBrowserCard.viewFullPageScreenshot') : t('ChatBrowserCard.viewScreenshot')} onClick={onOpen}>
@@ -62,7 +62,7 @@ function outputBeside(output: string | null, shown: boolean): string | null {
 }
 
 // A call that brought back pictures (e.g. an MCP screenshot), looked at one on disk, or drew one.
-export function ChatShotCard({ item }: { item: ToolItem }) {
+export function ChatShotCard({ item, scope }: { item: ToolItem; scope?: AttachmentScope }) {
   const searching = useContext(ChatFindExpansion)
   const [open, setOpen] = useDisclosure(`card:${itemKey(item)}`)
   const [viewing, setViewing] = useState<number | null>(null)
@@ -81,13 +81,14 @@ export function ChatShotCard({ item }: { item: ToolItem }) {
         {details && <span className="chat-tool-chevron" aria-hidden="true"><ChevronRightIcon /></span>}
         <ToolStatus status={item.status} since={item.at} />
       </button>
-      {images.map((image, index) => <ToolShot key={image.id} image={image} onOpen={() => setViewing(index)} />)}
+      {images.map((image, index) => <ToolShot key={image.id} image={image} scope={scope} onOpen={() => setViewing(index)} />)}
       {path && (open || drawn) && <FileShot path={path} />}
       {open && item.input && <ChatToolInput name={item.name} input={item.input} />}
       {open && output && <pre className="chat-tool-io">{searching ? output : clipped(output)}</pre>}
       {viewing !== null && images.length > 0 && (
         <ImageViewer
           images={images.map((image) => ({ ...image, name: '' }))}
+          scope={scope}
           index={Math.min(viewing, images.length - 1)}
           onIndex={setViewing}
           onClose={() => setViewing(null)}

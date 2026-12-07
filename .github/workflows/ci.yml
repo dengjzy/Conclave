@@ -69,6 +69,8 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/freehand-web.py --out "$RUNNER_TEMP/freehand-evidence"'
       - name: Exercise pairing, remote PTY and Pi, project imports and space isolation
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
+      - name: Exercise remote free session folders, branches, mentions and images
+        run: node --import tsx scripts/remote-free-session-web.mjs "$RUNNER_TEMP/remote-free-session-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Exercise pane layouts, toolkits, receipts and assembly
         if: matrix.backend == 'rust'
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/wave-w3.py --out "$RUNNER_TEMP/w3-evidence"'
@@ -126,6 +128,12 @@ jobs:
             ${{ runner.temp }}/federation-web-evidence/*/doctor.json
             ${{ runner.temp }}/federation-web-evidence/*/db-and-git-snapshot.json
             ${{ runner.temp }}/federation-web-evidence/*.png
+            ${{ runner.temp }}/remote-free-session-evidence/browser-*.json
+            ${{ runner.temp }}/remote-free-session-evidence/readback.json
+            ${{ runner.temp }}/remote-free-session-evidence/failure.txt
+            ${{ runner.temp }}/remote-free-session-evidence/*/doctor.json
+            ${{ runner.temp }}/remote-free-session-evidence/*/db-and-git-snapshot.json
+            ${{ runner.temp }}/remote-free-session-evidence/*.png
 
   native:
     name: Native services (${{ matrix.os }})

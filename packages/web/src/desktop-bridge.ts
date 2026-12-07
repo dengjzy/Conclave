@@ -59,9 +59,8 @@ export async function pickFolder(defaultPath?: string, title?: string): Promise<
     if (res && res.path) return res.path
   } catch {}
 
-  const defaultVal = defaultPath || '/home/swrd/workspace'
-  const promptMsg = title ? `${title}\n请输入绝对路径:` : '请输入项目或文件夹的绝对路径 (如 /home/swrd/...):'
-  const entered = window.prompt(promptMsg, defaultVal)
+  const prompt = t('desktopBridge.enterFolderPath')
+  const entered = window.prompt(title ? `${title}\n${prompt}` : prompt, defaultPath ?? '')
   return entered && entered.trim() ? entered.trim() : null
 }
 

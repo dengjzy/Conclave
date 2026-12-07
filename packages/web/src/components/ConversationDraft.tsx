@@ -2,7 +2,7 @@ import { RoomTranscript, useRoomMention } from './WorkspacePeerRoom'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { AGENT_KINDS, agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
-import { closeConversationDraft, completeConversationDraft, perform, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
+import { closeConversationDraft, completeConversationDraft, perform, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
@@ -24,8 +24,9 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
 import { defaultStartMode, effortLabel, modeOptions, modeTone, startModes } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
-import { AgentIcon, CloseIcon, EnterIcon } from './icons'
+import { AgentIcon, CloseIcon, EnterIcon, FolderIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
+import { FolderBrowserModal } from './FolderBrowserModal'
 import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { agentCatalogScope } from '../agent-models'
@@ -82,6 +83,7 @@ export function ConversationDraft() {
   const requested = useCore((s) => s.conversationDraftProjects)
   const [localPaths, setProjectPaths] = useState<string[]>(() => [...((!target || target.nodeId === 'local' ? requested?.paths : undefined) ?? space.projectPaths)])
   const [remoteDirectory, setRemoteDirectory] = useState(() => target ? requested?.paths[0] ?? '' : '')
+  const [browsing, setBrowsing] = useState(false)
   useEffect(() => { if (requested && !target) setProjectPaths([...requested.paths]) }, [requested, target])
   const projectPaths = remote ? (remoteDirectory.trim() ? [remoteDirectory.trim()] : []) : localPaths
   const [worktree, setWorktree] = useState(false)
@@ -117,18 +119,20 @@ export function ConversationDraft() {
   const rpc = useCore((s) => s.rpc)
   const deferStart = rpc?.features.includes('deferred-conversation-start') ?? false
   const optionsSupported = useChatOptionsSupported()
-  const imagesSupported = useChatImagesSupported() && !remote
+  const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
+  const imagesSupported = useChatImagesSupported(remote)
   const sessionImportSupported = useSessionImportSupported()
   const externalSessions = useExternalSessionsWhen(sessionImportSupported && (!remote || node?.status === 'online'), remote)
   const worktreesSupported = useConversationWorktreesSupported()
   const inWorktree = !remote && worktree && worktreesSupported && projectPaths.length > 0
   // The primary project's branch: where its worktree starts, or what it is switched to; null keeps
   // the one checked out. Picked again for each primary.
-  const startBranchSupported = useStartBranchSupported()
-  const primary = !remote && startBranchSupported ? (projectPaths[0] ?? null) : null
-  const branches = useProjectBranches(primary)
+  const startBranchSupported = useStartBranchSupported(remote)
+  const primary = startBranchSupported ? (projectPaths[0] ?? null) : null
+  const workspaceScope = remote ? { nodeId: remote, spaceId: space.id } : {}
+  const branches = useProjectBranches(primary, workspaceScope)
   const [branch, setBranch] = useState<string | null>(null)
-  useEffect(() => setBranch(null), [primary])
+  useEffect(() => setBranch(null), [primary, remote, space.id])
   const startBranch = branches.options?.git ? branch : null
   const attached = useComposerImages(draft.images)
   useEffect(() => saveComposerDraft(composerId, { ...value, images: attached.images }), [composerId, value, attached.images])
@@ -169,8 +173,9 @@ export function ConversationDraft() {
     value,
     setText,
     setValue,
-    roots: remote ? [] : projectPaths,
-    cwd: remote ? null : projectPaths[0] ?? null,
+    roots: !remote || remoteWorkspaceSupported ? projectPaths : [],
+    cwd: projectPaths[0] ?? null,
+    ...workspaceScope,
     agent,
     onSchedule: canSchedule ? () => setScheduleOpen(true) : undefined
   })
@@ -335,7 +340,14 @@ export function ConversationDraft() {
           </div>
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">
-              {remote ? <input className="input mono draft-remote-directory" aria-label={t('Nodes.remoteDirectory')} placeholder={t('Nodes.remoteDirectory')} value={remoteDirectory} disabled={busy} onChange={event => setRemoteDirectory(event.target.value)} />
+              {remote ? <div className="draft-remote-directory">
+                <input className="input mono" aria-label={t('Nodes.remoteDirectory')} placeholder={t('Nodes.remoteDirectory')} value={remoteDirectory} disabled={busy} onChange={event => setRemoteDirectory(event.target.value)} />
+                {remoteWorkspaceSupported && <button type="button" className="button" disabled={busy} onClick={() => setBrowsing(true)}>
+                  <FolderIcon />{t('Nodes.browseRemoteDirectory')}
+                </button>}
+                {browsing && remoteWorkspaceSupported && <FolderBrowserModal initialPath={remoteDirectory.trim()} nodeId={remote} spaceId={space.id} nodeLabel={node?.label ?? remote}
+                  onSelect={path => { setRemoteDirectory(path); setBrowsing(false) }} onClose={() => setBrowsing(false)} />}
+              </div>
                 : <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />}
               {branches.options?.git && (
                 <DraftBranchPicker

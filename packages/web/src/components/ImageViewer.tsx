@@ -1,7 +1,7 @@
 import { getLocale, t } from '../i18n'
 import { useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { imageLabel, MAX_IMAGE_NAME_LENGTH, type TaskImage } from '@conclave/protocol'
-import { useImageUrl } from '../attachment-images'
+import { useImageUrl, type AttachmentScope } from '../attachment-images'
 import { clampPan, FITTED, fitScale, MAX_SCALE, MIN_SCALE, overhangs, scaleOf, turn, ZOOM_STEP, zoomBy, type ImageView, type Point, type Size } from '../image-view'
 import { RotateLeftIcon, RotateRightIcon, ZoomInIcon, ZoomOutIcon } from './icons'
 
@@ -17,6 +17,7 @@ export type ViewerImage = TaskImage & { src?: string }
 // editable; without it (an issue's images) the viewer is read-only.
 export function ImageViewer({
   images,
+  scope,
   index,
   note,
   onIndex,
@@ -24,6 +25,7 @@ export function ImageViewer({
   onRename
 }: {
   images: readonly ViewerImage[]
+  scope?: AttachmentScope
   index: number
   note?: string
   onIndex: (index: number) => void
@@ -33,7 +35,7 @@ export function ImageViewer({
   const dialog = useRef<HTMLDialogElement>(null)
   const ids = useId()
   const image = images[index]
-  const stored = useImageUrl(image && !image.src ? image.id : '')
+  const stored = useImageUrl(image && !image.src ? image.id : '', scope)
   const url = image?.src ?? stored
   const [name, setName] = useState(image?.name ?? '')
   const [loaded, setLoaded] = useState<{ width: number; height: number } | null>(null)

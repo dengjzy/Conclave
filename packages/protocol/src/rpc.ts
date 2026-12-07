@@ -210,6 +210,10 @@ export const rpcMethods = {
       directories: z.array(z.object({ name: z.string(), path: z.string(), isGit: z.boolean() }))
     })
   },
+  'fs.createDirectory': {
+    params: z.object({ ...NodeScope.shape, path: z.string().trim().min(1).max(32_768) }),
+    result: z.object({ path: z.string(), created: z.boolean() })
+  },
   'fs.validatePath': {
     params: z.object({ ...NodeScope.shape, path: z.string() }),
     result: z.object({ valid: z.boolean(), exists: z.boolean(), isDirectory: z.boolean(), isGit: z.boolean() })
@@ -421,9 +425,9 @@ export const rpcMethods = {
     result: Ok
   },
   'attachments.commit': { params: z.object({ uploadId: z.string().min(1).max(64) }), result: AttachmentInfo },
-  'attachments.stat': { params: z.object({ id: AttachmentId }), result: AttachmentInfo },
+  'attachments.stat': { params: NodeScope.extend({ id: AttachmentId }), result: AttachmentInfo },
   'attachments.read': {
-    params: z.object({
+    params: NodeScope.extend({
       id: AttachmentId,
       offset: z.number().int().nonnegative(),
       length: z.number().int().min(1).max(ATTACHMENT_CHUNK_BYTES)
