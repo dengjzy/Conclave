@@ -9,11 +9,11 @@ export async function readLocalCore(home) {
   return { url: `http://127.0.0.1:${port}`, token, protocolVersion }
 }
 
-export async function connectLocalCore({ token, url }, notify = () => {}) {
+export async function connectLocalCore({ token, url }, notify = () => {}, createSocket = (endpoint) => new WebSocket(endpoint)) {
   const ws = new URL(url)
   ws.protocol = 'ws:'
   ws.searchParams.set('token', token)
-  const socket = new WebSocket(ws)
+  const socket = createSocket(ws)
   const pending = new Map()
   let nextId = 0
   try {

@@ -114,7 +114,7 @@ export async function packNode(args = process.argv.slice(2)) {
     for (const file of [
       'LICENSE', 'package.json', 'bin/conclave.mjs', 'packages/protocol/src/node/daemon-endpoint.mjs',
       'packages/protocol/src/node/native-binary.mjs', 'scripts/daemon-launch.mjs', 'scripts/daemon-rpc.mjs',
-      'scripts/local-core-rpc.mjs', 'scripts/node-pair.mjs', 'scripts/zero-gcc.mjs'
+      'scripts/local-core-rpc.mjs', 'scripts/agent-cli.mjs', 'scripts/node-pair.mjs', 'scripts/zero-gcc.mjs'
     ]) {
       const target = path.join(staging, file)
       await mkdir(path.dirname(target), { recursive: true })

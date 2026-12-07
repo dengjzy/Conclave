@@ -284,9 +284,24 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
 用法:
   conclave <命令> [选项]
 
-命令:
+会话命令:
+  agents [--node ID] [--refresh] [--json]   查看 Agent 安装与就绪状态
+  ls [--node ID] [--all] [--json]           列出会话，默认隐藏已归档会话
+  ask --agent AGENT [启动选项] [等待选项] [--] [PROMPT]
+  send ID [等待选项] [--] [MESSAGE]
+  read ID [--limit N] [--json]             读取最近的消息 (默认: 20)
+  handoff ID --to AGENT [启动选项] [--stop] [等待选项] [--] [NOTE]
+  stop ID [--json]                        停止指定会话的 Agent
+
+启动选项: --node ID --dir PATH (可重复) --mode MODE --model MODEL --effort EFFORT --provider ID
+  MODE: readOnly | plan | ask | autoEdit | bypass
+等待选项: --no-wait --stream --timeout SEC (默认: 180) --json
+  ask 和 send 支持从标准输入读入正文，可用 - 作为正文参数。
+  agents 的 --refresh 用于重新探测本机 Agent。
+
+服务命令:
   start     一键启动 Conclave (包含守护进程、内核及自托管 Web UI)
-  stop      优雅停止运行中的 Conclave 进程
+  stop      优雅停止运行中的 Conclave Core
   status    检查 Conclave 守护进程、内核状态与访问地址
   doctor    运行本地 Agent 连通性与健康体检 (Smoke Test)
   node-pack [--out FILE]                   打包 Linux x86-64 节点 (源码工作树)
@@ -295,7 +310,7 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   node-pi-provider NODE_ID NAME URL MODEL [--space SPACE_ID]  从标准输入读取 API Key 并探测 Pi 模型路线
   help      显示此帮助信息
 
-选项:
+start 选项:
   --port <端口>    指定 Core 服务监听端口 (默认: 43551)
   --host [IP]      指定绑定地址 (默认: 127.0.0.1；不带 IP 或 0.0.0.0 允许局域网/手机访问)
   --open           启动完成后自动在默认浏览器中打开 Web UI
@@ -311,9 +326,26 @@ async function main() {
     case 'start':
       await startServer(args.slice(1))
       break
-    case 'stop':
-      await stopServer()
+    case 'agents':
+    case 'ls':
+    case 'ask':
+    case 'send':
+    case 'read':
+    case 'handoff':
+    case 'stop': {
+      if (command === 'stop' && args.length === 1) {
+        await stopServer()
+        break
+      }
+      try {
+        const { runAgentCli } = await import('../scripts/agent-cli.mjs')
+        await runAgentCli(conclaveHome(), command, args.slice(1))
+      } catch (error) {
+        console.error(`[conclave] ${error instanceof Error ? error.message : String(error)}`)
+        process.exitCode = 1
+      }
       break
+    }
     case 'status':
       await checkStatus()
       break

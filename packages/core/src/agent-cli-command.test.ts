@@ -1,0 +1,422 @@
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { duplexPair, Readable } from 'node:stream'
+import { WebSocket, WebSocketServer } from 'ws'
+import { describe, expect, it } from 'vitest'
+import {
+  PROTOCOL_VERSION, RpcRequest, isRpcMethod, rpcNotificationSchemas, rpcSchemas
+} from '@conclave/protocol'
+import type {
+  ChatItem, Conversation, ConversationMessage, Environment, RpcMethod, RpcNotificationName, RpcNotificationParams
+} from '@conclave/protocol'
+
+interface RpcClient {
+  request(method: string, params?: object, timeout?: number): Promise<unknown>
+  close(): void
+}
+
+interface CliIo {
+  stdin: Readable
+  stdout: { write(text: string): void }
+  stderr: { write(text: string): void }
+  connect(home: string, notify: (method: string, params: unknown) => void): Promise<RpcClient>
+}
+
+const { parseAgentCliArgs, runAgentCli }: {
+  parseAgentCliArgs(argv: string[]): unknown
+  runAgentCli(home: string, command: string, args: string[], io: CliIo): Promise<unknown>
+} = await import(new URL('../../../scripts/agent-cli.mjs', import.meta.url).href)
+const { connectLocalCore }: {
+  connectLocalCore(
+    endpoint: { url: string; token: string },
+    notify: (method: string, params: unknown) => void,
+    createSocket: (url: URL) => WebSocket
+  ): Promise<RpcClient>
+} = await import(new URL('../../../scripts/local-core-rpc.mjs', import.meta.url).href)
+
+const ID = '6feb5d17-22d1-4baa-8e3b-0606300b5847'
+const REMOTE_ID = '4f6594eb-8ed8-474f-ba44-c222e0112601'
+const STAGE = '0c0753f0-3306-434c-8e72-6dcc18ae6bea'
+const HANDOFF_STAGE = '06d58878-0127-4bd9-8709-a962b16e20ff'
+const PROVIDER = '41b609f7-7655-4ffa-a486-64e7a62cffab'
+const TOKEN = randomUUID()
+const LOCAL_ENVIRONMENT = {
+  checks: [
+    { tool: 'git', status: 'ok', version: '2.50.0', path: '/bin/git', signedIn: null },
+    { tool: 'codex', status: 'ok', version: '0.9.0', path: '/bin/codex', signedIn: true },
+    { tool: 'claude', status: 'missing', version: null, path: null, signedIn: null }
+  ],
+  searchPath: ['/bin'], checkedAt: 1
+} satisfies Environment
+const REMOTE_ENVIRONMENT = {
+  checks: [{ tool: 'pi', status: 'ok', version: '0.4.0', path: '/bin/pi', signedIn: false }],
+  searchPath: ['/bin'], checkedAt: 2
+} satisfies Environment
+
+function conversation(changes: Partial<Conversation> = {}): Conversation {
+  return {
+    id: ID, title: 'Example', titleLocked: false, agent: 'codex', workspacePath: '/repo',
+    projectPaths: ['/repo'], managedWorkspace: false, sessionId: null, starting: false,
+    createdAt: 1, updatedAt: 1, chat: { turn: 'idle' }, ...changes
+  }
+}
+
+function message(sequence: number, role: ConversationMessage['role'], text: string, chat = conversation()): ConversationMessage {
+  return { sequence, conversationId: chat.id, stageId: STAGE, role, agent: chat.agent, text, eventKey: `event-${sequence}`, complete: true, createdAt: sequence }
+}
+
+function turn(id: string, state: 'completed' | 'failed' | 'interrupted' = 'completed'): ChatItem {
+  return { kind: 'turn', id, stageId: STAGE, revision: 1, at: Date.now(), state, error: null, durationMs: 10, usage: null }
+}
+
+type WireRequest = ReturnType<typeof RpcRequest.parse>
+type RpcContext = {
+  notify<N extends RpcNotificationName>(method: N, params: RpcNotificationParams<N>): void
+  later(action: () => void): void
+}
+type RpcHandler = (params: unknown, context: RpcContext) => unknown
+
+type CliServer = {
+  run(command: string, args: string[], input?: string): Promise<{ stdout: string; stderr: string }>
+  requests: WireRequest[]
+}
+
+async function withCliServer(handlers: Partial<Record<RpcMethod, RpcHandler>>, exercise: (cli: CliServer) => Promise<void>) {
+  const http = createServer()
+  const server = new WebSocketServer({ server: http })
+  const url = 'http://127.0.0.1'
+  const timers = new Set<NodeJS.Timeout>()
+  const requests: WireRequest[] = []
+  try {
+    server.on('connection', (socket, upgrade) => {
+      if (new URL(upgrade.url ?? '/', url).searchParams.get('token') !== TOKEN) {
+        socket.close(1008, 'Invalid token')
+        return
+      }
+      const context: RpcContext = {
+        notify(method, params) {
+          if (socket.readyState !== WebSocket.OPEN) return
+          socket.send(JSON.stringify({ jsonrpc: '2.0', method, params: rpcNotificationSchemas[method].parse(params) }))
+        },
+        later(action) { timers.add(setTimeout(action, 25)) }
+      }
+      socket.on('message', (data) => {
+        const request = RpcRequest.parse(JSON.parse(data.toString()))
+        requests.push(request)
+        try {
+          const { method, params } = request
+          if (!isRpcMethod(method)) throw new Error(`Unknown RPC ${method}`)
+          const handler = handlers[method]
+          if (!handler) throw new Error(`Unexpected RPC ${method}`)
+          const schema = rpcSchemas[method]
+          const result = schema.result.parse(handler(schema.params.parse(params), context))
+          socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
+        } catch (error) {
+          socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32603, data: { reason: String(error) } } }))
+        }
+      })
+    })
+    await exercise({
+      requests,
+      async run(command, args, input) {
+        let stdout = ''
+        let stderr = ''
+        await runAgentCli('/unused-core-home', command, args, {
+          stdin: Readable.from(input === undefined ? [] : [Buffer.from(input)]),
+          stdout: { write(text) { stdout += text } },
+          stderr: { write(text) { stderr += text } },
+          connect: (_home, notify) => connectLocalCore({ url, token: TOKEN }, notify, (address) => {
+            // Run the real HTTP upgrade and WebSocket frames in a sandbox without TCP listeners.
+            const [client, peer] = duplexPair()
+            const serverSocket = Object.assign(peer, { setTimeout() { return this } })
+            http.emit('connection', serverSocket)
+            return new WebSocket(address, { createConnection: () => client, perMessageDeflate: false })
+          })
+        })
+        return { stdout, stderr }
+      }
+    })
+  } finally {
+    for (const timer of timers) clearTimeout(timer)
+    for (const socket of server.clients) socket.terminate()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+const emptyChat = { items: [], before: null }
+
+function requestSequence(requests: WireRequest[]) {
+  return requests.map(({ method, params }) => ({ method, params }))
+}
+
+function acceptedPrompt(params: unknown, changes: Partial<Conversation> = {}) {
+  const { ref, text } = rpcSchemas['conversations.submit'].params.parse(params)
+  return conversation({
+    starting: true, ...changes,
+    initialMessage: { ref, text, images: [], at: 1, phase: 'accepted', error: null }
+  })
+}
+
+function withPhase(chat: Conversation, phase: NonNullable<Conversation['initialMessage']>['phase'], error: string | null = null): Conversation {
+  if (!chat.initialMessage) throw new Error('Missing test initial message')
+  return { ...chat, initialMessage: { ...chat.initialMessage, phase, error } }
+}
+
+describe('parseAgentCliArgs', () => {
+  it('parses flags and repeated paths and treats everything after -- as prompt text', () => {
+    expect(parseAgentCliArgs([
+      'ask', '--agent', 'codex', '--node', 'peer', '--dir', '/remote path', '--dir', '/another',
+      '--mode', 'readOnly', '--model', 'model', '--effort', 'low', '--provider', PROVIDER,
+      '--no-wait', '--stream', '--timeout', '30', '--json', '--', '--literal', 'prompt'
+    ])).toMatchObject({
+      command: 'ask', args: {
+        agent: 'codex', node: 'peer', dir: ['/remote path', '/another'], mode: 'readOnly',
+        model: 'model', effort: 'low', provider: PROVIDER, noWait: true, stream: true, json: true,
+        positionals: ['--literal', 'prompt']
+      }
+    })
+    expect(parseAgentCliArgs(['send', ID, '--json', '-'])).toMatchObject({
+      command: 'send', args: { json: true, positionals: [ID, '-'] }
+    })
+  })
+
+  it.each([
+    [['ask', '--', 'hello'], /--agent/],
+    [['ask', '--agent', '--json'], /--agent/],
+    [['ask', '--agent', 'codex', '--mode', 'unknown'], /mode/],
+    [['ask', '--agent', 'codex', '--timeout', '-1'], /timeout/],
+    [['agents', '--unknown'], /--unknown/],
+    [['send', '--json'], /conversation/i],
+    [['handoff', ID], /--to/],
+    [['read', ID, '--limit', '1.5'], /limit/],
+    [['stop', ID, 'extra'], /stop|extra|argument/i]
+  ])('rejects invalid arguments %j', (argv, error) => {
+    expect(() => parseAgentCliArgs(argv)).toThrow(error)
+  })
+})
+
+describe('Agent CLI over Core WebSocket RPC', () => {
+  it('shows local and remote agents and refreshes the local inventory on request', async () => {
+    await withCliServer({
+      'system.environment': () => LOCAL_ENVIRONMENT,
+      'nodes.inspect': () => ({
+        id: 'peer', label: 'Peer', transport: { kind: 'core', url: 'http://127.0.0.1' }, status: 'online',
+        core: { daemon: true, pty: true, compatible: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION, environment: REMOTE_ENVIRONMENT, modelProviders: [] }
+      })
+    }, async ({ run, requests }) => {
+      const local = await run('agents', [])
+      expect(local.stdout).toMatch(/codex.*(?:ready|yes)/i)
+      expect(local.stdout).not.toMatch(/\bgit\b/i)
+      const refreshed = await run('agents', ['--node', 'local', '--refresh', '--json'])
+      const remote = await run('agents', ['--node', 'peer', '--json'])
+      expect(JSON.parse(refreshed.stdout)).toEqual(LOCAL_ENVIRONMENT)
+      expect(JSON.parse(remote.stdout)).toEqual(REMOTE_ENVIRONMENT)
+      expect(remote.stderr).toBe('')
+      expect(requestSequence(requests)).toEqual([
+        { method: 'system.environment', params: { refresh: false } },
+        { method: 'system.environment', params: { refresh: true } },
+        { method: 'nodes.inspect', params: { id: 'peer' } }
+      ])
+    })
+  })
+
+  it('hides archived conversations unless --all is given and scopes by node', async () => {
+    const active = conversation({ chat: { turn: 'running' }, nodeId: 'peer' })
+    const archived = conversation({ id: REMOTE_ID, title: 'Archived', archivedAt: 2, nodeId: 'peer' })
+    await withCliServer({ 'conversations.list': () => [active, archived] }, async ({ run, requests }) => {
+      const compact = await run('ls', [])
+      expect(compact.stdout.trim().split('\n')).toEqual([expect.stringMatching(`${ID}.*peer.*codex.*running.*Example`)])
+      const all = await run('ls', ['--node', 'peer', '--all', '--json'])
+      expect(JSON.parse(all.stdout)).toEqual([active, archived])
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.list', params: {} },
+        { method: 'conversations.list', params: { nodeId: 'peer' } }
+      ])
+    })
+  })
+
+  it('watches before submitting and waits past the initial idle and delivery notifications', async () => {
+    const messages = [message(1, 'user', '--prompt text'), message(2, 'assistant', 'Reply from Codex')]
+    let settled = false
+    await withCliServer({
+      'conversations.create': () => conversation(),
+      'conversations.watchChat': () => emptyChat,
+      'conversations.submit': (params, { notify, later }) => {
+        const accepted = acceptedPrompt(params)
+        const idle = { ...withPhase(accepted, 'starting'), starting: false, sessionId: 'session' }
+        notify('conversations.changed', { conversation: idle })
+        later(() => {
+          notify('conversations.changed', { conversation: withPhase(idle, 'sending') })
+          notify('conversations.changed', { conversation: withPhase(idle, 'sent') })
+          later(() => {
+            notify('conversations.changed', { conversation: { ...withPhase(idle, 'sent'), chat: { turn: 'running' } } })
+            notify('conversations.chatDelta', { conversationId: ID, itemId: 'reply', append: 'Reply from Codex' })
+            settled = true
+            notify('conversations.changed', { conversation: withPhase(idle, 'sent') })
+          })
+        })
+        return accepted
+      },
+      'conversations.messages': () => settled ? messages : []
+    }, async ({ run, requests }) => {
+      const { stdout, stderr } = await run('ask', ['--agent', 'codex', '--model', 'model', '--effort', 'high', '--mode', 'autoEdit', '--stream', '--json', '--', '--prompt', 'text'])
+      expect(JSON.parse(stdout)).toEqual({ conversationId: ID, nodeId: 'local', agent: 'codex', status: 'completed', reply: 'Reply from Codex', messages })
+      expect(stderr).toBe('')
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.create', params: { agent: 'codex', projectPaths: [process.cwd()], permissionMode: 'acceptEdits', model: 'model', effort: 'high', allowBypass: false, deferStart: true } },
+        { method: 'conversations.watchChat', params: { id: ID } },
+        { method: 'conversations.submit', params: { id: ID, text: '--prompt text', ref: expect.stringMatching(/^[\da-f-]{36}$/) } },
+        { method: 'conversations.messages', params: { id: ID } }
+      ])
+    })
+  })
+
+  it('rejects immediately when Core cannot deliver the first message', async () => {
+    await withCliServer({
+      'conversations.create': () => conversation(),
+      'conversations.watchChat': () => emptyChat,
+      'conversations.submit': (params, { notify }) => {
+        const accepted = acceptedPrompt(params)
+        notify('conversations.changed', { conversation: withPhase(accepted, 'failed', 'Agent failed to start') })
+        return accepted
+      }
+    }, async ({ run, requests }) => {
+      await expect(run('ask', ['--agent', 'codex', '--timeout', '30', 'hello'])).rejects.toThrow('Agent failed to start')
+      expect(requests.map(({ method }) => method)).toEqual(['conversations.create', 'conversations.watchChat', 'conversations.submit'])
+    })
+  })
+
+  it('times out when the initial message is accepted but its turn never starts', async () => {
+    await withCliServer({
+      'conversations.create': () => conversation(),
+      'conversations.watchChat': () => emptyChat,
+      'conversations.submit': (params) => acceptedPrompt(params)
+    }, async ({ run, requests }) => {
+      await expect(run('ask', ['--agent', 'codex', '--timeout', '0.5', 'hello'])).rejects.toThrow(`Timed out waiting for conversation ${ID}`)
+      expect(requests.map(({ method }) => method)).toEqual(['conversations.create', 'conversations.watchChat', 'conversations.submit'])
+    })
+  })
+
+  it('submits piped input on a remote node without sending the local working directory', async () => {
+    const remote = conversation({ id: REMOTE_ID, agent: 'pi', nodeId: 'peer', projectPaths: [] })
+    await withCliServer({
+      'conversations.create': () => remote,
+      'conversations.watchChat': () => emptyChat,
+      'conversations.submit': (params) => acceptedPrompt(params, remote)
+    }, async ({ run, requests }) => {
+      const { stdout } = await run('ask', ['--agent', 'pi', '--node', 'peer', '--no-wait', '--json'], 'stdin prompt\n')
+      expect(JSON.parse(stdout)).toMatchObject({ conversationId: REMOTE_ID, nodeId: 'peer', agent: 'pi', status: 'submitted' })
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.create', params: { agent: 'pi', nodeId: 'peer', projectPaths: [], allowBypass: false, deferStart: true } },
+        { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
+        { method: 'conversations.submit', params: { id: REMOTE_ID, text: 'stdin prompt', ref: expect.stringMatching(/^[\da-f-]{36}$/) } }
+      ])
+    })
+  })
+
+  it('continues a stopped conversation and prints only the streamed reply to the new message', async () => {
+    const active = conversation({ sessionId: 'session' })
+    const history = [message(1, 'user', 'Previous prompt'), message(2, 'assistant', 'Previous reply')]
+    const reply = 'New reply'
+    let messages = history
+    await withCliServer({
+      'conversations.get': () => conversation(),
+      'conversations.continue': () => active,
+      'conversations.watchChat': () => ({ items: [turn('old-turn')], before: null }),
+      'conversations.messages': () => messages,
+      'conversations.send': (_params, { notify, later }) => {
+        notify('conversations.changed', { conversation: active })
+        later(() => {
+          notify('conversations.chatItems', { conversationId: ID, items: [
+            turn('old-turn'),
+            { kind: 'assistant', id: 'new-reply', stageId: STAGE, revision: 1, at: 1, text: 'New ', streaming: true }
+          ] })
+          notify('conversations.chatDelta', { conversationId: ID, itemId: 'new-reply', append: 'reply' })
+          messages = [...history, message(3, 'user', 'next prompt'), message(4, 'assistant', reply)]
+          notify('conversations.chatItems', { conversationId: ID, items: [
+            { kind: 'assistant', id: 'new-reply', stageId: STAGE, revision: 2, at: 1, text: reply, streaming: false },
+            turn('new-turn')
+          ] })
+        })
+        return { ok: true }
+      }
+    }, async ({ run, requests }) => {
+      const { stdout, stderr } = await run('send', [ID, '--stream', '-'], 'next prompt\n')
+      expect(stdout.trim()).toBe(reply)
+      expect(stderr).toBe(`[conclave] conversation: ${ID}\n`)
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.get', params: { id: ID } },
+        { method: 'conversations.continue', params: { id: ID } },
+        { method: 'conversations.watchChat', params: { id: ID } },
+        { method: 'conversations.messages', params: { id: ID } },
+        { method: 'conversations.send', params: { id: ID, text: 'next prompt', ref: expect.stringMatching(/^[\da-f-]{36}$/) } },
+        { method: 'conversations.messages', params: { id: ID } }
+      ])
+    })
+  })
+
+  it('reads the last messages and stops the conversation with clean JSON output', async () => {
+    const messages = [message(1, 'user', 'Question'), message(2, 'assistant', 'Answer'), message(3, 'user', 'Follow-up')]
+    const stopped = conversation({ lastExit: { code: null, at: 10 } })
+    await withCliServer({
+      'conversations.messages': () => messages,
+      'conversations.stop': () => stopped
+    }, async ({ run, requests }) => {
+      const read = await run('read', [ID, '--limit', '2', '--json'])
+      const stop = await run('stop', [ID, '--json'])
+      expect(JSON.parse(read.stdout)).toEqual(messages.slice(-2))
+      expect(JSON.parse(stop.stdout)).toEqual(stopped)
+      expect([read.stderr, stop.stderr]).toEqual(['', ''])
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.messages', params: { id: ID } },
+        { method: 'conversations.stop', params: { id: ID } }
+      ])
+    })
+  })
+
+  it('waits on the new remote handoff ID and recognizes a turn completed before the watch', async () => {
+    const remote = conversation({ id: REMOTE_ID, agent: 'pi', nodeId: 'peer', sessionId: 'peer-session' })
+    const initial = acceptedPrompt({ id: REMOTE_ID, ref: randomUUID(), text: 'Handoff context' }, remote)
+    const messages = [message(1, 'user', 'Handoff context', remote), message(2, 'assistant', 'Taken over', remote)]
+    await withCliServer({
+      'conversations.handoff': () => initial,
+      'conversations.watchChat': (params) => rpcSchemas['conversations.watchChat'].params.parse(params).id === REMOTE_ID
+        ? { items: [turn('handoff-turn')], before: null } : emptyChat,
+      'conversations.messages': (params) => rpcSchemas['conversations.messages'].params.parse(params).id === REMOTE_ID ? messages : []
+    }, async ({ run, requests }) => {
+      const { stdout, stderr } = await run('handoff', [
+        ID, '--to', 'pi', '--node', 'peer', '--dir', '/first', '--dir', '/second', '--mode', 'bypass',
+        '--model', 'other-model', '--effort', 'high', '--provider', PROVIDER, '--stop', '--stream', '--json', '--', '--keep going'
+      ])
+      expect(JSON.parse(stdout)).toEqual({ conversationId: REMOTE_ID, nodeId: 'peer', agent: 'pi', status: 'completed', reply: 'Taken over', messages })
+      expect(stderr).toBe('')
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.watchChat', params: { id: ID } },
+        { method: 'conversations.messages', params: { id: ID } },
+        { method: 'conversations.handoff', params: { id: ID, agent: 'pi', nodeId: 'peer', projectPaths: ['/first', '/second'], permissionMode: 'bypass', model: 'other-model', effort: 'high', modelProvider: PROVIDER, stopRunning: true, allowBypass: true, note: '--keep going' } },
+        { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
+        { method: 'conversations.messages', params: { id: REMOTE_ID } }
+      ])
+    })
+  })
+
+  it('ignores the former agent’s interrupted turn during a same-conversation handoff', async () => {
+    const next = conversation({ agent: 'pi', sessionId: 'next-session' })
+    const history = [message(1, 'user', 'Question'), message(2, 'assistant', 'Prior reply')]
+    const reply = { ...message(3, 'assistant', 'Takeover reply', next), stageId: HANDOFF_STAGE }
+    let messages = history
+    await withCliServer({
+      'conversations.watchChat': () => ({ items: [turn('prior-turn')], before: null }),
+      'conversations.messages': () => messages,
+      'conversations.handoff': (_params, { notify }) => {
+        notify('conversations.chatItems', { conversationId: ID, items: [turn('turn-ref', 'interrupted')] })
+        messages = [...history, reply]
+        notify('conversations.chatItems', { conversationId: ID, items: [{ ...turn('turn-ref'), stageId: HANDOFF_STAGE }] })
+        return next
+      }
+    }, async ({ run }) => {
+      const { stdout } = await run('handoff', [ID, '--to', 'pi', '--stop', '--json'])
+      expect(JSON.parse(stdout)).toEqual({ conversationId: ID, nodeId: 'local', agent: 'pi', status: 'completed', reply: reply.text, messages })
+    })
+  })
+})

@@ -788,7 +788,7 @@ export function createRpcHandlers(
       const current = route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id)
       const destination = nodeId ?? route?.nodeId ?? 'local'
       const spaceId = spaceIdOf(current)
-      if (destination === (route?.nodeId ?? 'local') && modelProvider === undefined) {
+      if (destination === (route?.nodeId ?? 'local') && modelProvider === undefined && projectPaths === undefined) {
         return updateRemote('conversations.handoff', { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references }, connection, () =>
           conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references }))
       }
