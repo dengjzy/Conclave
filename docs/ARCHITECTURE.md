@@ -509,6 +509,8 @@ SSH Agent 使用远端登录环境的 Node.js、Agent 命令和凭据。daemon �
 
 自由会话和交互终端在主 Core 的 `federated_routes` 表保存公开 ID、节点、远端 ID 和所属工作台空间。进程与原生会话存档仍由副节点托管。主 Core 重连后用远端快照更新映射，恢复聊天订阅和终端数据流。副节点离线时，客户端仍可查看已缓存的聊天页。跨节点移交在同一工作台空间创建目标会话，通过首条消息发送近期上下文与备注。节点页按副节点属地目录分组外部会话，导入和增量同步也在副节点执行。工作流的 SSH 执行和 HTTP Worker 继续使用各自的传输。
 
+对联邦会话调用 `files.*` 或 `git.*` 时，主 Core 将会话 ID 转换为副节点的原始 ID。`files.*`、`fs.listDirectories`、`fs.validatePath` 和项目的分支查询、文件搜索也接受可选的 `nodeId` 和 `spaceId`。指定远端节点时，主 Core 检查工作台空间访问权限，由副节点解析路径并执行操作。文件请求优先使用匹配的会话路由。
+
 Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解压自检、用户服务和配对命令见 [工作台与节点](WORKBENCH-NODES.md)。
 
 浏览器、Peer、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。

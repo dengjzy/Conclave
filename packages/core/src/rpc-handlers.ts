@@ -22,7 +22,7 @@ import type { AttachmentStore } from './attachment-store'
 import type { AttachmentUploads } from './attachment-uploads'
 import type { SessionHost } from './daemon-client'
 import { findFiles, searchFiles } from './file-search'
-import { ConversationFiles, fileScope } from './conversation-files'
+import { ConversationFiles, fileScope, type FileScope } from './conversation-files'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { PluginService } from './plugin-service'
@@ -62,6 +62,9 @@ import { workspaceActivity, workspaceDelivery } from './workspace-observations'
 type ConversationMutation = 'conversations.setAdditionalProjects' | 'conversations.rename' |
   'conversations.setPinned' | 'conversations.setArchived' | 'conversations.continue' |
   'conversations.handoff' | 'conversations.submit' | 'conversations.stop'
+type GitMethod = Extract<RpcMethod, `git.${string}`>
+type FileMethod = Extract<RpcMethod, `files.${string}`>
+type NodeScope = { nodeId?: string; spaceId?: string }
 
 const OK = { ok: true } as const
 
@@ -183,7 +186,7 @@ export function createRpcHandlers(
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
     return plugins
   }
-  const target = (scope: { nodeId?: string; spaceId?: string }, connection: Connection) => {
+  const target = (scope: NodeScope, connection: Connection) => {
     if (scope.nodeId && scope.nodeId !== 'local' && !federation) throw new Rejection('node-federation-unavailable')
     const node = federation?.target(scope, connection)
     if (node) v2().catalog.requireSpace(scope.spaceId ?? DEFAULT_SPACE_ID)
@@ -206,6 +209,24 @@ export function createRpcHandlers(
     local: () => RpcResult<M> | Promise<RpcResult<M>>) => {
     const route = convRoute(input.id, connection)
     return route && federation ? federation.onRoute(route, method, { ...input, id: route.remoteId }) : local()
+  }
+  const routedGit = <M extends GitMethod>(method: M, input: RpcParsedParams<M>, connection: Connection,
+    local: () => RpcResult<M> | Promise<RpcResult<M>>) =>
+    input.kind === 'conversation' ? routed(method, input, connection, local) : local()
+  const routedNode = <M extends RpcMethod>(method: M, { nodeId, spaceId, ...payload }: RpcParsedParams<M> & NodeScope,
+    connection: Connection, local: () => RpcResult<M> | Promise<RpcResult<M>>) => {
+    const node = target({ nodeId, spaceId }, connection)
+    return node && federation ? federation.onNode(node, method, payload) : local()
+  }
+  const routedFile = <M extends FileMethod>(method: M, input: RpcParsedParams<M>, connection: Connection,
+    local: (scope: FileScope) => Promise<RpcResult<M>>) => {
+    const { conversationId, roots } = input
+    const route = conversationId && convRoute(conversationId, connection)
+    if (route && federation) {
+      const { nodeId, spaceId, ...payload } = input
+      return federation.onRoute(route, method, { ...payload, conversationId: route.remoteId })
+    }
+    return routedNode(method, input, connection, () => local(fileScope(conversationId, roots)))
   }
   const updateRemote = async <M extends ConversationMutation>(method: M, input: RpcParsedParams<M> & { id: string }, connection: Connection,
     local: () => Promise<Conversation>) => {
@@ -237,6 +258,7 @@ export function createRpcHandlers(
     'workflow-runs-v2': Boolean(workflowServices),
     'node-connection-test': Boolean(workflowServices),
     'core-node-federation': Boolean(federation),
+    'remote-node-workspace': Boolean(federation),
     'workflow-completion-stage': Boolean(workflowServices),
     'workbench-stage-semantics': Boolean(workflowServices),
     plugins: Boolean(plugins),
@@ -498,33 +520,43 @@ export function createRpcHandlers(
     'plugins.setEnabled': ({ id, enabled }) => pluginService().setEnabled(id, enabled),
     'plugins.rollback': ({ id, version }) => pluginService().rollback(id, version),
     'plugins.uninstall': async ({ id }) => { await pluginService().uninstall(id); return OK },
-    'git.status': (target) => git.status(target),
-    'git.favorite': async ({ ref, favorite, ...target }) => { await git.favorite(target, ref, favorite); return OK },
-    'git.history': ({ ref, offset, query, tips, ...target }) => git.history(target, ref, offset, query, tips),
-    'git.detail': ({ sha, parent, ...target }) => git.detail(target, sha, parent),
-    'git.containing': ({ sha, ...target }) => git.containing(target, sha),
-    'git.diff': ({ base, sha, file, ...target }) => git.diff(target, base, sha, file),
-    'git.compare': ({ ref, direct, ...target }) => git.compare(target, ref, direct),
+    'git.status': (input, connection) => routedGit('git.status', input, connection, () => git.status(input)),
+    'git.favorite': async (input, connection) => {
+      const remote = input.kind === 'conversation' && Boolean(convRoute(input.id, connection))
+      const result = await routedGit('git.favorite', input, connection, async () => {
+        await git.favorite(input, input.ref, input.favorite)
+        return OK
+      })
+      if (remote) gitChanged()
+      return result
+    },
+    'git.history': (input, connection) => routedGit('git.history', input, connection, () => git.history(input, input.ref, input.offset, input.query, input.tips)),
+    'git.detail': (input, connection) => routedGit('git.detail', input, connection, () => git.detail(input, input.sha, input.parent)),
+    'git.containing': (input, connection) => routedGit('git.containing', input, connection, () => git.containing(input, input.sha)),
+    'git.diff': (input, connection) => routedGit('git.diff', input, connection, () => git.diff(input, input.base, input.sha, input.file)),
+    'git.compare': (input, connection) => routedGit('git.compare', input, connection, () => git.compare(input, input.ref, input.direct)),
     'git.execute': async ({ deliveryMatterId, ...input }, connection) => {
-      const matter = deliveryMatter(deliveryMatterId, input.id, connection)
+      const remote = input.kind === 'conversation' && Boolean(convRoute(input.id, connection))
+      const matter = input.kind === 'conversation' ? deliveryMatter(deliveryMatterId, input.id, connection) : null
       if (matter && input.action.kind !== 'commit') throw new Rejection('delivery-matter-mismatch')
-      const result = await routed('git.execute', input, connection, () => git.execute(input, input.action))
+      const result = await routedGit('git.execute', input, connection, () => git.execute(input, input.action))
+      if (remote) gitChanged()
       if (matter && result.commit && input.action.kind === 'commit') {
         v2().deliveries.recordCommit({ spaceId: matter.spaceId, matterId: matter.id, project: input.project, message: input.action.message, sha: result.commit })
       }
       return result
     },
-    'git.outgoing': ({ remote, name, ...target }) => git.outgoing(target, remote, name),
-    'git.commitMessage': async ({ model, ...target }) => {
-      const { agent, dir } = git.writer(target)
+    'git.outgoing': (input, connection) => routedGit('git.outgoing', input, connection, () => git.outgoing(input, input.remote, input.name)),
+    'git.commitMessage': (input, connection) => routedGit('git.commitMessage', input, connection, async () => {
+      const { agent, dir } = git.writer(input)
       const context = await commitContext(dir)
-      const conversationId = target.kind === 'conversation' ? target.id : null
-      const answer = await quick.ask(agent, commitMessagePrompt(context), model, {
+      const conversationId = input.kind === 'conversation' ? input.id : null
+      const answer = await quick.ask(agent, commitMessagePrompt(context), input.model, {
         kind: 'commitMessage', conversationId,
         baseline: () => conversationId ? conversations.costBaseline(conversationId) : EMPTY_BASELINE
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
-    },
+    }),
     'system.hello': async () => {
       const daemonFeatures = await sessions.features?.()
       const native: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
@@ -534,10 +566,10 @@ export function createRpcHandlers(
       const features = CORE_FEATURES.filter(feature => (native[feature] ?? optionalFeatures[feature]) !== false)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features }
     },
-    'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
-    'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
-    'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
-    'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
+    'files.resolve': (input, connection) => routedFile('files.resolve', input, connection, scope => files.resolve(scope, input.path)),
+    'files.read': (input, connection) => routedFile('files.read', input, connection, scope => files.read(scope, input.path)),
+    'files.list': (input, connection) => routedFile('files.list', input, connection, scope => files.list(scope, input.path)),
+    'files.write': (input, connection) => routedFile('files.write', input, connection, scope => files.write(scope, input.path, input.text, input.expectedMtimeMs)),
     'system.awakeStatus': () => awake.status(),
     'system.setAwakeMode': ({ mode }) => awake.setMode(mode),
     'system.chatSettings': () => chatSettings.current(),
@@ -699,7 +731,8 @@ export function createRpcHandlers(
       }
       return { path: null }
     },
-    'fs.listDirectories': async ({ path: dirPath }) => {
+    'fs.listDirectories': (input, connection) => routedNode('fs.listDirectories', input, connection, async () => {
+      const dirPath = input.path
       const { readdir, stat, realpath } = await import('node:fs/promises')
       const os = await import('node:os')
       const pathModule = await import('node:path')
@@ -730,12 +763,12 @@ export function createRpcHandlers(
       directories.sort((a, b) => a.name.localeCompare(b.name))
       const parent = pathModule.dirname(realTarget) !== realTarget ? pathModule.dirname(realTarget) : null
       return { current: realTarget, parent, directories }
-    },
-    'fs.validatePath': async ({ path: checkPath }) => {
+    }),
+    'fs.validatePath': (input, connection) => routedNode('fs.validatePath', input, connection, async () => {
       const { stat, realpath } = await import('node:fs/promises')
       const pathModule = await import('node:path')
       try {
-        const resolved = await realpath(pathModule.resolve(checkPath))
+        const resolved = await realpath(pathModule.resolve(input.path))
         const s = await stat(resolved)
         const isDir = s.isDirectory()
         const isGit = isDir ? await stat(pathModule.join(resolved, '.git')).then(() => true, () => false) : false
@@ -743,7 +776,7 @@ export function createRpcHandlers(
       } catch {
         return { valid: false, exists: false, isDirectory: false, isGit: false }
       }
-    },
+    }),
     'conversations.list': ({ includeTasks, includeSquads, includeDelegates, nodeId, spaceId }, connection) => {
       if (nodeId && nodeId !== 'local') target({ nodeId, spaceId }, connection)
       const native = !nodeId || nodeId === 'local' ? conversations.list(includeTasks, includeSquads, includeDelegates)
@@ -889,7 +922,7 @@ export function createRpcHandlers(
       .map(stage => ({ ...stage, conversationId: input.id })),
     'conversations.branches': (input, connection) => routed('conversations.branches', input, connection, () => conversations.branches(input.id)),
     'conversations.branchOptions': (input, connection) => routed('conversations.branchOptions', input, connection, () => conversations.branchOptions(input.id)),
-    'projects.branches': ({ path }) => conversations.projectBranchOptions(path),
+    'projects.branches': (input, connection) => routedNode('projects.branches', input, connection, () => conversations.projectBranchOptions(input.path)),
     'conversations.switchBranch': async ({ id, project, ref }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'switch', ref }); return conversations.get(id) },
     'conversations.createBranch': async ({ id, project, name }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'create', name, ref: 'HEAD', checkout: true }); return conversations.get(id) },
     'conversations.commitPush': async ({ id, project, message }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'commit', message, push: true }); return { commit: result.commit ?? '', branch: result.branch ?? '', upstream: result.upstream ?? '' } },
@@ -1015,8 +1048,8 @@ export function createRpcHandlers(
     'projects.recent': () => projects.recent(),
     'worktrees.list': () => worktrees.list(),
     'worktrees.clean': ({ paths }) => worktrees.clean(paths),
-    'projects.findFile': ({ roots, path }) => findFiles(roots, path),
-    'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
+    'projects.findFile': (input, connection) => routedNode('projects.findFile', input, connection, () => findFiles(input.roots, input.path)),
+    'projects.searchFiles': (input, connection) => routedNode('projects.searchFiles', input, connection, () => searchFiles(input.roots, input.query)),
     'projects.forget': ({ path }) => {
       projects.forget(path)
       return OK

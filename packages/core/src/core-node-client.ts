@@ -93,7 +93,8 @@ export class CoreNodeClient {
     await this.connect()
     if (!this.compatible) throw new Rejection('node-protocol-incompatible')
     if (!this.socket) throw new Rejection('node-offline')
-    return this.request(this.socket, method, params, method === 'sessions.write' ? timeoutMs : 45_000)
+    const callTimeout = method === 'sessions.write' ? timeoutMs : method === 'git.commitMessage' ? 125_000 : 45_000
+    return this.request(this.socket, method, params, callTimeout)
   }
 
   close(): void { this.socket?.terminate() }

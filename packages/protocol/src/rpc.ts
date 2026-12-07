@@ -49,7 +49,7 @@ const SessionRef = z.object({ sessionId: z.string().min(1) })
 const Ok = z.object({ ok: z.literal(true) })
 const AccountRef = z.object({ agent: AgentKind, id: AgentAccountId })
 const ConversationRef = z.object({ id: z.string().uuid() })
-const FileScopeParams = z.object({ conversationId: z.string().uuid().optional(), roots: z.array(z.string().min(1).max(32_768)).min(1).max(20).optional() })
+const FileScopeParams = z.object({ ...NodeScope.shape, conversationId: z.string().uuid().optional(), roots: z.array(z.string().min(1).max(32_768)).min(1).max(20).optional() })
 // The usage window kinds this client reads; an older client names none, and reads session and weekly.
 const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 export const CORE_FEATURES = [
@@ -69,7 +69,7 @@ export const CORE_FEATURES = [
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
-  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'workspace-activity',
+  'mcp-servers', 'workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'core-node-federation', 'remote-node-workspace', 'workspace-activity',
   'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention'
 ] as const
 
@@ -203,7 +203,7 @@ export const rpcMethods = {
     result: z.object({ path: z.string().nullable() })
   },
   'fs.listDirectories': {
-    params: z.object({ path: z.string().optional() }),
+    params: z.object({ ...NodeScope.shape, path: z.string().optional() }),
     result: z.object({
       current: z.string(),
       parent: z.string().nullable(),
@@ -211,7 +211,7 @@ export const rpcMethods = {
     })
   },
   'fs.validatePath': {
-    params: z.object({ path: z.string() }),
+    params: z.object({ ...NodeScope.shape, path: z.string() }),
     result: z.object({ valid: z.boolean(), exists: z.boolean(), isDirectory: z.boolean(), isGit: z.boolean() })
   },
   // A conversation's wire log: one stage's page (the newest stage without stageId), and the stages that have one.
@@ -387,7 +387,7 @@ export const rpcMethods = {
   'conversations.branchOptions': { params: ConversationRef, result: z.array(ProjectBranches) },
   // The same for a project no conversation has yet, for a new one to start on (feature
   // conversation-start-branch).
-  'projects.branches': { params: z.object({ path: z.string().trim().min(1) }), result: ProjectBranches },
+  'projects.branches': { params: z.object({ ...NodeScope.shape, path: z.string().trim().min(1) }), result: ProjectBranches },
   // Checks out a branch by its full name in one project; a remote one gets a local branch tracking it.
   'conversations.switchBranch': { params: ConversationRef.extend({ project: z.string().min(1), ref: z.string().min(1).max(500) }), result: Conversation },
   // Makes a branch at the project's HEAD and checks it out, uncommitted changes and all.
@@ -490,13 +490,13 @@ export const rpcMethods = {
   // Files in these project folders whose path ends in `path` (a bare name, or a tail of one),
   // tracked or untracked but not ignored: absolute, the shallowest first, at most 20.
   'projects.findFile': {
-    params: z.object({ roots: z.array(z.string().min(1)).min(1).max(20), path: z.string().min(1).max(1000) }),
+    params: z.object({ ...NodeScope.shape, roots: z.array(z.string().min(1)).min(1).max(20), path: z.string().min(1).max(1000) }),
     result: z.array(z.string())
   },
   // Files and folders in these project folders that fuzzily match `query`, tracked or untracked but
   // not ignored, the best first; an empty query gives each project's top level.
   'projects.searchFiles': {
-    params: z.object({ roots: z.array(z.string().min(1)).min(1).max(20), query: z.string().max(200) }),
+    params: z.object({ ...NodeScope.shape, roots: z.array(z.string().min(1)).min(1).max(20), query: z.string().max(200) }),
     result: z.array(ProjectFileMatch)
   },
   // What older clients call projects.recent / projects.forget.
