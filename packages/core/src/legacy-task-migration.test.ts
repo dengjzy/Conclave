@@ -33,7 +33,7 @@ describe('historical database migrations', () => {
     const upgraded = new CoreDatabase(file)
     try {
       const db = upgraded.database()
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(77)
+      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(78)
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
       expect(db.prepare('SELECT COUNT(*) AS n FROM _legacy_tasks').get()?.n)
         .toBe(db.prepare('SELECT COUNT(*) AS n FROM matters').get()?.n)
@@ -197,7 +197,7 @@ describe('historical database migrations', () => {
     store.close()
 
     const schema = new DatabaseSync(file)
-    expect(schema.prepare('PRAGMA user_version').get()?.user_version).toBe(77)
+    expect(schema.prepare('PRAGMA user_version').get()?.user_version).toBe(78)
     expect(schema.prepare('SELECT title FROM conversations').get()?.title).toBe('Imported conversation')
     expect(schema.prepare('SELECT * FROM session_imports').all()).toEqual(feature === 'session-imports' ? [{
       agent: 'claude', provider_session_id: 'external-session', conversation_id: 'conversation', imported_through: 10, source_modified_at: 20
@@ -309,13 +309,15 @@ describe('historical database migrations', () => {
     const old = oldTasks('Chat me')
     const plan = { markdown: '1. Do it', agent: 'claude', approved: false, stageId: 's', requestId: 'r', createdAt: 5 }
     old.prepare('UPDATE tasks SET plan=?').run(JSON.stringify(plan))
+    const chatId = randomUUID()
+    old.prepare(`INSERT INTO conversations(id,title,title_locked,agent,workspace_path,managed_workspace,task_id,project_paths,created_at,updated_at)
+      VALUES (?,'Chat me',1,'claude','/code/app',0,'Chat me','["/code/app"]',1,1)`).run(chatId)
+    expect(old.prepare('SELECT task_id AS taskId, title_locked AS titleLocked FROM conversations WHERE id=?').get(chatId))
+      .toMatchObject({ taskId: 'Chat me', titleLocked: 1 })
+    const stageId = randomUUID()
+    old.prepare("INSERT INTO conversation_stages(id,conversation_id,agent,started_at,plan_only) VALUES (?,?,'claude',1,1)").run(stageId, chatId)
+    expect(old.prepare('SELECT plan_only FROM conversation_stages WHERE id=?').get(stageId)?.plan_only).toBe(1)
     old.close()
-    const chats = new ConversationStore(file)
-    const chat = chats.create('claude', '/code/app', ['/code/app'], undefined, {}, { id: 'Chat me', title: 'Chat me' })
-    expect(chat).toMatchObject({ taskId: 'Chat me', titleLocked: true, planOnly: false })
-    const stage = chats.startStage(chat.id, 'claude', null, 0, undefined, true)
-    expect(stage.planOnly).toBe(true)
-    chats.close()
     const upgraded = new CoreDatabase(file)
     const db = upgraded.database()
     expect(JSON.parse(String(db.prepare('SELECT plan FROM _legacy_tasks').get()?.plan))).toEqual(plan)
@@ -324,10 +326,10 @@ describe('historical database migrations', () => {
     expect(matter.title).toBe('Chat me')
     const run = catalog.runs({ spaceId: matter.spaceId, matterId: matter.id })[0]!
     expect(run.status).toBe('succeeded')
-    expect(db.prepare('SELECT conversation_id FROM step_runs WHERE run_id=?').get(run.id)?.conversation_id).toBe(chat.id)
+    expect(db.prepare('SELECT conversation_id FROM step_runs WHERE run_id=?').get(run.id)?.conversation_id).toBe(chatId)
     const kept = new ConversationStore(file)
-    expect(kept.get(chat.id)).toMatchObject({ taskId: 'Chat me', workflowManaged: true, planOnly: true })
-    expect(kept.stages(chat.id).map(row => row.id)).toEqual([stage.id])
+    expect(kept.get(chatId)).toMatchObject({ taskId: 'Chat me', workflowManaged: true, planOnly: true })
+    expect(kept.stages(chatId).map(row => row.id)).toEqual([stageId])
     kept.close()
     upgraded.close()
   })
@@ -400,7 +402,7 @@ describe('historical database migrations', () => {
 
     new CoreDatabase(file).close()
     const schema = new DatabaseSync(file)
-    expect(Number(schema.prepare('PRAGMA user_version').get()?.user_version)).toBe(77)
+    expect(Number(schema.prepare('PRAGMA user_version').get()?.user_version)).toBe(78)
     expect(schema.prepare('SELECT routine_id AS routineId, due_at AS dueAt, finished_at AS finishedAt, outcome, seen_at AS seenAt FROM scheduled_runs').get())
       .toEqual({ routineId: null, dueAt: null, finishedAt: null, outcome: null, seenAt: null })
     const occurrence = schema.prepare(`INSERT OR IGNORE INTO scheduled_runs (id, target, title, agent, position, status, routine_id, due_at, created_at, updated_at)

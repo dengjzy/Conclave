@@ -10,9 +10,13 @@ function signalExitCode(signal: NodeJS.Signals | null): number {
   return signal ? 128 + (os.constants.signals[signal] ?? 0) : -1
 }
 
-export function startPipe({ command, args, cwd, env }: DaemonParsedParams<'spawnPipe'>, events: ProcessEvents): HostedProcess {
+export function startPipe({ command, args, cwd, env, unsetEnv = [] }: DaemonParsedParams<'spawnPipe'>, events: ProcessEvents): HostedProcess {
   // Agent argv never goes through a shell: a Windows .cmd shim is read for what it runs.
-  const launch = planLaunch(command, args, cwd, { ...process.env, ...env })
+  const launchEnv = { ...process.env, ...env }
+  const key = (name: string) => process.platform === 'win32' ? name.toUpperCase() : name
+  const excluded = new Set(unsetEnv.map(key))
+  for (const name of Object.keys(launchEnv)) if (excluded.has(key(name))) delete launchEnv[name]
+  const launch = planLaunch(command, args, cwd, launchEnv)
   // Its own process group on POSIX, so a kill also reaches what the agent started (a background shell).
   const group = process.platform !== 'win32'
   const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: 'pipe', detached: group, windowsHide: true })

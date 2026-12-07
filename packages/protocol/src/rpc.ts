@@ -40,6 +40,7 @@ import { AgentSmokeTestResult } from './agent-smoke-test'
 import { workspaceRpcMethods } from './workspace-rpc'
 import { toolkitRpcMethods, toolkitNotifications, ToolkitContext, ToolSelection } from './workspace-toolkits'
 import { savedWorkbenchNotifications, savedWorkbenchRpcMethods } from './saved-workbench-rpc'
+import { LineEntryRequest, LineEntryResult, LineExitAction, LineExitOutcome, LineIndexSnapshot } from './lines'
 
 // Bump only for breaking changes; additive optional fields keep the version.
 export const PROTOCOL_VERSION = 19
@@ -59,7 +60,7 @@ export const CORE_FEATURES = [
   'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees',
   'conversation-start-branch', 'deferred-conversation-start', 'conversation-archive', 'translate',
   'release-idle-chats', 'durable-initial-message', 'conversation-stats', 'prompt-suggestions',
-  'wire-log', 'session-import', 'turn-checkpoints', 'worktrees',
+  'wire-log', 'session-import', 'turn-checkpoints', 'line-bridge', 'worktrees',
   'find-file', 'git-management', 'git-commit-branches', 'commit-message',
   'git-commit-actions', 'file-editor', 'file-preview', 'git-update',
   'git-push-target', 'git-favorites', 'project-files', 'project-config',
@@ -226,6 +227,10 @@ export const rpcMethods = {
   'debug.wireUsage': { params: z.object({}), result: WireUsage },
   // Deletes every wire log; what is left, which a stage still writing may already have added to.
   'debug.clearWire': { params: z.object({}), result: WireUsage },
+  'lines.create': { params: LineEntryRequest, result: LineEntryResult },
+  'lines.index': { params: ConversationRef, result: LineIndexSnapshot },
+  'lines.exits': { params: z.object({}), result: z.array(LineExitAction) },
+  'lines.runExit': { params: ConversationRef.extend({ actionId: z.string().min(1) }), result: LineExitOutcome },
   'conversations.list': { params: NodeScope.extend({ includeTasks: z.boolean().optional(), includeSquads: z.boolean().optional(), includeDelegates: z.boolean().optional() }), result: z.array(Conversation) },
   'conversations.get': { params: ConversationRef, result: Conversation },
   'conversations.configuration': { params: ConversationRef, result: ConversationConfiguration },
@@ -248,6 +253,7 @@ export const rpcMethods = {
       allowBypass: AllowBypass,
       permissionMode: ChatPermissionMode.optional(),
       deferStart: z.boolean().optional(),
+      lineEntry: z.boolean().optional(),
       helperOf: z.string().uuid().optional(),
       toolkit: ToolkitContext.pick({ tabId: true, recipeId: true }).optional(),
       toolSelection: ToolSelection.optional(),
@@ -278,6 +284,7 @@ export const rpcMethods = {
   'conversations.rename': { params: ConversationRef.extend({ title: z.string().trim().min(1).max(200) }), result: Conversation },
   // Keeps it at the top of the conversation list, without counting as activity.
   'conversations.setPinned': { params: ConversationRef.extend({ pinned: z.boolean() }), result: Conversation },
+  'conversations.setPeerCli': { params: ConversationRef.extend({ enabled: z.boolean() }), result: Conversation },
   // Puts a free conversation away, read-only, or takes it out again. Its agent must be idle, and is
   // let go. Needs conversation-archive.
   'conversations.setArchived': { params: ConversationRef.extend({ archived: z.boolean() }), result: Conversation },

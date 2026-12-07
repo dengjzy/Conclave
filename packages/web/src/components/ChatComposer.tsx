@@ -197,7 +197,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const initialMessage = useInitialMessage(conversation)
   const surface = useChatSurface()
   const beginRelay = useContext(ChatMessageRelay)
-  const [draft] = useState(() => composerDraft(id))
+  const [draft] = useState(() => composerDraft(id, conversation.draftText))
   const { value, setText, setValue } = useMentionedText({ text: draft.text, mentions: draft.mentions })
   const { text } = value
   const [busy, setBusy] = useState(false)
@@ -212,7 +212,8 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const scheduleImagesSupported = useScheduleImagesSupported()
   const mentionsSupported = useFileMentionsSupported()
   const attached = useComposerImages(draft.images)
-  useEffect(() => saveComposerDraft(id, { ...value, images: attached.images }), [id, value, attached.images])
+  const bridgeDraft = conversation.draftText !== undefined
+  useEffect(() => saveComposerDraft(id, { ...value, images: attached.images }, bridgeDraft), [id, value, attached.images, bridgeDraft])
   useEffect(() => subscribeDraftAppend(id, (text) => setValue((current) => ({ ...current, text: current.text + (current.text ? '\n\n' : '') + text }))), [id, setValue])
   // A message left here for the user, as a fork leaves the message it stopped before.
   useEffect(() => {
@@ -326,14 +327,13 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     const composed = quoting ? composeMessage(quotes, clean) : clean
     if (!canTake || (composed === '' && !hasImages) || (steer && !canSteer)) return
     const rpc = useCore.getState().rpc
-    // Selection can create an empty helper before its composer receives the first message.
-    if (conversation.helperOf && stopped && !conversation.lastExit && !conversation.initialMessage && rpc?.features.includes('durable-initial-message')) {
+    if ((conversation.helperOf || bridgeDraft) && stopped && !conversation.lastExit && !conversation.initialMessage && rpc?.features.includes('durable-initial-message')) {
       if (!confirmQuota(conversation.agent, conversation.chatOptions?.model)) return
       keepInitialMessage(id, composed, attached.images, messageReferences(writtenMessage, composed))
       setText('')
       attached.setImages([])
       if (quoting) setQuotes(id, [])
-      saveComposerDraft(id, EMPTY_DRAFT)
+      saveComposerDraft(id, EMPTY_DRAFT, bridgeDraft)
       void sendInitialMessage(id, rpc)
       return
     }

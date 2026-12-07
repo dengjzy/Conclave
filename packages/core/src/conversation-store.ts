@@ -21,7 +21,7 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_
   discussion_id AS discussionId, squad_run_id AS squadRunId, workspace_read_only AS workspaceReadOnly, helper_of AS helperOf, source,
   agent_profile AS profile, parent_conversation_id AS parentConversationId, agent_call_id AS agentCallId,
   mcp_servers AS mcpServers, space_id AS spaceId, preferred_account AS preferredAccount,
-  model_provider AS modelProvider, initial_message AS initialMessage
+  model_provider AS modelProvider, initial_message AS initialMessage, line_metadata AS lineMetadata
   FROM conversations`
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
   session_id AS sessionId, received_sequence AS receivedSequence, started_at AS startedAt,
@@ -37,6 +37,9 @@ const ChatOptions = z.object({
   allowBypass: z.boolean().optional()
 }).and(z.partialRecord(AgentKind, AgentChoice)).catch({})
 export type ChatOptions = z.infer<typeof ChatOptions>
+
+const LineMetadata = Conversation.pick({ lineEntry: true, origin: true, draftText: true, peerCliEnabled: true })
+export type LineCreation = Pick<z.infer<typeof LineMetadata>, 'lineEntry' | 'origin' | 'draftText'> & { title?: string }
 
 // A session an agent ran outside Conclave, as it was imported: through its record of this time, from
 // its file as it stood at the other.
@@ -58,9 +61,10 @@ function parsedJson<T>(raw: unknown, schema: z.ZodType<T>): T | null {
 }
 
 function conversation(row: Record<string, unknown>): Conversation {
-  const { lastExitCode, lastExitAt, providerSessionId, ...rest } = row
+  const { lastExitCode, lastExitAt, providerSessionId, lineMetadata, ...rest } = row
   const references: unknown = JSON.parse(String(row.referencePaths ?? '[]'))
   return Conversation.parse({ ...rest,
+    ...parsedJson(lineMetadata, LineMetadata),
     ...(typeof providerSessionId === 'string' && providerSessionId ? { providerSessionId } : {}),
     workflowManaged: Boolean(row.workflowManaged), profile: parsedJson(row.profile, AgentProfile), source: source(row.source), projectPaths: JSON.parse(String(row.projectPaths)),
     mcpServers: parsedJson(row.mcpServers, z.array(z.string())) ?? undefined,
@@ -113,12 +117,31 @@ export class ConversationStore {
     projectStarts: Record<string, string> = {},
     helperOf: string | null = null
   ): Conversation {
+    return this.insert(agent, workspacePath, projectPaths, id, projectStarts, helperOf, {})
+  }
+
+  createLine(agent: AgentKind, workspacePath: string, projectPaths: readonly string[], id: string, projectStarts: Record<string, string>, line: LineCreation): Conversation {
+    return this.insert(agent, workspacePath, projectPaths, id, projectStarts, null, line)
+  }
+
+  private insert(
+    agent: AgentKind,
+    workspacePath: string,
+    projectPaths: readonly string[],
+    id: string,
+    projectStarts: Record<string, string>,
+    helperOf: string | null,
+    line: LineCreation
+  ): Conversation {
     const now = this.now()
+    const { title, lineEntry, origin, draftText } = line
+    const metadata = lineEntry !== undefined || origin !== undefined || draftText !== undefined
+      ? JSON.stringify({ lineEntry, origin, draftText }) : null
     this.db.prepare(`INSERT INTO conversations
-      (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, helper_of, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, helperOf ? '小助手' : '新会话', Number(helperOf !== null), agent, workspacePath,
-      JSON.stringify(projectPaths), JSON.stringify(projectStarts), Number(projectPaths.length === 0), helperOf, now, now)
+      (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, helper_of, line_metadata, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, title ?? (helperOf ? '小助手' : '新会话'), Number(title !== undefined || helperOf !== null), agent, workspacePath,
+      JSON.stringify(projectPaths), JSON.stringify(projectStarts), Number(projectPaths.length === 0), helperOf, metadata, now, now)
     return this.get(id)!
   }
 
@@ -147,8 +170,22 @@ export class ConversationStore {
   }
 
   setInitialMessage(id: string, message: ConversationInitialMessage): Conversation {
-    this.db.prepare('UPDATE conversations SET initial_message = ?, updated_at = ? WHERE id = ?')
+    this.db.prepare(`UPDATE conversations SET initial_message = ?, updated_at = ?,
+      line_metadata = CASE WHEN json_valid(line_metadata) THEN json_remove(line_metadata, '$.draftText') ELSE line_metadata END
+      WHERE id = ?`)
       .run(JSON.stringify(ConversationInitialMessage.parse(message)), this.now(), id)
+    return this.get(id)!
+  }
+
+  clearLineDraft(id: string): Conversation {
+    this.db.prepare(`UPDATE conversations SET line_metadata = json_remove(line_metadata, '$.draftText') WHERE id = ?`).run(id)
+    return this.get(id)!
+  }
+
+  setPeerCli(id: string, enabled: boolean): Conversation {
+    this.db.prepare(`UPDATE conversations SET line_metadata = json_set(
+      CASE WHEN json_type(CASE WHEN json_valid(line_metadata) THEN line_metadata END) = 'object' THEN line_metadata ELSE '{}' END,
+      '$.peerCliEnabled', json(?)) WHERE id = ?`).run(JSON.stringify(enabled), id)
     return this.get(id)!
   }
 

@@ -42,13 +42,13 @@ function persist(): void {
   }
 }
 
-export function composerDraft(conversationId: string | null): ComposerDraft {
-  return drafts[keyOf(conversationId)] ?? EMPTY_DRAFT
+export function composerDraft(conversationId: string | null, seed?: string): ComposerDraft {
+  return drafts[keyOf(conversationId)] ?? (seed === undefined ? EMPTY_DRAFT : { ...EMPTY_DRAFT, text: seed })
 }
 
-export function saveComposerDraft(conversationId: string | null, value: ComposerDraft): void {
+export function saveComposerDraft(conversationId: string | null, value: ComposerDraft, keepEmpty = false): void {
   const key = keyOf(conversationId)
-  if (value.text === '' && value.images.length === 0) {
+  if (!keepEmpty && value.text === '' && value.images.length === 0) {
     const { [key]: _removed, ...rest } = drafts
     drafts = rest
   } else {

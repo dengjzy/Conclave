@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { AGENT_KINDS, agentDescriptor, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentKind, type AgentUsage, type ChatItem } from '@conclave/protocol'
+import { AGENT_KINDS, DEFAULT_SPACE_ID, agentDescriptor, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentKind, type AgentUsage, type ChatItem } from '@conclave/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { readCoreEndpoint, removeCoreEndpoint, conclavePaths, writeCoreEndpoint } from '@conclave/protocol/node'
 import { adapterOf } from './agents'
@@ -30,6 +30,8 @@ import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { PluginService } from './plugin-service'
 import { createRpcHandlers } from './rpc-handlers'
+import { createLineEntry, scanLineInbox } from './line-bridge'
+import { Rejection } from './rejection'
 import { SessionImports } from './session-imports'
 import { startRpcServer, type RpcServer } from './rpc-server'
 import { ProjectRegistry } from './project-registry'
@@ -444,7 +446,7 @@ try {
     handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, workflowServices, federation)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, workflowServices, federation, paths.home)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {
@@ -464,6 +466,32 @@ try {
   throw error
 }
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
+let lineInboxScan: Promise<void> | null = null
+async function registerInboxLines(): Promise<void> {
+  const existing = conversations.listAll()
+  const workspaces = new Set([...projects.recent(), ...existing.filter(line => line.archivedAt == null).flatMap(line => line.projectPaths)])
+  const registered = new Set(existing.map(line => line.origin?.externalId))
+  const defaultAgent = catalog.space(DEFAULT_SPACE_ID).defaultAgent ?? undefined
+  for (const workspace of workspaces) {
+    for (const request of await scanLineInbox(workspace)) {
+      const externalId = request.origin?.externalId
+      if (!externalId || registered.has(externalId)) continue
+      try {
+        await createLineEntry(request, conversations, defaultAgent)
+        registered.add(externalId)
+      } catch (error) {
+        if (!(error instanceof Rejection)) throw error
+      }
+    }
+  }
+}
+function scanInboxes(): void {
+  lineInboxScan ??= registerInboxLines()
+    .catch(error => console.error('[conclave-core] line inbox scan failed', error))
+    .finally(() => { lineInboxScan = null })
+}
+const lineInboxTimer = setInterval(scanInboxes, 5_000).unref()
+scanInboxes()
 workflowServices.toolkits.start(federation, spaceId => server?.broadcast('toolkits.changed', { spaceId }))
 workflowServices.triggers.start()
 workflowServices.intake.start()
@@ -504,6 +532,8 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   clearInterval(peerTimer)
+  clearInterval(lineInboxTimer)
+  await lineInboxScan
   await workflowServices.toolkits.stop()
   workflowServices.triggers.stop()
   await workflowServices.intake.stop()

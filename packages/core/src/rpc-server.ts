@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
 import {
   LEGACY_USAGE_WINDOW_KINDS,
+  LineEntryRequest,
   RPC_ERROR,
   RpcRequest,
   isRpcMethod,
@@ -61,6 +62,64 @@ function bearerMatches(req: IncomingMessage, token: string): boolean {
   return authorization.startsWith('Bearer ') && secretMatches(authorization.slice(7), token)
 }
 
+async function handleLineEntryRequest(
+  req: IncomingMessage, res: ServerResponse, token: string, create: RpcHandlers['lines.create']
+): Promise<void> {
+  const reply = (status: number, body: unknown) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    res.end(JSON.stringify(body))
+  }
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST')
+    reply(405, { error: 'method-not-allowed' })
+    return
+  }
+  if (!bearerMatches(req, token)) {
+    res.setHeader('WWW-Authenticate', 'Bearer')
+    reply(401, { error: 'unauthorized' })
+    return
+  }
+
+  let raw: unknown
+  try {
+    const chunks: Buffer[] = []
+    let size = 0
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      size += chunk.length
+      if (size > 4 * 1024 * 1024) {
+        res.setHeader('Connection', 'close')
+        reply(413, { error: 'request-too-large' })
+        return
+      }
+      chunks.push(chunk)
+    }
+    raw = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    reply(400, { error: 'invalid-json' })
+    return
+  }
+  const request = LineEntryRequest.safeParse(raw)
+  if (!request.success) {
+    reply(400, { error: 'invalid-params', issues: request.error.issues })
+    return
+  }
+
+  try {
+    const result = await create(request.data, {
+      attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(),
+      usageKinds: new Set(), notify: () => {}, onClose: () => () => {}
+    })
+    reply(result.deduplicated ? 200 : 201, result)
+  } catch (error) {
+    if (error instanceof Rejection) {
+      reply(400, { error: error.reason, message: error.message })
+    } else {
+      console.error('[conclave-core] lines.create failed', error)
+      reply(500, { error: 'internal-error' })
+    }
+  }
+}
+
 function errorFrame(id: number | null, code: number, message: string, reason?: string): string {
   const data = reason ? { reason } : undefined
   return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, data } })
@@ -106,13 +165,14 @@ export function getLanIp(): string | null {
   return null
 }
 
-export function startRpcServer(options: {
-  host?: string
+type RpcServerOptions = {
   port: number
   token: string
   handlers: RpcHandlers
   webhook?: (id: string, request: IncomingMessage, response: ServerResponse) => Promise<void>
-}): Promise<RpcServer> {
+}
+
+export function createRpcServer(options: RpcServerOptions) {
   const { handlers, token } = options
   const connections = new Set<Connection>()
   let serverPort = options.port
@@ -154,6 +214,10 @@ export function startRpcServer(options: {
   async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
     const pathname = parsedUrl.pathname
+    if (pathname === '/api/lines') {
+      await handleLineEntryRequest(req, res, token, handlers['lines.create'])
+      return
+    }
     const webhook = /^\/api\/intake\/([a-f0-9-]{36})$/.exec(pathname)
     if (webhook && options.webhook) {
       if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }).end(); return }
@@ -293,13 +357,19 @@ export function startRpcServer(options: {
     })
   })
 
+  return { httpServer, wss, connections, setPort: (port: number) => { serverPort = port } }
+}
+
+export function startRpcServer(options: RpcServerOptions & { host?: string }): Promise<RpcServer> {
+  const { httpServer, wss, connections, setPort } = createRpcServer(options)
+
   return new Promise((resolve, reject) => {
     const targetHost = options.host ?? '127.0.0.1'
     httpServer.once('error', reject)
     httpServer.listen(options.port, targetHost, () => {
       const address = httpServer.address()
       const port = address !== null && typeof address === 'object' ? address.port : options.port
-      serverPort = port
+      setPort(port)
       const lanIp = getLanIp()
       console.log(`Conclave Core listening on ${targetHost}:${port}`)
       console.log(`  ➜  Local:   http://127.0.0.1:${port}/conclave`)

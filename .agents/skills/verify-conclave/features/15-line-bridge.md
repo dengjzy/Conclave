@@ -1,0 +1,14 @@
+# 15 · Line bridge
+
+Create a Line through Bearer-authenticated `POST /api/lines`, using a file in the workspace as `entryFile`. Repeat the request over `lines.create` with the same external ID and verify that both responses refer to the same Line. Drop another Markdown file in the known workspace's `.conclave/inbox/` and check that it appears once as an unsent Line.
+
+Open the Line in the workbench. Verify that the entry file path is editable in the existing composer, make an edit, and reload. Submit the first Ask and check that the draft clears. With `lines.index`, check the verbatim Ask, a short Work summary, the relative link to the full reply, and the workspace outputs directory. With a shared workspace, hand off to a second Agent and verify that its opening turn refers to the thin index.
+
+Enable `conversations.setPeerCli` and restart Core. Verify the preference, check both environment variables in the next Agent process, then disable the preference and relaunch. Verify a configured argv command receives the Git and artifact payload through stdin. Verify webhook POST, token header, and Idempotency-Key with a local receiver.
+
+```sh
+npx vitest run packages/core/src/line-bridge.test.ts
+pnpm self:smoke
+```
+
+The focused tests run with isolated database and workspace folders. The smoke command exercises the live Core and daemon over loopback. Use the sandbox's Core log and SQLite snapshot when driving the browser with the existing composer.

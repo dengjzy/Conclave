@@ -20,6 +20,8 @@ pub struct Launch {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: BTreeMap<String, String>,
+    #[serde(default, rename = "unsetEnv")]
+    pub unset_env: Vec<String>,
 }
 
 pub struct Plan {
@@ -111,6 +113,9 @@ impl Launch {
                 .into_iter()
                 .map(|(name, value)| (key(OsStr::new(&name)), value.into())),
         );
+        for name in self.unset_env {
+            env.remove(&key(OsStr::new(&name)));
+        }
         let cwd = if self.cwd.as_os_str().is_empty() {
             std::env::current_dir()
         } else {

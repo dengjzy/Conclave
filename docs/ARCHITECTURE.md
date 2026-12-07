@@ -270,6 +270,14 @@ dsh 启动环境保留已有 `NODE_OPTIONS` 并追加 `--report-exclude-network`
 
 阶段日志中的明确原生子会话事件也参与归属收集。Conclave 进程通过 `CONCLAVE_NATIVE_SESSION_LOG` 将归属日志传给工具进程；DSH 的专用 runtime 在创建会话时登记 ID、目录及 DSH home，包括没有发消息的诊断会话。未经过此登记的历史脚本会话不能按标题或创建时间推断归属；不会扫描并删除其他用户会话。
 
+### Line 进出桥接
+
+Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer 认证的 `POST /api/lines` 或 `lines.create` 导入工作区。`origin.externalId` 使同一 Core 已知的未归档 Line 可以去重。用过的工作区也可以在 `.conclave/inbox/` 放入 Markdown 文件，由所在节点登记。默认首条内容留在输入框，等待用户提交。指定 `autoStart` 时通过 `conversations.submit` 投递正文或原始文件路径。
+
+`lines.index` 在工作区写入 `.conclave/lines/<slug>.md` 和独立的 `.conclave/works/<slug>/work-N.md`。索引保留提问、工作摘要与链接，工作记录保留完整回复和能取得的 Git 信息。Line 移交将索引路径交给接手的 Agent。跨节点时接手的 Agent 需要能读取该路径。
+
+`lines.exits` 读取当前 Core 的 `exits.json`。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。`conversations.setPeerCli` 将选择保存在会话中并在下次 Agent 启动时生效，启用后提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。
+
 ### Agent 间调用 CLI
 
 `bin/conclave.mjs` 的 `agents`、`ls`、`ask`、`send`、`wait`、`read`、`handoff` 和 `stop ID` 命令由 `scripts/agent-cli.mjs` 实现。CLI 用 `scripts/local-core-rpc.mjs` 读取 `CONCLAVE_HOME`（默认 `~/.conclave`）下的 `core.json`，通过 WebSocket 调用已启动的 Core。指定 `--node ID` 时，主 Core 按现有联邦路由访问对应节点。后续命令使用 Core 返回的会话 ID。跨节点移交、指定 `--dir` 或指定 `--provider` 都会返回新 ID。单独运行 `conclave stop` 停止本地 Core。

@@ -566,7 +566,8 @@ describe('ScheduleService', () => {
       applyLegacyMigrations(legacy, MIGRATIONS.slice(0, 71))
       legacy.prepare('ATTACH DATABASE ? AS source').run(database)
       for (const table of ['conversations', 'conversation_stages', 'conversation_messages', 'scheduled_runs']) {
-        legacy.exec(`INSERT INTO main.${table} SELECT * FROM source.${table}`)
+        const columns = legacy.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(({ name }) => String(name)).join(', ')
+        legacy.exec(`INSERT INTO main.${table} (${columns}) SELECT ${columns} FROM source.${table}`)
       }
       legacy.exec('DETACH DATABASE source')
       expect(legacy.prepare('PRAGMA user_version').get()?.user_version).toBe(71)
@@ -596,7 +597,7 @@ describe('ScheduleService', () => {
       const steps = imported.runs.flatMap(r => r.steps)
       expect(steps.flatMap(({ step }) => step.conversationId ? [step.conversationId] : []).sort()).toEqual([first.id, second.id].sort())
       expect(steps.flatMap(s => s.artifacts).find(a => a.kind === 'transcript')?.metadata.segments).toEqual(segments)
-      expect(core.database().prepare('PRAGMA user_version').get()?.user_version).toBe(77)
+      expect(core.database().prepare('PRAGMA user_version').get()?.user_version).toBe(78)
       core.close()
       core = new CoreDatabase(database)
       expect(rows()).toEqual(imported)

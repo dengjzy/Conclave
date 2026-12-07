@@ -7,7 +7,7 @@
 //   --keep                     leave the temp home and the core log for debugging
 //   --repo <path>              the checkout to start (default: this repository)
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,7 +22,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention']
+const REQUIRED_FEATURES = ['workflow-runs-v2', 'node-connection-test', 'workflow-completion-stage', 'workbench-stage-semantics', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'workspace-activity', 'workbench-saved-views', 'workspace-panes', 'workspace-toolkits', 'delivery-ledger', 'assembly-hub', 'session-retention', 'line-bridge']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -119,6 +119,25 @@ async function main() {
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
     if (hello.features.includes('rust-daemon') !== rust) throw new Error('unexpected rust-daemon feature')
     if (hello.features.includes('native-io') !== Boolean(resolveNativeBinary('conclave-io', env, repo))) throw new Error('unexpected native-io feature')
+
+    const dir = path.join(home, 'line-workspace')
+    const entryFile = 'entry.md'
+    await mkdir(dir)
+    await writeFile(path.join(dir, entryFile), '# Smoke entry\n')
+    const entry = { dir, entryFile, origin: { source: 'smoke', externalId: 'line-smoke' } }
+    const url = `http://127.0.0.1:${endpoint.port}/api/lines`
+    const body = JSON.stringify(entry)
+    if ((await fetch(url, { method: 'POST', body })).status !== 401) throw new Error('line entry accepted an unauthenticated request')
+    const response = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${endpoint.token}` }, body })
+    if (response.status !== 201) throw new Error(`line entry returned HTTP ${response.status}`)
+    const { conversation: line } = await response.json()
+    if (line.draftText !== entryFile || line.initialMessage || line.sessionId) throw new Error('line entry lost the unsent file reference')
+    const duplicate = await call('lines.create', entry)
+    if (!duplicate.deduplicated || duplicate.conversation.id !== line.id) throw new Error('line entry duplicated across HTTP and RPC')
+    const index = await call('lines.index', { id: line.id })
+    if (await readFile(index.indexPath, 'utf8') !== index.content) throw new Error('line index was not written')
+    await call('conversations.setPeerCli', { id: line.id, enabled: true })
+    if (!(await call('conversations.get', { id: line.id })).peerCliEnabled) throw new Error('line peer CLI setting was not stored')
 
     const space = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
     const stages = space.stages.map(stage => stage.key === 'done' ? { ...stage, semantic: 'done' } : stage)

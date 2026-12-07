@@ -45,6 +45,22 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
     } finally { await daemon.close() }
   }, 20_000)
 
+  it('omits selected inherited variables from a pipe without affecting other variables', async () => {
+    const daemon = await startDaemon(backend, { env: { CONCLAVE_CONVERSATION_ID: 'inherited', CONCLAVE_TEST_SENTINEL: 'keep' } })
+    try {
+      const ref = await daemon.client.request('spawnPipe', {
+        ...launch(daemon.home, `process.stdout.write(JSON.stringify([
+          process.env.CONCLAVE_HOME ?? null,
+          process.env.CONCLAVE_CONVERSATION_ID ?? null,
+          process.env.CONCLAVE_TEST_SENTINEL
+        ]))`),
+        unsetEnv: ['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID']
+      })
+      await expect.poll(async () => (await daemon.client.request('attach', ref)).exited, poll).toBe(true)
+      expect(await daemon.client.request('attach', ref)).toMatchObject({ exitCode: 0, buffer: '[null,null,"keep"]' })
+    } finally { await daemon.close() }
+  }, 20_000)
+
   it('replays UTF-16 offsets and UTF-8 fragments through the pipe, stdout and stderr', async () => {
     const daemon = await startDaemon(backend)
     const events: DaemonEvent[] = []

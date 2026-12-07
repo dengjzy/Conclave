@@ -58,7 +58,7 @@ describe('saved workbench storage and query', () => {
       const v75Tables = raw.prepare('SELECT name FROM sqlite_schema WHERE type=? ORDER BY name').all('table')
       expect(raw.prepare('PRAGMA user_version').get()?.user_version).toBe(75)
       migrateCoreDatabase(raw)
-      expect(raw.prepare('PRAGMA user_version').get()?.user_version).toBe(77)
+      expect(raw.prepare('PRAGMA user_version').get()?.user_version).toBe(78)
       expect(raw.prepare('SELECT name FROM sqlite_schema WHERE type=? ORDER BY name').all('table')).toEqual(expect.arrayContaining(v75Tables))
       expect(raw.prepare('SELECT data_json FROM matters WHERE id=?').get(legacyId)?.data_json).toBe(JSON.stringify(oldTopic))
 

@@ -16,7 +16,7 @@ import { ChatHost, type ChatStage, type PeerChatObserver, type PeerWriteGate } f
 import { ChatLog, type LoggedRecord } from './chat-log'
 import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
-import { ConversationStore } from './conversation-store'
+import { ConversationStore, type LineCreation } from './conversation-store'
 import { mergeNativeArtifacts, nativeSessionArtifacts, type NativeSession, type NativeSessionTarget } from './native-session'
 import { ConversationDeletion, type NativeSessionDeletion } from './conversation-deletion'
 import { NATIVE_SESSION_LOG_ENV, ownedSessionLog, readOwnedNativeSessions, readStageOwnedSessions } from './owned-native-sessions'
@@ -46,6 +46,8 @@ import type { ModelProviderStore } from './model-providers'
 import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
 import type { ProviderLaunch } from './provider-launch'
 import type { QuickProvider } from './quick-request'
+import { conversationLineContext } from './line-bridge'
+import { persistLineIndex } from './line-index'
 
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
@@ -64,6 +66,9 @@ export type HandoffChoice = Pick<ChatStageOptions, 'permissionMode' | 'model' | 
 
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
 type StageLaunch = { fresh?: boolean; moved?: boolean; planOnly?: boolean; readable?: readonly string[]; fork?: ForkPoint; opening?: string; brief?: string; references?: ChatReference[] }
+type HandoffSeed = { note: string; references?: ChatReference[] } & (
+  { path: string; fork?: boolean; lineIndex?: false } | { path: string | null; lineIndex: true }
+)
 // The provider session another conversation's stage ran, taken over through the turn `at` names;
 // neither null means a session the agent can fork, else the fork starts afresh.
 // latest: the point is the last the agent's session holds, so the session forked whole is the same.
@@ -264,11 +269,14 @@ export class ConversationService {
         this.emit({ type: 'chatItems', conversationId, items })
         this.settleTurnWaiters(conversationId)
         this.answerUnattended(conversationId, items)
+        let completed = false
         for (const item of items) {
           if (item.kind === 'turn' && item.state === 'completed') {
             this.queueTurnCheckpoint(conversationId, item.stageId, item.id)
+            completed = true
           }
         }
+        if (completed && this.store.get(conversationId)?.lineEntry) void this.syncWorkspaceLine(conversationId)
       },
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
@@ -514,6 +522,9 @@ export class ConversationService {
   }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
   stages(id: string): ConversationStage[] { this.get(id); return this.store.stages(id) }
+  lineStartCommit(id: string): string | null {
+    return this.store.projectStarts(id)[this.get(id).workspacePath] ?? null
+  }
 
   branches(id: string): Promise<ProjectHead[]> {
     return Promise.all(this.get(id).projectPaths.map(async (projectPath) => ({ path: projectPath, ...await projectHead(projectPath) })))
@@ -643,7 +654,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string | null; spaceId?: string; mcpServers?: readonly string[] | null; toolSelection?: ToolSelection; readOnly?: boolean; referencePaths?: readonly string[] } = {},
+    start: LineCreation & { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string | null; spaceId?: string; mcpServers?: readonly string[] | null; toolSelection?: ToolSelection; readOnly?: boolean; referencePaths?: readonly string[] } = {},
     id: string = randomUUID()
   ): Promise<Conversation> {
     this.deletion.requireWritable(id)
@@ -725,7 +736,9 @@ export class ConversationService {
       if (head) starts[project] = head
     }
     this.deletion.requireWritable(id)
-    const created = this.store.create(agent, workspace, projects, id, starts)
+    const created = start.lineEntry || start.title !== undefined || start.origin !== undefined || start.draftText !== undefined
+      ? this.store.createLine(agent, workspace, projects, id, starts, start)
+      : this.store.create(agent, workspace, projects, id, starts)
     if (spaceDefaults || start.spaceId) {
       this.store.setSpace(id, spaceDefaults?.spaceId ?? start.spaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
     }
@@ -823,6 +836,11 @@ export class ConversationService {
     const current = this.free(id)
     if ((current.pinnedAt != null) === pinned) return current
     return this.changed(this.store.setPinned(id, pinned))
+  }
+
+  setPeerCli(id: string, enabled: boolean): Conversation {
+    const current = this.writable(id)
+    return current.peerCliEnabled === enabled ? current : this.changed(this.store.setPeerCli(id, enabled))
   }
 
   // Puts a free conversation away, or takes it out again. An archived one is read-only, so its
@@ -1087,24 +1105,49 @@ export class ConversationService {
     const messages = withoutUnanswered(missingNativeSession ? this.store.messages(id) :
       handoff ? this.store.messages(id, previous?.receivedSequence ?? 0) : [], this.store.stages(id), lost)
     const needsHandoff = handoff || (missingNativeSession && messages.length > 0)
-    let handoffPath: string | null = null
+    let seed: HandoffSeed | null = null
     this.openedInHandoff.delete(id)
     if (needsHandoff && launch.opening) {
       note = note ? `${note}\n\n${launch.opening}` : launch.opening
       this.openedInHandoff.add(id)
     }
-    if (needsHandoff) {
+    if (needsHandoff && current.lineEntry) {
+      seed = await this.lineHandoff(current, note, launch.references)
+    } else if (needsHandoff) {
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
-      handoffPath = path.join(directory, `${randomUUID()}.md`)
+      const handoffPath = path.join(directory, `${randomUUID()}.md`)
       await writeFile(handoffPath, buildHandoff(current, messages, note, current.agent, agent), { mode: 0o600 })
+      seed = { path: handoffPath, note, references: launch.references }
     }
-    if (launch.brief) handoffPath = launch.brief
+    if (launch.brief) seed = { path: launch.brief, note, references: launch.references }
     const account = route ? null : await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
     const stageId = randomUUID()
     const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    return { ...await this.startChat(current, stage, saved !== null, handoffPath === null ? null : { path: handoffPath, note, references: launch.references }, launch.readable ?? [], null, provider, account), starting: false }
+    return { ...await this.startChat(current, stage, saved !== null, seed, launch.readable ?? [], null, provider, account), starting: false }
+  }
+
+  private async lineHandoff(current: Conversation, note: string, references?: ChatReference[]): Promise<HandoffSeed | null> {
+    if (this.store.maxSequence(current.id) === 0) {
+      const opening = note.trim() ? note : current.draftText
+      return opening ? { path: null, note: opening, references, lineIndex: true } : null
+    }
+    const indexPath = await this.syncWorkspaceLine(current.id)
+    return indexPath || note.trim() ? { path: indexPath, note, references, lineIndex: true } : null
+  }
+
+  private async syncWorkspaceLine(id: string): Promise<string | null> {
+    try {
+      // ChatHost records messages after emitting the turn items from the same frame.
+      await this.checkpointQueues.get(id)
+      const context = await conversationLineContext(this, id)
+      const { snapshot, persisted } = await persistLineIndex(context.conversation, context.messages, context.location.branch, context)
+      return persisted ? snapshot.indexPath : null
+    } catch (error) {
+      console.warn('[conclave-core] line index unavailable:', error)
+      return null
+    }
   }
 
   // The first stage of a fork: the source's session taken over through the fork point, where the
@@ -1143,7 +1186,7 @@ export class ConversationService {
     resume: boolean,
     // The file a new agent reads first, and what the user added for it; a fork's record is the
     // agent's own earlier work, not another agent's handoff.
-    handoff: { path: string; note: string; references?: ChatReference[]; fork?: boolean } | null,
+    handoff: HandoffSeed | null,
     readable: readonly string[],
     forkAt: string | null = null,
     // The model provider the stage runs on, with its key; the stage's route says which.
@@ -1214,7 +1257,17 @@ export class ConversationService {
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       const spawned = await agentCliAccess.use(agent, () => {
         if (account) this.accounts?.validateLaunch?.(agent, account.id)
-        return this.daemon.request('spawnPipe', { agent, command: command.command, args: command.args, cwd: current.workspacePath, env: { ...env, [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id }), [NATIVE_SESSION_LOG_ENV]: ownedSessionLog(this.sessionsRoot, id) } })
+        const peerCli = this.store.get(id)?.peerCliEnabled
+        return this.daemon.request('spawnPipe', {
+          agent, command: command.command, args: command.args, cwd: current.workspacePath,
+          env: {
+            ...env,
+            [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id }),
+            [NATIVE_SESSION_LOG_ENV]: ownedSessionLog(this.sessionsRoot, id),
+            ...(peerCli ? { CONCLAVE_HOME: path.dirname(this.sessionsRoot), CONCLAVE_CONVERSATION_ID: id } : {})
+          },
+          ...(peerCli ? {} : { unsetEnv: ['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID'] })
+        })
       })
       sessionId = spawned.sessionId
       this.launches.set(sessionId, { ...launched, at: Date.now() })
@@ -1245,8 +1298,10 @@ export class ConversationService {
       await launch?.ready(agentStage)
       this.readySessions.add(sessionId)
       if (handoff) {
-        const message = handoff.fork ? forkMessage(handoff.path) : handoffMessage(handoff.path, handoff.note)
+        const message = handoff.lineIndex ? [handoff.path, handoff.note].filter(Boolean).join('\n\n')
+          : handoff.fork ? forkMessage(handoff.path) : handoffMessage(handoff.path, handoff.note)
         await this.chats.send(id, message, [], false, false, undefined, chatReferencesFor(handoff.note, message, handoff.references))
+        if (current.draftText !== undefined) this.store.clearLineDraft(id)
       }
     } catch (error) {
       // Spawn succeeded even when attaching its stage failed. Always stop that process, and
@@ -1549,6 +1604,7 @@ export class ConversationService {
       const images = await this.chatImages(imageIds)
       this.deletion.requireWritable(id)
       await this.chats.send(id, message, images, queue, steer, ref, chatReferencesFor(text, message, references))
+      if (current.draftText !== undefined) this.changed(this.store.clearLineDraft(id))
       if (note) this.store.setSwitchedBranches(id, {})
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }

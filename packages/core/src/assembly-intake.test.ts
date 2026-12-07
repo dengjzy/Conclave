@@ -15,7 +15,7 @@ it('upgrades a populated v76 database atomically and preserves existing records 
     const views = db.prepare('SELECT * FROM saved_workbench_views').all()
     migrateCoreDatabase(db)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(77)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(78)
     expect(db.prepare('SELECT * FROM workbench_spaces_v2').all()).toEqual(spaces)
     expect(db.prepare('SELECT * FROM saved_workbench_views').all()).toEqual(views)
     expect(db.prepare('SELECT name FROM sqlite_schema').all().map(r => r.name)).toEqual(expect.arrayContaining([

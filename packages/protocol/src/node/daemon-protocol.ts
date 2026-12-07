@@ -54,7 +54,7 @@ export const daemonMethods = {
   },
   // A method of its own rather than a flag on spawn: an older daemon would drop the flag and
   // start a PTY, where this one fails with unknown-method.
-  spawnPipe: { params: Launch, result: SessionRef },
+  spawnPipe: { params: Launch.extend({ unsetEnv: z.array(z.string()).optional() }), result: SessionRef },
   write: { params: SessionRef.extend({ data: z.string() }), result: Ok },
   resize: {
     params: SessionRef.extend({ cols: z.number().int().min(1), rows: z.number().int().min(1) }),

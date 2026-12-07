@@ -13,8 +13,8 @@ import { boundBranches } from './worktree-bindings'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
 import { randomUUID } from 'node:crypto'
-import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, spaceIdOf, type ChatItem, type Conversation, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
-import { resolveNativeBinary } from '@conclave/protocol/node'
+import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, spaceIdOf, type ChatItem, type Conversation, type LineEntryResult, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
+import { conclaveHome, resolveNativeBinary } from '@conclave/protocol/node'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -60,9 +60,11 @@ import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { AcpRegistryService } from './acp-registry'
 import { workspaceActivity, workspaceDelivery } from './workspace-observations'
+import { conversationLineContext, createLineEntry, loadExitActions, runLineExit } from './line-bridge'
+import { syncLineIndex } from './line-index'
 
 type ConversationMutation = 'conversations.setAdditionalProjects' | 'conversations.rename' |
-  'conversations.setPinned' | 'conversations.setArchived' | 'conversations.continue' |
+  'conversations.setPinned' | 'conversations.setArchived' | 'conversations.setPeerCli' | 'conversations.continue' |
   'conversations.handoff' | 'conversations.stop'
 type GitMethod = Extract<RpcMethod, `git.${string}`>
 type FileMethod = Extract<RpcMethod, `files.${string}`>
@@ -103,7 +105,8 @@ export function createRpcHandlers(
   automation?: UsageAutomation,
   acpRegistry?: AcpRegistryService,
   workflowServices?: WorkflowServices,
-  federation?: CoreNodeFederation
+  federation?: CoreNodeFederation,
+  home = conclaveHome()
 ): RpcHandlers {
   const v2 = (): WorkflowServices => {
     if (!workflowServices) throw new Rejection('workflow-runs-unavailable')
@@ -281,6 +284,34 @@ export function createRpcHandlers(
     'agent-accounts': Boolean(accounts),
     'acp-registry': Boolean(acpRegistry)
   }
+  const lineCreations = new Map<string, Promise<LineEntryResult>>()
+  const createLine: RpcHandlers['lines.create'] = async ({ nodeId, spaceId, ...input }, connection) => {
+    const node = target({ nodeId, spaceId }, connection)
+    const externalId = input.origin?.externalId
+    const create = async (): Promise<LineEntryResult> => {
+      if (externalId && !connection.federated) {
+        const existing = [...conversations.listAll(), ...(federation?.conversations({}) ?? [])]
+          .find(conversation => conversation.archivedAt == null && conversation.origin?.externalId === externalId)
+        if (existing) return { conversation: existing, deduplicated: true }
+      }
+      if (!node || !federation) {
+        const agent = input.agent ?? workflowServices?.catalog.space(spaceId ?? DEFAULT_SPACE_ID).defaultAgent ?? undefined
+        return createLineEntry({ ...input, spaceId, agent }, conversations)
+      }
+      const result = await federation.onNode(node, 'lines.create', input)
+      return { ...result, conversation: federation.saveConversation(node.id, spaceId, result.conversation) }
+    }
+    if (!externalId) return create()
+    const previous = lineCreations.get(externalId)
+    if (previous) return { conversation: (await previous).conversation, deduplicated: true }
+    const pending = create()
+    lineCreations.set(externalId, pending)
+    try { return await pending } finally { lineCreations.delete(externalId) }
+  }
+  const lineIndex: RpcHandlers['lines.index'] = (input, connection) => routed('lines.index', input, connection, async () => {
+    const context = await conversationLineContext(conversations, input.id)
+    return syncLineIndex(context.conversation, context.messages, context.location.branch, context)
+  })
   return {
     'nodes.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveNodeMcp(id, binding),
     'resources.resolveMcp': ({ id, ...binding }) => v2().mesh.resolveResourceMcp(id, binding),
@@ -574,6 +605,15 @@ export function createRpcHandlers(
       const features = CORE_FEATURES.filter(feature => (native[feature] ?? optionalFeatures[feature]) !== false)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features }
     },
+    'lines.create': createLine,
+    'lines.index': lineIndex,
+    'lines.exits': () => loadExitActions(home),
+    'lines.runExit': (input, connection) => routed('lines.runExit', input, connection, async () => {
+      const action = (await loadExitActions(home)).find(candidate => candidate.id === input.actionId)
+      if (!action) throw new Rejection('line-exit-not-found')
+      const context = await conversationLineContext(conversations, input.id)
+      return runLineExit(action, context.conversation, context.messages, context)
+    }),
     'files.resolve': (input, connection) => routedFile('files.resolve', input, connection, scope => files.resolve(scope, input.path)),
     'files.read': (input, connection) => routedFile('files.read', input, connection, scope => files.read(scope, input.path)),
     'files.list': (input, connection) => routedFile('files.list', input, connection, scope => files.list(scope, input.path)),
@@ -829,6 +869,7 @@ export function createRpcHandlers(
     'conversations.rename': (input, connection) => updateRemote('conversations.rename', input, connection, async () => conversations.rename(input.id, input.title)),
     'conversations.setPinned': (input, connection) => updateRemote('conversations.setPinned', input, connection, async () => conversations.setPinned(input.id, input.pinned)),
     'conversations.setArchived': (input, connection) => updateRemote('conversations.setArchived', input, connection, async () => conversations.setArchived(input.id, input.archived)),
+    'conversations.setPeerCli': (input, connection) => updateRemote('conversations.setPeerCli', input, connection, async () => conversations.setPeerCli(input.id, input.enabled)),
     'conversations.continue': (input, connection) => updateRemote('conversations.continue', input, connection, () => userActed(input.id, () => conversations.continue(input.id, input.allowBypass))),
     'conversations.handoff': async (input, connection) => {
       const { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, nodeId, modelProvider, projectPaths } = input
@@ -846,11 +887,17 @@ export function createRpcHandlers(
         if (!stopRunning) throw new Rejection('conversation-running')
       }
       if (stopRunning && current.sessionId) await routed('conversations.stop', { id }, connection, () => conversations.stop(id))
-      const transcript = (await routed('conversations.messages', { id }, connection, async () => conversations.messages(id)))
-        .slice(-16).map(message => `${message.role}: ${message.text.slice(0, 2400)}`).join('\n\n')
-      const text = ['Continue this conversation using the context below.', current.title, note, transcript].filter(Boolean).join('\n\n')
+      let text: string
+      if (current.lineEntry) {
+        const index = current.draftText === undefined ? await lineIndex({ id }, connection) : null
+        text = [index?.indexPath, note || current.draftText].filter(Boolean).join('\n\n')
+      } else {
+        const transcript = (await routed('conversations.messages', { id }, connection, async () => conversations.messages(id)))
+          .slice(-16).map(message => `${message.role}: ${message.text.slice(0, 2400)}`).join('\n\n')
+        text = ['Continue this conversation using the context below.', current.title, note, transcript].filter(Boolean).join('\n\n')
+      }
       const paths = projectPaths ?? (destination === (route?.nodeId ?? 'local') ? current.projectPaths : [])
-      const options = { deferStart: true, permissionMode: permissionMode ?? undefined, model: model ?? undefined, effort: effort ?? undefined, modelProvider }
+      const options = { deferStart: true, permissionMode: permissionMode ?? undefined, model: model ?? undefined, effort: effort ?? undefined, modelProvider, lineEntry: current.lineEntry }
       const ref = randomUUID()
       if (node && federation) {
         const created = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options })

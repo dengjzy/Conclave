@@ -5,6 +5,7 @@ import { ChatReference } from './chat-reference'
 import { ConversationRoute, ModelProviderId, ProviderRoute } from './model-provider'
 import { TaskSource } from './source'
 import { AgentKind } from './agent'
+import { LineOrigin } from './line-origin'
 
 export const ConversationRequest = z.object({
   requestId: z.string(),
@@ -58,6 +59,10 @@ export const Conversation = z.object({
   // Includes CLI checks and handshake, before the agent can take a message.
   starting: z.boolean().optional(),
   initialMessage: ConversationInitialMessage.optional(),
+  draftText: z.string().optional(),
+  lineEntry: z.boolean().optional(),
+  origin: LineOrigin.nullable().optional(),
+  peerCliEnabled: z.boolean().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   // How the agent last stopped: code is null when it was stopped rather than exiting on its own.
