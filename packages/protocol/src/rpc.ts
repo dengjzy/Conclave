@@ -229,7 +229,7 @@ export const rpcMethods = {
   'debug.clearWire': { params: z.object({}), result: WireUsage },
   'lines.create': { params: LineEntryRequest, result: LineEntryResult },
   'lines.index': { params: ConversationRef, result: LineIndexSnapshot },
-  'lines.exits': { params: z.object({}), result: z.array(LineExitAction) },
+  'lines.exits': { params: ConversationRef.partial(), result: z.array(LineExitAction) },
   'lines.runExit': { params: ConversationRef.extend({ actionId: z.string().min(1) }), result: LineExitOutcome },
   'conversations.list': { params: NodeScope.extend({ includeTasks: z.boolean().optional(), includeSquads: z.boolean().optional(), includeDelegates: z.boolean().optional() }), result: z.array(Conversation) },
   'conversations.get': { params: ConversationRef, result: Conversation },
@@ -393,7 +393,7 @@ export const rpcMethods = {
   // Messages only: clients match titles and projects themselves. Older cores lack it.
   // Read on every call: the agent works in the project folders themselves, so either it or
   // the user can switch branches at any time. Older cores lack it.
-  'conversations.branches': { params: ConversationRef, result: z.array(ProjectHead) },
+  'conversations.branches': { params: ConversationRef.extend({ includeRepository: z.boolean().optional() }), result: z.array(ProjectHead) },
   // What each project could switch to (see checkSwitchBranch); read from git on every call.
   'conversations.branchOptions': { params: ConversationRef, result: z.array(ProjectBranches) },
   // The same for a project no conversation has yet, for a new one to start on (feature

@@ -10,7 +10,7 @@ import { offerDraft } from '../chat-drafts'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { ArchiveIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, StopIcon, TrashIcon } from './icons'
-import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
+import { appendDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from '../installed-agents'
@@ -19,13 +19,14 @@ import { localizeChatImages } from '../attachment-images'
 
 // Every way into a handoff ends in the conversation's composer, with the agent picked there (by
 // default the other one here), to be sent from it with whatever the user adds.
-export function beginHandoff(conversation: Conversation, agent?: AgentKind): void {
+export function beginHandoff(conversation: Conversation, agent?: AgentKind, note?: string): void {
   const from = conversation.agent
   const target = agent ?? otherInstalledAgent(from, currentInstalledAgents())
   if (!target) {
     useCore.setState({ error: t('ConversationActions.onlyWasFoundOnThisComputerInstallAnother', { value1: agentLabel(from) }) })
     return
   }
+  if (note) appendDraft(conversation.id, note, conversation.draftText)
   proposeHandoff(conversation.id, target)
   selectConversation(conversation.id)
 }
@@ -109,6 +110,7 @@ export async function forkConversation(id: string, item: ChatItem): Promise<void
   const forked = await perform((rpc) => rpc.call('conversations.fork', { id, stageId: item.stageId, itemId: item.id }))
   if (!forked) return
   if (item.kind === 'user') offerDraft(forked.id, { text: item.text, images, references: item.references })
+  useCore.setState(state => ({ conversations: { ...state.conversations, [forked.id]: forked } }))
   selectConversation(forked.id)
 }
 

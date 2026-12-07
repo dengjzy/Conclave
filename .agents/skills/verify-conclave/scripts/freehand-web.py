@@ -51,7 +51,6 @@ def drive(out, info, errors, channel):
             page.goto(info["url"])
             check = next(entry for entry in rpc(page, url, "system.environment")["checks"] if entry["tool"] == "freehand")
             assert check["status"] == "ok" and check["version"] == "0.1.3" and check["signedIn"] is True, check
-            page.get_by_test_id("topbar-create").click()
             page.get_by_test_id("topbar-new-conversation").click()
             page.get_by_role("radio", name="Freehand").click()
             page.get_by_role("button", name="Permission mode：Default").click()
@@ -68,7 +67,6 @@ def drive(out, info, errors, channel):
             convo = next(entry for entry in rpc(page, url, "conversations.list") if entry["agent"] == "freehand")
             ref = {"id": convo["id"]}
             page.reload()
-            page.get_by_test_id(f"overview-resume-{convo['id']}").click()
             expect(chat.get_by_text(f"Freehand: {FIRST}", exact=True)).to_be_visible()
             rpc(page, url, "conversations.stop", ref)
             rpc(page, url, "conversations.continue", ref)

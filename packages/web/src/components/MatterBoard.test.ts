@@ -27,7 +27,7 @@ it("keeps newly configured empty stages on the board", () => {
   expect(html).toContain("Draft")
   expect(html).toContain("Review")
   expect(html).toContain("data-testid=\"conversation-new\"")
-  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('data-testid="topbar-create" aria-label="Create"')
+  expect(render(TopBar, { drawerOpen: false, onToggleDrawer() {} })).toContain('data-testid="topbar-new-conversation" aria-label="New conversation"')
   expect(html).not.toContain("Prepare release")
 })
 
@@ -88,7 +88,7 @@ it("shows offline nodes without a stale active lease count", () => {
   expect(html).toContain("Offline")
   expect(html).toContain('data-status="offline"')
   expect(view()).toContain("Prepare release")
-  expect(html).toContain("No leases held in this space")
+  expect(html).toContain("No active conversations or terminals on this node in this space.")
   expect(html).not.toContain("Lease held")
   expect(html).not.toContain("Online")
 })

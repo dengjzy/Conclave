@@ -8,12 +8,12 @@ export function toggleSidebar(): void {
   setPreference('sidebarHidden', !usePreferences.getState().sidebarHidden)
 }
 
-export function ConversationSidebarToggle() {
+export function ConversationSidebarToggle({ disabled = false }: { disabled?: boolean }) {
   const hidden = usePreferences((s) => s.sidebarHidden)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (hasPrimaryModifier(event) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'b') {
+      if (!disabled && hasPrimaryModifier(event) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'b') {
         event.preventDefault()
         event.stopPropagation()
         toggleSidebar()
@@ -21,7 +21,7 @@ export function ConversationSidebarToggle() {
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
-  }, [])
+  }, [disabled])
 
   const label = hidden ? t('WindowBrand.expandSidebar') : t('WindowBrand.collapseSidebar')
   return (
@@ -29,7 +29,8 @@ export function ConversationSidebarToggle() {
       type="button"
       className="icon-button topbar-sidebar-toggle"
       aria-label={label}
-      aria-pressed={!hidden}
+      aria-pressed={!hidden && !disabled}
+      disabled={disabled}
       title={`${label} (${PRIMARY_KEY_LABEL}B)`}
       onClick={toggleSidebar}
     >

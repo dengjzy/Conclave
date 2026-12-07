@@ -27,13 +27,13 @@ import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type
 import { exclusivePanels } from './side-panels'
 import { filterConversationsForSpace } from './workbench-filter'
 import { replaySummaryChanges } from './attention-summaries'
-import { DEFAULT_WORKSPACE, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
+import { DEFAULT_WORKSPACE, isLineTab, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
 import { savedViewName } from './workbench-view-text'
 import { workspaceFeatureSupported } from './workspace-capabilities'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
-export type Section = GlobalPage | 'conversations' | 'terminal'
+export type Section = GlobalPage | 'terminal'
 export type WorkspaceDrawerSection = 'workflow' | 'space' | 'resources'
 
 const initialSpace = WorkbenchSpaceV2.parse({ id: 'default', name: '通用工作台', createdAt: 0, updatedAt: 0 })
@@ -111,7 +111,7 @@ export const useCore = create<CoreState>()(() => ({
   rpc: null,
   conversations: {},
   unseen: {},
-  section: workspaceOf().page,
+  section: 'conversations',
   selectedConversationId: null,
   conversationDraft: false,
   conversationDraftKey: 'blank',
@@ -213,8 +213,8 @@ export function selectMatter(id: string | null) {
 export function setSection(section: Section): void {
   const state = useCore.getState()
   if (section === 'conversations') {
-    if (state.section === section && (state.selectedConversationId || state.conversationDraft)) {
-      setSettingsOpen(false)
+    if (state.selectedConversationId || state.conversationDraft) {
+      useCore.setState({ section, settingsOpen: false })
       return
     }
     const spaceId = activeSpaceSnapshot().space.id
@@ -228,6 +228,10 @@ export function setSection(section: Section): void {
     return
   }
   if (section === 'terminal') return
+  if (section === 'map' || section === 'nodes') {
+    useCore.setState({ section, settingsOpen: false, selectedMatterId: null, terminalWorkTabId: null })
+    return
+  }
   updateWorkspace(layout => ({ ...layout, page: section, active: null }))
   showGlobalPage(section)
 }
@@ -253,6 +257,14 @@ export function clearInspectorFile(): void {
 export async function loadConversation(id: string): Promise<void> {
   const conversation = await perform((rpc) => rpc.call('conversations.get', { id }))
   if (conversation) useCore.setState((s) => ({ conversations: { ...s.conversations, [conversation.id]: conversation } }))
+}
+
+export async function setConversationPeerCli(id: string, enabled: boolean): Promise<void> {
+  const updated = await perform(rpc => rpc.call('conversations.setPeerCli', { id, enabled }))
+  if (updated) useCore.setState(s => {
+    const current = s.conversations[id]
+    return current ? { conversations: { ...s.conversations, [id]: { ...current, peerCliEnabled: updated.peerCliEnabled ?? enabled } } } : s
+  })
 }
 
 export function setConversationInspectorOpen(open: boolean): void {
@@ -348,7 +360,7 @@ export function resumeTerminalTab(id: string): void {
 
 function currentRemoteNode(): string | undefined {
   const s = useCore.getState()
-  return s.selectedConversationId ? s.conversations[s.selectedConversationId]?.nodeId : undefined
+  return s.section === 'conversations' && s.selectedConversationId ? s.conversations[s.selectedConversationId]?.nodeId : undefined
 }
 
 function visibleTerminals(terminals: Terminal[], spaceId = activeSpaceSnapshot().space.id): Terminal[] {
@@ -682,8 +694,7 @@ export async function refreshSpace() {
 
 function resetSpace() {
   ++loadSequence
-  const layout = workspaceOf()
-  showGlobalPage(layout.page, { newMatterOpen: false, matterDraftTitle: '' })
+  showGlobalPage('conversations', { newMatterOpen: false, matterDraftTitle: '' })
   useCore.setState(s => {
     const terminals = visibleTerminals(s.terminals)
     return {
@@ -867,7 +878,7 @@ export function closeWorkTab(key: string): void {
   if (!active) return
   const { settingsOpen, settingsSection } = useCore.getState()
   if (partner && useCore.getState().conversations[partner]) selectConversation(partner, true)
-  else showGlobalPage(layout.page, { settingsOpen, settingsSection })
+  else showGlobalPage(isLineTab(tab) ? 'conversations' : layout.page, { settingsOpen, settingsSection })
   if (partner && settingsOpen) useCore.setState({ settingsOpen, settingsSection })
 }
 
@@ -890,7 +901,7 @@ function restoreWorkspace(): void {
   const layout = workspaceOf()
   const tab = layout.tabs.find(tab => workTabKey(tab) === layout.active)
   const state = useCore.getState()
-  if (!tab || state.settingsOpen) return
+  if (!tab || !isLineTab(tab) || state.section !== 'conversations' || state.settingsOpen) return
   const current = {
     matter: state.selectedMatterId, conversation: state.selectedConversationId,
     terminal: state.terminalWorkTabId, draft: state.conversationDraft ? state.conversationDraftKey : null
@@ -909,8 +920,8 @@ export function useConversationArchiveSupported(): boolean {
 }
 
 export function setSettingsOpen(open: boolean, section: string | null = null): void {
-  if (open && (section === 'nodes' || section === 'workflows' || section === 'resources')) {
-    openWorkspaceDrawer(section === 'resources' ? 'resources' : 'workflow')
+  if (open && section === 'nodes') {
+    setSection('nodes')
     return
   }
   useCore.setState({ settingsOpen: open, settingsSection: section, ...(open && { workspaceDrawerOpen: false, editingSpaceId: null }) })
@@ -1215,7 +1226,7 @@ export function startCoreConnection(): void {
             if (state.selectedConversationId === conversation.id) {
               const { settingsOpen, settingsSection } = state
               if (other && state.conversations[other]) selectConversation(other, true)
-              else setSection(workspaceOf().page)
+              else selectConversation(null)
               if (settingsOpen) useCore.setState({ settingsOpen, settingsSection })
             }
           }
@@ -1333,6 +1344,9 @@ export function startCoreConnection(): void {
         }
         if (focus.terminal && terminals.some(terminal => terminal.id === focus.terminal)) showTerminal(focus.terminal)
         focus.terminal = null
+        restoreWorkspace()
+        const state = useCore.getState()
+        if (state.section === 'conversations' && !state.settingsOpen && !state.selectedConversationId && !state.conversationDraft) setSection('conversations')
         initialized = true
         conversationChanges.clear()
         await refreshSpace()

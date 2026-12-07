@@ -53,7 +53,7 @@ await runWithFederation(evidence, async ({ a, b }) => {
 
     const createdPath = path.join(home, folder)
     await runBrowser({
-      url: a.url, primaryPort: a.port, scope, remoteToken: b.token, otherSpace: otherSpace.name,
+      url: a.url, primaryPort: a.port, scope, remoteToken: b.token, otherSpaceId: otherSpace.id,
       home, repo, branch, file, folder, createdPath, prompts, reply
     })
     assert.ok((await stat(createdPath)).isDirectory())
@@ -102,6 +102,7 @@ assert.equal(route.space_id, scope.spaceId)
 assert.ok(secondary.database.tables.conversations.rows.some(row => row.id === readback.remoteId && row.workspace_path === readback.repo))
 const messages = secondary.database.tables.conversation_messages.rows.filter(row => row.conversation_id === readback.remoteId && row.role === 'user')
 assert.equal(messages.length, 2)
-for (const id of readback.attachmentIds) assert.ok(messages.some(row => row.text.includes(id)))
+// The SQLite message index stores display text; attachment IDs live in chat items and were checked over RPC.
+for (const prompt of prompts) assert.ok(messages.some(row => row.text.startsWith(prompt) && row.text.includes('附了 1 张图片')))
 await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...readback })
 console.log('remote-free-session-web passed · folder browsing and creation · Git branch · file mention · two image turns · reload and spaces · ' + evidence)

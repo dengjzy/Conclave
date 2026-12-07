@@ -191,6 +191,8 @@ export type ConversationSearchHit = z.infer<typeof ConversationSearchHit>
 // branch is null when the folder is not in a git repo. Older cores send no status fields.
 export const ProjectHead = z.object({
   path: z.string(),
+  // The repository's main worktree, shared by its linked worktrees when requested.
+  repository: z.string().optional(),
   branch: z.string().nullable(),
   detached: z.boolean(),
   // The tracked remote branch, null when there is none; ahead and behind count against it.

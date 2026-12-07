@@ -10,8 +10,8 @@ import { WorkspaceTabs } from './workspace-tabs'
 const state = useCore.getState
 const prefs = usePreferences.getState
 
-it("opens on the global overview", () => {
-  expect(state().section).toBe('overview')
+it("opens on Lines", () => {
+  expect(state().section).toBe('conversations')
   expect(state().selectedMatterId).toBeNull()
   expect(state().newMatterOpen).toBe(false)
 })
@@ -48,7 +48,7 @@ it("ignores a conversation selected from another space", () => {
   useCore.setState({ conversations: { [chat.id]: { ...chat, spaceId: 'private' } } })
   selectConversation(chat.id)
   expect(state().selectedConversationId).toBeNull()
-  expect(state().section).toBe('overview')
+  expect(state().section).toBe('conversations')
 })
 
 it("opens an empty draft without leaving a conversation row", () => {
@@ -122,12 +122,12 @@ it("hides drafts while settings are in front", () => {
   expect(state().conversationDraft).toBe(true)
 })
 
-it("closes a draft onto the last global page", () => {
+it("closes a free draft back to Lines, not a retired page", () => {
   seedSpace()
   setSection('delivery')
   openConversationDraft()
   closeConversationDraft()
-  expect(state().section).toBe('delivery')
+  expect(state().section).toBe('conversations')
   expect(state().conversationDraft).toBe(false)
   expect(prefs().activeSpaceId).toBe(space.id)
 })
@@ -136,7 +136,7 @@ it("opens schedules as a settings section", () => {
   setSchedulesOpen(true)
   expect(state().settingsOpen).toBe(true)
   expect(state().settingsSection).toBe('schedules')
-  expect(state().section).toBe('overview')
+  expect(state().section).toBe('conversations')
 })
 
 it("returns from settings to an open matter", () => {
@@ -276,7 +276,7 @@ it("saves split partners by space when leaving and returning", () => {
   switchSpace(space.id)
   expect(privatePanes).toEqual([])
   expect(prefs().splitPanes).toEqual([chat.id, id(20)])
-  expect(state().section).toBe('matters')
+  expect(state().section).toBe('conversations')
 })
 
 it('keeps an independent work tab list per space and never closes a terminal from the strip', () => {
@@ -289,7 +289,7 @@ it('keeps an independent work tab list per space and never closes a terminal fro
   closeWorkTab(`terminal:${terminal.id}`)
   expect(client.sent).toEqual([])
   expect(state().terminals).toEqual([terminal])
-  expect(state().section).toBe('overview')
+  expect(state().section).toBe('conversations')
   useCore.setState({ rpc: null })
 
   selectMatter(matter.id)
@@ -397,16 +397,29 @@ it('resets the workspace configuration target when switching spaces', () => {
   expect(state()).toMatchObject({ workspaceDrawerOpen: false, workspaceDrawerSection: 'workflow', editingSpaceId: null })
 })
 
-it('routes legacy settings sections to the current workbench and returns to the selected matter', () => {
+it('routes a node deep link to Nodes without replacing the active Line', () => {
   seedSpace()
-  selectMatter(matter.id)
-  for (const [link, target] of [['nodes', 'workflow'], ['resources', 'resources'], ['workflows', 'workflow']]) {
-    setSettingsOpen(true, link)
-    expect(state()).toMatchObject({ settingsOpen: false, workspaceDrawerOpen: true, workspaceDrawerSection: target, editingSpaceId: space.id })
-    expect(state().selectedMatterId).toBe(matter.id)
-  }
+  selectConversation(chat.id)
+  setSettingsOpen(true, 'nodes')
+  expect(state()).toMatchObject({ section: 'nodes', settingsOpen: false, workspaceDrawerOpen: false, selectedConversationId: chat.id })
   setSettingsOpen(true, 'agents')
-  expect(state()).toMatchObject({ settingsOpen: true, workspaceDrawerOpen: false, settingsSection: 'agents' })
+  expect(state()).toMatchObject({ settingsOpen: true, settingsSection: 'agents' })
   setSettingsOpen(false)
-  expect(state().selectedMatterId).toBe(matter.id)
+  expect(state().section).toBe('nodes')
+  setSection('conversations')
+  expect(state().selectedConversationId).toBe(chat.id)
+})
+
+it('keeps an unsent draft when visiting Branch Map and Nodes', () => {
+  seedSpace()
+  openConversationDraft(['/kept'])
+  const key = state().conversationDraftKey
+  setSection('map')
+  expect(conversationDraftVisible(state())).toBe(false)
+  setSection('nodes')
+  expect(conversationDraftVisible(state())).toBe(false)
+  setSection('conversations')
+  expect(conversationDraftVisible(state())).toBe(true)
+  expect(state().conversationDraftKey).toBe(key)
+  expect(state().conversationDraftProjects?.paths).toEqual(['/kept'])
 })

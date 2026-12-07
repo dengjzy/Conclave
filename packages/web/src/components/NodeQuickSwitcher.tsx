@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { openWorkspaceDrawer, setSection, useActiveSpace, useCore } from '../core-store'
+import { setSection, useActiveSpace, useCore } from '../core-store'
 import { t } from '../i18n'
 import { spaceNodes } from '../matter-board'
 import { nodeCapacity, nodeTransportText, saveDefaultNode } from '../workspace-nodes'
@@ -64,7 +64,6 @@ export function NodeQuickSwitcher() {
           </div>
           <div className="node-switcher-footer">
             <button className="link-button" onClick={() => { setOpenSpace(null); setSection('nodes') }}>{t('Nodes.hub')}</button>
-            <button className="link-button" data-testid="node-switcher-configure" onClick={() => { setOpenSpace(null); openWorkspaceDrawer('workflow') }}>{t('Workbench.configureSpace')}</button>
           </div>
         </Popover>
       )}

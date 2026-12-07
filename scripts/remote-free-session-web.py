@@ -10,10 +10,10 @@ import zlib
 
 from playwright.sync_api import expect, sync_playwright
 
-def switch_space(page, name):
-    page.get_by_test_id("space-switcher").click()
-    page.get_by_role("menuitemradio").filter(has_text=name).click()
-    expect(page.get_by_test_id("space-switcher")).to_contain_text(name)
+def switch_space(page, space_id):
+    page.locator(".topbar-search").click()
+    page.get_by_test_id(f"quick-space-{space_id}").click()
+    page.wait_for_function("id => JSON.parse(localStorage.getItem('conclave.preferences')).activeSpaceId === id", arg=space_id)
 
 
 def upload_image(page, evidence, number, rgb):
@@ -98,12 +98,11 @@ def drive(page, cfg, evidence):
     for index in range(2):
         expect(thumbs.nth(index)).to_have_js_property("naturalWidth", 12)
     page.screenshot(path=evidence / "remote-images-restored.png")
-    initial_space = page.get_by_test_id("space-switcher").locator("strong").inner_text().strip()
-    switch_space(page, cfg["otherSpace"])
-    expect(page.get_by_test_id("work-tab")).to_have_count(0)
+    switch_space(page, cfg["otherSpaceId"])
+    expect(page.locator(".conversation-list .conversation-row")).to_have_count(0)
     expect(replies).to_have_count(0)
     page.screenshot(path=evidence / "remote-session-isolated.png")
-    switch_space(page, initial_space)
+    switch_space(page, "default")
     expect(replies).to_have_count(2)
 
 

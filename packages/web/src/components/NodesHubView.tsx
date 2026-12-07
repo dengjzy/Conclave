@@ -1,20 +1,19 @@
 import { useState } from 'react'
-import { DEFAULT_SPACE_ID, type Node, type NodeInspection, type WorkRun } from '@conclave/protocol'
+import { canReuseConversation, DEFAULT_SPACE_ID, type Node, type NodeInspection } from '@conclave/protocol'
 import {
-  activeSpaceSnapshot, openConversationDraft, openTerminalTab, resumeTerminalTab, selectConversation, selectMatter,
+  activeSpaceSnapshot, openConversationDraft, openTerminal, selectConversation, showTerminal,
   showNodeDetails, showProjectSessions, useActiveSpace, useCore, useModelProvidersSupported, useSessionImportSupported
 } from '../core-store'
 import { t } from '../i18n'
 import { detectedAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
-import { finishedRun, runStatusText, spaceNodes } from '../matter-board'
+import { spaceNodes } from '../matter-board'
 import { nodeCapacity, nodeTransportText, useFederationSupported, useNodeInspection } from '../workspace-nodes'
 import { SpaceFormDialog } from './MatterBoard'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { NodeCardActions } from './NodeCard'
 import { ProjectSessions } from './ProjectSessions'
-import { RunGateAction } from './RunGateAction'
-import { NodeCatalog, NodeLeases } from './WorkflowSettings'
+import { NodeCatalog } from './WorkflowSettings'
 import { AgentIcon, PlusIcon, TerminalIcon } from './icons'
 import './nodes-hub.css'
 
@@ -74,55 +73,18 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
   )
 }
 
-function assignedTo(run: WorkRun, nodeId: string) {
-  const step = run.workflowSnapshot.steps.find(step => step.key === run.currentStepKey) ?? run.workflowSnapshot.steps[0]
-  if (step?.kind === 'exec') return step.exec.nodeId === nodeId
-  const agents = step?.kind === 'parallel' ? step.lanes.map(lane => lane.agent) : step?.kind === 'agent' ? [step.agent] : []
-  return agents.some(agent => [agent.hostNodeId, ...agent.leaseNodeIds, ...agent.mcpNodeIds].includes(nodeId))
-}
-
-function NodeRunQueue({ nodeId }: { nodeId: string }) {
-  const { space } = useActiveSpace()
-  const leases = useCore(s => s.leases)
-  const runs = useCore(s => s.runs).filter(run => run.spaceId === space.id && !finishedRun(run.status) &&
-    (run.status === 'waiting_human' || assignedTo(run, nodeId) || leases.some(lease => lease.nodeId === nodeId && lease.runId === run.id && lease.status !== 'released')))
-  const matters = useCore(s => s.matters)
-  return (
-    <section className="node-run-queue" aria-label={t('Nodes.queue')} data-testid="node-run-queue">
-      <h3>{t('Nodes.queue')} <small>{runs.length}</small></h3>
-      {runs.length === 0 && <p className="muted">{t('Nodes.noRuns')}</p>}
-      {runs.map(run => {
-        const matter = matters.find(row => row.id === run.matterId && row.spaceId === space.id)
-        return (
-          <article key={run.id} data-run-id={run.id}>
-            <header>
-              <div>
-                {matter && <button type="button" className="link-button" onClick={() => selectMatter(matter.id)}>{matter.title}</button>}
-                <strong>{run.workflowSnapshot.name}</strong>
-              </div>
-              <span className="run-status" data-status={run.status}>{runStatusText(run.status)}</span>
-            </header>
-            <RunGateAction run={run} />
-          </article>
-        )
-      })}
-    </section>
-  )
-}
-
-function NodeSessions({ node, nodes, project, projectAvailable }: {
-  node: Node; nodes: Node[]; project: boolean; projectAvailable: boolean
+function NodeSessions({ node, project, projectAvailable }: {
+  node: Node; project: boolean; projectAvailable: boolean
 }) {
   const { space } = useActiveSpace()
   const conversations = useCore(s => s.conversations)
   const active = Object.values(conversations).filter(conversation =>
     (conversation.spaceId ?? DEFAULT_SPACE_ID) === space.id && (conversation.nodeId ?? 'local') === node.id &&
-    (conversation.sessionId || conversation.starting) && conversation.archivedAt == null && !conversation.deletion
+    (conversation.sessionId || conversation.starting) && canReuseConversation(conversation) && conversation.archivedAt == null && !conversation.deletion
   ).sort((left, right) => right.updatedAt - left.updatedAt)
   const terminals = useCore(s => s.terminals).filter(terminal =>
     (terminal.spaceId ?? DEFAULT_SPACE_ID) === space.id && (terminal.nodeId ?? 'local') === node.id && !terminal.exited
   )
-  const matters = useCore(s => s.matters)
   return (
     <section className="node-session-panel node-surface">
       <div className="node-hub-views" role="group" aria-label={t('Nodes.sessionViews')}>
@@ -139,31 +101,26 @@ function NodeSessions({ node, nodes, project, projectAvailable }: {
               <div className="node-live-row" key={terminal.id}>
                 <TerminalIcon />
                 <div><strong>{terminal.title}</strong><small className="mono">{terminal.cwd}</small></div>
-                <button type="button" className="button" data-testid="node-resume-terminal" onClick={() => resumeTerminalTab(terminal.id)}>{t('Nodes.resumeTerminal')}</button>
+                <button type="button" className="button" data-testid="node-resume-terminal" onClick={() => showTerminal(terminal.id)}>{t('Nodes.resumeTerminal')}</button>
               </div>
             ))}
-            {active.map(conversation => {
-              const matter = conversation.workflowManaged ? matters.find(matter => matter.spaceId === space.id && matter.id === conversation.taskId) : undefined
-              return <div className="node-live-row" key={conversation.id}>
+            {active.map(conversation => (
+              <div className="node-live-row" key={conversation.id}>
                 <AgentIcon agent={conversation.agent} />
                 <div><strong>{conversation.title}</strong><small>{agentLabel(conversation.agent)} · <span className="mono">{conversation.workspacePath}</span></small></div>
-                {(!conversation.workflowManaged || matter) && <button type="button" className="button" data-testid="node-resume-conversation"
-                  onClick={() => matter ? selectMatter(matter.id) : selectConversation(conversation.id, true)}>
-                  {t(matter ? 'Nodes.openMatter' : 'SessionImportSettings.open')}
-                </button>}
+                <button type="button" className="button" data-testid="node-resume-conversation"
+                  onClick={() => selectConversation(conversation.id, true)}>{t('SessionImportSettings.open')}</button>
               </div>
-            })}
+            ))}
           </div>}
-          <NodeRunQueue nodeId={node.id} />
-          <NodeLeases nodes={nodes} nodeId={node.id} />
         </div>
       )}
     </section>
   )
 }
 
-function NodeDetail({ node, nodes, project, edit, erase, busy }: {
-  node: Node; nodes: Node[]; project: boolean; edit: () => void; erase: () => void; busy: boolean
+function NodeDetail({ node, project, edit, erase, busy }: {
+  node: Node; project: boolean; edit: () => void; erase: () => void; busy: boolean
 }) {
   const { space } = useActiveSpace()
   const federation = useFederationSupported()
@@ -185,7 +142,7 @@ function NodeDetail({ node, nodes, project, edit, erase, busy }: {
   const installed = detectedAgents(inspection?.core?.environment ?? null)
   const open = async () => {
     setOpening(true)
-    try { await openTerminalTab(node.id, local ? workPath : node.sharedMountRoot ?? undefined) } finally { setOpening(false) }
+    try { await openTerminal(local ? workPath : node.sharedMountRoot ?? undefined, node.id) } finally { setOpening(false) }
   }
   return (
     <div className="node-detail" data-testid="node-detail">
@@ -197,7 +154,7 @@ function NodeDetail({ node, nodes, project, edit, erase, busy }: {
         {(direct || core) && <div className="node-detail-launch">
           <button type="button" className="button" data-testid="node-open-terminal" disabled={!direct || opening}
             onClick={() => void open()}>{t('Nodes.openTerminal')}</button>
-          <button type="button" className="button primary" data-testid="node-new-conversation" disabled={!canChat}
+          <button type="button" className="button" data-testid="node-new-conversation" disabled={!canChat}
             onClick={() => openConversationDraft(paths, null, node.id)}>{t('Nodes.openSession')}</button>
         </div>}
       </header>
@@ -227,7 +184,7 @@ function NodeDetail({ node, nodes, project, edit, erase, busy }: {
             openConversationDraft(paths, null, node.id, agent ?? provider.agents[0], provider.id)
           } : undefined} /> : <><h2>{t('Nodes.manageRoutes')}</h2><p className="muted">{t('Nodes.offlineHistory')}</p></>}
       </section>}
-      <NodeSessions node={node} nodes={nodes} project={project} projectAvailable={projectAvailable && (local || core)} />
+      <NodeSessions node={node} project={project} projectAvailable={projectAvailable && (local || core)} />
     </div>
   )
 }
@@ -267,7 +224,7 @@ export function NodesHubView() {
             </select>}
             <button type="button" className="button node-add" data-testid="node-new" disabled={busy} onClick={add}><PlusIcon />{t('Nodes.connectNode')}</button>
           </section>
-          {selected && <NodeDetail key={selected.id} node={selected} nodes={nodes} project={project} edit={() => edit(selected)} erase={() => erase(selected)} busy={busy} />}
+          {selected && <NodeDetail key={selected.id} node={selected} project={project} edit={() => edit(selected)} erase={() => erase(selected)} busy={busy} />}
           {editor && <SpaceFormDialog title={t('Nodes.nodeConfiguration')} close={closeEditor}>{editor}</SpaceFormDialog>}
         </div>
       )} />

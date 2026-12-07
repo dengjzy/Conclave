@@ -607,7 +607,8 @@ export function createRpcHandlers(
     },
     'lines.create': createLine,
     'lines.index': lineIndex,
-    'lines.exits': () => loadExitActions(home),
+    'lines.exits': ({ id }, connection) => id
+      ? routed('lines.exits', { id }, connection, () => loadExitActions(home)) : loadExitActions(home),
     'lines.runExit': (input, connection) => routed('lines.runExit', input, connection, async () => {
       const action = (await loadExitActions(home)).find(candidate => candidate.id === input.actionId)
       if (!action) throw new Rejection('line-exit-not-found')
@@ -989,7 +990,7 @@ export function createRpcHandlers(
       .map(message => ({ ...message, conversationId: input.id })),
     'conversations.stages': async (input, connection) => (await routed('conversations.stages', input, connection, () => conversations.stages(input.id)))
       .map(stage => ({ ...stage, conversationId: input.id })),
-    'conversations.branches': (input, connection) => routed('conversations.branches', input, connection, () => conversations.branches(input.id)),
+    'conversations.branches': (input, connection) => routed('conversations.branches', input, connection, () => conversations.branches(input.id, input.includeRepository)),
     'conversations.branchOptions': (input, connection) => routed('conversations.branchOptions', input, connection, () => conversations.branchOptions(input.id)),
     'projects.branches': (input, connection) => routedNode('projects.branches', input, connection, () => conversations.projectBranchOptions(input.path)),
     'conversations.switchBranch': async ({ id, project, ref }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'switch', ref }); return conversations.get(id) },

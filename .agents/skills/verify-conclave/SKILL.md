@@ -44,21 +44,13 @@ Exit code `0` means healthy; non-zero fails fast with diagnostic JSON.
 
 ## Drive
 
-Run the browser journeys with local Playwright Chromium. Each starts and stops its own sandbox and records browser errors from before initial navigation. The workflow journey exercises both spaces, context forms, Peer Bus, Gate approvals and SQLite/Git/daemon readback. The shell journey checks desktop and mobile navigation, split chats and the node run queue. The saved-workbench journey checks configurable renderers, channel plans, MCP coauthoring and the waiting workspace across desktop, mobile and reload.
+Run the [Line workbench journey](features/16-line-workbench.md) with local Playwright Chromium. It starts and stops its own sandbox and records browser errors from before initial navigation.
 
 ```bash
-/usr/bin/python3 .agents/skills/verify-conclave/scripts/workflow-web.py --out /tmp/conclave-web-evidence
-/usr/bin/python3 .agents/skills/verify-conclave/scripts/workspace-shell.py --out /tmp/conclave-shell-evidence
-/usr/bin/python3 .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out /tmp/conclave-saved-views
+/path/to/playwright-python .agents/skills/verify-conclave/scripts/line-workbench-web.py --out /tmp/conclave-lines-evidence
 ```
 
-The Wave W3 journey covers workspace panes, peer routing, passing checks, external tools and delivery receipts, followed by assembly navigation and retention. It records RPC errors in addition to browser errors.
-
-```bash
-CONCLAVE_REQUIRE_RUST=1 /usr/bin/python3 .agents/skills/verify-conclave/scripts/wave-w3.py --out /tmp/conclave-w3-acceptance
-```
-
-On a new profile the global Overview opens in the default space. The locale follows the browser and the saved language preference.
+A new profile opens Lines in the default space. The older `workspace-shell.py`, `workflow-web.py`, `saved-workbench-web.py` and `wave-w3.py` drivers describe the pre-Wave 3B browser shell. Use the workflow wire drivers for retained Core behavior.
 
 ## Core federation
 

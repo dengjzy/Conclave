@@ -7,7 +7,7 @@ import { DEFAULT_WORKSPACE, workTabKey, type WorkTab } from '../workspace-tabs'
 import { localNodeLabel } from '../workspace-nodes'
 import { spaceIdOf } from '@conclave/protocol'
 import { CloseIcon, PlusIcon } from './icons'
-import { globalPageLabel } from './TopBar'
+import { globalPageLabel } from '../workspace-tabs'
 import './workspace-tabs.css'
 
 function workTabLabel(tab: WorkTab, spaceId: string, { matters, conversations, terminals }: Pick<CoreState, 'matters' | 'conversations' | 'terminals'>) {

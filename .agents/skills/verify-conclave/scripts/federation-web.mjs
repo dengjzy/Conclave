@@ -24,9 +24,12 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
     await saveOtherSpace(primary)
     // Fixture setup stays on the secondary. The browser pairs it and only connects to the primary.
     const provider = await secondary.call('modelProviders.save', endpoint.provider)
+    await writeJson(path.join(b.home, 'exits.json'), { actions: [
+      { id: 'fixture', label: 'Remote fixture exit', kind: 'command', command: [process.execPath, '-e', 'console.log("Remote exit ran")'] }
+    ] })
     const terminalProof = path.join(b.sampleRepo, 'federation-terminal-proof.txt')
     const config = {
-      url: a.url, primaryPort: a.port, otherSpace: otherSpace.name, remoteNode, externalSession, externalProject,
+      url: a.url, primaryPort: a.port, otherSpaceId: otherSpace.id, remoteNode, externalSession, externalProject,
       remote: { url: new URL(b.url).origin, token: b.token }, providerName, terminalProof, prompt, followup, handoff,
       externalTranscript: externalFile(b, 'fixture')
     }

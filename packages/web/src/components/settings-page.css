@@ -359,3 +359,6 @@
   .account-entry-main { align-items: flex-start; }
   .account-entry-actions { flex-direction: column; align-items: flex-end; }
 }
+
+.settings-related { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-end: var(--space-4); }
+.settings-related .button[aria-current='page'] { background: var(--accent-bg); color: var(--accent); }

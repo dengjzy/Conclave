@@ -2,8 +2,8 @@ import type { ConversationPane } from './conversation-pane'
 import { t, tr } from '../i18n'
 import { RouteBadge } from './RouteBadge'
 import { useCallback, useState, type DragEvent } from 'react'
-import { usePlans } from '../chat-state'
-import { openBeside, selectMatter, selectConversation, setConversationInspectorOpen, useCore, useWireLogShown } from '../core-store'
+import { useChat, usePlans } from '../chat-state'
+import { openBeside, selectConversation, setConversationInspectorOpen, setConversationPeerCli, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { primaryProjectName } from './ProjectPicker'
@@ -12,8 +12,8 @@ import { SourceLink } from './SourceLink'
 import { ConversationChat } from './ConversationChat'
 import { ConversationInspector } from './ConversationInspector'
 import { ConversationStatus } from './ConversationStatus'
-import { beginHandoff, newConversationFrom, renameConversation, useReuseConversationSupported } from './ConversationActions'
-import { CloseIcon, CopyIcon, InspectorIcon, SplitIcon } from './icons'
+import { beginHandoff, forkConversation, newConversationFrom, renameConversation, useReuseConversationSupported } from './ConversationActions'
+import { CloseIcon, CopyIcon, ForkIcon, InspectorIcon, SplitIcon } from './icons'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { DEFAULT_SIDE_PANEL_RATIO } from './side-panel-size'
 import { TitleEditor } from './TitleEditor'
@@ -47,7 +47,8 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   // A managed workspace is Conclave's own scratch folder: nothing of the user's to compare, but the
   // inspector still shows the agent's plans.
   const inspectable = (conversation?.projectPaths.length ?? 0) > 0
-  const hasPanel = Boolean(conversation && !conversation.nodeId)
+  const bridge = useCore(state => state.rpc?.features.includes('line-bridge'))
+  const hasPanel = Boolean(conversation && (!conversation.nodeId || conversation.nodeId === 'local' || (bridge && canReuseConversation(conversation))))
   const hint = inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : t('ConversationView.inspector')
   return { hasPanel, wire, hint }
 }
@@ -57,6 +58,9 @@ export function useConversationPanel(conversation: Conversation | undefined) {
 export function ConversationView({ id, pane, onClose }: { id: string; onClose?: () => void; pane?: ConversationPane & { onClose: () => void } }) {
   const conversation = useCore((state) => state.conversations[id])
   const nodeLabel = useNodeLabel(conversation?.nodeId)
+  const bridge = useCore(state => state.rpc?.features.includes('line-bridge'))
+  const forkSupported = useCore(state => state.rpc?.features.includes('conversation-fork'))
+  const forkPoint = useChat(state => state[id]?.items.findLast(item => item.kind === 'turn'))
   const handoffOrigin = useHandoffReceipts(state => state[id])
   // Stable, so the chat's surface is not rebuilt on every render.
   const openHandoff = useCallback((agent?: AgentKind) => {
@@ -75,11 +79,12 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
   // The agent starts with the next message and goes when idle: no continue or stop to press.
   const state = conversationState(conversation)
   const archived = conversation.archivedAt != null
+  const free = canReuseConversation(conversation)
+  const editable = !archived && !conversation.nodeOffline && !conversation.deletion
   const action = async (run: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
-    await run()
-    setBusy(false)
+    try { await run() } finally { setBusy(false) }
   }
   const rename = (title: string) => void action(() => renameConversation(id, title))
   const inspecting = inspectorOpen && (!pane || pane.active)
@@ -133,6 +138,17 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
       </div>
       <div className="toolbar">
+        {bridge && free && <>
+          <button type="button" className="button line-header-action" role="switch" aria-checked={Boolean(conversation.peerCliEnabled)}
+            disabled={busy || !editable} title={t('LineBridge.peerHint')} onClick={() => void action(() => setConversationPeerCli(id, !conversation.peerCliEnabled))}>
+            <span className="line-peer-indicator" aria-hidden="true" />{t('LineBridge.peer')}
+          </button>
+          <button type="button" className="button ghost line-header-action" disabled={busy || !editable}
+            title={t('LineBridge.reviewHint')} onClick={() => beginHandoff(conversation, undefined, t('LineBridge.reviewNote'))}>Review</button>
+        </>}
+        {forkSupported && free && <button type="button" className="tool-button" aria-label="Fork" title={t('LineBridge.forkHint')}
+          disabled={busy || conversation.nodeOffline || Boolean(conversation.deletion) || !forkPoint}
+          onClick={() => { if (forkPoint) void action(() => forkConversation(id, forkPoint)) }}><ForkIcon /></button>}
         {reuseSupported && canReuseConversation(conversation) && <button type="button" className="tool-button" aria-label={t('ConversationActions.newWithSameConfiguration')} data-tooltip={t('ConversationView.startABlankConversationWithTheCurrentConfiguration')} disabled={busy} onClick={() => void action(() => newConversationFrom(conversation))}><CopyIcon /></button>}
         {hasPanel && (
           <button
@@ -149,7 +165,7 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
         <span className="toolbar-separator" aria-hidden="true" />
         {pane
           ? <button type="button" className="tool-button" aria-label={t('ConversationView.closeThisPane')} data-tooltip={t('ConversationView.closeThisPane')} onClick={pane.onClose}><CloseIcon /></button>
-          : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => selectMatter(null))}><CloseIcon /></button>}
+          : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => selectConversation(null))}><CloseIcon /></button>}
       </div>
     </header>
     {conversation.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}

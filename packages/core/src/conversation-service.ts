@@ -36,7 +36,7 @@ import { commitAll, commitAndPush, pushBranch } from './project-commit'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { UsageReport } from './usage-source'
-import { normalizeRepoPath, prepareConversationWorktrees, projectHead } from './workspace'
+import { mainWorktree, normalizeRepoPath, prepareConversationWorktrees, projectHead } from './workspace'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
@@ -526,8 +526,12 @@ export class ConversationService {
     return this.store.projectStarts(id)[this.get(id).workspacePath] ?? null
   }
 
-  branches(id: string): Promise<ProjectHead[]> {
-    return Promise.all(this.get(id).projectPaths.map(async (projectPath) => ({ path: projectPath, ...await projectHead(projectPath) })))
+  branches(id: string, includeRepository = false): Promise<ProjectHead[]> {
+    return Promise.all(this.get(id).projectPaths.map(async (path) => {
+      const status = await projectHead(path)
+      const repository = includeRepository && status.branch ? await mainWorktree(path) : undefined
+      return { path, ...status, ...(repository ? { repository } : {}) }
+    }))
   }
   // A project's branches before any conversation has it: for a new one to start on.
   async projectBranchOptions(project: string): Promise<ProjectBranches> {

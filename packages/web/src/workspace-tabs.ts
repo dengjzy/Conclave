@@ -1,7 +1,10 @@
 import { AgentKind, ConversationConfiguration, LaunchRecipe } from '@conclave/protocol'
 import { z } from 'zod'
+import { t } from './i18n'
 
-export const GlobalPage = z.enum(['overview', 'matters', 'nodes', 'delivery'])
+export const LINE_PAGES = ['conversations', 'map', 'nodes'] as const
+export type LinePage = typeof LINE_PAGES[number]
+export const GlobalPage = z.enum([...LINE_PAGES, 'overview', 'matters', 'delivery'])
 export type GlobalPage = z.infer<typeof GlobalPage>
 
 const WorkTab = z.discriminatedUnion('kind', [
@@ -18,11 +21,21 @@ const WorkTab = z.discriminatedUnion('kind', [
 ])
 export type WorkTab = z.infer<typeof WorkTab>
 
-export const WorkspaceTabs = z.object({ page: GlobalPage, tabs: z.array(WorkTab), active: z.string().nullable() })
+export const WorkspaceTabs = z.object({ page: GlobalPage.catch('conversations'), tabs: z.array(WorkTab), active: z.string().nullable() })
 export type WorkspaceTabs = z.infer<typeof WorkspaceTabs>
 
-export const DEFAULT_WORKSPACE: WorkspaceTabs = { page: 'overview', tabs: [], active: null }
+export const DEFAULT_WORKSPACE: WorkspaceTabs = { page: 'conversations', tabs: [], active: null }
 
 export function workTabKey(tab: WorkTab): string {
   return `${tab.kind}:${tab.id}`
+}
+
+export function linePageLabel(page: LinePage): string { return t(`LineShell.${page}`) }
+
+export function globalPageLabel(page: GlobalPage): string {
+  return page === 'conversations' || page === 'map' || page === 'nodes' ? linePageLabel(page) : t(`Shell.${page}`)
+}
+
+export function isLineTab(tab: WorkTab): boolean {
+  return (tab.kind === 'conversation' && !tab.matterId) || (tab.kind === 'draft' && !tab.matter)
 }

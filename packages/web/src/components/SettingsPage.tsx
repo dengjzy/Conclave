@@ -1,8 +1,7 @@
-import { AssemblyHub } from './AssemblyHub'
-import { assemblyCategories } from '../assembly-navigation'
 import { UsageSettings } from './UsageSettings'
 import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { WireUsage } from '@conclave/protocol'
+import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { AGENT_KINDS, agentDescriptor, agentModeText, PROTOCOL_VERSION, quickModel, UNATTENDED_MODES, type AgentKind } from '@conclave/protocol'
 import packageJson from '../../package.json'
@@ -472,6 +471,14 @@ type Section = {
   grouped?: true
 }
 
+function ShortcutsSettings() {
+  const shortcuts = [
+    ['ConversationDraft.newConversation', `${PRIMARY_KEY_LABEL}N`], ['Shell.command', `${PRIMARY_KEY_LABEL}K`],
+    ['LineShell.split', `${PRIMARY_KEY_LABEL}\\`], ['LineShell.terminal', 'Ctrl+`'], ['LineShell.settings', `${PRIMARY_KEY_LABEL},`]
+  ] as const
+  return <>{shortcuts.map(([label, key]) => <SettingsRow key={label} label={t(label)} control={() => <kbd>{key}</kbd>} />)}</>
+}
+
 const SECTIONS: readonly Section[] = localized(() => ([
   {
     id: 'appearance',
@@ -482,6 +489,15 @@ const SECTIONS: readonly Section[] = localized(() => ([
     Icon: ContrastIcon,
     Body: AppearanceSettings,
     grouped: true
+  },
+  {
+    id: 'shortcuts',
+    group: t('SettingsPage.interface'),
+    title: t('LineShell.shortcuts'),
+    description: '',
+    keywords: ['shortcut', 'keyboard', '快捷键'],
+    Icon: BoltIcon,
+    Body: ShortcutsSettings
   },
   {
     id: 'usage',
@@ -688,6 +704,12 @@ const PLUGINS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
+const PRIMARY_SECTIONS = new Set(['agents', 'accounts', 'model-providers', 'mcp', 'skills', 'plugins', 'appearance', 'shortcuts', 'usage', 'debug'])
+
+function settingsCategory(id: string): string {
+  return PRIMARY_SECTIONS.has(id) ? id : id === 'history' ? 'usage' : 'shortcuts'
+}
+
 function matches(section: Section, needle: string): boolean {
   return [section.title, section.description, ...section.keywords].some((text) => messageSearchText(text).toLowerCase().includes(needle))
 }
@@ -721,34 +743,27 @@ export function SettingsPage() {
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
   }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, permissions, locale])
-  const assembly = useCore(s => s.rpc?.features.includes('assembly-hub'))
   const requested = useCore(s => s.settingsSection)
-  const activeId = requested === 'toolkits' ? 'tools' : requested ?? (assembly ? 'runtime' : 'appearance')
+  const activeId = requested ?? 'appearance'
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [activeId])
   const needle = query.trim().toLowerCase()
   const visible = needle ? sections.filter((section) => matches(section, needle)) : sections
   // While searching, stay on the chosen section if it still matches, else show the first match.
   const active = visible.find((section) => section.id === activeId) ?? visible[0]
-  const groups = [...new Set(visible.map((section) => section.group))]
+  const category = active && settingsCategory(active.id)
+  const navigation = needle ? visible : sections.filter(section => PRIMARY_SECTIONS.has(section.id))
+  const categories = [...new Set(navigation.map(section => section.group))]
+  const related = needle ? [] : sections.filter(section => settingsCategory(section.id) === category)
+  const choose = (id: string) => { useCore.setState({ settingsSection: id }); setQuery('') }
   useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [active?.id])
 
-  if (assembly) {
-    const section = sections.find(s => s.id === activeId)
-    const current = section?.id ?? assemblyCategories.find(c => c.id === activeId)?.id ?? 'runtime'
-    return <AssemblyHub section={current} sections={sections} searchResults={visible} query={query} setQuery={setQuery}>
-      {section && <section aria-label={section.title}>
-        <header className="settings-section-header"><h3>{section.title}</h3></header>
-        {section.grouped ? <section.Body /> : <div className="settings-card"><section.Body /></div>}
-      </section>}
-    </AssemblyHub>
-  }
   return (
     <div className="settings" data-testid="global-settings">
       <aside className="settings-nav" aria-label={t('SettingsPage.settingsCategories')}>
         <div className="settings-nav-top">
           <button type="button" className="settings-back icon-button" aria-label={t('SettingsPage.back', { value1: '' })} onClick={() => setSettingsOpen(false)}><ArrowLeftIcon /></button>
-          <h1>{t('Assembly.title')}</h1>
+          <h1>{t('LineShell.settings')}</h1>
         </div>
         <div className="settings-search">
           <SearchIcon />
@@ -762,10 +777,10 @@ export function SettingsPage() {
           />
         </div>
         <nav className="settings-groups">
-          {groups.map((group) => (
+          {categories.map((group) => (
             <div key={group} className="settings-group">
               <p className="settings-group-title">{group}</p>
-              {visible
+              {navigation
                 .filter((section) => section.group === group)
                 .map((section) => (
                   <button
@@ -773,8 +788,8 @@ export function SettingsPage() {
                     data-testid={`settings-${section.id}`}
                     type="button"
                     className="settings-nav-item"
-                    aria-current={section.id === active?.id ? 'page' : undefined}
-                    onClick={() => { useCore.setState({ settingsSection: section.id }); setQuery('') }}
+                    aria-current={section.id === (needle ? active?.id : category) ? 'page' : undefined}
+                    onClick={() => choose(section.id)}
                   >
                     <section.Icon />
                     {section.title}
@@ -787,6 +802,11 @@ export function SettingsPage() {
 
       <div className="settings-content" ref={content}>
         <div className="settings-inner" data-section={active?.id}>
+          {related.length > 1 && <nav className="settings-related" aria-label={t('SettingsPage.settingsCategories')}>
+            {related.map(section => <button key={section.id} type="button" className="button ghost"
+              data-testid={`settings-option-${section.id}`} aria-current={section.id === active?.id ? 'page' : undefined}
+              onClick={() => choose(section.id)}>{section.id === 'shortcuts' ? t('LineShell.shortcutKeys') : section.title}</button>)}
+          </nav>}
           {active ? (
             <section aria-labelledby={`settings-${active.id}`}>
               <header className="settings-section-header">

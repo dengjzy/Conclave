@@ -1,4 +1,4 @@
-import type { Conversation, FolderChanges } from '@conclave/protocol'
+import { canReuseConversation, type Conversation, type FolderChanges } from '@conclave/protocol'
 import { t } from '../i18n'
 import { GitInspector } from './GitInspector'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -9,17 +9,18 @@ import { ChatPlanView } from './ChatPlan'
 import { ChangedFiles, CommitList, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
 import { projectName } from './ProjectPicker'
 import { WireLogView } from './WireLogView'
+import { LineBridgeInspector } from './LineBridgeInspector'
 import { DiffCommentConversation } from './DiffComments'
 
 // Read again whenever the conversation changes (every agent turn and exit), the window regains
 // focus, or the user refreshes. An older core without the method has nothing to show.
-export function useFolderChanges(id: string, updatedAt: number, refreshCount: number): FolderChanges[] | null {
+export function useFolderChanges(id: string, updatedAt: number, refreshCount: number, enabled: boolean): FolderChanges[] | null {
   const gitRevision = useCore((state) => state.gitRevision)
   const rpc = useCore((state) => state.rpc)
   const focusCount = useFocusCount()
   const [changes, setChanges] = useState<{ id: string; changes: FolderChanges[] } | null>(null)
   useEffect(() => {
-    if (!rpc) return
+    if (!rpc || !enabled) return
     let current = true
     void rpc.call('conversations.changes', { id })
       .catch(() => [])
@@ -29,7 +30,7 @@ export function useFolderChanges(id: string, updatedAt: number, refreshCount: nu
     return () => {
       current = false
     }
-  }, [rpc, id, updatedAt, focusCount, refreshCount, gitRevision])
+  }, [rpc, id, updatedAt, focusCount, refreshCount, gitRevision, enabled])
   return changes?.id === id ? changes.changes : null
 }
 
@@ -69,15 +70,20 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const wanted = useCore((state) => state.conversationInspectorTab)
   const selectedPlan = useCore((state) => state.conversationPlan)
   const plans = usePlans(conversation.id)
-  const tabs: InspectorTab[] = [...(conversation.projectPaths.length > 0 ? GIT_TABS : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(wire ? ['wire' as const] : [])]
+  const git = conversation.projectPaths.length > 0 && (!conversation.nodeId || conversation.nodeId === 'local')
+  const bridge = rpc?.features.includes('line-bridge') && canReuseConversation(conversation)
+  const tabs: InspectorTab[] = [
+    ...(git ? GIT_TABS : []), ...(plans.length > 0 ? ['plan' as const] : []),
+    ...(bridge ? ['index', 'exits'] as const : []), ...(wire ? ['wire' as const] : [])
+  ]
   const tab = tabs.includes(wanted) ? wanted : (tabs[0] ?? 'changes')
   const [refreshCount, setRefreshCount] = useState(0)
   const [gitMaximized, setGitMaximized] = useState(false)
   useEffect(() => { setGitMaximized(false) }, [wanted, conversation.id])
 
   const selected = useCore((state) => state.inspectorFile?.kind === 'conversation' && state.inspectorFile.id === conversation.id ? state.inspectorFile : null)
-  const changes = useFolderChanges(conversation.id, conversation.updatedAt, refreshCount)
-  const heads = useProjectHeads({ kind: 'conversation', id: conversation.id }, conversation.updatedAt, refreshCount)
+  const changes = useFolderChanges(conversation.id, conversation.updatedAt, refreshCount, git && tab === 'changes')
+  const heads = useProjectHeads({ kind: 'conversation', id: conversation.id }, conversation.updatedAt, refreshCount, git && tab === 'branch')
   const fileCount = changes?.reduce((sum, folder) => sum + folder.files.length, 0) ?? 0
   return (
     <InspectorPanel
@@ -94,7 +100,8 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
       onClose={() => setConversationInspectorOpen(false)}
     >
       <DiffCommentConversation.Provider value={conversation.id}>
-        {tab === 'wire' ? (
+        {bridge && <LineBridgeInspector key={conversation.id} conversation={conversation} tab={tab === 'index' || tab === 'exits' ? tab : null} refresh={refreshCount} />}
+        {tab === 'index' || tab === 'exits' ? null : tab === 'wire' ? (
           <WireLogView conversationId={conversation.id} />
         ) : tab === 'plan' ? (
           <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={showConversationPlan} />

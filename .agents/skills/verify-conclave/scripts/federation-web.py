@@ -4,23 +4,16 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-import re
 import sys
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 
-def switch_space(page, name):
-    page.get_by_test_id("space-switcher").click()
-    page.get_by_role("menuitemradio").filter(has_text=name).click()
-    expect(page.get_by_test_id("space-switcher")).to_contain_text(name)
-
-
-def open_history(page):
+def switch_space(page, space_id):
     page.locator(".topbar-search").click()
-    page.locator(".file-quick-open").get_by_test_id("nav-conversations").click()
-    expect(page.locator(".conversation-list")).to_be_visible()
+    page.get_by_test_id(f"quick-space-{space_id}").click()
+    page.wait_for_function("id => JSON.parse(localStorage.getItem('conclave.preferences')).activeSpaceId === id", arg=space_id)
 
 
 def expand_session_folder(folder):
@@ -135,7 +128,8 @@ def drive(page, config, evidence, terminal_output):
     nav_nodes.click()
     remote.click()
     detail.get_by_test_id("node-open-terminal").click()
-    terminal = page.get_by_test_id("workspace-terminal").locator(".xterm-helper-textarea")
+    terminal_panel = page.locator("aside.terminal-panel")
+    terminal = terminal_panel.locator(".xterm-helper-textarea")
     expect(terminal).to_be_attached()
     terminal.focus()
     proof = Path(config["terminalProof"])
@@ -147,14 +141,10 @@ def drive(page, config, evidence, terminal_output):
         page.wait_for_timeout(50)
     assert proof.read_text().strip() == "FEDERATION-42"
     assert "FEDERATION-42" in "".join(terminal_output), terminal_output
-    terminal_tab = page.get_by_test_id("work-tab-bar").locator('[data-tab-kind="terminal"]')
-    terminal_host = terminal_tab.locator(".work-tab-host")
-    expect(terminal_host).to_have_text(node_label)
-    assert terminal_host.evaluate("badge => badge.scrollWidth <= badge.clientWidth")
-    expect(terminal_tab.get_by_test_id("work-tab-select")).to_have_attribute("title", re.compile(f"运行位置：{re.escape(node_label)}"))
+    expect(terminal_panel.get_by_role("tab", selected=True)).to_contain_text(node_label)
     page.screenshot(path=evidence / "remote-terminal.png")
-    terminal_tab.get_by_test_id("work-tab-close").click()
-    expect(page.get_by_test_id("workspace-terminal")).to_have_count(0)
+    terminal_panel.get_by_role("button", name="隐藏终端").click()
+    expect(terminal_panel).to_have_count(0)
 
     nav_nodes.click()
     remote.click()
@@ -166,8 +156,7 @@ def drive(page, config, evidence, terminal_output):
     page.locator(".chat-draft-agent").filter(has_text="Pi").click()
     page.get_by_test_id("draft-provider").get_by_role("button").click()
     page.get_by_role("menuitemradio", name=config["providerName"], exact=False).click()
-    active_draft = page.get_by_test_id("work-tab-bar").locator('[data-tab-kind="draft"][data-active="true"]')
-    active_draft.get_by_test_id("work-tab-close").click()
+    page.locator(".conversation-drafts").get_by_role("button", name="关闭", exact=True).click()
     nav_nodes.click()
     remote.click()
     page.get_by_test_id("active-sessions-tab").click()
@@ -189,33 +178,28 @@ def drive(page, config, evidence, terminal_output):
     expect(remote_message).to_be_visible(timeout=20_000)
     expect(second_reply).to_be_visible()
     expect(page.get_by_test_id("conversation-node")).to_contain_text(node_label)
-    active_chat = page.get_by_test_id("work-tab-bar").locator('[data-tab-kind="conversation"][data-active="true"]')
-    chat_host = active_chat.locator(".work-tab-host")
-    expect(chat_host).to_have_text(node_label)
+    chat_host = page.get_by_test_id("conversation-node")
     assert chat_host.evaluate("badge => badge.scrollWidth <= badge.clientWidth")
     page.screenshot(path=evidence / "remote-chat-restored.png")
-    chat_id = active_chat.get_attribute("data-tab-id")
-    active_chat.get_by_test_id("work-tab-close").click()
-    expect(remote_message).to_have_count(0)
-    page.get_by_test_id("nav-overview").click()
-    page.get_by_test_id(f"overview-resume-{chat_id}").click()
-    expect(remote_message).to_be_visible()
-    expect(second_reply).to_be_visible()
+    page.get_by_role("button", name="检查器", exact=True).click()
+    page.get_by_role("tab", name="line.md").click()
+    expect(page.locator(".line-bridge-source")).to_contain_text(config["followup"])
+    page.get_by_role("tab", name="入口/出口").click()
+    page.get_by_role("button", name="Remote fixture exit").click()
+    expect(page.get_by_role("status").filter(has_text="成功")).to_contain_text("Remote exit ran")
+    page.get_by_role("button", name="收起检查器").click()
 
-    initial_space = page.get_by_test_id("space-switcher").locator("strong").inner_text().strip()
-    switch_space(page, config["otherSpace"])
-    expect(page.get_by_test_id("work-tab")).to_have_count(0)
-    open_history(page)
+    switch_space(page, config["otherSpaceId"])
     expect(page.locator(".conversation-list .conversation-row")).to_have_count(0)
     expect(remote_message).to_have_count(0)
     nav_nodes.click()
     expect(remote).to_have_count(0)
     page.reload(wait_until="networkidle")
-    expect(page.get_by_test_id("space-switcher")).to_contain_text(config["otherSpace"])
-    expect(remote).to_have_count(0)
+    expect(page.locator(".conversation-list .conversation-row")).to_have_count(0)
     page.screenshot(path=evidence / "isolated-second-space.png")
-    switch_space(page, initial_space)
+    switch_space(page, "default")
     expect(remote_message).to_be_visible(timeout=15_000)
+    expect(second_reply).to_be_visible()
     page.get_by_test_id("handoff-node").select_option("local")
     chat_input.fill(config["handoff"])
     page.locator(".chat-handoff-send").click()

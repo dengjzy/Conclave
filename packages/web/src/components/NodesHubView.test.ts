@@ -8,7 +8,7 @@ import { NodesHubView } from './NodesHubView'
 import { NodeCardActions } from './NodeCard'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
 
-it('isolates node cards, lease controls, and pending runs by space', () => {
+it('isolates node cards by space and does not surface workflow queues', () => {
   seedSpace()
   const otherNode = { ...node, id: 'other', label: 'Private worker', allowedSpaces: ['other'] }
   const otherRun = { ...run, id: id(11), spaceId: 'other' }
@@ -18,12 +18,11 @@ it('isolates node cards, lease controls, and pending runs by space', () => {
   })
   const html = render(NodesHubView, {})
   expect(html).toContain(node.label)
-  expect(html).toContain(matter.title)
-  expect(html).toContain('Run queue')
+  expect(html).not.toContain(matter.title)
+  expect(html).not.toContain('Run queue')
   expect(html).toContain('Test connection')
-  expect(html).toContain('Approve')
-  expect(html).toContain('Step 1/1 · Sign off')
-  expect(html).toContain(lease.holderLabel)
+  expect(html).toContain('Connect node')
+  expect(html).not.toContain(lease.holderLabel)
   expect(html).not.toContain('Private worker')
   expect(html).not.toContain('Other owner')
   expect(html).not.toContain(otherRun.id)
@@ -64,13 +63,13 @@ it('renders the current node with a held-lease indicator in both languages', () 
   expect(html).toContain('data-held="true"')
   setLocale('zh-CN')
   expect(render(NodeQuickSwitcher, {})).toContain('切换工作台默认节点')
-  expect(render(NodesHubView, {})).toContain('运行队列')
+  expect(render(NodesHubView, {})).toContain('活动会话与终端')
 })
 
-it('omits terminal runs and does not offer Gate approval for a paused agent', () => {
+it('does not expose Gate actions even when a workflow waits for approval', () => {
   seedSpace()
   useCore.setState({ runs: [{ ...run, status: 'succeeded' }] })
-  expect(render(NodesHubView, {})).toContain('No active runs')
+  expect(render(NodesHubView, {})).not.toContain('node-run-queue')
   useCore.setState({ runs: [{
     ...run, currentStepKey: 'agent',
     workflowSnapshot: WorkflowDefinition.parse({
@@ -78,7 +77,7 @@ it('omits terminal runs and does not offer Gate approval for a paused agent', ()
     })
   }] })
   const html = render(NodesHubView, {})
-  expect(html).toContain('Waiting for approval')
+  expect(html).not.toContain('Waiting for approval')
   expect(html).not.toContain('run-gate-action')
 })
 

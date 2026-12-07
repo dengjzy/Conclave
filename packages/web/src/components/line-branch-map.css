@@ -1,0 +1,31 @@
+.line-map { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--surface); }
+.line-map-inner { max-width: var(--page-wide); margin-inline: auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+.line-map-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-block-end: var(--space-6); }
+.line-map-header h1 { margin: 0; font-size: 1.25em; }
+.line-map-trunk { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+.line-map-main { align-self: start; border-radius: var(--radius-xs); background: var(--fill-2); padding: var(--space-1) var(--space-2); font-size: 12px; }
+.line-map-branches { border-inline-start: 1px solid var(--border-2); margin-inline-start: var(--space-2); padding-inline-start: var(--space-6); }
+.line-map-branch { position: relative; padding-block: var(--space-1) var(--space-4); }
+.line-map-branch::before {
+  content: '';
+  position: absolute;
+  inset: var(--space-3) auto auto calc(-1 * var(--space-6));
+  width: var(--space-5);
+  border-block-start: 1px solid var(--border-2);
+}
+.line-map h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.line-map-branch h2 { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; overflow-wrap: anywhere; }
+.line-map h2 small { color: var(--text-muted); font-weight: 400; font-size: 12px; }
+.line-map ul { list-style: none; margin: var(--space-1) 0 0; padding: 0; }
+.line-map-row { display: flex; align-items: center; gap: var(--space-2); justify-content: space-between; flex-wrap: wrap; padding-block: var(--space-2); border-block-end: 1px solid var(--border); }
+.line-map-line { display: grid; gap: var(--space-1); min-width: 0; }
+.line-map-line strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 500; }
+.line-map-meta, .line-map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.line-map-meta { color: var(--text-muted); font-size: 12px; }
+.line-map-status, .line-map-agent { display: inline-flex; align-items: center; gap: var(--space-1); }
+.line-map-agent svg { width: 12px; height: 12px; }
+.line-map-status i { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--status-pending); }
+.line-map-status[data-status='running'] i { background: var(--status-running); }
+.line-map-status[data-status='waiting'] i { background: var(--status-review); }
+.line-map-status[data-status='review'] i { background: var(--info); }
+.line-map-off-main { margin-block-start: var(--space-6); border: 1px dashed var(--border-2); border-radius: var(--radius); padding: var(--space-3); }

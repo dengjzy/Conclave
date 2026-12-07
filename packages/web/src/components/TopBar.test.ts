@@ -1,68 +1,66 @@
 import { expect, it } from 'vitest'
 import { beginRender, control, dispatch } from '../../test/workbench-events'
-import { chat, id, matter, node, render, seedSpace } from '../../test/workbench-fixture'
-import { useCore } from '../core-store'
+import { chat, id, node, render, seedSpace } from '../../test/workbench-fixture'
+import { selectConversation, useCore } from '../core-store'
 import { setLocale } from '../i18n'
-import { MobileDrawerNav, TopBar } from './TopBar'
+import { usePreferences } from '../preferences'
+import { TopBar } from './TopBar'
 
-function header() {
+function header(drawerOpen = false, onToggleDrawer = () => {}) {
   beginRender()
-  return render(TopBar, { drawerOpen: false, onToggleDrawer() {} })
+  return render(TopBar, { drawerOpen, onToggleDrawer })
 }
 
-it('shows only admitted nodes in the online count and keeps records in their own views', () => {
+it('shows only admitted nodes and keeps legacy destinations out of the shell', () => {
   seedSpace()
-  useCore.setState({
-    matters: [matter, { ...matter, id: id(11), stage: 'abandoned' }, { ...matter, id: id(12), spaceId: 'other' }],
-    conversations: {
-      [chat.id]: chat,
-      [id(13)]: { ...chat, id: id(13), archivedAt: 10 },
-      [id(14)]: { ...chat, id: id(14), workflowManaged: true },
-      [id(15)]: { ...chat, id: id(15), spaceId: 'other' }
-    },
-    nodes: [node, { ...node, id: 'spare', status: 'offline' }, { ...node, id: 'private', allowedSpaces: ['other'] }]
-  })
+  useCore.setState({ nodes: [node, { ...node, id: 'spare', status: 'offline' }, { ...node, id: 'private', allowedSpaces: ['other'] }] })
   const html = header()
-  expect(html).toContain('Inbox &amp; matters')
   expect(html).toContain('1 online</span>')
-  expect(html).not.toContain('Prepare release')
-  expect(html).not.toContain('Side chat')
+  expect(html).not.toMatch(/nav-overview|nav-matters|nav-delivery|workbench-switcher|open-workspace-drawer/)
   dispatch(control('button', 'data-testid', 'node-switcher'), 'onClick')
   const menu = header()
   expect(menu).toContain('1/2')
   expect(menu).not.toContain('data-node-id="private"')
 })
 
-it('opens the search, new matter form and context configuration from the top bar', () => {
+it('opens quick search, a free draft and settings directly', () => {
   seedSpace()
   header()
   dispatch(control('button', 'aria-label', 'Workspace commands'), 'onClick')
   expect(useCore.getState()).toMatchObject({ fileQuickOpen: true, workspaceCommand: true })
-  const create = control('button', 'data-testid', 'topbar-create')
-  expect(create['aria-label']).toBe('Create')
-  dispatch(create, 'onClick')
-  const menu = header()
-  expect(menu).toContain('New conversation')
-  expect(menu).not.toContain('nav-conversations')
-  dispatch(control('button', 'data-testid', 'board-new-matter'), 'onClick')
-  expect(useCore.getState().newMatterOpen).toBe(true)
-  dispatch(control('button', 'aria-label', 'Workbench settings'), 'onClick')
-  expect(useCore.getState().workspaceDrawerSection).toBe('workflow')
-  expect(useCore.getState().workspaceDrawerOpen).toBe(true)
+  dispatch(control('button', 'data-testid', 'topbar-new-conversation'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ conversationDraft: true, selectedConversationId: null, conversationDraftMatter: null, newMatterOpen: false })
+  dispatch(control('button', 'data-testid', 'open-settings'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ settingsOpen: true, workspaceDrawerOpen: false })
 })
 
-it('offers all four localized global destinations and chat history in the mobile drawer', () => {
+it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar open', () => {
   seedSpace()
   setLocale('zh-CN')
-  expect(render(MobileDrawerNav, {})).toContain('切换空间')
-  expect(control('nav')['aria-label']).toBe('工作台导航')
-  expect(control('button', 'data-testid', 'nav-overview')['aria-current']).toBe('page')
-  dispatch(control('button', 'data-testid', 'nav-matters'), 'onClick')
-  expect(useCore.getState().section).toBe('matters')
-  dispatch(control('button', 'data-testid', 'nav-conversations'), 'onClick')
-  expect(useCore.getState().section).toBe('conversations')
-  dispatch(control('button', 'data-testid', 'nav-nodes'), 'onClick')
-  expect(useCore.getState().section).toBe('nodes')
-  dispatch(control('button', 'data-testid', 'nav-delivery'), 'onClick')
-  expect(useCore.getState().section).toBe('delivery')
+  let toggled = false
+  const html = header(true, () => { toggled = true })
+  expect(html).toContain('工作线')
+  expect(html).toContain('分支图')
+  expect(html).toContain('>节点</button>')
+  expect(control('button', 'data-testid', 'nav-conversations')['aria-current']).toBe('page')
+  dispatch(control('button', 'aria-label', '工作线侧栏'), 'onClick')
+  expect(toggled).toBe(true)
+  for (const page of ['map', 'nodes', 'conversations']) {
+    dispatch(control('button', 'data-testid', `nav-${page}`), 'onClick')
+    expect(useCore.getState().section).toBe(page)
+    header()
+    expect(control('button', 'data-testid', `nav-${page}`)['aria-current']).toBe('page')
+  }
+})
+
+it('toggles a cross-node split from the active Line', () => {
+  seedSpace()
+  const peer = { ...chat, id: id(13), nodeId: node.id }
+  useCore.setState({ conversations: { [chat.id]: chat, [peer.id]: peer } })
+  selectConversation(chat.id)
+  header()
+  dispatch(control('button', 'aria-label', 'Split view'), 'onClick')
+  expect(usePreferences.getState().splitPanes).toEqual([chat.id, peer.id])
+  header()
+  expect(control('button', 'aria-label', 'Split view')['aria-pressed']).toBe(true)
 })

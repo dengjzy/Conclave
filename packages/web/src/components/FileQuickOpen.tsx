@@ -1,20 +1,20 @@
 import { t } from '../i18n'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { spaceIdOf, type ProjectFileMatch } from '@conclave/protocol'
+import { canReuseConversation, spaceIdOf, type ProjectFileMatch } from '@conclave/protocol'
 import {
-  activateWorkTab, openConversationDraft, openTerminalTab, openWorkspaceDrawer, selectConversation, selectMatter, setFileQuickOpen,
-  setNewMatterOpen, setSection, setSettingsOpen, showFilesPanel, showNodeDetails, useActiveSpace, useCore, useFilesScope
+  activateWorkTab, openConversationDraft, openTerminal, selectConversation, setFileQuickOpen,
+  setSection, setSettingsOpen, showFilesPanel, showNodeDetails, showTerminal, switchSpace, useActiveSpace, useCore, useFilesScope
 } from '../core-store'
 import { showResolvedFile } from '../file-actions'
 import { fileScopeKey, revealedFolder, updateFileTabs } from '../file-tabs'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { FileTypeIcon } from './FileTypeIcon'
-import { PlusIcon, SearchIcon } from './icons'
-import { GLOBAL_PAGES, globalPageLabel } from './TopBar'
+import { SearchIcon } from './icons'
 import { usePreferences } from '../preferences'
 import { spaceNodes } from '../matter-board'
 import { localNodeLabel } from '../workspace-nodes'
-import { workTabKey } from '../workspace-tabs'
+import { composerDraft } from '../composer-drafts'
+import { LINE_PAGES, linePageLabel, workTabKey } from '../workspace-tabs'
 import './files-panel.css'
 
 const SEARCH_DELAY_MS = 120
@@ -30,7 +30,8 @@ export function FileQuickOpen() {
   const { space } = useActiveSpace()
   const command = useCore(s => s.workspaceCommand)
   const conversations = useCore(s => s.conversations)
-  const matters = useCore(s => s.matters)
+  const spaces = useCore(s => s.spaces)
+  const terminals = useCore(s => s.terminals)
   const nodes = useCore(s => s.nodes)
   const tabs = usePreferences(s => s.workspaceTabs[space.id]?.tabs)
   const scope = contextScope ?? (command ? { conversationId: null, roots: space.projectPaths } : null)
@@ -69,36 +70,36 @@ export function FileQuickOpen() {
   const includes = (label: string) => label.toLocaleLowerCase().includes(q.toLocaleLowerCase())
   const actions: { key: string; label: string; run: () => void; testId?: string }[] = []
   if (command) {
-    for (const page of GLOBAL_PAGES) actions.push({ key: page, label: globalPageLabel(page), run: () => setSection(page) })
-    actions.push(
-      { key: 'conversations', label: t('TopBar.conversations'), run: () => setSection('conversations'), testId: 'nav-conversations' },
-      { key: 'workbench-settings', label: t('TopBar.configure'), run: () => openWorkspaceDrawer('workflow') },
-      { key: 'preferences', label: t('SettingsPage.globalPreferences'), run: () => setSettingsOpen(true) }
-    )
+    for (const page of LINE_PAGES) actions.push({ key: page, label: linePageLabel(page), run: () => setSection(page) })
+    actions.push({ key: 'preferences', label: t('LineShell.settings'), run: () => setSettingsOpen(true) })
+    for (const other of spaces) {
+      if (other.id === space.id) continue
+      actions.push({ key: `space:${other.id}`, label: t('LineShell.switchSpace', { name: other.name }), run: () => switchSpace(other.id), testId: `quick-space-${other.id}` })
+    }
     for (const node of spaceNodes(nodes, space.id)) {
       const label = node.id === 'local' ? localNodeLabel() : node.label
       actions.push({ key: 'node:' + node.id, label, run: () => showNodeDetails(node.id) })
       if (node.status !== 'online' || (node.transport.kind !== 'local' && node.transport.kind !== 'core')) continue
-      actions.push({ key: 'terminal:' + node.id, label: t('Shell.terminalOnNode', { node: label }), run: () => void openTerminalTab(node.id) })
+      actions.push({ key: 'terminal:' + node.id, label: t('Shell.terminalOnNode', { node: label }), run: () => void openTerminal(undefined, node.id) })
       if (node.supportsAgentHost) actions.push({ key: 'chat:' + node.id, label: t('Shell.openOnNode', { node: label }), run: () => openConversationDraft(node.transport.kind === 'local' ? undefined : [], null, node.id) })
     }
     for (const tab of tabs ?? []) {
-      if (tab.kind !== 'draft' && tab.kind !== 'terminal') continue
-      const label = tab.kind === 'draft' ? tab.from?.title ?? t('Shell.readyDraft') : useCore.getState().terminals.find(row => row.id === tab.id)?.title
-      if (label) actions.push({ key: workTabKey(tab), label, run: () => activateWorkTab(tab) })
+      if (tab.kind !== 'draft' || tab.matter) continue
+      const title = composerDraft(tab.id).text.trim().split('\n')[0]?.slice(0, 80) || tab.from?.title
+      const label = title ? t('LineShell.draftTitle', { title }) : t('Shell.readyDraft')
+      actions.push({ key: workTabKey(tab), label, run: () => activateWorkTab(tab) })
+    }
+    for (const terminal of terminals) {
+      actions.push({ key: `resume-terminal:${terminal.id}`, label: terminal.title, run: () => showTerminal(terminal.id) })
     }
     if (q) {
-      for (const matter of matters.filter(row => row.spaceId === space.id && includes(row.title)).slice(0, 6)) {
-        actions.push({ key: matter.id, label: matter.title, run: () => selectMatter(matter.id) })
-      }
-      for (const chat of Object.values(conversations).filter(row => spaceIdOf(row) === space.id && !row.workflowManaged && row.deletion?.state !== 'running' && includes(row.title)).slice(0, 6)) {
+      for (const chat of Object.values(conversations).filter(row => spaceIdOf(row) === space.id && canReuseConversation(row) && row.deletion?.state !== 'running' && includes(row.title)).slice(0, 6)) {
         actions.push({ key: chat.id, label: chat.title, run: () => selectConversation(chat.id) })
       }
     }
   }
   const destinations = actions.filter(action => includes(action.label))
-  const capture = command && q ? { key: 'capture', label: t('Shell.captureTitle', { title: q.slice(0, 200) }), run: () => setNewMatterOpen(true, q.slice(0, 200)) } : null
-  const count = destinations.length + (matches?.length ?? 0) + (capture ? 1 : 0)
+  const count = destinations.length + (matches?.length ?? 0)
   const index = Math.min(selected, count - 1)
   const pick = (action: { run: () => void }) => { close(); action.run() }
   const actionRow = (action: (typeof actions)[number], i: number, icon?: React.ReactNode) => <li key={action.key} id={`file-quick-open-${i}`} role="option" aria-selected={index === i} data-testid={action.testId}
@@ -113,7 +114,7 @@ export function FileQuickOpen() {
         autoFocus
         value={query}
         spellCheck={false}
-        placeholder={command ? t('Shell.commandHint') : roots.length ? t('FilesPanel.searchFilesIn', { value1: roots.map((root) => root.split(/[\\/]/).at(-1)).join('、') }) : t('FilesPanel.openAConversationWithAProject')}
+        placeholder={command ? t('LineShell.search') : roots.length ? t('FilesPanel.searchFilesIn', { value1: roots.map((root) => root.split(/[\\/]/).at(-1)).join('、') }) : t('FilesPanel.openAConversationWithAProject')}
         aria-label={label}
         aria-controls="file-quick-open-list"
         aria-activedescendant={index >= 0 ? `file-quick-open-${index}` : undefined}
@@ -126,7 +127,6 @@ export function FileQuickOpen() {
             event.preventDefault()
             const action = destinations[index]
             if (action) pick(action)
-            else if (capture && index === count - 1) pick(capture)
             else choose(matches?.[index - destinations.length])
           }
         }}
@@ -140,7 +140,6 @@ export function FileQuickOpen() {
         <span className="file-quick-open-name">{match.path.split(/[\\/]/).at(-1)}{match.kind === 'directory' ? '/' : ''}</span>
         {folderOf(match.relative) && <span className="file-quick-open-detail muted">{folderOf(match.relative)}</span>}
       </li>)}
-      {capture && actionRow(capture, count - 1, <PlusIcon />)}
       {!command && matches?.length === 0 && roots.length > 0 && <li className="file-quick-open-empty muted" role="presentation">{t('FileTree.noMatchingFiles')}</li>}
     </ul>
   </dialog>

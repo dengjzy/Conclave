@@ -17,7 +17,7 @@ export function startSettingsLinks() {
   const section = () => /^#(?:settings|assembly)(?:[/:]([a-z-]+))?$/.exec(location.hash)
   const openLink = () => {
     const match = section()
-    if (match) setSettingsOpen(true, match[1] ?? 'runtime')
+    if (match) setSettingsOpen(true, match[1] ?? 'appearance')
     else if (useCore.getState().settingsOpen) setSettingsOpen(false)
   }
   if (section()) openLink()
@@ -25,7 +25,7 @@ export function startSettingsLinks() {
   useCore.subscribe((next, previous) => {
     if (next.settingsOpen === previous.settingsOpen && next.settingsSection === previous.settingsSection) return
     if (next.settingsOpen) {
-      const link = '#settings/' + (next.settingsSection ?? 'runtime')
+      const link = '#settings/' + (next.settingsSection ?? 'appearance')
       if (location.hash !== link) history.replaceState(history.state, '', link)
     } else if (section()) history.replaceState(history.state, '', location.pathname + location.search)
   })

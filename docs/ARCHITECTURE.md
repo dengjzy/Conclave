@@ -84,7 +84,9 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 声明 `workspace-activity` 的 Core 提供 `workspace.activity` 和 `workspace.delivery`。总览从本机 daemon 与已配对 Core 汇总活会话数，跨节点汇总只请求计数，明细和产物按空间返回。交付从现有 Artifact、Run worktree 和会话 Git 起点读回真实产物、提交及来源。
 
-### 窗格、工具与交付
+### 窗格、工具与交付（旧 Web 入口）
+
+Wave 3B 隐藏旧 Web 导航；以下服务与兼容协议仍由 Core 提供。
 
 SQLite 77 通过事务追加 W3 表，协议保持 19。能力由 Core 的 `system.hello` 按实际服务广播。
 
@@ -270,13 +272,19 @@ dsh 启动环境保留已有 `NODE_OPTIONS` 并追加 `--report-exclude-network`
 
 阶段日志中的明确原生子会话事件也参与归属收集。Conclave 进程通过 `CONCLAVE_NATIVE_SESSION_LOG` 将归属日志传给工具进程；DSH 的专用 runtime 在创建会话时登记 ID、目录及 DSH home，包括没有发消息的诊断会话。未经过此登记的历史脚本会话不能按标题或创建时间推断归属；不会扫描并删除其他用户会话。
 
+### 工作线工作台
+
+Web 默认打开「工作线」，保留跨节点双栏、终端抽屉和检视器。「分支图」通过 `conversations.branches` 读取所在节点的 Git 分支；可选的 `includeRepository` 返回主工作树路径，用于把同一仓库的 linked worktree 归组。没有 Git 的会话列入 Off-main。「Merge 草稿」只在选中工作线填入可编辑的检查说明，不发送消息、切分支或合并。快速搜索可切换已有空间；空间各自保留打开的工作线、草稿和双栏记录。总览、事项、交付、拼贴窗格和装配台不再从 Web 入口显示，Core 服务与数据保持兼容。
+
+声明 `line-bridge` 的 Core 在会话检视器提供 `line.md` 和「入口/出口」。读取、复制和手动执行出口都是人的操作，不给 Agent 增加工具或提示。用户可显式开启 Agent 自由互通，或打开预填审查备注的移交草稿。
+
 ### Line 进出桥接
 
 Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer 认证的 `POST /api/lines` 或 `lines.create` 导入工作区。`origin.externalId` 使同一 Core 已知的未归档 Line 可以去重。用过的工作区也可以在 `.conclave/inbox/` 放入 Markdown 文件，由所在节点登记。默认首条内容留在输入框，等待用户提交。指定 `autoStart` 时通过 `conversations.submit` 投递正文或原始文件路径。
 
 `lines.index` 在工作区写入 `.conclave/lines/<slug>.md` 和独立的 `.conclave/works/<slug>/work-N.md`。索引保留提问、工作摘要与链接，工作记录保留完整回复和能取得的 Git 信息。Line 移交将索引路径交给接手的 Agent。跨节点时接手的 Agent 需要能读取该路径。
 
-`lines.exits` 读取当前 Core 的 `exits.json`。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。`conversations.setPeerCli` 将选择保存在会话中并在下次 Agent 启动时生效，启用后提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。
+`lines.exits` 读取 `exits.json`；传入会话 `id` 时由会话所在 Core 读取。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。`conversations.setPeerCli` 将选择保存在会话中并在下次 Agent 启动时生效，启用后提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。
 
 ### Agent 间调用 CLI
 

@@ -96,7 +96,7 @@ it("drops the foreground conversation while switching", () => {
   expect(useCore.getState().selectedConversationId).toBeNull()
   expect(html).not.toContain('Side chat')
   expect(html).toContain('Secret plans')
-  expect(useCore.getState().section).toBe('overview')
+  expect(useCore.getState().section).toBe('conversations')
 })
 
 it("recovers an unknown saved space with a valid fallback", () => {

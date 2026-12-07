@@ -1,9 +1,9 @@
 import { localized, t, tr } from '../i18n'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Conversation } from '@conclave/protocol'
 import { openBeside, selectConversation, useActiveSpace, useCore, useSplitPanes } from '../core-store'
 import { filterConversationsForSpace } from '../workbench-filter'
-import { arrangeHistory, conversationHistory, historyGroupOf, historyMatches, shownHistoryRows, sortHistory, type ConversationHistoryEntry } from '../conversation-history'
+import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, shownHistoryRows, sortHistory, toggleLineFilter, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
 import { canSplit } from '../conversation-split'
 import { endConversationDrag, startConversationDrag } from '../conversation-drag'
 import { hasPrimaryModifier } from '../shortcut-keys'
@@ -20,13 +20,16 @@ import { projectName, projectNames } from './ProjectPicker'
 import { SidebarCollapseButton } from './SidebarCollapseButton'
 import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
 import { TitleEditor } from './TitleEditor'
+import { useNodeLabel } from '../workspace-nodes'
+import { Segmented } from './SettingsControls'
+import './line-controls.css'
 import { ConversationCreateMenu } from './ConversationCreateMenu'
 
 type GroupBy = Preferences['conversationGroup']
 type SortBy = Preferences['conversationSort']
 type Density = Preferences['conversationDensity']
 
-const GROUP_LABEL: Record<GroupBy, string> = localized(() => ({ none: t('ConversationList.noGrouping'), project: t('ChatMentionMenu.project'), agent: t('ConversationList.agent'), status: t('ConversationList.runStatus') }))
+const GROUP_LABEL: Record<GroupBy, string> = localized(() => ({ none: t('ConversationList.noGrouping'), project: t('ChatMentionMenu.project'), node: t('LineShell.nodes'), agent: t('ConversationList.agent'), status: t('ConversationList.runStatus') }))
 const SORT_LABEL: Record<SortBy, string> = localized(() => ({ recent: t('ConversationList.recentActivity'), created: t('ConversationList.created'), title: t('ConversationList.title') }))
 const DENSITY_LABEL: Record<Density, string> = localized(() => ({ comfortable: t('ConversationList.comfortable'), compact: t('ConversationList.compact') }))
 
@@ -99,11 +102,14 @@ function ConversationMeta({ conversation, heading = 'none' }: { conversation: Co
   const agent = agentLabel(conversation.agent)
   const activity = conversation.deletion ? null : conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? conversationState(conversation).label
+  const nodeLabel = useNodeLabel(conversation.nodeId)
   const projects = metaProjects(conversation.projectPaths, heading === 'project')
   return (
     <>
       {heading !== 'agent' && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>}
       {projects !== null && <>{projects}{' · '}</>}
+      {conversation.nodeId && conversation.nodeId !== 'local' && <span className="node-badge line-row-tag" title={nodeLabel}>{nodeLabel}</span>}
+      {conversation.origin && <span className="line-row-tag muted" title={conversation.origin.source}>Bridge</span>}
       <span className="conversation-live" data-state={activity?.state}>{state}</span>
     </>
   )
@@ -179,6 +185,10 @@ function ViewMenu({ at, trigger, archived, onClose }: { at: MenuPoint; trigger: 
 
 export function ConversationList() {
   const now = useMinute()
+  const groupLabel = useId()
+  const [filter, setFilter] = useState<LineFilter>('all')
+  const unseen = useCore(s => s.unseen)
+  const nodes = useCore(s => s.nodes)
   const [collapsed, setCollapsed] = useState(false)
   const allConversations = useCore((s) => s.conversations)
   const { space } = useActiveSpace()
@@ -211,11 +221,13 @@ export function ConversationList() {
   const messageHits = useMessageHits(needle)
   // Null until core has answered this query.
   const snippets = messageHits.query === needle ? messageHits.snippets : null
-  const visible = searching
+  const matches = searching
     ? all.filter((entry) => historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id)))
     : all
-  const groups = arrangeHistory(visible, groupBy, sortBy)
-  const archived = archivedAll.filter((entry) => searching
+  const statuses = historyByStatus(matches, unseen, now)
+  const visible = statuses[filter]
+  const groups = arrangeHistory(visible, groupBy, sortBy, nodes)
+  const archived = filter !== 'all' ? [] : archivedAll.filter((entry) => searching
     ? historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id))
     : showArchived)
   // A search opens every group, so nothing it found is folded away.
@@ -285,7 +297,7 @@ export function ConversationList() {
   return (
     <nav className="conversation-list" data-collapsed={collapsed} data-density={density} aria-label={t('ConversationList.conversations')}>
       <header className="task-list-header">
-        <SidebarCollapseButton icon={<ChatIcon />} label={t('sidebar.conversations')} count={visible.length} collapsed={collapsed} controls="sidebar-conversations" onToggle={() => setCollapsed((value) => !value)} />
+        <SidebarCollapseButton icon={<ChatIcon />} label={t('LineShell.conversations')} count={matches.length} collapsed={collapsed} controls="sidebar-conversations" onToggle={() => setCollapsed((value) => !value)} />
         <SidebarSearchToggle
           label={t('ConversationList.searchConversations')}
           query={query}
@@ -311,12 +323,26 @@ export function ConversationList() {
         </button>
         <ConversationCreateMenu />
       </header>
+      {!collapsed && <div className="line-list-controls">
+        <div className="line-filter-chips" role="group" aria-label={t('LineList.statusFilter')}>
+          {LINE_FILTERS.map(status => (
+            <button key={status} type="button" aria-pressed={filter === status} className="button ghost line-filter-chip"
+              onClick={() => setFilter(current => toggleLineFilter(current, status))}>
+              {t(`LineList.${status}`)} <span>{statuses[status].length}</span>
+            </button>
+          ))}
+        </div>
+        <span id={groupLabel} className="visually-hidden">{t('ConversationList.groupBy')}</span>
+        <Segmented labelId={groupLabel} value={groupBy} onChange={value => setPreference('conversationGroup', value)} options={[
+          { value: 'project', label: t('LineList.byProject') }, { value: 'node', label: t('LineList.byNode') }
+        ]} />
+      </div>}
       {query !== null && !collapsed && (
         <SidebarSearchField label={t('ConversationList.searchConversations')} placeholder={t('ConversationList.titleProjectNameOrChatContent')} query={query} onChange={setQuery} />
       )}
       <div id="sidebar-conversations" className="sidebar-section-content" hidden={collapsed}>
       {free.length === 0 ? <p className="task-list-empty">{t('ConversationHistory.empty')}</p> :
-        visible.length === 0 && archived.length === 0 ? snippets && <p className="task-list-empty">{tr('ConversationList.noConversationsMatch', { needle: needle })}</p> :
+        visible.length === 0 && archived.length === 0 ? (!searching || snippets) && <p className="task-list-empty">{searching ? tr('ConversationList.noConversationsMatch', { needle }) : t('LineList.noMatches')}</p> :
         groups.map((group) => group.label === null
           ? <ul key={group.key}>{group.items.map((entry) => row(entry))}</ul>
           : <section key={group.key} className="conversation-group" aria-label={group.label}>

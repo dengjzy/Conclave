@@ -65,9 +65,9 @@ export function subscribeDraftAppend(id: string, append: (text: string) => void)
   appenders.set(id, listeners)
   return () => { listeners.delete(append); if (listeners.size === 0) appenders.delete(id) }
 }
-export function appendDraft(id: string, text: string): void {
+export function appendDraft(id: string, text: string, seed?: string): void {
   const listeners = appenders.get(id)
   if (listeners?.size) { listeners.forEach((listener) => listener(text)); return }
-  const current = composerDraft(id)
+  const current = composerDraft(id, seed)
   saveComposerDraft(id, { ...current, text: current.text + (current.text ? '\n\n' : '') + text })
 }

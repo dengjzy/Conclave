@@ -11,7 +11,7 @@ export type BranchTarget = { kind: 'conversation'; id: string }
 
 // Asked again on open, when the window regains focus, whenever the task or conversation changes
 // (every agent turn and exit) and when the panel opens. An older core without the method shows nothing.
-export function useProjectHeads(target: BranchTarget, updatedAt: number, opened: number): ProjectHead[] {
+export function useProjectHeads(target: BranchTarget, updatedAt: number, opened: number, enabled = true): ProjectHead[] {
   const gitRevision = useCore((state) => state.gitRevision)
   const rpc = useCore((state) => state.rpc)
   const key = `${target.kind}:${target.id}`
@@ -23,7 +23,7 @@ export function useProjectHeads(target: BranchTarget, updatedAt: number, opened:
     return () => window.removeEventListener('focus', onFocus)
   }, [])
   useEffect(() => {
-    if (!rpc) return
+    if (!rpc || !enabled) return
     let current = true
     const { kind, id } = target
     const request = rpc.call('conversations.branches', { id })
@@ -35,7 +35,7 @@ export function useProjectHeads(target: BranchTarget, updatedAt: number, opened:
     return () => {
       current = false
     }
-  }, [rpc, key, updatedAt, focusCount, opened, gitRevision])
+  }, [rpc, key, updatedAt, focusCount, opened, gitRevision, enabled])
   return heads.key === key ? heads.heads : []
 }
 

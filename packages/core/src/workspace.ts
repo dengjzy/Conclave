@@ -31,6 +31,16 @@ export async function gitTopLevel(dir: string): Promise<string | null> {
   }
 }
 
+export async function mainWorktree(dir: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', dir, 'worktree', 'list', '--porcelain', '-z'])
+    const first = stdout.split('\0', 1)[0]
+    return first?.startsWith('worktree ') ? path.normalize(first.slice('worktree '.length)) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export type ProjectStatus = {
   branch: string | null
   detached: boolean
