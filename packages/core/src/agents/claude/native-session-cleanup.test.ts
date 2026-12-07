@@ -43,7 +43,7 @@ describe('native history cleanup', () => {
       codex: () => codexNativeSessions(() => current),
       pi: () => piNativeSessions(() => path.join(current, 'sessions')),
       dsh: () => dshNativeSessions(() => current),
-      antigravity: () => antigravityNativeSessions(() => path.join(current, 'brain')),
+      antigravity: () => antigravityNativeSessions(() => path.join(current, 'brain'), () => path.join(root, 'imported', 'brain')),
       zcode: () => zcodeNativeSessions(() => path.join(current, 'db.sqlite'))
     }
     const factory = Object.entries(options).find(([name]) => name === agent)?.[1]

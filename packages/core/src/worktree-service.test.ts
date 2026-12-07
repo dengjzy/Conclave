@@ -40,7 +40,7 @@ describe('WorktreeService', () => {
   const service = () => counted().worktrees
 
   beforeEach(() => {
-    dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-worktrees-'))
+    dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-worktrees-'))
     root = path.join(dir, 'worktrees')
     const origin = path.join(dir, 'origin.git')
     git(dir, 'init', '-q', '--bare', '-b', 'main', origin)

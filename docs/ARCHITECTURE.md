@@ -272,11 +272,13 @@ dsh 启动环境保留已有 `NODE_OPTIONS` 并追加 `--report-exclude-network`
 
 ### Agent 间调用 CLI
 
-`bin/conclave.mjs` 的 `agents`、`ls`、`ask`、`send`、`read`、`handoff` 和 `stop ID` 命令由 `scripts/agent-cli.mjs` 实现。CLI 用 `scripts/local-core-rpc.mjs` 读取 `CONCLAVE_HOME`（默认 `~/.conclave`）下的 `core.json`，通过 WebSocket 调用已启动的 Core。指定 `--node ID` 时，主 Core 按现有联邦路由访问对应节点。后续命令使用 Core 返回的会话 ID。跨节点移交、指定 `--dir` 或指定 `--provider` 都会返回新 ID。单独运行 `conclave stop` 停止本地 Core。
+`bin/conclave.mjs` 的 `agents`、`ls`、`ask`、`send`、`wait`、`read`、`handoff` 和 `stop ID` 命令由 `scripts/agent-cli.mjs` 实现。CLI 用 `scripts/local-core-rpc.mjs` 读取 `CONCLAVE_HOME`（默认 `~/.conclave`）下的 `core.json`，通过 WebSocket 调用已启动的 Core。指定 `--node ID` 时，主 Core 按现有联邦路由访问对应节点。后续命令使用 Core 返回的会话 ID。跨节点移交、指定 `--dir` 或指定 `--provider` 都会返回新 ID。单独运行 `conclave stop` 停止本地 Core。
 
 `ask` 在本机默认使用调用方的当前目录，在远程节点默认使用该节点上的托管工作区。可以重复传入 `--dir` 指定目标节点上的项目路径。`ask` 和 `send` 支持从标准输入读正文。等待回复时，CLI 订阅聊天变更并在回合结束后读取持久消息。`--no-wait` 用于提交后立即取得会话 ID，`--stream` 用于增量输出，`--json` 用于脚本读取结构化结果。
 
-使用 `npx vitest run packages/core/src/agent-cli-command.test.ts` 验证解析、请求顺序和本机与联邦会话的 WebSocket 消息处理。
+`conclave wait ID [--stream] [--progress] [--timeout SEC] [--json]` 用于等待已启动的会话。CLI 读取会话状态并订阅聊天。空闲会话立即返回最近的 Agent 回复，JSON 中的 `status` 为 `idle`。正在启动、投递首条消息或运行回合的会话会等到当前回合结束。`ask`、`send`、`handoff` 和 `wait` 的 `--progress` 将启动、运行和工具活动变化写入标准错误，连续相同的进度只输出一次。
+
+使用 `npx vitest run packages/core/src/agent-cli-command.test.ts` 验证解析、请求顺序、空闲和运行中的等待、进度输出，以及本机与联邦会话的 WebSocket 消息处理。
 
 ### 导入终端里的会话
 

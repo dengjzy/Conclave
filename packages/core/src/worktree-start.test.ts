@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -28,7 +28,7 @@ describe('worktree start revisions', () => {
   }
 
   beforeEach(() => {
-    root = mkdtempSync(path.join(os.tmpdir(), 'conclave-start-'))
+    root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-start-'))
     remote = path.join(root, 'remote.git')
     git(root, 'init', '-q', '--bare', '-b', 'main', remote)
     const seed = path.join(root, 'seed')

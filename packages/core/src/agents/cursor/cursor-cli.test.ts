@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +11,7 @@ const executable = (name: string, body: string) => {
   return file
 }
 
-beforeEach(() => { root = mkdtempSync(path.join(os.tmpdir(), 'conclave-cursor-cli-')) })
+beforeEach(() => { root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-cursor-cli-')) })
 afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
 
 describe('Cursor CLI identity and compatibility', () => {
@@ -24,7 +24,7 @@ describe('Cursor CLI identity and compatibility', () => {
     symlinkSync(cursor, path.join(root, 'agent'))
     expect(await findCursorCli(root)).toBe(cursor)
     rmSync(cursor)
-    rmSync(path.join(root, 'agent'))
+    unlinkSync(path.join(root, 'agent'))
     const target = executable('cursor-agent-real', 'process.exit(1)')
     symlinkSync(target, path.join(root, 'agent'))
     expect(await findCursorCli(root)).toBe(path.join(root, 'agent'))

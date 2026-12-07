@@ -1,20 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { connectLocalCore, readLocalCore } from './local-core-rpc.mjs'
 
-const WAIT_FLAGS = ['no-wait', 'stream', 'timeout']
+const WAIT_FLAGS = ['stream', 'progress', 'timeout']
 const LAUNCH_FLAGS = ['node', 'dir', 'mode', 'model', 'effort', 'provider']
 const COMMAND_FLAGS = new Map([
   ['agents', ['node', 'refresh']],
   ['ls', ['node', 'all']],
-  ['ask', ['agent', ...LAUNCH_FLAGS, ...WAIT_FLAGS]],
-  ['send', WAIT_FLAGS],
+  ['ask', ['agent', ...LAUNCH_FLAGS, 'no-wait', ...WAIT_FLAGS]],
+  ['send', ['no-wait', ...WAIT_FLAGS]],
   ['read', ['limit']],
-  ['handoff', ['to', ...LAUNCH_FLAGS, 'stop', ...WAIT_FLAGS]],
+  ['handoff', ['to', ...LAUNCH_FLAGS, 'stop', 'no-wait', ...WAIT_FLAGS]],
+  ['wait', WAIT_FLAGS],
   ['stop', []]
 ])
-const SWITCHES = new Set(['json', 'refresh', 'all', 'no-wait', 'stream', 'stop'])
+const SWITCHES = new Set(['json', 'refresh', 'all', 'no-wait', 'stream', 'progress', 'stop'])
 const MODES = new Set(['readOnly', 'plan', 'ask', 'autoEdit', 'bypass'])
 const TERMINAL_TURNS = new Set(['completed', 'failed', 'interrupted'])
+const PENDING_INITIAL_PHASES = new Set(['accepted', 'starting', 'sending'])
 const DEFAULT_TIMEOUT = 180
 const MAX_TIMER = 2 ** 31 - 1
 
@@ -53,10 +55,10 @@ export function parseAgentCliArgs(argv) {
 
   if (command === 'ask' && !args.agent) throw new Error('ask requires --agent.')
   if (command === 'handoff' && !args.to) throw new Error('handoff requires --to.')
-  if (['send', 'read', 'handoff', 'stop'].includes(command) && (!args.positionals[0]?.trim() || args.positionals[0] === '-')) {
+  if (['send', 'read', 'handoff', 'wait', 'stop'].includes(command) && (!args.positionals[0]?.trim() || args.positionals[0] === '-')) {
     throw new Error(`${command} requires a conversation ID.`)
   }
-  const maxPositionals = ['agents', 'ls'].includes(command) ? 0 : ['read', 'stop'].includes(command) ? 1 : Infinity
+  const maxPositionals = ['agents', 'ls'].includes(command) ? 0 : ['read', 'wait', 'stop'].includes(command) ? 1 : Infinity
   if (args.positionals.length > maxPositionals) throw new Error(`Unexpected positional arguments for ${command}.`)
   if (args.mode && !MODES.has(args.mode)) throw new Error(`Invalid --mode: ${args.mode}. Choose ${[...MODES].join(', ')}.`)
   if (args.timeout !== undefined) {
@@ -105,13 +107,33 @@ function itemKey(item) {
   return JSON.stringify([item.stageId ?? '', item.itemId ?? item.id])
 }
 
-function watchTurn(id, { initial, ref, history = [], handoffAgent, stream, remaining }) {
+function terminalTurn(item) {
+  return item.kind === 'turn' && TERMINAL_TURNS.has(item.state)
+}
+
+function isStarting(conversation) {
+  return conversation.starting || PENDING_INITIAL_PHASES.has(conversation.initialMessage?.phase)
+}
+
+function progressWriter(stderr) {
+  let previous
+  return conversation => {
+    const state = conversation.chat?.turn === 'running' ? 'running' : isStarting(conversation) ? 'starting' : undefined
+    const doing = conversation.chat?.doing
+    const detail = [doing?.tool, doing?.title].map(value => value?.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' — ')
+    const line = state && `[conclave] ${state}${detail ? `: ${detail}` : ''}\n`
+    if (line && line !== previous) stderr.write(line)
+    previous = line
+  }
+}
+
+function watchTurn(id, { initial, ref, history = [], handoffAgent, current, stream, progress, remaining }) {
   const done = Promise.withResolvers()
   const oldItems = new Set(history.map(itemKey))
   const oldStages = new Set(history.map(item => item.stageId).filter(Boolean))
   const knownItems = new Map(history.map(item => [item.id, item]))
   const itemText = new Map()
-  let running = false
+  let running = current?.chat?.turn === 'running'
   let streamed = false
 
   function write(append) {
@@ -127,7 +149,7 @@ function watchTurn(id, { initial, ref, history = [], handoffAgent, stream, remai
       if (handoffAgent && oldStages.has(item.stageId)) continue
       const key = itemKey(item)
       if (oldItems.has(key)) continue
-      if (item.kind === 'turn' && TERMINAL_TURNS.has(item.state)) {
+      if (terminalTurn(item)) {
         done.resolve(item.state)
       }
       if (stream && item.kind === 'assistant') {
@@ -142,13 +164,16 @@ function watchTurn(id, { initial, ref, history = [], handoffAgent, stream, remai
 
   function conversationChanged(conversation, receipt = false) {
     if (conversation.id !== id || (handoffAgent && handoffAgent !== conversation.agent)) return
+    if (!receipt) progress?.(conversation)
     const failure = initial && initialMessageFailure(conversation, ref)
     if (failure) return done.resolve(failure)
     const phase = initial && conversation.initialMessage?.phase
     // Core publishes idle during startup and can repeat an acceptance receipt after a remote turn starts.
     if (phase === 'accepted' || phase === 'starting') return
     if (conversation.chat?.turn === 'running') running = true
-    if (running && !receipt && !conversation.starting && conversation.chat?.turn === 'idle') done.resolve('completed')
+    if (running && !receipt && !isStarting(conversation) && (conversation.chat?.turn === 'idle' || (current && !conversation.chat))) {
+      done.resolve('completed')
+    }
   }
 
   function notify(method, params) {
@@ -214,7 +239,7 @@ export async function runAgentCli(home, command, input, io = {}) {
   const args = Array.isArray(input) ? parseAgentCliArgs([command, ...input]).args : input
   const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, connect = connectConfiguredCore } = io
   const [id, ...rest] = args.positionals
-  const timed = ['ask', 'send', 'handoff'].includes(command)
+  const timed = ['ask', 'send', 'handoff', 'wait'].includes(command)
   const text = command === 'ask' ? await promptText(args.positionals, stdin) : command === 'send' ? await promptText(rest, stdin) : undefined
   const output = (value, display) => stdout.write(`${args.json ? JSON.stringify(value) : display}\n`)
   let notify = () => {}
@@ -223,13 +248,14 @@ export async function runAgentCli(home, command, input, io = {}) {
   const remaining = () => Math.max(1, Math.ceil(deadline - performance.now()))
   const request = (method, params, timeout) => rpc.request(method, params, timeout ?? (timed ? remaining() : undefined))
   const stream = args.stream && !args.json && !args.noWait ? append => stdout.write(append) : undefined
+  const progress = args.progress ? progressWriter(stderr) : undefined
 
   async function reply(turn, conversation, previousCount = 0) {
     if (args.noWait) return printConversation({ stdout, stderr }, args, conversation, 'submitted')
-    const status = await turn.wait()
+    const status = turn ? await turn.wait() : 'idle'
     const messages = await request('conversations.messages', { id: conversation.id })
     const latest = messages.slice(previousCount).findLast(message => message.role === 'assistant')?.text ?? ''
-    printConversation({ stdout, stderr }, args, conversation, status, { messages, reply: latest, streamed: turn.streamed })
+    printConversation({ stdout, stderr }, args, conversation, status, { messages, reply: latest, streamed: turn?.streamed })
   }
 
   try {
@@ -259,7 +285,7 @@ export async function runAgentCli(home, command, input, io = {}) {
         const target = { id: conversation.id }
         const page = await request('conversations.watchChat', target)
         const ref = randomUUID()
-        const turn = watchTurn(target.id, { initial: true, ref, history: page.items, stream, remaining })
+        const turn = watchTurn(target.id, { initial: true, ref, history: page.items, stream, progress, remaining })
         notify = turn.notify
         const started = await request('conversations.submit', { ...target, text, ref })
         const failure = initialMessageFailure(started, ref)
@@ -270,14 +296,50 @@ export async function runAgentCli(home, command, input, io = {}) {
       }
       case 'send': {
         const target = { id }
+        if (progress) {
+          notify = (method, params) => {
+            if (method === 'conversations.changed' && params.conversation.id === id) progress(params.conversation)
+          }
+        }
         let conversation = await request('conversations.get', target)
         if (!conversation.sessionId) conversation = await request('conversations.continue', target)
         const page = await request('conversations.watchChat', target)
         const previous = await request('conversations.messages', target)
-        const turn = watchTurn(id, { history: page.items, stream, remaining })
+        const turn = watchTurn(id, { history: page.items, stream, progress, remaining })
         notify = turn.notify
         await request('conversations.send', { ...target, text, ref: randomUUID() })
         await reply(turn, conversation, previous.length)
+        break
+      }
+      case 'wait': {
+        const target = { id }
+        const conversation = await request('conversations.get', target)
+        const active = isStarting(conversation) || conversation.chat?.turn === 'running'
+        const events = []
+        const terminalUpdates = new Set()
+        notify = (method, params) => {
+          if (params?.conversationId === id || (method === 'conversations.changed' && params.conversation.id === id)) {
+            events.push([method, params])
+            if (method === 'conversations.chatItems') {
+              for (const item of params.items.filter(terminalTurn)) terminalUpdates.add(itemKey(item))
+            }
+          }
+        }
+        const page = await request('conversations.watchChat', target)
+        if (!active) {
+          await reply(null, conversation)
+          break
+        }
+        // A turn ending during watch can appear in both its page and live updates.
+        const historyEnd = page.items.findLastIndex(item => terminalTurn(item) && !terminalUpdates.has(itemKey(item))) + 1
+        const turn = watchTurn(id, {
+          initial: PENDING_INITIAL_PHASES.has(conversation.initialMessage?.phase),
+          current: conversation, history: page.items.slice(0, historyEnd), stream, progress, remaining
+        })
+        notify = turn.notify
+        turn.replay({ items: page.items.slice(historyEnd) })
+        for (const event of events) notify(...event)
+        await reply(turn, conversation)
         break
       }
       case 'read': {
@@ -288,12 +350,8 @@ export async function runAgentCli(home, command, input, io = {}) {
       case 'handoff': {
         const target = { id }
         const params = { ...target, ...launchOptions(args), agent: args.to, stopRunning: Boolean(args.stop), note: rest.join(' ') }
-        if (args.noWait) {
-          await reply(null, await request('conversations.handoff', params))
-          break
-        }
-        const page = await request('conversations.watchChat', target)
-        const previous = await request('conversations.messages', target)
+        const page = args.noWait ? undefined : await request('conversations.watchChat', target)
+        const previous = args.noWait ? [] : await request('conversations.messages', target)
         const events = []
         notify = (method, params) => {
           if (params?.conversationId === id || (method === 'conversations.changed' && params.conversation.agent === args.to)) {
@@ -303,12 +361,12 @@ export async function runAgentCli(home, command, input, io = {}) {
         const conversation = await request('conversations.handoff', params)
         const same = conversation.id === id
         const turn = watchTurn(conversation.id, {
-          initial: !same, history: same ? page.items : [], handoffAgent: same ? args.to : undefined, stream, remaining
+          initial: !same, history: same ? page?.items : [], handoffAgent: same ? args.to : undefined, stream, progress, remaining
         })
         notify = turn.notify
         for (const event of events) notify(...event)
         turn.receipt(conversation)
-        if (!same) turn.replay(await request('conversations.watchChat', { id: conversation.id }))
+        if (!same && !args.noWait) turn.replay(await request('conversations.watchChat', { id: conversation.id }))
         await reply(turn, conversation, same ? previous.length : 0)
         break
       }

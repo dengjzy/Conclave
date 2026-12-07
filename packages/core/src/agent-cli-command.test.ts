@@ -181,6 +181,17 @@ describe('parseAgentCliArgs', () => {
   })
 
   it.each([
+    ['ask', '--agent', 'codex', 'question'],
+    ['send', ID, 'follow-up'],
+    ['handoff', ID, '--to', 'pi'],
+    ['wait', ID]
+  ])('accepts --progress for %s', (command, ...positionals) => {
+    expect(parseAgentCliArgs([command, ...positionals, '--progress'])).toMatchObject({
+      command, args: { progress: true }
+    })
+  })
+
+  it.each([
     [['ask', '--', 'hello'], /--agent/],
     [['ask', '--agent', '--json'], /--agent/],
     [['ask', '--agent', 'codex', '--mode', 'unknown'], /mode/],
@@ -189,7 +200,10 @@ describe('parseAgentCliArgs', () => {
     [['send', '--json'], /conversation/i],
     [['handoff', ID], /--to/],
     [['read', ID, '--limit', '1.5'], /limit/],
-    [['stop', ID, 'extra'], /stop|extra|argument/i]
+    [['stop', ID, 'extra'], /stop|extra|argument/i],
+    [['wait', '--json'], /conversation/i],
+    [['wait', ID, 'extra'], /wait|extra|argument/i],
+    [['wait', ID, '--progress=true'], /--progress/]
   ])('rejects invalid arguments %j', (argv, error) => {
     expect(() => parseAgentCliArgs(argv)).toThrow(error)
   })
@@ -314,19 +328,26 @@ describe('Agent CLI over Core WebSocket RPC', () => {
     })
   })
 
-  it('continues a stopped conversation and prints only the streamed reply to the new message', async () => {
+  it.each([
+    { options: [], progress: '' },
+    { options: ['--progress'], progress: '[conclave] starting\n[conclave] running: Read — Review input\n' }
+  ])('continues a stopped conversation and streams the new reply with options $options', async ({ options, progress }) => {
     const active = conversation({ sessionId: 'session' })
     const history = [message(1, 'user', 'Previous prompt'), message(2, 'assistant', 'Previous reply')]
     const reply = 'New reply'
     let messages = history
     await withCliServer({
       'conversations.get': () => conversation(),
-      'conversations.continue': () => active,
+      'conversations.continue': (_params, { notify }) => {
+        notify('conversations.changed', { conversation: { ...active, starting: true } })
+        return active
+      },
       'conversations.watchChat': () => ({ items: [turn('old-turn')], before: null }),
       'conversations.messages': () => messages,
       'conversations.send': (_params, { notify, later }) => {
         notify('conversations.changed', { conversation: active })
         later(() => {
+          notify('conversations.changed', { conversation: { ...active, chat: { turn: 'running', doing: { tool: 'Read', title: 'Review input' } } } })
           notify('conversations.chatItems', { conversationId: ID, items: [
             turn('old-turn'),
             { kind: 'assistant', id: 'new-reply', stageId: STAGE, revision: 1, at: 1, text: 'New ', streaming: true }
@@ -341,9 +362,9 @@ describe('Agent CLI over Core WebSocket RPC', () => {
         return { ok: true }
       }
     }, async ({ run, requests }) => {
-      const { stdout, stderr } = await run('send', [ID, '--stream', '-'], 'next prompt\n')
+      const { stdout, stderr } = await run('send', [ID, '--stream', ...options, '-'], 'next prompt\n')
       expect(stdout.trim()).toBe(reply)
-      expect(stderr).toBe(`[conclave] conversation: ${ID}\n`)
+      expect(stderr).toBe(`${progress}[conclave] conversation: ${ID}\n`)
       expect(requestSequence(requests)).toEqual([
         { method: 'conversations.get', params: { id: ID } },
         { method: 'conversations.continue', params: { id: ID } },
@@ -352,6 +373,113 @@ describe('Agent CLI over Core WebSocket RPC', () => {
         { method: 'conversations.send', params: { id: ID, text: 'next prompt', ref: expect.stringMatching(/^[\da-f-]{36}$/) } },
         { method: 'conversations.messages', params: { id: ID } }
       ])
+    })
+  })
+
+  it('returns the latest assistant message immediately when the conversation is idle', async () => {
+    const messages = [
+      message(1, 'assistant', 'Earlier reply'),
+      message(2, 'assistant', 'Latest reply'),
+      message(3, 'user', 'Follow-up')
+    ]
+    await withCliServer({
+      'conversations.get': () => conversation(),
+      'conversations.watchChat': () => emptyChat,
+      'conversations.messages': () => messages
+    }, async ({ run, requests }) => {
+      const { stdout, stderr } = await run('wait', [ID, '--stream', '--timeout', '1'])
+      expect(stdout).toBe('Latest reply\n')
+      expect(stderr).toBe(`[conclave] conversation: ${ID}\n`)
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.get', params: { id: ID } },
+        { method: 'conversations.watchChat', params: { id: ID } },
+        { method: 'conversations.messages', params: { id: ID } }
+      ])
+    })
+  })
+
+  it.each([
+    { state: null, status: 'completed' },
+    { state: 'interrupted', status: 'interrupted' }
+  ] as const)('returns $status when an already-running turn ends during watchChat', async ({ state, status }) => {
+    const messages = [message(1, 'assistant', 'Current reply')]
+    await withCliServer({
+      'conversations.get': () => conversation({ chat: { turn: 'running' } }),
+      'conversations.watchChat': (_params, { notify }) => {
+        const items = state ? [turn('current-turn', state)] : []
+        if (items.length) notify('conversations.chatItems', { conversationId: ID, items })
+        notify('conversations.changed', { conversation: conversation() })
+        return { items: [turn('old-turn'), ...items], before: null }
+      },
+      'conversations.messages': () => messages
+    }, async ({ run }) => {
+      const { stdout, stderr } = await run('wait', [ID, '--json', '--timeout', '1'])
+      expect(JSON.parse(stdout)).toEqual({ conversationId: ID, nodeId: 'local', agent: 'codex', status, reply: 'Current reply', messages })
+      expect(stderr).toBe('')
+    })
+  })
+
+  it('streams the current reply from its existing prefix and live deltas', async () => {
+    const prior: ChatItem = { kind: 'assistant', id: 'old-reply', stageId: STAGE, revision: 1, at: 1, text: 'Prior reply', streaming: false }
+    const partial: ChatItem = { kind: 'assistant', id: 'current-reply', stageId: STAGE, revision: 1, at: 3, text: 'Current ', streaming: true }
+    const messages = [message(1, 'assistant', 'Prior reply'), message(2, 'assistant', 'Current reply')]
+    await withCliServer({
+      'conversations.get': () => conversation({ chat: { turn: 'running' } }),
+      'conversations.watchChat': (_params, { notify, later }) => {
+        later(() => {
+          notify('conversations.chatDelta', { conversationId: ID, stageId: STAGE, itemId: partial.id, append: 'reply' })
+          notify('conversations.chatItems', { conversationId: ID, items: [
+            { ...partial, revision: 2, text: 'Current reply', streaming: false },
+            turn('current-turn')
+          ] })
+        })
+        return { items: [prior, turn('old-turn'), partial], before: null }
+      },
+      'conversations.messages': () => messages
+    }, async ({ run }) => {
+      const { stdout, stderr } = await run('wait', [ID, '--stream', '--timeout', '1'])
+      expect(stdout).toBe('Current reply')
+      expect(stderr).toBe(`[conclave] conversation: ${ID}\n`)
+    })
+  })
+
+  it('waits through startup and reports changed progress on stderr without duplicating updates or corrupting JSON', async () => {
+    const starting = acceptedPrompt({ id: ID, ref: randomUUID(), text: 'Inspect the repo' }, { starting: false })
+    const sent = withPhase(starting, 'sent')
+    const running = { ...sent, chat: { turn: 'running' } } as const
+    const reading = { ...running, chat: { turn: 'running', doing: { tool: 'Read', title: 'Inspect\nsources' } } } as const
+    const readingAgain = { ...reading, updatedAt: 2 }
+    const testing = { ...running, chat: { turn: 'running', doing: { tool: null, title: 'Run checks' } } } as const
+    const history = [message(1, 'assistant', 'Prior reply')]
+    const messages = [...history, message(2, 'assistant', 'Inspected the repo')]
+    let settled = false
+    await withCliServer({
+      'conversations.get': () => starting,
+      'conversations.watchChat': (_params, { notify, later }) => {
+        later(() => {
+          for (const update of [withPhase(starting, 'starting'), withPhase(starting, 'sending'), sent]) {
+            notify('conversations.changed', { conversation: update })
+          }
+          later(() => {
+            for (const update of [running, reading, readingAgain, testing]) {
+              notify('conversations.changed', { conversation: update })
+            }
+            settled = true
+            notify('conversations.chatItems', { conversationId: ID, items: [turn('current-turn')] })
+          })
+        })
+        return { items: [turn('old-turn')], before: null }
+      },
+      'conversations.messages': () => settled ? messages : history
+    }, async ({ run }) => {
+      const { stdout, stderr } = await run('wait', [ID, '--progress', '--stream', '--json', '--timeout', '1'])
+      expect(JSON.parse(stdout)).toEqual({ conversationId: ID, nodeId: 'local', agent: 'codex', status: 'completed', reply: 'Inspected the repo', messages })
+      expect(stderr).toBe([
+        '[conclave] starting\n',
+        '[conclave] running\n',
+        '[conclave] running: Read — Inspect sources\n',
+        '[conclave] running: Run checks\n'
+      ].join(''))
     })
   })
 

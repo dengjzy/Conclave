@@ -289,13 +289,16 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   ls [--node ID] [--all] [--json]           列出会话，默认隐藏已归档会话
   ask --agent AGENT [启动选项] [等待选项] [--] [PROMPT]
   send ID [等待选项] [--] [MESSAGE]
+  wait ID [--stream] [--progress] [--timeout SEC] [--json]
   read ID [--limit N] [--json]             读取最近的消息 (默认: 20)
   handoff ID --to AGENT [启动选项] [--stop] [等待选项] [--] [NOTE]
   stop ID [--json]                        停止指定会话的 Agent
 
 启动选项: --node ID --dir PATH (可重复) --mode MODE --model MODEL --effort EFFORT --provider ID
   MODE: readOnly | plan | ask | autoEdit | bypass
-等待选项: --no-wait --stream --timeout SEC (默认: 180) --json
+等待选项: --no-wait --stream --progress --timeout SEC (默认: 180) --json
+  wait 等待当前回合结束。空闲会话立即返回最近的回复。
+  --progress 将启动和运行进度写到标准错误。
   ask 和 send 支持从标准输入读入正文，可用 - 作为正文参数。
   agents 的 --refresh 用于重新探测本机 Agent。
 
@@ -330,6 +333,7 @@ async function main() {
     case 'ls':
     case 'ask':
     case 'send':
+    case 'wait':
     case 'read':
     case 'handoff':
     case 'stop': {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import type { NativeSessionExecutor } from '../../native-session'
 let root: string
 const ID = '00000001-0000-4000-8000-000000000000'
 const executor: NativeSessionExecutor = { command: async () => '', acp: async () => ({}) }
-beforeEach(() => { root = mkdtempSync(path.join(os.tmpdir(), 'conclave-cursor-sessions-')) })
+beforeEach(() => { root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-cursor-sessions-')) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
 describe('Cursor native cleanup', () => {

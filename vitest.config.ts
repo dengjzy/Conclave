@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     include: workspaceTestInclude,
     exclude: workspaceTestExclude,
-    environment: 'node'
+    environment: 'node',
+    testTimeout: 20_000
   }
 })

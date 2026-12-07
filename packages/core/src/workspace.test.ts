@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,7 +16,7 @@ describe('projectHead', () => {
   const dirs: string[] = []
   afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })))
   const tempDir = () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-head-'))
+    const dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-head-'))
     dirs.push(dir)
     return dir
   }
@@ -59,7 +59,7 @@ describe('conversation and workflow worktrees', () => {
   const dirs: string[] = []
   afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })))
   const tempDir = () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'conclave-workspace-'))
+    const dir = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-workspace-'))
     dirs.push(dir)
     return dir
   }

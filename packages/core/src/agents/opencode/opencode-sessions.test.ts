@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,7 +7,7 @@ import { opencodeSessions } from './opencode-sessions'
 import type { NativeSessionExecutor } from '../../native-session'
 
 let root: string
-beforeEach(() => { root = mkdtempSync(path.join(os.tmpdir(), 'conclave-opencode-sessions-')) })
+beforeEach(() => { root = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'conclave-opencode-sessions-')) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
 describe('OpenCode native cleanup', () => {

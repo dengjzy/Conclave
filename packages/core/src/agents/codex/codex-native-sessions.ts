@@ -1,4 +1,4 @@
-import { readdir, rm } from 'node:fs/promises'
+import { readdir, rm, stat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import path from 'node:path'
 import { z } from 'zod'
@@ -29,15 +29,23 @@ async function locatedFile(scope: Scope, file: string): Promise<string | null> {
   return storedSessionPath(boundary, file)
 }
 
-async function validateHeader(file: string, id: string): Promise<void> {
+async function validateHeader(file: string, id: string, allowUnflushed = false): Promise<boolean> {
   if (!/\.jsonl(?:\.zst)?$/.test(file)) throw new Error('Codex 会话文件格式无效')
-  const payload = (await storedSessionHeader(file, 'session_meta'))?.payload
+  let header = await storedSessionHeader(file, 'session_meta')
+  if (!header && allowUnflushed) {
+    if ((await stat(file)).size === 0) return false
+    // Codex may flush the header between the first read and stat.
+    header = await storedSessionHeader(file, 'session_meta')
+  }
+  const payload = header?.payload
   if (!payload || typeof payload !== 'object' || !('id' in payload) || payload.id !== id) throw new Error('Codex 会话文件标识不匹配')
+  return true
 }
 
 export function codexNativeSessions(home: () => string = codexDefaultHome): NativeSessions {
   const locate = async (scope: Scope, id: string, cwd: string): Promise<NativeSession | null> => {
     let indexed = false
+    let unflushed = false
     for (const file of await stateDatabases(scope.home)) {
       const db = new DatabaseSync(file, { readOnly: true })
       try {
@@ -50,7 +58,10 @@ export function codexNativeSessions(home: () => string = codexDefaultHome): Nati
           const raw = path.isAbsolute(row.rollout_path) ? row.rollout_path : path.join(scope.home, row.rollout_path)
           const candidate = await sessionStorageRoot(raw)
           const locator = await locatedFile(scope, candidate)
-          if (locator) { await validateHeader(locator, id); return record(scope, id, locator, cwd) }
+          if (locator) {
+            if (await validateHeader(locator, id, true)) return record(scope, id, locator, cwd)
+            unflushed = true
+          }
         }
       } finally { db.close() }
     }
@@ -61,10 +72,10 @@ export function codexNativeSessions(home: () => string = codexDefaultHome): Nati
     for (const candidate of candidates) {
       const locator = await locatedFile(scope, candidate)
       if (!locator) continue
-      await validateHeader(locator, id)
-      return record(scope, id, locator, cwd)
+      if (await validateHeader(locator, id, true)) return record(scope, id, locator, cwd)
+      unflushed = true
     }
-    return indexed ? record(scope, id, path.join(scope.root, `${id}.jsonl`), cwd) : null
+    return indexed && !unflushed ? record(scope, id, path.join(scope.root, `${id}.jsonl`), cwd) : null
   }
   const scopeOf = (session: NativeSession) => {
     const locator = Locator.parse(JSON.parse(session.locator))
