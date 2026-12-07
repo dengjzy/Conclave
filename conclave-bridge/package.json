@@ -1,0 +1,10 @@
+{
+  "name": "conclave-bridge",
+  "version": "0.1.0",
+  "description": "Standalone Entry and Exit integration for Conclave",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "bin": { "conclave-bridge": "./bin/conclave-bridge.mjs" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}
