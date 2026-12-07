@@ -18,7 +18,8 @@ export const AGENT_KINDS = [
   'kimi',
   'gemini',
   'grok',
-  'omp'
+  'omp',
+  'freehand'
 ]
 
 export const MAX_TYPE_ASSERTIONS = 40

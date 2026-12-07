@@ -244,7 +244,15 @@ function OmpMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, grok: GrokMark, omp: OmpMark } satisfies Record<AgentKind, () => ReactElement>
+function FreehandMark() {
+  return (
+    <svg className="agent-mark agent-mark-freehand" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 18c4-1 4-10 8-10 3 0-1 8 2 8 2 0 4-5 6-5 1 0 2 1 2 2M5 21l13-16 3-2-1 4-13 15z" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, grok: GrokMark, omp: OmpMark, freehand: FreehandMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />

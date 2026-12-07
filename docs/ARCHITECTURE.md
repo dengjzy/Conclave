@@ -322,6 +322,8 @@ Grok CLI 也复用通用 ACP driver（`agents/grok/`）：通过官方 `grok age
 
 omp 也复用通用 ACP driver（`agents/omp/`）：通过 `omp acp` 接入，启动时固定 `--approval-mode write`，让普通文件写入直接进行、命令与破坏性编辑交给 ACP 权限请求；多项目目录在命令行用 `--add-dir` 交给它。omp 的 ACP 只有 Default 与 Plan：Plan 会在同一回合里自行批准并离开，不能保证规划阶段只读，所以只把 Default 映射为 Conclave 的「自动接受编辑」，不提供规划、只读、无人值守和全部放行。模型目录来自 `omp models --json`，默认模型取 `modelRoles`；MCP 服务器随 `session/new` 传入，ACP 模式不自动读取磁盘上的 omp MCP 配置（设置页只把 `~/.omp/agent/config.yml` 标为它自己的来源）。细节见 [omp](OMP.md)。
 
+Freehand 0.1.3 不支持 ACP。daemon 持有 `agents/freehand/freehand-stdio-bridge.mjs`，每回合运行 `freehand -p - --json`，从 stdin 接收消息，下一回合用 `--resume`。取消结束当轮的子进程，不结束 bridge。默认与全部放行都没有沙箱或审批，只读阶段不能启动。0.1.3 的无界面模式忽略 `--fork`，分叉改用聊天记录交接。见 [Freehand CLI](FREEHAND.md)。
+
 ### Agent CLI 版本与升级
 
 设置 → 外部智能体 打开时调用 `system.agentCliStatus`，按需查询版本；成功缓存一小时，失败五分钟，手动检查绕过缓存。不做启动通知或自动升级。`agent-cli-maintenance` feature 区分新旧 core，daemon 的 `info.features` 单独声明升级能力；旧 daemon 保留版本检查，只禁用升级，设置页在列表顶部提示一次，不逐项重复。有新版本时才在 Agent 一行显示「升级」；升级进度、失败原因、挡住升级的会话和输出入口在行内，其余收在「详情」。

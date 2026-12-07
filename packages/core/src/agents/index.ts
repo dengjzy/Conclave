@@ -13,6 +13,7 @@ import { kimi } from './kimi/kimi-adapter'
 import { gemini } from './gemini/gemini-adapter'
 import { grok } from './grok/grok-adapter'
 import { omp } from './omp/omp-adapter'
+import { freehand } from './freehand/freehand-adapter'
 
 // Hooks that only work together: a stalled turn is stopped and offered for retry. An adapter
 // declaring one without the other fails as core starts rather than mid-turn.
@@ -25,7 +26,7 @@ export function checkAdapter(adapter: AgentAdapter): AgentAdapter {
 }
 
 // One adapter per agent kind: one left out fails to compile.
-export const AGENT_ADAPTERS = { claude: checkAdapter(claude), codex: checkAdapter(codex), cursor: checkAdapter(cursor), opencode: checkAdapter(opencode), pi: checkAdapter(pi), dsh: checkAdapter(dsh), antigravity: checkAdapter(antigravity), zcode: checkAdapter(zcode), kimi: checkAdapter(kimi), gemini: checkAdapter(gemini), grok: checkAdapter(grok), omp: checkAdapter(omp) } satisfies Record<AgentKind, AgentAdapter>
+export const AGENT_ADAPTERS = { claude: checkAdapter(claude), codex: checkAdapter(codex), cursor: checkAdapter(cursor), opencode: checkAdapter(opencode), pi: checkAdapter(pi), dsh: checkAdapter(dsh), antigravity: checkAdapter(antigravity), zcode: checkAdapter(zcode), kimi: checkAdapter(kimi), gemini: checkAdapter(gemini), grok: checkAdapter(grok), omp: checkAdapter(omp), freehand: checkAdapter(freehand) } satisfies Record<AgentKind, AgentAdapter>
 
 export function adapterOf(kind: AgentKind): AgentAdapter {
   return AGENT_ADAPTERS[kind]

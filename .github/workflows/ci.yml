@@ -65,6 +65,8 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/workflow-web.py --out "$RUNNER_TEMP/web-evidence"'
       - name: Exercise saved workbench views, media schedules and coauthoring
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/saved-workbench-web.py --out "$RUNNER_TEMP/saved-views-evidence"'
+      - name: Stream and resume a Freehand chat in the browser
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/freehand-web.py --out "$RUNNER_TEMP/freehand-evidence"'
       - name: Exercise pairing, remote PTY and Pi, project imports and space isolation
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Exercise pane layouts, toolkits, receipts and assembly
@@ -101,6 +103,10 @@ jobs:
             ${{ runner.temp }}/saved-views-evidence/daemon.log
             ${{ runner.temp }}/saved-views-evidence/mcp-stdio.log
             ${{ runner.temp }}/saved-views-evidence/*.png
+            ${{ runner.temp }}/freehand-evidence/doctor.json
+            ${{ runner.temp }}/freehand-evidence/browser-errors.json
+            ${{ runner.temp }}/freehand-evidence/db-and-git-snapshot.json
+            ${{ runner.temp }}/freehand-evidence/*.png
             ${{ runner.temp }}/w3-evidence/result.json
             ${{ runner.temp }}/w3-evidence/failure*
             ${{ runner.temp }}/w3-evidence/browser-errors.json
