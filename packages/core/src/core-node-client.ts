@@ -4,50 +4,85 @@ import { Rejection } from './rejection'
 
 type Notification = Extract<RpcFrame, { method: string; params: unknown; id?: never }>
 type Pending = { resolve: (data: unknown) => void; reject: (error: Rejection) => void }
+type Endpoint = { url: string; http: URL; ws: URL }
 const timeoutMs = 5_000
+
+function endpoint(url: string): Endpoint {
+  const http = new URL(url)
+  const ws = new URL(url)
+  http.protocol = ws.protocol === 'https:' || ws.protocol === 'wss:' ? 'https:' : 'http:'
+  ws.protocol = http.protocol === 'https:' ? 'wss:' : 'ws:'
+  http.pathname = '/health'
+  return { url, http, ws }
+}
 
 export class CoreNodeClient {
   private socket: WebSocket | undefined
   private opening: Promise<RpcResult<'system.hello'>> | undefined
   private hello: RpcResult<'system.hello'> | undefined
+  private closed = false
   private awaitingPong = false
   private nextId = 0
   private readonly pending = new Map<number, Pending>()
-  private readonly http: URL
-  private readonly ws: URL
+  private readonly endpoints: readonly Endpoint[]
+  private current: Endpoint
 
   constructor(
-    url: string,
+    urls: string | readonly string[],
     private readonly token: string,
     private readonly changed: (online: boolean) => void,
     private readonly receive: (method: Notification['method'], params: unknown) => void
   ) {
-    this.http = new URL(url)
-    this.ws = new URL(url)
-    this.http.protocol = this.ws.protocol === 'https:' || this.ws.protocol === 'wss:' ? 'https:' : 'http:'
-    this.ws.protocol = this.http.protocol === 'https:' ? 'wss:' : 'ws:'
-    this.http.pathname = '/health'
+    const normalized = (typeof urls === 'string' ? [urls] : urls).map(url => new URL(url).href)
+    this.endpoints = [...new Set(normalized)].map(endpoint)
+    const [first] = this.endpoints
+    if (!first) throw new Rejection('node-offline')
+    this.current = first
   }
 
+  get activeUrl(): string { return this.current.url }
   get compatible(): boolean { return this.hello?.protocolVersion === PROTOCOL_VERSION }
 
   private headers() { return { Authorization: `Bearer ${this.token}`, 'X-Conclave-Federation': '1' } }
 
   async health(): Promise<boolean> {
-    const response = await fetch(this.http, { headers: this.headers(), redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
+    const response = await fetch(this.current.http, { headers: this.headers(), redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
     if (!response.ok) return false
     const body: unknown = await response.json()
     return typeof body === 'object' && body !== null && 'ok' in body && body.ok === true
   }
 
   connect(): Promise<RpcResult<'system.hello'>> {
+    if (this.closed) return Promise.reject(new Rejection('node-offline'))
     if (this.hello) return Promise.resolve(this.hello)
     if (this.opening) return this.opening
-    const socket = new WebSocket(this.ws, { headers: this.headers(), handshakeTimeout: timeoutMs, maxPayload: 16 * 1024 * 1024 })
+    this.opening = this.open().finally(() => { this.opening = undefined })
+    return this.opening
+  }
+
+  private async open(): Promise<RpcResult<'system.hello'>> {
+    const candidates = [this.current, ...this.endpoints.filter(endpoint => endpoint !== this.current)]
+    for (const candidate of candidates) {
+      if (this.closed) break
+      const connected = await this.connectEndpoint(candidate).catch(() => undefined)
+      if (!connected || this.closed || this.socket !== connected.socket) continue
+      this.current = candidate
+      this.hello = connected.hello
+      this.changed(true)
+      return connected.hello
+    }
+    throw new Rejection('node-offline')
+  }
+
+  private async connectEndpoint(candidate: Endpoint) {
+    const socket = new WebSocket(candidate.ws, { headers: this.headers(), handshakeTimeout: timeoutMs, maxPayload: 16 * 1024 * 1024 })
     this.socket = socket
     this.awaitingPong = false
-    socket.on('pong', () => { this.awaitingPong = false })
+    socket.on('pong', () => {
+      if (this.socket === socket) this.awaitingPong = false
+    })
     socket.on('message', bytes => {
+      if (this.socket !== socket || this.closed) return
       let raw: unknown
       try { raw = JSON.parse(bytes.toString()) } catch { return }
       const result = RpcFrame.safeParse(raw)
@@ -61,7 +96,7 @@ export class CoreNodeClient {
           call?.reject(new Rejection(reason))
         }
         if ('result' in frame) call?.resolve(frame.result)
-      } else this.receive(frame.method, frame.params)
+      } else if (this.compatible) this.receive(frame.method, frame.params)
     })
     const opened = new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
@@ -76,17 +111,14 @@ export class CoreNodeClient {
         if (wasReady) this.changed(false)
       })
     })
-    this.opening = opened.then(async () => {
+    try {
+      await opened
       const hello = await this.request(socket, 'system.hello', { protocolVersion: PROTOCOL_VERSION })
-      if (this.socket !== socket) throw new Rejection('node-offline')
-      this.hello = hello
-      this.changed(true)
-      return hello
-    }).catch((error: unknown) => {
+      return { socket, hello }
+    } catch (error) {
       socket.terminate()
       throw error
-    }).finally(() => { this.opening = undefined })
-    return this.opening
+    }
   }
 
   async call<M extends RpcMethod>(method: M, params: unknown): Promise<RpcResult<M>> {
@@ -97,7 +129,10 @@ export class CoreNodeClient {
     return this.request(this.socket, method, params, callTimeout)
   }
 
-  close(): void { this.socket?.terminate() }
+  close(): void {
+    this.closed = true
+    this.socket?.terminate()
+  }
 
   heartbeat(): void {
     const socket = this.socket

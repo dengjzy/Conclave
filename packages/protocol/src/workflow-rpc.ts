@@ -56,7 +56,13 @@ export const workflowRpcMethods = {
   'nodes.get': { params: node, result: Node },
   'nodes.testConnection': { params: node, result: NodeInspection },
   'nodes.inspect': { params: node, result: NodeInspection },
-  'nodes.save': { params: Node.omit({ hasCredential: true }).extend({ token: z.string().trim().min(1).max(1024).optional() }), result: Node },
+  'nodes.save': {
+    params: Node.omit({ hasCredential: true }).extend({
+      token: z.string().trim().min(1).max(1024).optional(),
+      keepCredential: z.boolean().optional()
+    }),
+    result: Node
+  },
   'nodes.delete': { params: node, result: ok },
   'nodes.leases': { params: z.object({ nodeId: Node.shape.id.optional() }), result: z.array(NodeLease) },
   'nodes.verifyLease': {

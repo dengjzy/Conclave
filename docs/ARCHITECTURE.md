@@ -495,7 +495,11 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 ### Core 联邦节点
 
-`core-node-federation` 在协议 19 上附加 `core` 传输及节点作用域。主 Core 的 `CoreNodeClient` 通过 Bearer 认证访问副 Core 的 WebSocket 和 `/health`。`nodes.inspect` 同时核对协议、CLI 环境、daemon 和实起 PTY，以及副节点的模型路线。`sshTarget` 记录部署位置，连接走配置的 HTTP(S) 或 WS(S) 地址。Ubuntu 服务可绑定环回地址，由 SSH 本地转发提供入口。配对 Token 保存在主节点的 `credentials.json`，模型 API Key 由副节点自己的凭据库落盘。节点 RPC 仅返回凭据配置状态。
+`core-node-federation` 在协议 19 上附加 `core` 传输及节点作用域。主 Core 的 `CoreNodeClient` 通过 Bearer 认证访问副 Core 的 WebSocket 和 `/health`。`nodes.inspect` 同时核对协议、CLI 环境、daemon 和实起 PTY，以及副节点的模型路线。配对 Token 保存在主节点的 `credentials.json`，模型 API Key 由副节点自己的凭据库落盘。节点 RPC 仅返回凭据配置状态。
+
+`core-node-endpoints` 在同一协议版本上增加可选的 `fallbackUrls`。连接优先重试上次成功的地址，再按配置顺序尝试其余地址，并通过 `activeUrl` 报告当前连接。配对 Token 绑定到规范化的地址集合。`nodes.save` 必须附带新 Token 或显式传入 `keepCredential: true` 才能将凭据绑定到此前未获授权的地址。
+
+副 Core 可绑定环回地址，通过 SSH 本地转发提供入口。启用 `sshTarget.manageTunnel` 后，主 Core 针对首个环回端点管理 `ssh -N -L`，并绑定本地 `127.0.0.1`。远端端口由 `sshTarget.remotePort` 配置，默认 43551。如果本地端口已接受连接，主 Core 复用该监听器。监听器中断后，主 Core 可自行建立转发，SSH 失败后按退避间隔重试。`activeUrl`、`tunnelState` 和 `tunnelError` 由运行时计算，重启时使用已保存的传输配置恢复。
 
 自由会话和交互终端在主 Core 的 `federated_routes` 表保存公开 ID、节点、远端 ID 和所属工作台空间。进程与原生会话存档仍由副节点托管。主 Core 重连后用远端快照更新映射，恢复聊天订阅和终端数据流。副节点离线时，客户端仍可查看已缓存的聊天页。跨节点移交在同一工作台空间创建目标会话，通过首条消息发送近期上下文与备注。节点页按副节点属地目录分组外部会话，导入和增量同步也在副节点执行。工作流的 SSH 执行和 HTTP Worker 继续使用各自的传输。
 

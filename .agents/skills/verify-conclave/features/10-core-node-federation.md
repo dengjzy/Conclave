@@ -16,6 +16,8 @@ Inspect the two `db-and-git-snapshot.json` files in each evidence directory. The
 
 The RPC journey also checks allowlist-filtered `conclave agents --all-nodes --json` against both Cores. It creates a remote conversation with caller provenance and peer CLI settings, updates the settings through the primary, and reads them back from both Cores after restart. See `peerInventory` and `peerSettings` in `rpc-result.json`.
 
+The same RPC journey checks the `core-node-endpoints` capability. Edit the configured Core URL to a refused loopback endpoint and pass the working URL in `fallbackUrls` together with `keepCredential: true`. Observe an automatic connection and the working `activeUrl` in `nodes.get` and `nodes.inspect`. Edit the URL again without the flag and verify the token is revoked. Re-pair and enable `sshTarget.manageTunnel` with `remotePort` while the loopback listener is already open. Restart the primary Core and check that its saved endpoints reconnect and report `tunnelState: active`. See `endpoints` in `rpc-result.json` and the primary SQLite snapshot. The `core-node-tunnel` Vitest suite covers SSH retries, error reporting, and takeover after an external listener drops.
+
 The Linux x86-64 archive self-check uses its bundled Node runtime and a real PTY in a compiler-free PATH. See [Workbenches and nodes](../../../../docs/WORKBENCH-NODES.md).
 
 Use `CONCLAVE_REQUIRE_RUST=1` for the native journey and `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` for the source fallback. Check `doctor.json` on both nodes. The native archive's `zero-gcc` check requires `rust-daemon` in the wire response and exercises a real PTY with `test -t 0`.

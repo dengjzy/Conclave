@@ -1,7 +1,8 @@
-import { realpath } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, stat } from 'node:fs/promises'
+import { once } from 'node:events'
+import { mkdtemp, readFile, realpath, stat } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { connectRpc } from '../../../../packages/protocol/src/client.ts'
@@ -47,6 +48,14 @@ async function readyTurn(client, id, reply) {
   }, reply)
 }
 
+async function unusedLoopbackUrl() {
+  const server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  await new Promise(resolve => server.close(resolve))
+  return `http://127.0.0.1:${port}`
+}
+
 let evidenceIds
 await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resume, refresh }) => {
   let primary = await connectRpc(a.wsUrl)
@@ -56,6 +65,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.notEqual(a.daemonSocket, b.daemonSocket)
     assert.notEqual(a.token, b.token)
     assert.ok(primary.features.includes('core-node-federation'))
+    assert.ok(primary.features.includes('core-node-endpoints'))
     const healthUrl = new URL('/health', b.url)
     assert.equal((await fetch(healthUrl)).status, 401)
     assert.equal((await fetch(healthUrl, { headers: { authorization: 'Bearer incorrect-token' } })).status, 401)
@@ -76,6 +86,25 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.equal(saved.result.hasCredential, true)
     assert.ok(!JSON.stringify(saved).includes(b.token))
 
+    const { token, ...node } = nodeInput(b)
+    const nodeRef = { id: remoteNode }
+    const secondaryUrl = new URL(node.transport.url).href
+    const refusedUrl = await unusedLoopbackUrl()
+    const fallbackTransport = { ...node.transport, url: refusedUrl, fallbackUrls: [secondaryUrl] }
+    const preserved = await primary.call('nodes.save', { ...node, transport: fallbackTransport, keepCredential: true })
+    assert.equal(preserved.hasCredential, true)
+    const failedOver = await until(async () => {
+      const current = await primary.call('nodes.get', nodeRef)
+      return current.status === 'online' && current.activeUrl === secondaryUrl && current
+    }, 'automatic connection to the fallback endpoint')
+    const revoked = await primary.call('nodes.save', {
+      ...node, transport: { ...fallbackTransport, url: new URL('/unauthorized', refusedUrl).href }
+    })
+    assert.equal(revoked.hasCredential, false)
+    assert.equal(revoked.activeUrl, undefined)
+    assert.ok(!(await read(path.join(a.home, 'credentials.json'))).includes(token))
+    assert.equal((await primary.call('nodes.save', { ...node, transport: fallbackTransport, token })).hasCredential, true)
+
     const providerSaved = await rawCall(a.wsUrl, 'modelProviders.save', { ...endpoint.provider, ...byNode })
     assert.equal(providerSaved.error, undefined)
     assert.ok(!JSON.stringify(providerSaved).includes(providerKey))
@@ -91,6 +120,8 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     }
     const inspected = await primary.call('nodes.inspect', { id: remoteNode })
     assert.equal(inspected.status, 'online')
+    assert.equal(inspected.activeUrl, secondaryUrl)
+    assert.equal(inspected.core.activeUrl, secondaryUrl)
     assert.equal(inspected.core.compatible, true)
     assert.equal(inspected.core.protocolVersion, PROTOCOL_VERSION)
     assert.ok(inspected.core.serverVersion)
@@ -128,7 +159,8 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     const { conversations: [imported] } = await primary.call('sessionImports.import', { sessions: [{ agent: 'pi', sessionId: externalSession.id }], ...byNode })
     assert.equal(imported.nodeId, remoteNode)
     assert.equal(imported.workspacePath, externalProject)
-    assert.ok((await primary.call('conversations.watchChat', { id: imported.id })).items.some(assistant(externalSession.reply)))
+    const originalMessages = await primary.call('conversations.messages', { id: imported.id })
+    assert.ok(originalMessages.some(({ role, text }) => role === 'assistant' && text === externalSession.reply))
     await appendExternalTurn(b)
     assert.ok((await primary.call('sessionImports.list', byNode)).sessions.some((session) => session.sessionId === externalSession.id && session.status === 'updated' && session.conversationId === imported.id))
     assert.equal((await primary.call('sessionImports.sync', { conversationId: imported.id, ...byNode })).synced, true)
@@ -215,12 +247,28 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.equal((await primary.call('conversations.get', { id })).remoteId, conversation.remoteId)
     await until(() => output.join('').includes('OFFLINE-42'), 'PTY replay notification across secondary restart')
 
+    const managedTransport = {
+      ...fallbackTransport, url: secondaryUrl, fallbackUrls: [refusedUrl],
+      sshTarget: { host: 'external-forward.invalid', remotePort: Number(new URL(secondaryUrl).port), manageTunnel: true }
+    }
+    assert.equal((await primary.call('nodes.save', { ...node, transport: managedTransport })).hasCredential, true)
+    const externalTunnel = await primary.call('nodes.inspect', nodeRef)
+    assert.equal(externalTunnel.status, 'online')
+    assert.equal(externalTunnel.core.activeUrl, secondaryUrl)
+    assert.equal(externalTunnel.tunnelState, 'active')
+
     process.kill(a.corePid, 'SIGKILL')
     await primary.closed
     const restartedA = await resume('primary')
     assert.notEqual(restartedA.corePid, a.corePid)
     assert.equal(restartedA.daemonPid, a.daemonPid)
     primary = await refresh('primary')
+    const recoveredEndpoint = await until(async () => {
+      const current = await primary.call('nodes.get', nodeRef)
+      return current.status === 'online' && current.activeUrl === secondaryUrl && current.tunnelState === 'active' && current
+    }, 'endpoint and existing listener recovery after primary restart')
+    assert.equal(recoveredEndpoint.hasCredential, true)
+    assert.deepEqual(recoveredEndpoint.transport, managedTransport)
     listenTerminal()
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.remoteId === terminal.remoteId))
     assert.ok((await primary.call('conversations.list', byNode)).some((item) => item.id === id && item.remoteId === conversation.remoteId))
@@ -257,7 +305,8 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       terminal: { id: live.id, remoteId: live.remoteId, remoteSession: liveRemote.sessionId }, handoff: handedOff.id
     }
     await writeJson(path.join(evidence, 'rpc-result.json'), {
-      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence, peerInventory, peerSettings: updatedPeerSettings
+      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence, peerInventory, peerSettings: updatedPeerSettings,
+      endpoints: { failedOver, revoked, externalTunnel, recoveredEndpoint }
     })
   } finally {
     primary.close()
@@ -269,8 +318,13 @@ const primary = await json(path.join(evidence, 'primary', 'db-and-git-snapshot.j
 const secondary = await json(path.join(evidence, 'secondary', 'db-and-git-snapshot.json'))
 assert.ok(primary.database.exists && secondary.database.exists)
 assert.ok(primary.database.tables.federated_routes.rows.some((row) => JSON.stringify(row).includes(evidenceIds.conversation.remoteId)))
+const nodeRow = primary.database.tables.nodes.rows.find((row) => row.id === evidenceIds.node)
+assert.ok(nodeRow)
+const { endpoints } = await json(path.join(evidence, 'rpc-result.json'))
+assert.deepEqual(JSON.parse(nodeRow.transport_json), endpoints.recoveredEndpoint.transport)
+for (const field of ['activeUrl', 'tunnelState', 'tunnelError', 'hasCredential']) assert.ok(!Object.hasOwn(nodeRow, field))
 assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === evidenceIds.conversation.remoteId))
 assert.ok(secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === evidenceIds.imported.remoteId))
 assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === evidenceIds.handoff))
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === evidenceIds.terminal.remoteSession && session.io === 'pty'))
-console.log('federation-rpc: passed · authenticated pairing · scoped providers and imports · live PTY · Pi streaming · peer CLI inventory and settings · restart both cores · handoff · SQLite and daemon · ' + evidence)
+console.log('federation-rpc: passed · authenticated pairing · endpoint failover and credential changes · existing tunnel recovery · scoped providers and imports · live PTY · Pi streaming · peer CLI inventory and settings · restart both cores · handoff · SQLite and daemon · ' + evidence)

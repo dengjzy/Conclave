@@ -3,7 +3,7 @@ import { McpToolFilterRule } from './resource'
 import { Environment } from './environment'
 import { ModelProvider } from './model-provider'
 
-export const CoreNodeUrl = z.string().url().refine((value) => {
+export const CoreNodeUrl = z.string().url({ abort: true }).refine((value) => {
   const url = new URL(value)
   return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) &&
     !url.username && !url.password && !url.search && !url.hash
@@ -27,13 +27,16 @@ export const NodeTransport = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('core'),
     url: CoreNodeUrl,
+    fallbackUrls: z.array(CoreNodeUrl).max(8).optional(),
     credentialKey: z.string().min(1).optional(),
     sshTarget: z.object({
       host: z.string().trim().min(1).max(255),
       user: z.string().trim().min(1).max(120).optional(),
       port: z.number().int().min(1).max(65535).optional(),
       identityFile: z.string().optional(),
-      remoteHome: z.string().optional()
+      remoteHome: z.string().optional(),
+      remotePort: z.number().int().min(1).max(65535).optional(),
+      manageTunnel: z.boolean().optional()
     }).optional()
   }),
   z.object({
@@ -80,6 +83,9 @@ export const NodeCapabilitySpec = z.object({
   timeoutMs: z.number().int().positive().default(600_000)
 })
 
+export const NodeTunnelState = z.enum(['inactive', 'connecting', 'active', 'reconnecting', 'error'])
+export type NodeTunnelState = z.infer<typeof NodeTunnelState>
+
 export const Node = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   label: z.string().trim().min(1).max(80),
@@ -94,6 +100,9 @@ export const Node = z.object({
   idleProbe: NodeIdleProbe.nullable().default(null),
   status: z.enum(['unknown', 'online', 'offline', 'degraded']).default('unknown'),
   hasCredential: z.boolean().optional(),
+  activeUrl: CoreNodeUrl.optional(),
+  tunnelState: NodeTunnelState.optional(),
+  tunnelError: z.string().max(400).optional(),
   lastSeenAt: z.number().nullable().default(null)
 })
 
@@ -109,6 +118,7 @@ export const NodeCoreInspection = NodeRuntimeHealth.extend({
   serverVersion: z.string(),
   protocolVersion: z.number().int(),
   compatible: z.boolean(),
+  activeUrl: CoreNodeUrl.optional(),
   environment: Environment.nullable(),
   modelProviders: z.array(ModelProvider)
 })

@@ -9,7 +9,8 @@ describe('Core node federation wire', () => {
       { kind: 'local' },
       { kind: 'ssh', host: 'builder', defaultCwd: '/work' },
       { kind: 'http', url: 'http://builder:8081', credentialKey: 'worker' },
-      { kind: 'custom_command', command: '/opt/runner', args: ['--'] }
+      { kind: 'custom_command', command: '/opt/runner', args: ['--'] },
+      { kind: 'core', url: 'http://builder:43551' }
     ]) expect(Node.parse({ id: 'builder', label: 'Builder', transport }).transport).toEqual(transport)
   })
 
@@ -21,6 +22,41 @@ describe('Core node federation wire', () => {
     expect(rpcSchemas['nodes.get'].result.parse(input)).not.toHaveProperty('token')
     expect(NodeTransport.safeParse({ kind: 'core', url: 'https://builder/?token=private-token' }).success).toBe(false)
     expect(NodeTransport.safeParse({ kind: 'core', url: 'https://secret@builder/' }).success).toBe(false)
+  })
+
+  it('round-trips endpoint and tunnel configuration and reports the active endpoint', () => {
+    const activeUrl = 'http://127.0.0.1:43552/'
+    const transport = {
+      kind: 'core',
+      url: 'https://builder.example/',
+      fallbackUrls: [activeUrl],
+      sshTarget: { host: 'builder.example', remotePort: 43551, manageTunnel: true }
+    }
+    const input = rpcSchemas['nodes.save'].params.parse({ id: 'builder', label: 'Builder', transport, keepCredential: true })
+    expect(input).toMatchObject({ transport, keepCredential: true })
+
+    const runtime = { activeUrl, tunnelState: 'active' }
+    const core = {
+      daemon: true, pty: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION,
+      compatible: true, environment: null, modelProviders: [], activeUrl
+    }
+    const output = rpcSchemas['nodes.inspect'].result.parse({ ...input, ...runtime, core })
+    expect(output).toMatchObject({ transport, ...runtime, core })
+    expect(output).not.toHaveProperty('keepCredential')
+    expect(Node.parse({ ...output, tunnelState: 'error', tunnelError: 'Permission denied' }))
+      .toMatchObject({ tunnelState: 'error', tunnelError: 'Permission denied' })
+  })
+
+  it('bounds fallback URLs, tunnel ports and tunnel errors', () => {
+    const transport = { kind: 'core', url: 'https://builder.example/' }
+    const node = { id: 'builder', label: 'Builder', transport }
+    expect(NodeTransport.safeParse({ ...transport, fallbackUrls: Array(8).fill(transport.url) }).success).toBe(true)
+    expect(NodeTransport.safeParse({ ...transport, fallbackUrls: Array(9).fill(transport.url) }).success).toBe(false)
+    expect(NodeTransport.safeParse({ ...transport, fallbackUrls: ['invalid-url'] }).success).toBe(false)
+    expect(NodeTransport.safeParse({ ...transport, fallbackUrls: ['https://secret@builder/'] }).success).toBe(false)
+    expect(NodeTransport.safeParse({ ...transport, sshTarget: { host: 'builder', remotePort: 65536 } }).success).toBe(false)
+    expect(NodeTransport.safeParse({ ...transport, sshTarget: { host: 'builder', remotePort: 0 } }).success).toBe(false)
+    expect(Node.safeParse({ ...node, tunnelState: 'error', tunnelError: 'x'.repeat(401) }).success).toBe(false)
   })
 
   it('preserves original requests and accepts optional node and space scopes', () => {

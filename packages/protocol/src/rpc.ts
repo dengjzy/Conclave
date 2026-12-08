@@ -71,7 +71,7 @@ export const CORE_FEATURES = [
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
-  'mcp-servers', 'node-connection-test', 'core-node-federation', 'remote-node-workspace',
+  'mcp-servers', 'node-connection-test', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace',
   'session-retention'
 ] as const
 

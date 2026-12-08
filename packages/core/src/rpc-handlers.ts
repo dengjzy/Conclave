@@ -253,6 +253,7 @@ export function createRpcHandlers(
     'node-connection-test': Boolean(topology),
     'session-retention': Boolean(sessionImports),
     'core-node-federation': Boolean(federation),
+    'core-node-endpoints': Boolean(federation),
     'remote-node-workspace': Boolean(federation),
     plugins: Boolean(plugins),
     'plugin-recommendations': Boolean(plugins),
@@ -315,8 +316,8 @@ export function createRpcHandlers(
         compatible: true, environment: checked, modelProviders: modelProviders?.list() ?? []
       } }
     },
-    'nodes.save': ({ token, ...node }) => {
-      if (federation) return federation.save(node, token)
+    'nodes.save': ({ token, keepCredential, ...node }) => {
+      if (federation) return federation.save(node, token, Boolean(keepCredential))
       const saved = registry().nodes.save(node)
       registry().changed('node', saved.id)
       return saved

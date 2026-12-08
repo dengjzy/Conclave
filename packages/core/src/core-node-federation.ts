@@ -1,6 +1,9 @@
-import { DEFAULT_SPACE_ID, rpcNotifications, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
+import { CoreNodeUrl, DEFAULT_SPACE_ID, rpcNotifications, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
+import { z } from 'zod'
 import type { CredentialStore } from './credential-store'
 import { CoreNodeClient } from './core-node-client'
+import { coreUrls, isCoreNode, type RoutedNode } from './core-node-endpoints'
+import { CoreNodeTunnelSupervisor } from './core-node-tunnel'
 import { FederatedRoutes, type FederatedRoute } from './federated-routes'
 import type { NodeRegistry } from './node-registry'
 import { Rejection } from './rejection'
@@ -8,9 +11,18 @@ import type { Connection } from './rpc-server'
 
 type Scope = { nodeId?: string; spaceId?: string }
 type TerminalChunk = { data: string; offset: number }
-type RoutedNode = Node & { transport: Extract<Node['transport'], { kind: 'core' }> }
-export function isCoreNode(node: Node): node is RoutedNode { return node.transport.kind === 'core' }
+export { isCoreNode } from './core-node-endpoints'
+
+const credentialUrls = z.array(CoreNodeUrl)
+
 function key(node: RoutedNode): string { return `${node.id}/${node.transport.credentialKey ?? node.id}` }
+
+function boundUrls(payload: Record<string, string>): string[] {
+  try {
+    const urls = credentialUrls.safeParse(payload.urls === undefined ? (payload.url ? [payload.url] : []) : JSON.parse(payload.urls))
+    return urls.success ? urls.data.map(url => new URL(url).href) : []
+  } catch { return [] }
+}
 
 export class CoreNodeFederation {
   private readonly clients = new Map<string, CoreNodeClient>()
@@ -19,7 +31,10 @@ export class CoreNodeFederation {
   private readonly observedConnections = new WeakSet<Connection>()
   private readonly reconnect = setInterval(() => this.refresh(), 1_500)
   private readonly chatWrites = new Map<string, { page: RpcResult<'conversations.watchChat'>; timer: NodeJS.Timeout }>()
+  private readonly tunnels: CoreNodeTunnelSupervisor
+  private readonly editingConnections = new Set<string>()
   private edits: Promise<unknown> = Promise.resolve()
+  private closed = false
 
   constructor(
     private readonly nodes: NodeRegistry,
@@ -29,42 +44,71 @@ export class CoreNodeFederation {
     private readonly setStatus: (node: Node, status: Node['status']) => void,
     private readonly connections: () => Iterable<Connection>,
     private readonly nativeTerminals: () => Terminal[]
-  ) { this.reconnect.unref() }
+  ) {
+    this.tunnels = new CoreNodeTunnelSupervisor({ onChange: nodeChanged })
+    this.reconnect.unref()
+  }
 
   describe(node: Node): Node {
-    return isCoreNode(node) ? { ...node, hasCredential: Boolean(this.token(node)) } : node
+    if (!isCoreNode(node)) return node
+    const client = this.clients.get(node.id)
+    return {
+      ...node,
+      hasCredential: Boolean(this.token(node)),
+      activeUrl: client?.compatible && !this.editingConnections.has(node.id) ? client.activeUrl : undefined,
+      ...(node.transport.sshTarget?.manageTunnel ? this.tunnels.status(node.id) : undefined)
+    }
   }
 
   private token(node: RoutedNode): string | undefined {
     const payload = this.credentials.get('core-node', key(node))?.payload
-    return payload?.url === node.transport.url ? payload.token : undefined
+    if (!payload?.token) return undefined
+    const authorized = boundUrls(payload)
+    return coreUrls(node).every(url => authorized.includes(url)) ? payload.token : undefined
   }
 
-  save(node: Node, token: string | undefined): Promise<Node> {
+  save(input: Node, token: string | undefined, keepCredential = false): Promise<Node> {
+    const { activeUrl: _activeUrl, tunnelState: _tunnelState, tunnelError: _tunnelError, hasCredential: _hasCredential, ...node } = input
     const edit = this.edits.then(async () => {
       const previous = this.nodes.list().find(entry => entry.id === node.id)
+      const previousToken = previous && isCoreNode(previous) ? this.credentials.get('core-node', key(previous))?.payload.token : undefined
       if (token && !isCoreNode(node)) throw new Rejection('node-not-core')
-      const connectionChanged = Boolean(token || !previous || JSON.stringify(previous.transport) !== JSON.stringify(node.transport))
+      const effectiveToken = token ?? (keepCredential ? previousToken : undefined)
+      const connectionChanged = Boolean(effectiveToken || !previous || JSON.stringify(previous.transport) !== JSON.stringify(node.transport))
       const saved = this.nodes.save(isCoreNode(node)
         ? { ...node, status: connectionChanged ? 'unknown' : previous?.status ?? 'unknown', lastSeenAt: previous?.lastSeenAt ?? null }
         : node)
+      if (connectionChanged) {
+        this.editingConnections.add(node.id)
+        this.drop(node.id)
+      }
+      let current: Node | undefined = saved
       try {
-        if (isCoreNode(saved) && token) {
+        if (isCoreNode(saved) && effectiveToken) {
           await this.credentials.set('core-node', key(saved), {
-            kind: 'bearer', payload: { token, url: saved.transport.url }, account: null, updatedAt: Date.now()
+            kind: 'bearer', payload: { token: effectiveToken, url: saved.transport.url, urls: JSON.stringify(coreUrls(saved)) },
+            account: null, updatedAt: Date.now()
+          }).catch(() => {
+            if (previous) this.nodes.save(previous)
+            else this.nodes.delete(node.id)
+            current = previous
+            throw new Rejection('node-credential-write-failed')
           })
         }
-      } catch {
-        if (previous) this.nodes.save(previous)
-        else this.nodes.delete(node.id)
-        throw new Rejection('node-credential-write-failed')
+        if (previous && isCoreNode(previous) && (!isCoreNode(saved) || key(previous) !== key(saved) || !this.token(saved))) {
+          await this.credentials.delete('core-node', key(previous))
+        }
+      } finally {
+        this.editingConnections.delete(node.id)
+        if (!this.closed) {
+          if (current) {
+            this.tunnels.sync(current)
+            if (connectionChanged && isCoreNode(current)) void this.connectManaged(current)
+          }
+          this.nodeChanged(node.id)
+        }
       }
-      if (previous && isCoreNode(previous) && (!isCoreNode(saved) || key(previous) !== key(saved) || !this.token(saved))) {
-        await this.credentials.delete('core-node', key(previous))
-      }
-      if (connectionChanged) this.drop(node.id)
-      this.nodeChanged(node.id)
-      return this.describe(saved)
+      return this.describe(this.nodes.get(node.id))
     })
     this.edits = edit.catch(() => {})
     return edit
@@ -74,6 +118,7 @@ export class CoreNodeFederation {
     const edit = this.edits.then(async () => {
       const node = this.nodes.get(id)
       this.nodes.delete(id)
+      this.tunnels.stop(id)
       this.drop(id)
       if (isCoreNode(node)) await this.credentials.delete('core-node', key(node))
       this.nodeChanged(id)
@@ -85,19 +130,23 @@ export class CoreNodeFederation {
 
   async inspect(node: RoutedNode): Promise<NodeInspection> {
     const client = this.client(node)
+    if (!this.closed && !this.editingConnections.has(node.id) && node.transport.sshTarget?.manageTunnel) await this.tunnels.ensure(node)
+    if (this.editingConnections.has(node.id) || (client && this.clients.get(node.id) !== client)) return this.describe(this.nodes.get(node.id))
     const hello = await client?.connect().catch(() => null)
     if (!hello || !client) {
-      this.status(node, 'offline')
+      if (!this.clients.has(node.id) || this.clients.get(node.id) === client) this.status(node, 'offline')
       return this.describe(this.nodes.get(node.id))
     }
 
     const compatible = client.compatible
+    const activeUrl = client.activeUrl
     const [health, environment, checks, modelProviders] = await Promise.all([
       client.health().catch(() => false),
       compatible ? client.call('system.environment', { refresh: true }).catch(() => null) : null,
       compatible ? client.call('system.nodeHealth', {}).catch(() => null) : null,
       compatible ? client.call('modelProviders.list', {}).catch(() => []) : []
     ])
+    if (this.clients.get(node.id) !== client) return this.describe(this.nodes.get(node.id))
     this.status(node, health && compatible && checks?.pty && environment ? 'online' : 'degraded')
     return {
       ...this.describe(this.nodes.get(node.id)),
@@ -105,7 +154,7 @@ export class CoreNodeFederation {
         serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, compatible, environment,
         ...(checks ?? { daemon: false, pty: false }),
         rustDaemon: checks?.rustDaemon ?? hello.features?.includes('rust-daemon'),
-        modelProviders
+        modelProviders, activeUrl
       }
     }
   }
@@ -122,6 +171,7 @@ export class CoreNodeFederation {
   async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown): Promise<RpcResult<M>> {
     const client = this.client(node)
     if (!client) throw new Rejection('node-credential-unavailable')
+    if (!client.compatible && node.transport.sshTarget?.manageTunnel) await this.tunnels.ensure(node)
     return client.call(method, params)
   }
 
@@ -232,7 +282,9 @@ export class CoreNodeFederation {
   }
 
   close(): void {
+    this.closed = true
     clearInterval(this.reconnect)
+    this.tunnels.stopAll()
     for (const id of this.clients.keys()) this.drop(id)
     for (const [id, { page }] of this.chatWrites) {
       this.routes.saveChat(id, page)
@@ -259,28 +311,41 @@ export class CoreNodeFederation {
 
   private refresh(): void {
     for (const node of this.nodes.list().filter(isCoreNode)) {
-      const client = this.client(node)
-      if (!client) continue
-      client.heartbeat()
-      void client.connect().catch(() => this.status(node, 'offline'))
+      if (this.editingConnections.has(node.id)) continue
+      void this.tunnels.refresh(node)
+      this.clients.get(node.id)?.heartbeat()
+      void this.connectManaged(node)
     }
   }
 
-  private status(node: Node, status: Node['status']): void {
+  private async connectManaged(node: RoutedNode): Promise<void> {
+    const client = this.client(node)
+    if (!client) return
+    if (!client.compatible && node.transport.sshTarget?.manageTunnel) await this.tunnels.ensure(node)
+    if (this.clients.get(node.id) !== client) return
+    await client.connect().catch(() => {
+      if (this.clients.get(node.id) === client) this.status(node, 'offline')
+    })
+  }
+
+  private status(node: Node, status: Node['status'], connectionChanged = false): void {
+    if (this.closed || this.editingConnections.has(node.id)) return
     const current = this.nodes.list().find(entry => entry.id === node.id)
-    if (!current || current.status === status || JSON.stringify(current.transport) !== JSON.stringify(node.transport)) return
-    this.setStatus(current, status)
+    if (!current || JSON.stringify(current.transport) !== JSON.stringify(node.transport)) return
+    if (current.status !== status) this.setStatus(current, status)
+    else if (!connectionChanged) return
     this.nodeChanged(node.id)
   }
 
   private client(node: RoutedNode): CoreNodeClient | undefined {
+    if (this.closed || this.editingConnections.has(node.id)) return undefined
     const token = this.token(node)
     if (!token) return undefined
     const existing = this.clients.get(node.id)
     if (existing) return existing
-    const client = new CoreNodeClient(node.transport.url, token, online => {
+    const client = new CoreNodeClient(coreUrls(node), token, online => {
       if (this.clients.get(node.id) !== client) return
-      this.status(node, online ? (client.compatible ? 'online' : 'degraded') : 'offline')
+      this.status(node, online ? (client.compatible ? 'online' : 'degraded') : 'offline', true)
       if (online && client.compatible) void this.reconcile(node, client)
       else this.pushOffline(node.id)
     }, (method, params) => {
