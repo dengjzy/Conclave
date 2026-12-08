@@ -3,6 +3,7 @@ import { Rejection } from '../../rejection'
 import type { AgentAdapter } from '../agent-adapter'
 import { detectFreehand, freehandCatalog, freehandInstallation, freehandSignedIn, requireFreehand } from './freehand-cli'
 import { FreehandDriver, FREEHAND_MODES } from './freehand-driver'
+import { freehandNativeSessions } from './freehand-sessions'
 
 // The archive builds the bridge as a separate entry beside Core's main.mjs.
 export const freehandBridge = fileURLToPath(new URL('./freehand-stdio-bridge.mjs', import.meta.url))
@@ -15,6 +16,7 @@ export const freehand: AgentAdapter = {
   fallbackMode: 'ask',
   // The saved workdir is reused on resume. Freehand 0.1.3 only implements --fork in its interactive path.
   session: { preassignedId: false, folderBound: true, nativeFork: 'none' },
+  nativeSessions: freehandNativeSessions(),
   mcpApproval: 'conclave',
   detect: detectFreehand,
   signedIn: freehandSignedIn,

@@ -179,7 +179,7 @@ export function App() {
           </Sidebar>
         )}
         {showingLines ? <div className="line-workspace">
-          {!liveGridOpen && openTabs.length > 0 && <LineTabBar tabs={openTabs} />}
+          {!liveGridOpen && (openTabs.length > 0 || sidebarHidden) && <LineTabBar tabs={openTabs} />}
           {content}
         </div> : content}
         {(portsPanelOpen || terminalPanelOpen || filesPanelOpen) && (

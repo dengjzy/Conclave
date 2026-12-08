@@ -38,6 +38,7 @@ it('opens quick search and leaves conversation creation and Settings outside the
   seedSpace()
   const html = header()
   expect(html).not.toMatch(/topbar-new-conversation|open-settings/)
+  expect(html).not.toContain('topbar-brand')
   dispatch(control('button', 'aria-label', 'Workspace commands'), 'onClick')
   expect(useCore.getState()).toMatchObject({ fileQuickOpen: true, workspaceCommand: true })
 })
@@ -86,13 +87,16 @@ it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar ope
   }
 })
 
-it('moves the only desktop Lines footer to the corner when the sidebar collapses', () => {
+it('moves the desktop Lines footer to the corner and shows the tab-bar creation button when the sidebar collapses', () => {
   seedSpace()
   const expanded = app()
   expect(expanded).toMatch(/<div class="sidebar"[^>]*>.*<footer class="statusbar" data-variant="sidebar"/)
   expectFooter(expanded, 'sidebar')
+  expect(expanded).not.toContain('data-testid="line-tab-new"')
   dispatch(control('button', 'className', 'icon-button topbar-sidebar-toggle'), 'onClick')
-  expectFooter(app(), 'corner')
+  const collapsed = app()
+  expectFooter(collapsed, 'corner')
+  expect(collapsed).toContain('data-testid="line-tab-new"')
   dispatch(control('button', 'className', 'icon-button topbar-sidebar-toggle'), 'onClick')
   expectFooter(app(), 'sidebar')
 })

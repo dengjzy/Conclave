@@ -15,7 +15,6 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
   return (
     <header className="topbar">
       <div className="topbar-space">
-        <span className="topbar-brand" aria-label="Conclave">C</span>
         <ConversationSidebarToggle disabled={!showingLines} />
         <button type="button" className="icon-button mobile-nav-bar" aria-label={t('LineShell.sidebar')}
           aria-expanded={drawerOpen} disabled={!showingLines} onClick={onToggleDrawer}>

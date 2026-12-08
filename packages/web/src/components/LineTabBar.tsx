@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { lineDisplayStatus } from '../conversation-history'
-import { closeConversationTab, selectConversation, useCore } from '../core-store'
+import { closeConversationTab, openConversationDraft, selectConversation, useCore } from '../core-store'
 import { t } from '../i18n'
-import { AgentIcon, CloseIcon } from './icons'
+import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
+import { AgentIcon, CloseIcon, PlusIcon } from './icons'
 import { LineStatusMark } from './LineStatusMark'
 import './line-controls.css'
 
@@ -34,6 +35,9 @@ export function LineTabBar({ tabs }: { tabs: readonly string[] }) {
           </div>
         )
       })}
+      <button type="button" className="icon-button line-tab-new" data-testid="line-tab-new"
+        aria-label={t('ConversationDraft.newConversation')} title={`${t('ConversationDraft.newConversation')} (${PRIMARY_KEY_LABEL}N)`}
+        onClick={() => openConversationDraft()}><PlusIcon /></button>
     </nav>
   )
 }

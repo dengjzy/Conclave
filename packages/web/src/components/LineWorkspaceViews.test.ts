@@ -1,14 +1,21 @@
 import { expect, it, vi } from 'vitest'
 import { type Conversation } from '@conclave/protocol'
+import { isValidElement } from 'react'
 import { beginRender, control, controls, dispatch } from '../../test/workbench-events'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { arrangeHistory, conversationHistory, statusBucket } from '../conversation-history'
-import { openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
+import { markAllConversationsRead, openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
 import { loadOpenTabs, loadUnseen } from '../line-workspace-storage'
+import { usePreferences } from '../preferences'
 import { ConversationList } from './ConversationList'
 import { LineChildBar } from './LineChildBar'
 import { LineMonitorGrid } from './LineMonitorGrid'
 import { LineTabBar } from './LineTabBar'
+
+vi.mock('react-dom', async (importOriginal) => {
+  const dom = await importOriginal<typeof import('react-dom')>()
+  return { ...dom, createPortal: (children: unknown) => children }
+})
 
 const running: Conversation = { ...chat, id: id(11), title: 'Working Line', updatedAt: 20, nodeId: node.id,
   chat: { turn: 'running', doing: { title: 'Inspecting parser', tool: 'Read' } } }
@@ -26,6 +33,27 @@ function storage() {
   const local = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) }
   vi.stubGlobal('localStorage', local)
   return local
+}
+
+function sidebar() {
+  beginRender()
+  return render(ConversationList, {})
+}
+
+function customize() {
+  return control('button', 'data-testid', 'sidebar-customize')
+}
+
+function openCustomize() {
+  dispatch(customize(), 'onClick', { currentTarget: { getBoundingClientRect: () => ({ right: 320, bottom: 32 }) } })
+  return sidebar()
+}
+
+function menuButton(label: string, role = 'menuitem') {
+  const found = controls().find(({ type, props }) => type === 'button' && props.role === role &&
+    Array.isArray(props.children) && props.children.some(child => isValidElement<{ children: unknown }>(child) && child.props.children === label))
+  if (!found) throw new Error(`Missing ${role} with label ${label}`)
+  return found.props
 }
 
 it('buckets pinned, running, waiting or unseen, and idle Lines in order without empty groups', () => {
@@ -53,6 +81,9 @@ it('writes the newest 200 unread ids, hydrates them, and clears opened Lines fro
     expect(hydrated[chat.id]).toBe(true)
     selectConversation(chat.id)
     expect(loadUnseen()[chat.id]).toBeUndefined()
+    expect(loadUnseen()[id(309)]).toBe(true)
+    markAllConversationsRead()
+    expect(loadUnseen()).toEqual({})
     local.setItem('conclave.unseen', '{bad json')
     expect(loadUnseen()).toEqual({})
   } finally { vi.unstubAllGlobals() }
@@ -98,13 +129,94 @@ it('links the parent to non-archived peer children and shows a Peer tag in the s
   expect(html).not.toMatch(/Finished Line|Waiting Line/)
   dispatch(control('button', 'data-child-line', child.id), 'onClick')
   expect(useCore.getState().selectedConversationId).toBe(child.id)
-  beginRender()
-  const sidebar = render(ConversationList, {})
-  expect(sidebar).toContain('>Peer</span>')
-  expect(sidebar).not.toContain('Filter by Line status')
-  dispatch(control('button', 'children', 'Node'), 'onClick')
-  beginRender()
-  expect(render(ConversationList, {})).toContain('Filter by Line status')
+  const sidebarHtml = sidebar()
+  expect(sidebarHtml).toContain('>Peer</span>')
+  expect(sidebarHtml).not.toContain('Filter by Line status')
+})
+
+it('replaces inline controls with Customize Sidebar for grouping and archived visibility', () => {
+  seedSpace()
+  vi.stubGlobal('document', { activeElement: null, body: {} })
+  try {
+    const archived = { ...idle, id: id(14), title: 'Archived Line', archivedAt: 1 }
+    useCore.setState({ conversations: list(idle, running, archived) })
+    const defaults = sidebar()
+    expect(defaults).toContain('</header><div id="sidebar-conversations"')
+    expect(defaults).not.toMatch(/radiogroup|line-list-controls|line-filter-chips|Archived Line/)
+    expect(customize()).toMatchObject({ 'aria-label': 'Customize Sidebar', 'aria-expanded': false })
+    expect(customize()['data-active']).toBeUndefined()
+    expect(openCustomize()).toContain('role="menu" aria-label="Customize Sidebar"')
+    dispatch(menuButton('Group by'), 'onClick')
+    const groups = sidebar()
+    expect(groups).toMatch(/role="menuitemradio" aria-checked="true"[^>]*><span[^>]*>Run status<.*>Project<.*>Nodes<.*>Agent<.*>No grouping</)
+    dispatch(menuButton('Nodes', 'menuitemradio'), 'onClick')
+    const byNode = sidebar()
+    expect(usePreferences.getState().conversationGroup).toBe('node')
+    expect(byNode).toContain('class="conversation-group" aria-label="Bench"')
+    expect(byNode).toContain('</header><div id="sidebar-conversations"')
+    expect(openCustomize()).toContain('class="menu-item-path">1</span><span class="menu-switch"')
+    dispatch(menuButton('Group by'), 'onMouseEnter')
+    sidebar()
+    expect(menuButton('Group by')['aria-expanded']).toBe(true)
+    const showArchived = () => menuButton('Show Archived', 'menuitemcheckbox')
+    expect(showArchived()['aria-checked']).toBe(false)
+    dispatch(showArchived(), 'onMouseEnter')
+    sidebar()
+    expect(menuButton('Group by')['aria-expanded']).toBe(false)
+    dispatch(showArchived(), 'onClick')
+    expect(sidebar()).toContain('Archived Line')
+    expect(showArchived()['aria-checked']).toBe(true)
+    expect(customize()['data-active']).toBe(true)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('filters the status-grouped sidebar from Advanced and clears unread markers only in the active space', () => {
+  seedSpace()
+  storage()
+  vi.stubGlobal('document', { activeElement: null, body: {} })
+  try {
+    const other = { ...idle, id: id(15), title: 'Private Line', spaceId: 'other' }
+    useCore.setState({ conversations: list(idle, running, waiting, unseen, other), unseen: { [unseen.id]: true, [other.id]: true } })
+    sidebar()
+    expect(openCustomize()).not.toMatch(/>Filters<|>Density<|>Mark All as Read</)
+    const advanced = () => menuButton('Advanced')
+    expect(advanced()['aria-expanded']).toBe(false)
+    dispatch(advanced(), 'onClick')
+    const expanded = sidebar()
+    expect(advanced()['aria-expanded']).toBe(true)
+    expect(expanded).toContain('>Density<')
+    dispatch(menuButton('Filters'), 'onClick')
+    sidebar()
+    expect(menuButton('All', 'menuitemradio')['aria-checked']).toBe(true)
+    dispatch(menuButton('Waiting', 'menuitemradio'), 'onClick')
+    const filtered = sidebar()
+    expect(filtered).toMatch(/class="line-active-filter"><span>Waiting<\/span><span class="count">1<\/span>/)
+    expect(filtered).toContain('Waiting Line')
+    expect(filtered).not.toMatch(/Working Line|Idle Line|Finished Line/)
+    expect(customize()['data-active']).toBe(true)
+    dispatch(control('button', 'aria-label', 'Clear filter'), 'onClick')
+    const cleared = sidebar()
+    expect(cleared).toContain('Finished Line')
+    expect(cleared).toContain('</header><div id="sidebar-conversations"')
+    expect(customize()['data-active']).toBeUndefined()
+    openCustomize()
+    if (!advanced()['aria-expanded']) {
+      dispatch(advanced(), 'onClick')
+      sidebar()
+    }
+    const markRead = () => menuButton('Mark All as Read')
+    expect(markRead().disabled).toBe(false)
+    dispatch(markRead(), 'onClick')
+    expect(sidebar()).not.toContain('role="menu" aria-label="Customize Sidebar"')
+    expect(useCore.getState().unseen).toEqual({ [other.id]: true })
+    expect(loadUnseen()).toEqual({ [other.id]: true })
+    openCustomize()
+    if (!advanced()['aria-expanded']) {
+      dispatch(advanced(), 'onClick')
+      sidebar()
+    }
+    expect(markRead().disabled).toBe(true)
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('keeps tab order through a draft, switching, closing by button or middle click, and storage reload', () => {
@@ -121,7 +233,7 @@ it('keeps tab order through a draft, switching, closing by button or middle clic
     const bar = () => { beginRender(); return render(LineTabBar, { tabs: tabs() }) }
     const html = bar()
     expect(html).toContain('data-status="awaiting"')
-    expect(html).not.toContain('line-tab-new')
+    expect(html).toContain('data-testid="line-tab-new"')
     beginRender()
     render(ConversationList, {})
     dispatch(control('button', 'data-testid', 'sidebar-new-conversation'), 'onClick')
@@ -148,5 +260,8 @@ it('keeps tab order through a draft, switching, closing by button or middle clic
     dispatch(control('button', 'aria-label', 'Close tab: Idle Line'), 'onClick')
     expect(useCore.getState().selectedConversationId).toBeNull()
     expect(tabs()).toEqual([])
+    expect(bar()).toContain('data-testid="line-tab-new"')
+    dispatch(control('button', 'data-testid', 'line-tab-new'), 'onClick')
+    expect(useCore.getState().conversationDraft).toBe(true)
   } finally { vi.unstubAllGlobals() }
 })

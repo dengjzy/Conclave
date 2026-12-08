@@ -115,7 +115,7 @@ export function ContextMenu({ at, align = 'start', above = false, trigger, scrol
   )
 }
 
-export function MenuItem({ label, icon, hint, danger, disabled, onSelect }: {
+export function MenuItem({ label, icon, hint, danger, disabled, onSelect, onMouseEnter }: {
   label: string
   // Before the label; a menu gives every item one or none, so the labels line up.
   icon?: ReactNode
@@ -123,6 +123,7 @@ export function MenuItem({ label, icon, hint, danger, disabled, onSelect }: {
   danger?: boolean
   disabled?: boolean
   onSelect: () => void
+  onMouseEnter?: () => void
 }) {
   return (
     <button
@@ -130,6 +131,7 @@ export function MenuItem({ label, icon, hint, danger, disabled, onSelect }: {
       role="menuitem"
       className={danger ? 'menu-item menu-item-danger' : 'menu-item'}
       disabled={disabled}
+      onMouseEnter={onMouseEnter}
       onClick={onSelect}
     >
       {icon && <span className="menu-item-icon">{icon}</span>}
@@ -237,9 +239,9 @@ export function MenuSubmenu({ label, icon, value, open, onOpen, onClose, childre
 }
 
 // A setting turned on and off from the menu; the menu stays open, so the change shows behind it.
-export function MenuCheckboxItem({ label, checked, onSelect }: { label: string; checked: boolean; onSelect: () => void }) {
+export function MenuCheckboxItem({ label, checked, onSelect, onMouseEnter }: { label: string; checked: boolean; onSelect: () => void; onMouseEnter?: () => void }) {
   return (
-    <button type="button" role="menuitemcheckbox" aria-checked={checked} className="menu-item" onClick={onSelect}>
+    <button type="button" role="menuitemcheckbox" aria-checked={checked} className="menu-item" onMouseEnter={onMouseEnter} onClick={onSelect}>
       <span className="menu-item-title">{label}</span>
       {checked && (
         <span className="menu-check">
@@ -250,10 +252,28 @@ export function MenuCheckboxItem({ label, checked, onSelect }: { label: string; 
   )
 }
 
-export function MenuRadioItem({ label, checked, onSelect }: { label: string; checked: boolean; onSelect: () => void }) {
+export function MenuSwitchItem({ label, hint, checked, disabled, onSelect, onMouseEnter }: {
+  label: string
+  hint?: string
+  checked: boolean
+  disabled?: boolean
+  onSelect: () => void
+  onMouseEnter?: () => void
+}) {
+  return (
+    <button type="button" role="menuitemcheckbox" aria-checked={checked} className="menu-item menu-switch-item" disabled={disabled} onMouseEnter={onMouseEnter} onClick={onSelect}>
+      <span className="menu-item-title">{label}</span>
+      {hint && <span className="menu-item-path">{hint}</span>}
+      <span className="menu-switch" aria-hidden="true" />
+    </button>
+  )
+}
+
+export function MenuRadioItem({ label, hint, checked, onSelect }: { label: string; hint?: string; checked: boolean; onSelect: () => void }) {
   return (
     <button type="button" role="menuitemradio" aria-checked={checked} className="menu-item" onClick={onSelect}>
       <span className="menu-item-title">{label}</span>
+      {hint && <span className="menu-item-path">{hint}</span>}
       {checked && (
         <span className="menu-check">
           <CheckIcon />

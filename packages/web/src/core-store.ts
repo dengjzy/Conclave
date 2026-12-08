@@ -564,6 +564,16 @@ export function toggleLiveGrid(): void {
   setLiveGridOpen(!useCore.getState().liveGridOpen)
 }
 
+export function markAllConversationsRead(ids?: readonly string[]): void {
+  useCore.setState(s => {
+    if (!ids) return Object.keys(s.unseen).length > 0 ? { unseen: {} } : s
+    if (!ids.some(id => Object.hasOwn(s.unseen, id))) return s
+    const unseen = { ...s.unseen }
+    for (const id of ids) delete unseen[id]
+    return { unseen }
+  })
+}
+
 export function selectConversation(id: string | null, preserveSplit = false): void {
   const s = useCore.getState()
   const conversation = id ? s.conversations[id] : null

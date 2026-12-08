@@ -1,26 +1,23 @@
-.line-list-controls {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3) var(--space-2);
-}
-
-.line-filter-chips {
+.line-active-filter {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  align-self: flex-start;
   gap: var(--space-1);
-}
-
-.line-filter-chip.button {
-  min-height: 28px;
-  padding: 0 var(--space-1);
-  gap: var(--space-1);
+  max-width: calc(100% - 2 * var(--space-3));
+  min-height: 24px;
+  margin: 0 var(--space-3) var(--space-2);
+  padding: 0 2px 0 var(--space-2);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text);
   font-size: 12px;
-  white-space: nowrap;
 }
 
-.line-filter-chip span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.line-filter-chip[aria-pressed='true'] { background: var(--accent-bg); color: var(--accent); }
+.line-active-filter > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line-active-filter .count { font-variant-numeric: tabular-nums; }
+.line-active-filter .icon-button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border-radius: var(--radius-full); }
+.line-active-filter .icon-button svg { width: 12px; height: 12px; }
 .line-row-tag { margin-inline-end: var(--space-1); font-family: var(--font); }
 
 .line-header-action.button { height: 28px; min-height: 28px; padding: 0 var(--space-2); font-size: 12px; white-space: nowrap; }
@@ -187,7 +184,8 @@
 .line-tab-select[aria-current] { color: var(--text); font-weight: 600; }
 .line-tab-bar .agent-mark, .line-child-bar .agent-mark { flex: none; width: 14px; height: 14px; }
 .line-tab-close.icon-button { flex: none; width: 24px; height: 24px; padding: 0; margin-inline-end: var(--space-1); }
-.line-tab-close svg { width: 14px; height: 14px; }
+.line-tab-new.icon-button { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: var(--radius-sm); }
+.line-tab-close svg, .line-tab-new svg { width: 14px; height: 14px; }
 .line-tab-select:focus-visible, .line-tab-bar .icon-button:focus-visible, .line-row-actions .icon-button:focus-visible { outline: 2px solid var(--focus); }
 
 .line-child-bar {
