@@ -112,6 +112,12 @@ core 启动后会在自己的 PATH 里找 `git`、`claude`、`codex` 和 Cursor 
 
 跨平台发现由 `environment-check.ts` 统一实现：Windows 按可识别后缀查找 PATH 并检查文件存在，Unix 检查可执行权限。应用候选目录包括 macOS 的 `/Applications`、`~/Applications`，Windows 的用户 Programs 与 Program Files，以及 Linux 的 `/usr/share`、`/opt` 和常见 bin/share 目录。发现位置不等于已支持聊天或已登录；CLI 版本探测通过 `launchFile`，限时执行，并在 Windows 隐藏探测窗口。
 
+### Agent 上游协议兼容性
+
+驱动按已知事件处理对话，容忍额外字段和未知事件。即使聊天状态没有消费一个事件，Wire Log 仍可记录它。Core、命令行和 Web 共用协议包的脱敏函数。`system.hello` 的 `agent-compatibility` 能力对应 `system.environment` 中可选的 `compatibility` 字段。版本漂移信息仅供诊断，驱动现有的就绪和登录检查仍决定能否启动。
+
+`pnpm agent:compat` 使用同一批 adapter 检查 PATH 和登录状态，按 [兼容矩阵](agent-compat-matrix.json) 报告已安装版本。`--strict` 会对低于最低版本或高于已验证版本的 CLI 返回非零状态。`--live` 在临时 Git 仓库中通过隔离的 Core 和 daemon 查询模型目录、发送一条消息，再用实际驱动回放，生成 Markdown、JSON 和脱敏的 JSONL 记录。验证新版本后用 `--update-matrix <id>` 同步文档和协议基线。
+
 ### Windows 上启动 Agent
 
 Agent 的命令从不经过 shell，Windows 上也一样，而 npm、pnpm 装的 `claude`、`codex`、`npx` 在 Windows 上是 `.cmd` 垫片，`child_process` 只能经 cmd.exe 运行它，cmd 又会把参数重新切一遍。所以 daemon 和 core 启动命令前都走 `protocol/node` 的 `planLaunch`：按 PATHEXT 找到文件（不先试无扩展名的那个，那是 npm 给 sh 写的脚本）；是认得的 npm / pnpm 垫片，就读出它要运行的东西，直接起 `node.exe <脚本>` 或它包着的 `.exe`，pnpm 加的 `NODE_PATH` 照样加上；旁边有同名 `.ps1` 的（Cursor 的安装方式）用 `powershell -File` 运行；都不是就报 `command-needs-shell`，不退回 cmd。识别规则参照 Orca 的同名实现，认不全就拒绝，宁可不启动也不运行错的程序。

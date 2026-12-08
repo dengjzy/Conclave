@@ -182,6 +182,14 @@ const SkillEntry = z.looseObject({
 })
 // The requests that start a turn: a message, and the commands Conclave offers.
 const TURN_METHODS: ReadonlySet<string> = new Set(['turn/start', 'thread/compact/start', 'review/start'])
+const Notification = z.enum([
+  'account/rateLimits/updated', 'account/updated', 'error', 'hook/completed', 'hook/started',
+  'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'item/commandExecution/terminalInteraction',
+  'item/completed', 'item/started', 'mcpServer/startupStatus/updated', 'remoteControl/status/changed',
+  'serverRequest/resolved', 'skills/changed', 'thread/goal/cleared', 'thread/settings/updated', 'thread/started',
+  'thread/status/changed', 'thread/tokenUsage/updated', 'turn/completed', 'turn/moderationMetadata',
+  'turn/plan/updated', 'turn/started'
+])
 // The text of a turn/start or turn/steer's input, its text parts joined.
 function inputText(params: unknown): string {
   const input = z.looseObject({ input: z.array(z.looseObject({ type: z.string(), text: z.string().optional() })).catch([]) }).safeParse(params)
@@ -547,17 +555,18 @@ export class CodexAppServer implements ChatDriver {
     }
   }
 
-  apply(record: ChatRecord): void {
+  apply(record: ChatRecord): false | void {
     if (record.dir === 'out' && record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
     switch (record.dir) {
       case 'in': {
         const frame = Frame.safeParse(record.frame)
-        if (frame.success) this.receive(frame.data, record.at)
+        if (!frame.success || this.receive(frame.data, record.at) === false) return false
         break
       }
       case 'out': {
-        const frame = Frame.safeParse(record.frame)
-        if (frame.success) this.sent(frame.data, record.at, record.ref, record.images ?? [])
+        const frame = Frame.safeParse(record.frame).data
+        if (!frame || (!frame.method && (frame.id === undefined || (!('result' in frame) && !frame.error)))) return false
+        this.sent(frame, record.at, record.ref, record.images ?? [])
         break
       }
       case 'note':
@@ -1021,10 +1030,11 @@ export class CodexAppServer implements ChatDriver {
     return { decision: listed ?? (answer.decision === 'allow' ? 'accept' : 'acceptForSession') }
   }
 
-  private receive(frame: Frame, at: number): void {
+  private receive(frame: Frame, at: number): false | void {
     if (frame.method !== undefined && frame.id !== undefined) return this.serverRequest(frame.method, frame.id, frame.params, at)
     if (frame.method !== undefined) return this.notification(frame.method, frame.params, at)
-    if (frame.id !== undefined) this.response(frame, at)
+    if (frame.id === undefined || (!('result' in frame) && !frame.error)) return false
+    this.response(frame, at)
   }
 
   private response(frame: Frame, at: number): void {
@@ -1104,7 +1114,8 @@ export class CodexAppServer implements ChatDriver {
     this.agentState(threadId, TURN_AGENT_STATUS[status ?? ''] ?? 'completed', status === 'failed' ? (error?.message ?? reply) : reply, at)
   }
 
-  private notification(method: string, params: unknown, at: number): void {
+  private notification(method: string, params: unknown, at: number): false | void {
+    if (!Notification.safeParse(method).success) return false
     const child = this.childThread(method, params)
     if (child) return this.childNotification(child, method, params, at)
     if (this.turn?.ref.startsWith('peer:') && (method.startsWith('turn/') || method.startsWith('item/'))) {
@@ -1117,22 +1128,25 @@ export class CodexAppServer implements ChatDriver {
         return
       case 'thread/started': {
         const thread = ThreadEvent.safeParse(params)
-        if (thread.success && !this.threadId) this.threadId = thread.data.thread.id
+        if (!thread.success) return false
+        if (!this.threadId) this.threadId = thread.data.thread.id
         return
       }
       case 'mcpServer/startupStatus/updated': {
         const startup = McpStartup.safeParse(params)
-        if (startup.success && this.unreachableUserMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
+        if (!startup.success) return false
+        if (this.unreachableUserMcp(startup.data)) this.items.mcpUnreachable(startup.data.name, at)
         return
       }
       case 'turn/started': {
         const turn = TurnEvent.safeParse(params)
-        if (turn.success && this.turn && !this.turn.turnId) this.turn.turnId = turn.data.turn.id
+        if (!turn.success) return false
+        if (this.turn && !this.turn.turnId) this.turn.turnId = turn.data.turn.id
         return
       }
       case 'turn/completed': {
         const turn = TurnEvent.safeParse(params)
-        if (!turn.success) return
+        if (!turn.success) return false
         const { status, error, durationMs } = turn.data.turn
         const state: ChatTurnState = status === 'interrupted' ? 'interrupted' : status === 'failed' ? 'failed' : 'completed'
         const message = state === 'failed' ? (error?.message ?? null) : null
@@ -1143,12 +1157,11 @@ export class CodexAppServer implements ChatDriver {
       case 'item/started':
       case 'item/completed': {
         const event = ItemEvent.safeParse(params)
-        if (event.success) this.item(event.data.item, method === 'item/completed', at)
-        return
+        return event.success ? this.item(event.data.item, method === 'item/completed', at) : false
       }
       case 'item/agentMessage/delta': {
         const delta = Delta.safeParse(params)
-        if (!delta.success) return
+        if (!delta.success) return false
         // Made on the first delta rather than at item/started, which a replayed log also has: an
         // interrupted message then leaves no empty item behind.
         const id = `m:${delta.data.itemId}`
@@ -1158,7 +1171,7 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'thread/settings/updated': {
         const update = SettingsUpdated.safeParse(params)
-        if (!update.success) return
+        if (!update.success) return false
         const { approvalPolicy, sandboxPolicy, model, effort, collaborationMode } = update.data.threadSettings
         if (approvalPolicy !== undefined) this.approvalPolicy = approvalPolicy
         this.sandbox = sandboxName(sandboxPolicy?.type) ?? this.sandbox
@@ -1169,7 +1182,7 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'account/rateLimits/updated': {
         const update = RateLimits.safeParse(params)
-        if (!update.success) return
+        if (!update.success) return false
         const { limitId, primary, secondary, planType } = update.data.rateLimits
         if (limitId && limitId !== PLAN_LIMIT_ID) return
         const windows = [
@@ -1181,7 +1194,7 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'thread/tokenUsage/updated': {
         const usage = TokenUsage.safeParse(params)
-        if (!usage.success) return
+        if (!usage.success) return false
         const { last, total, modelContextWindow } = usage.data.tokenUsage
         const previous = this.threadUsage
         if (total) this.threadUsage = total
@@ -1226,19 +1239,20 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'turn/plan/updated': {
         const plan = PlanUpdated.safeParse(params)
-        if (!plan.success) return
+        if (!plan.success) return false
         const todos = plan.data.plan.map((step) => ({ content: step.step, status: TODO_STATUS[step.status] ?? 'pending', activeForm: null }))
         this.state.setTodos(todos, this.turn?.ref ?? null, at)
         return
       }
       case 'serverRequest/resolved': {
         const resolved = Resolved.safeParse(params)
-        if (resolved.success) this.resolve(String(resolved.data.requestId), 'cancelled', null, at)
+        if (!resolved.success) return false
+        this.resolve(String(resolved.data.requestId), 'cancelled', null, at)
         return
       }
       case 'error': {
         const event = ErrorEvent.safeParse(params)
-        if (!event.success) return
+        if (!event.success) return false
         const message = event.data.error.message ?? 'Codex reported an error'
         // The turn's own end shows a usage limit, once, with what is done about it.
         if (isUsageLimit(event.data.error.codexErrorInfo) && !event.data.willRetry) {
@@ -1250,7 +1264,7 @@ export class CodexAppServer implements ChatDriver {
     }
   }
 
-  private item(item: Item, completed: boolean, at: number): void {
+  private item(item: Item, completed: boolean, at: number): false | void {
     const toolId = `t:${item.id}`
     switch (item.type) {
       case 'agentMessage': {
@@ -1387,6 +1401,11 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'contextCompaction':
         if (completed) this.items.notice('info', CONTEXT_COMPACTED, at)
+        return
+      case 'userMessage':
+        return
+      default:
+        return false
     }
   }
 
@@ -1421,7 +1440,7 @@ export class CodexAppServer implements ChatDriver {
     this.items.put({ ...tool, status: this.settled(next), output: message ?? tool.output }, at)
   }
 
-  private serverRequest(method: string, rawId: string | number, params: unknown, at: number): void {
+  private serverRequest(method: string, rawId: string | number, params: unknown, at: number): false | void {
     const requestId = String(rawId)
     if (method === 'item/commandExecution/requestApproval') {
       const request = CommandApproval.parse(params)
@@ -1456,10 +1475,13 @@ export class CodexAppServer implements ChatDriver {
       }))
       this.items.put({ id: itemId, kind: 'question', requestId, questions, answers: null, resolution: null }, at)
       this.pending.set(requestId, { kind: 'question', itemId, rawId, denial: 'cancel' })
-    } else if (method === 'mcpServer/elicitation/request' && McpToolApproval.safeParse(params).success) {
-      this.mcpToolApproval(requestId, rawId, McpToolApproval.parse(params), method, params, at)
+    } else if (method === 'mcpServer/elicitation/request') {
+      const request = McpToolApproval.safeParse(params)
+      if (request.success) this.mcpToolApproval(requestId, rawId, request.data, method, params, at)
+      else this.unanswered.set(requestId, rawId)
     } else {
       this.unanswered.set(requestId, rawId)
+      return false
     }
   }
 
@@ -1574,7 +1596,10 @@ export class CodexAppServer implements ChatDriver {
     const decision = Decision.safeParse(frame.result)
     if (!pending || !decision.success) return
     if (pending.kind === 'question') {
-      const answers = Object.fromEntries(Object.entries(decision.data.answers ?? {}).map(([question, value]) => [question, Answers.parse(value).answers]))
+      const answers = Object.fromEntries(Object.entries(decision.data.answers ?? {}).flatMap(([question, value]) => {
+        const parsed = Answers.safeParse(value)
+        return parsed.success ? [[question, parsed.data.answers] as const] : []
+      }))
       this.resolve(requestId, Object.keys(answers).length ? 'answered' : 'cancelled', answers, at)
     } else {
       const choice = codexChoiceOf(pending.choices ?? [], decision.data.decision)

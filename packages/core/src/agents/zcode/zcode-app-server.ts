@@ -14,7 +14,7 @@ import { referencePathIn } from '../../reference-paths'
 import { Rejection } from '../../rejection'
 import { describeClaudeTool, inputDiffs, inputText } from '../claude/claude-stream'
 import { conclaveMode, isZCodeMode, ZCODE_MODES, type ZCodePermissionMode } from './zcode-modes'
-import { CommandAck, DeltaOp, Frame, PermissionRequest, Row, SessionRead, RowChange, RowDelta, SessionState, Snapshot, StateUpdated, StorageState, SubagentRow, TextRow, ToolRow, TopicFrame, TurnHeaderRow, UserInputRequest, UserInputRow, WireFrame, type SessionConfig, type SessionSettings } from './zcode-schema'
+import { CommandAck, DeltaOp, Frame, MarkerRow, PermissionRequest, Row, SessionRead, RowChange, RowDelta, SessionState, Snapshot, StateUpdated, StorageState, SubagentRow, TextRow, ToolRow, TopicFrame, TurnHeaderRow, UserInputRequest, UserInputRow, WireFrame, type SessionConfig, type SessionSettings } from './zcode-schema'
 import { WireAssembler } from './zcode-wire'
 
 // Conclave's id among ZCode's clients, and the connection its subscriptions belong to.
@@ -127,10 +127,11 @@ export class ZCodeAppServer implements ChatDriver {
     this.readOnlyChosen = Boolean(options.readOnly) || options.preferred?.permissionMode === 'readOnly'
   }
 
-  apply(entry: ChatRecord): void {
+  apply(entry: ChatRecord): false | void {
+    let recognized: false | void = undefined
     switch (entry.dir) {
-      case 'in': this.receive(entry.frame, entry.at); break
-      case 'out': this.sentFrame(entry.frame, entry.at, entry.ref, entry.images ?? []); break
+      case 'in': recognized = this.receive(entry.frame, entry.at); break
+      case 'out': recognized = this.sentFrame(entry.frame, entry.at, entry.ref, entry.images ?? []); break
       case 'option':
         if (entry.option === 'permissionMode') this.readOnlyChosen = entry.value === 'readOnly' || Boolean(this.options.readOnly)
         break
@@ -151,6 +152,7 @@ export class ZCodeAppServer implements ChatDriver {
     this.publishOptions()
     this.state.set({ queued: this.queue.first, queue: this.queue.view, steerable: this.canSteer() })
     this.state.publish(entry.at)
+    return recognized
   }
 
   due(): unknown[] {
@@ -444,9 +446,9 @@ export class ZCodeAppServer implements ChatDriver {
     if (!intended || intended.id !== current) this.startError = `ZCode 没有用上服务商的模型 ${intended?.id ?? ''}（现在是 ${current ?? '无'}），请检查服务商的地址和 Key`
   }
 
-  private sentFrame(raw: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
+  private sentFrame(raw: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): false | void {
     const frame = Frame.safeParse(raw).data
-    if (!frame || frame.id === undefined) return
+    if (!frame || frame.id === undefined) return false
     const id = String(frame.id)
     // An answer to one of ZCode's requests.
     if (frame.method === undefined) {
@@ -525,22 +527,24 @@ export class ZCodeAppServer implements ChatDriver {
     this.items.put({ ...item, resolution: decision === 'allow' ? 'allowed' : decision === 'allowForSession' ? 'allowedForSession' : this.stopping ? 'cancelled' : 'denied', chosen: option?.optionId ?? null }, at)
   }
 
-  private receive(raw: unknown, at: number): void {
+  private receive(raw: unknown, at: number): false | void {
     const parsed = Frame.safeParse(raw)
-    if (!parsed.success) return
+    if (!parsed.success) return false
     const frame = parsed.data
     if (frame.method === undefined) {
-      if (frame.id !== undefined) this.response(String(frame.id), frame, at)
-      return
+      if (frame.id === undefined || (!('result' in frame) && !frame.error)) return false
+      return this.response(String(frame.id), frame, at)
     }
-    if (frame.id !== undefined) { this.request(frame.id, frame.method, frame.params, at); return }
+    if (frame.id !== undefined) return this.request(frame.id, frame.method, frame.params, at)
     switch (frame.method) {
       case 'v4/conversation/frame': return this.topicWire(frame.params, at)
       case 'startup/storageState': {
         const state = StorageState.safeParse(frame.params).data
-        if (state && /fail|error/i.test(state.phase)) this.startError = 'ZCode 没能打开它的会话数据库'
+        if (!state) return false
+        if (/fail|error/i.test(state.phase)) this.startError = 'ZCode 没能打开它的会话数据库'
         return
       }
+      default: return false
     }
   }
 
@@ -600,7 +604,7 @@ export class ZCodeAppServer implements ChatDriver {
     if (this.turn && this.turn.rowId === null) this.finish('failed', `ZCode 没有接受这条消息：${reason}`, at)
   }
 
-  private request(rawId: string | number, method: string, params: unknown, at: number): void {
+  private request(rawId: string | number, method: string, params: unknown, at: number): false | void {
     const id = String(rawId)
     switch (method) {
       case 'interaction/requestPermission': return this.permission(rawId, params, at)
@@ -611,6 +615,7 @@ export class ZCodeAppServer implements ChatDriver {
       default:
         // Its desktop's own services (account headers, the browser it drives): not Conclave's to give.
         this.owed.set(id, { id: rawId, error: { code: -32601, message: `Conclave does not handle ${method}` } })
+        if (method !== 'interaction/requestOfficialMcpAuthHeaders') return false
     }
   }
 
@@ -686,52 +691,66 @@ export class ZCodeAppServer implements ChatDriver {
     this.pending.set(request.requestId, { kind: 'question', rawId, itemId })
   }
 
-  private topicWire(params: unknown, at: number): void {
+  private topicWire(params: unknown, at: number): false | void {
     const wire = WireFrame.safeParse(params).data
-    if (!wire || wire.topic !== `conversation/${this.sessionId}`) return
+    if (!wire) return false
+    const current = wire.topic === `conversation/${this.sessionId}`
+    if (!current && wire.kind === 'fragment') return
     const whole = this.assembler.take(wire)
-    if (whole === null) return
+    if (whole === null) return wire.kind === 'complete' ? false : undefined
     if (wire.kind === 'fragment') this.assembled.set(wire.logicalFrameId, whole)
     const topic = TopicFrame.safeParse(whole).data
-    if (!topic) return
-    if (topic.payload.kind === 'snapshot') { this.snapshot(topic.payload.snapshot, at); return }
-    for (const delta of topic.payload.deltas) this.delta(delta, at)
+    if (!topic) return false
+    if (!current) return
+    if (topic.payload.kind === 'snapshot') return this.snapshot(topic.payload.snapshot, at)
+    let unknownDelta = false
+    for (const delta of topic.payload.deltas) {
+      if (this.delta(delta, at) === false) unknownDelta = true
+    }
+    if (unknownDelta) return false
   }
 
-  private snapshot(raw: unknown, at: number): void {
+  private snapshot(raw: unknown, at: number): false | void {
     const snapshot = Snapshot.safeParse(raw).data
-    if (!snapshot) return
-    const rows = (snapshot.rows?.window ?? []).flatMap((row) => { const parsed = Row.safeParse(row); return parsed.success ? [parsed.data] : [] })
+    if (!snapshot) return false
+    const window = snapshot.rows?.window ?? []
+    const rows = window.flatMap((row) => { const parsed = Row.safeParse(row); return parsed.success ? [parsed.data] : [] })
     // The first look at a resumed session: what it already holds was shown by the stages before.
     if (!this.snapshotRead && this.options.resume) this.baseline = Math.max(0, ...rows.map((row) => row.rowId))
     this.snapshotRead = true
     this.session = { ...snapshot }
     this.stateChanged(at)
-    for (const row of rows) this.row(row, at)
+    let unknownRow = rows.length < window.length
+    for (const row of rows) {
+      if (this.row(row, at) === false) unknownRow = true
+    }
+    if (unknownRow) return false
   }
 
-  private delta(raw: unknown, at: number): void {
+  private delta(raw: unknown, at: number): false | void {
     switch (DeltaOp.safeParse(raw).data?.op) {
       case 'row.appended':
       case 'row.upserted': {
         const row = Row.safeParse(RowChange.safeParse(raw).data?.row)
-        if (row.success) this.row(row.data, at)
-        return
+        return row.success ? this.row(row.data, at) : false
       }
       case 'row.delta': {
         const delta = RowDelta.safeParse(raw).data
         const text = TextRow.safeParse(delta ? this.rows.get(delta.rowId) : undefined).data
-        if (!delta || !text || delta.rowId <= this.baseline) return
+        if (!delta) return false
+        if (!text || delta.rowId <= this.baseline) return
         this.rows.set(delta.rowId, { ...text, text: text.text + delta.append })
         this.items.append(`${text.kind === 'assistantText' ? 'assistant' : 'reasoning'}:${delta.rowId}`, delta.append)
         return
       }
       case 'state.updated': {
         const patch = StateUpdated.safeParse(raw).data?.patch
-        if (!patch) return
+        if (!patch) return false
         this.session = { ...this.session, ...patch }
         this.stateChanged(at)
+        return
       }
+      default: return false
     }
   }
 
@@ -741,7 +760,8 @@ export class ZCodeAppServer implements ChatDriver {
     const window = this.session.usage?.contextWindow
     if (window) this.state.setContext({ used: window.usedTokens, window: window.maxTokens })
     const phase = this.session.control?.phase
-    if (this.turn && this.turn.rowId === null && phase && /^completed|^error$/.test(phase) && this.turnStarted) this.finish(phaseState(phase), this.lastError(), at)
+    const finished = phase === 'error' ? 'failed' : phase ? headerState(phase) : null
+    if (this.turn && this.turn.rowId === null && finished && this.turnStarted) this.finish(finished, this.lastError(), at)
     if (phase === 'running' || phase === 'prewarming') this.turnStarted = true
   }
 
@@ -749,7 +769,7 @@ export class ZCodeAppServer implements ChatDriver {
     return this.session.control?.lastError?.message ?? null
   }
 
-  private row(row: Row, at: number): void {
+  private row(row: Row, at: number): false | void {
     if (row.rowId <= this.baseline) return
     this.rows.set(row.rowId, row)
     const header = TurnHeaderRow.safeParse(row)
@@ -772,11 +792,12 @@ export class ZCodeAppServer implements ChatDriver {
       this.items.put({ id: `tool:sub:${row.rowId}`, kind: 'tool', name: 'Agent', title: subagent.data.subagentType, input: null, status, output: subagent.data.summaryText ? clip(subagent.data.summaryText) : null, diffs: [] }, at)
       return
     }
-    const marker = z.looseObject({ kind: z.literal('timelineMarker'), marker: z.looseObject({ type: z.string() }).optional(), type: z.string().optional() }).safeParse(row).data
-    if (marker && (marker.marker?.type ?? marker.type) === 'compact') this.items.notice('info', CONTEXT_COMPACTED, at, { id: `compact:${row.rowId}` })
+    const marker = MarkerRow.safeParse(row).data
+    if (!marker) return false
+    if ((marker.marker?.type ?? marker.type) === 'compact') this.items.notice('info', CONTEXT_COMPACTED, at, { id: `compact:${row.rowId}` })
   }
 
-  private header(row: z.infer<typeof TurnHeaderRow>, at: number): void {
+  private header(row: z.infer<typeof TurnHeaderRow>, at: number): false | void {
     const message = row.sourceCommandId ? this.sent.get(row.sourceCommandId) : undefined
     if (row.state === 'running') {
       this.turnStarted = true
@@ -795,8 +816,10 @@ export class ZCodeAppServer implements ChatDriver {
       return
     }
     // A row of an earlier turn comes again with others; only this turn's own ends it.
+    const state = headerState(row.state)
+    if (!state) return false
     if (this.turn && (this.turn.rowId === row.rowId || (this.turn.rowId === null && message?.ref === this.turn.ref))) {
-      this.finish(headerState(row.state), row.state === 'failed' ? this.lastError() ?? 'ZCode 回合失败' : null, at, row)
+      this.finish(state, row.state === 'failed' ? this.lastError() ?? 'ZCode 回合失败' : null, at, row)
     }
   }
 
@@ -956,16 +979,10 @@ function decisionOf(kind: string): ChatDecision {
   return kind === 'allow_always' || kind === 'allowAlways' ? 'allowForSession' : 'allow'
 }
 
-function headerState(state: string): ChatTurnState {
+function headerState(state: string): ChatTurnState | null {
   if (state === 'completedSuccess') return 'completed'
   if (state === 'completedInterrupted') return 'interrupted'
-  return 'failed'
-}
-
-function phaseState(phase: string): ChatTurnState {
-  if (phase === 'completedSuccess') return 'completed'
-  if (phase === 'completedInterrupted') return 'interrupted'
-  return 'failed'
+  return ['failed', 'completedError', 'completedFailed', 'completedFailure'].includes(state) ? 'failed' : null
 }
 
 function safeJson(text: string): unknown {

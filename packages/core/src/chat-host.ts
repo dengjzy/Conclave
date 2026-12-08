@@ -552,10 +552,10 @@ export class ChatHost {
       const at = this.now()
       const before = live.driver.activity()
       const previousRef = live.driver.activeTurnRef?.()
-      live.driver.apply({ dir: 'in', at, frame })
+      const recognized = live.driver.apply({ dir: 'in', at, frame }) !== false
       const nextRef = live.driver.activeTurnRef?.()
       if (live.attached && nextRef && nextRef !== previousRef) this.sink.prompt?.(live, nextRef)
-      this.watchFrame(live, frame, at)
+      if (recognized) this.watchFrame(live, frame, at)
       if (before !== 'idle' && live.driver.activity() === 'idle') this.watchEnded(live, at)
       const kept = live.driver.logged(frame, true)
       if (kept !== null) records.push({ dir: 'in', at, frame: kept, end: line.end })

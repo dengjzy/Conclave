@@ -43,6 +43,22 @@ describe('ACP without a dialect of its own', () => {
     expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'plan'] })
   })
 
+  it('keeps known config and permission choices when new variants are mixed in', () => {
+    const driver = opened()
+    driver.apply({ dir: 'out', at: 3, frame: driver.send('hello').logged })
+    receive(driver, { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'config_option_update', configOptions: [
+      { id: 'unknown', type: 'flag', name: 'Future flag', currentValue: true },
+      { id: 'model', category: 'model', name: 'Models', currentValue: 'next-model', options: [{ type: 'future' }, { value: 'next-model', name: 'Next model' }] }
+    ] } } })
+    expect(items(driver, 'state').at(-1)).toMatchObject({ model: 'next-model', models: [{ id: 'next-model' }] })
+    receive(driver, { id: 7, method: 'session/request_permission', params: { sessionId: 'session', toolCall: { kind: 'new-tool-kind' }, options: [
+      { optionId: 'future', name: 'Future choice', kind: 'allow_in_future_scope' },
+      { optionId: 'yes', name: 'Allow', kind: 'allow_once' }
+    ] } })
+    expect(items(driver, 'approval')).toMatchObject([{ tool: 'new-tool-kind', choices: [{ id: 'yes', decision: 'allow' }] }])
+    expect(driver.activity()).toBe('awaiting')
+  })
+
   it('ignores a previous peer prompt reply while the next peer prompt awaits its own id', () => {
     const driver = opened()
     const send = (ref: string) => {

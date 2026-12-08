@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "agents": {
+    "claude": { "protocolFamily": "stream-json", "verifiedVersion": "2.1.288", "notes": "Claude Code stream-json wire recordings" },
+    "codex": { "protocolFamily": "app-server", "verifiedVersion": "0.174.0", "notes": "codex app-server" },
+    "cursor": { "protocolFamily": "acp", "verifiedVersion": "2026.10.01", "minVersion": "2026.10.01", "notes": "cursor-agent acp, date-based CLI releases" },
+    "opencode": { "protocolFamily": "acp", "verifiedVersion": "2.0.29", "minVersion": "2.0.0", "notes": "OpenCode 2 ACP" },
+    "pi": { "protocolFamily": "rpc", "verifiedVersion": "1.8.0", "minVersion": "0.99.0", "notes": "pi --mode rpc" },
+    "dsh": { "protocolFamily": "acp", "verifiedVersion": "0.2.1-rc.2", "minVersion": "0.2.1-rc.2", "notes": "DeepSeek Harness ACP runtime baseline" },
+    "antigravity": { "protocolFamily": "acp", "verifiedVersion": "1.5.25", "minVersion": "1.5.0", "notes": "agy acp" },
+    "zcode": { "protocolFamily": "app-server", "verifiedVersion": "3.16.2-38", "notes": "zcode-app-cli wire recordings, runtime 0.17.0" },
+    "kimi": { "protocolFamily": "acp", "verifiedVersion": "2.3.2", "minVersion": "2.3.2", "notes": "Node.js Kimi Code CLI ACP baseline" },
+    "gemini": { "protocolFamily": "acp", "verifiedVersion": "0.66.0", "minVersion": "0.66.0", "notes": "Gemini CLI native ACP baseline" },
+    "grok": { "protocolFamily": "acp", "verifiedVersion": "1.0.70", "minVersion": "1.0.70", "notes": "Grok CLI ACP baseline" },
+    "omp": { "protocolFamily": "acp", "verifiedVersion": "18.18.8", "minVersion": "18.18.8", "notes": "Oh My Pi ACP baseline" },
+    "freehand": { "protocolFamily": "stdio-json", "verifiedVersion": "0.1.3", "minVersion": "0.1.3", "notes": "freehand -p - --json" }
+  }
+}

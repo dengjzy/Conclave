@@ -1,5 +1,6 @@
 export * from './assembly'
 export * from './agent'
+export * from './agent-compat'
 export * from './project-check'
 export * from './handoff'
 export * from './worktree'

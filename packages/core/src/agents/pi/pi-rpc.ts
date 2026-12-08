@@ -186,10 +186,14 @@ export class PiRpc implements ChatDriver {
     this.mode = piStartMode(options)
   }
 
-  apply(record: ChatRecord): void {
+  apply(record: ChatRecord): false | void {
     if (record.dir === 'out' && record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
-    if (record.dir === 'in') this.receive(record.frame, record.at)
-    else if (record.dir === 'out') this.sent(record.frame, record.at, record.ref, record.images ?? [])
+    if (record.dir === 'in') {
+      if (this.receive(record.frame, record.at) === false) return false
+    }
+    else if (record.dir === 'out') {
+      if (this.sent(record.frame, record.at, record.ref, record.images ?? []) === false) return false
+    }
     else if (record.dir === 'queue') this.queue.apply(record)
     else if (record.dir === 'note') this.items.notice(record.level, record.text, record.at, {
       ...(record.id !== undefined ? { id: record.id } : {}),
@@ -366,9 +370,9 @@ export class PiRpc implements ChatDriver {
     }
   }
 
-  private sent(raw: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
+  private sent(raw: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): false | void {
     const parsed = Command.safeParse(raw)
-    if (!parsed.success) return
+    if (!parsed.success) return false
     const frame = parsed.data
     if (frame.type === 'extension_ui_response' && frame.id) { this.owed.delete(frame.id); return }
     if (!frame.id) return
@@ -410,15 +414,16 @@ export class PiRpc implements ChatDriver {
     if (item?.kind === 'approval') this.items.put({ ...item, resolution, ...(mode ? { mode } : {}) }, at)
   }
 
-  private receive(raw: unknown, at: number): void {
+  private receive(raw: unknown, at: number): false | void {
     const response = Response.safeParse(raw)
     if (response.success) { this.answered(response.data, at); return }
     const event = Event.safeParse(raw).data
-    if (!event) return
+    if (!event) return false
     switch (event.type) {
       case 'message_start': {
         const message = MessageEvent.safeParse(raw).data?.message
-        if (message?.role === 'assistant' && this.turn) this.turn.messages++
+        if (!message) return false
+        if (message.role === 'assistant' && this.turn) this.turn.messages++
         return
       }
       case 'message_update': return this.streamed(raw, at)
@@ -447,7 +452,8 @@ export class PiRpc implements ChatDriver {
       }
       case 'thinking_level_changed': {
         const level = z.looseObject({ level: z.string() }).safeParse(raw).data?.level
-        if (level) this.effort = level
+        if (!level) return false
+        this.effort = level
         return
       }
       case 'agent_settled': {
@@ -460,9 +466,10 @@ export class PiRpc implements ChatDriver {
       }
       case 'extension_ui_request': {
         const request = UiRequest.safeParse(raw).data
-        if (!request) return
+        if (!request) return false
         if (DIALOGS.has(request.method)) this.owed.set(request.id, { type: 'extension_ui_response', id: request.id, cancelled: true })
         else if (request.method === 'notify' && request.message) this.items.notice(request.notifyType === 'error' ? 'error' : request.notifyType === 'warning' ? 'warning' : 'info', request.message, at)
+        else if (!['notify', 'setStatus', 'setTitle', 'setWidget', 'setEditorText'].includes(request.method)) return false
         return
       }
       case 'extension_error': {
@@ -470,6 +477,15 @@ export class PiRpc implements ChatDriver {
         if (error) this.items.notice('warning', `Pi 扩展出错：${error}`, at)
         return
       }
+      case 'queue_update':
+      case 'agent_start':
+      case 'turn_start':
+      case 'turn_end':
+      case 'agent_end':
+      case 'session_info_changed':
+        return
+      default:
+        return false
     }
   }
 
@@ -634,11 +650,13 @@ export class PiRpc implements ChatDriver {
     })
   }
 
-  private streamed(raw: unknown, at: number): void {
+  private streamed(raw: unknown, at: number): false | void {
     const turn = this.turn
     const update = MessageUpdate.safeParse(raw).data
-    if (!turn || !update) return
+    if (!update) return false
     const event = update.assistantMessageEvent
+    if (!['start', 'done', 'error', 'text_start', 'text_delta', 'text_end', 'thinking_start', 'thinking_delta', 'thinking_end', 'toolcall_start', 'toolcall_delta', 'toolcall_end'].includes(event.type)) return false
+    if (!turn) return
     if (event.type === 'text_delta' || event.type === 'thinking_delta') {
       const kind = event.type === 'text_delta' ? 'assistant' : 'reasoning'
       const id = `${kind}:${turn.ref}:${turn.messages}:${event.contentIndex ?? 0}`
@@ -651,10 +669,10 @@ export class PiRpc implements ChatDriver {
     }
   }
 
-  private messageEnd(raw: unknown, at: number): void {
+  private messageEnd(raw: unknown, at: number): false | void {
     const message = MessageEvent.safeParse(raw).data?.message
     const turn = this.turn
-    if (!message) return
+    if (!message) return false
     // Pi keeps the session once a message is in it.
     if (message.role === 'user') { this.persisted = true; return }
     if (message.role !== 'assistant' || !turn) return
@@ -680,9 +698,10 @@ export class PiRpc implements ChatDriver {
     }
   }
 
-  private tool(type: string, raw: unknown, at: number): void {
+  private tool(type: string, raw: unknown, at: number): false | void {
     const event = ToolEvent.safeParse(raw).data
-    if (!event || !this.turn) return
+    if (!event) return false
+    if (!this.turn) return
     const id = `tool:${event.toolCallId}`
     const previous = this.items.get(id)
     const old = previous?.kind === 'tool' ? previous : null

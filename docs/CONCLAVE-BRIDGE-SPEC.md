@@ -7,14 +7,14 @@
 
 ## 1. Boundary Principle
 
-Conclave and `conclave-bridge` are two separate repositories / processes with different rates of change:
+Conclave and `conclave-bridge` run as separate processes and can ship independently.
 
 | Layer | Responsibility | Characteristics |
 | --- | --- | --- |
-| **Conclave Core** | Agent processes & PTY (Rust/TS daemon), multi-node location-transparent routing, Git/Worktree, Files/Diff, Line-centric free conversations, and Agent-to-Agent CLI (`conclave ask/send/handoff/read`). | Stable, minimal, model-agnostic, zero business-domain coupling, zero extra prompt injection. |
+| **Conclave Core** | Line and conversation state, multi-node routing, Git and worktrees, workspace files and diffs, and Agent-to-Agent CLI (`conclave ask/send/handoff/read`). The daemon owns agent processes and PTYs. | Stable, minimal, model-agnostic, zero business-domain coupling, zero extra prompt injection. |
 | **`conclave-bridge`** | Everything external and domain-specific: GitHub/GitLab/Jira/RSS/Webhook/Feishu/Slack intake, triage & deduplication, publishing & PR creation, social-media / storyboard pipelines, idempotent delivery ledgers, and custom receipts. | Fast-moving, modular, user-hackable (TS/Python scripts or n8n/Windmill). |
 
-**Hard rule:** Conclave Core never embeds platform-specific intake pollers, publishing API clients, delivery ledgers, or vertical workbench templates. It only speaks the **Entry Contract** and **Exit Contract** below.
+> **Bridge boundary.** Conclave Core owns only the thin Entry, Context, and Exit interfaces and schemas. Entry uses `POST /api/lines`, `lines.create`, or `.conclave/inbox/*.md`. Context uses `lines.index` and `.conclave/lines/*.md`. `lines.exits` lists configured actions, and `lines.runExit` sends the Exit payload through the selected webhook or argv command. External connectors, relays, publishing workflows, and delivery ledgers live in `conclave-bridge` or user bridges.
 
 ---
 
@@ -149,3 +149,5 @@ Historical modules retired from Conclave Core in Wave 4B (their SQLite migration
 | `workspace-toolkits.ts`, `WorkspaceToolkits.tsx`, `WorkspaceStoryboard.tsx` | Retire / `conclave-bridge` plugins | Vertical domain UI does not belong in Core. |
 | `WorkspaceCanvas.tsx` (9-kind pane tree), `WorkspacePeerRoom.tsx` | Simplify to lightweight Split + Inspector | Replace heavy tiled pane tree with 1–3 column conversation split + human-only inspector. |
 | `run-engine.ts`, `node-mesh.ts` (exclusive leases/fencing), `peer-bus.ts` | Replace with free `conclave` Agent-to-Agent CLI + optional Playbooks | Keep `CoreNodeFederation` as the single unified multi-node transport. |
+
+`delivery-ledger-schema.ts` defines the historical SQLite migration. Core preserves old delivery records when reopening a database or checking whether a workbench space can be deleted. Legacy delivery RPCs return a retirement error.

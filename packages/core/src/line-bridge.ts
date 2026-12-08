@@ -1,3 +1,5 @@
+// Core owns the thin Line Entry, Context, and Exit contracts and their generic transports.
+// External connectors, relays, and delivery ledgers live in conclave-bridge or user bridges.
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'

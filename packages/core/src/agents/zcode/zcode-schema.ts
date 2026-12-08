@@ -25,8 +25,8 @@ export const WireFrame = z.looseObject({
   topic: z.string(),
   logicalFrameId: z.string(),
   frame: z.unknown().optional(),
-  fragmentIndex: z.number().optional(),
-  fragmentCount: z.number().optional(),
+  fragmentIndex: z.number().int().nonnegative().optional(),
+  fragmentCount: z.number().int().positive().optional(),
   checksum: z.looseObject({ algorithm: z.string(), value: z.string() }).optional(),
   dataBase64: z.string().optional()
 })

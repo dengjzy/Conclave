@@ -28,6 +28,7 @@ describe('environment check', () => {
     expect(parseVersion('git version 2.39.3 (Apple Git-145)')).toBe('2.39.3')
     expect(parseVersion('2.1.263 (Claude Code)')).toBe('2.1.263')
     expect(parseVersion('codex-cli 0.156.1')).toBe('0.156.1')
+    expect(parseVersion('zcode 3.16.2-38')).toBe('3.16.2-38')
     expect(parseVersion('nothing here')).toBeNull()
   })
 
@@ -53,7 +54,7 @@ describe('environment check', () => {
     expect(environment).toEqual({
       checks: [
         { tool: 'git', status: 'ok', version: '9.9.9', path: path.join(bin, 'git'), signedIn: null },
-        { tool: 'claude', status: 'ok', version: '2.1.263', path: path.join(bin, 'claude'), signedIn: false },
+        { tool: 'claude', status: 'ok', version: '2.1.263', path: path.join(bin, 'claude'), signedIn: false, compatibility: { state: 'verified', verifiedVersion: '2.1.288', protocolFamily: 'stream-json' } },
         { tool: 'codex', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'cursor', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'opencode', status: 'missing', version: null, path: null, signedIn: null },
@@ -111,7 +112,7 @@ describe('environment check', () => {
     writeFileSync(file, '#!/bin/sh\nexit 1\n')
     chmodSync(file, 0o755)
     const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: { codex: async () => { throw new Error('no') } } })
-    expect((await service.check()).checks[2]).toEqual({ tool: 'codex', status: 'unknown', version: null, path: file, signedIn: null, problem: 'probe-failed' })
+    expect((await service.check()).checks[2]).toEqual({ tool: 'codex', status: 'unknown', version: null, path: file, signedIn: null, problem: 'probe-failed', compatibility: { state: 'unknown', verifiedVersion: '0.174.0', protocolFamily: 'app-server' } })
   })
 
   it.skipIf(process.platform === 'win32')('finds an application without its CLI, then groups both installations', async () => {

@@ -1,5 +1,5 @@
 import { getLocale, localized, t } from './i18n'
-import type { WireDirection, WireEntry } from '@conclave/protocol'
+import { sanitizeWireLogText, type WireDirection, type WireEntry } from '@conclave/protocol'
 
 // Which way an entry went, as the list marks it: → to the agent, ← from it.
 export const WIRE_MARK: Record<WireDirection, string> = { spawn: '▶', stdin: '→', stdout: '←', stderr: '!', exit: '■', note: '·' }
@@ -31,18 +31,18 @@ export function wireLabel(entry: WireEntry): string {
   const json = record(wireJson(entry))
   if (entry.dir === 'spawn') {
     const command = word(json?.command)
-    return command ? t('wireEntries.start_2697', { value1: command.split(/[\\/]/).at(-1) }) : t('wireEntries.start')
+    return command ? t('wireEntries.start_2697', { value1: sanitizeWireLogText(command).split(/[\\/]/).at(-1) }) : t('wireEntries.start')
   }
-  if (entry.dir === 'exit') return json && 'code' in json ? t('wireEntries.exitedWithCode', { value1: String(json.code) }) : t('wireEntries.exit')
-  if (!json) return firstLine(entry.text)
+  if (entry.dir === 'exit') return json && 'code' in json ? t('wireEntries.exitedWithCode', { value1: sanitizeWireLogText(String(json.code)) }) : t('wireEntries.exit')
+  if (!json) return firstLine(sanitizeWireLogText(entry.text))
   const method = word(json.method)
-  if (method) return 'id' in json ? `${method} #${String(json.id)}` : method
-  if ('id' in json && ('result' in json || 'error' in json)) return `${'error' in json ? 'error' : 'result'} #${String(json.id)}`
+  if (method) return sanitizeWireLogText('id' in json ? `${method} #${String(json.id)}` : method)
+  if ('id' in json && ('result' in json || 'error' in json)) return sanitizeWireLogText(`${'error' in json ? 'error' : 'result'} #${String(json.id)}`)
   const type = word(json.type)
   if (!type) return 'JSON'
   const inner = record(json.request) ?? record(json.response) ?? record(json.event)
   const detail = word(json.subtype) ?? word(inner?.subtype) ?? word(inner?.type)
-  return detail ? `${type} · ${detail}` : type
+  return sanitizeWireLogText(detail ? `${type} · ${detail}` : type)
 }
 
 function firstLine(text: string): string {
@@ -97,7 +97,7 @@ function pieceText(entry: WireEntry): string {
 
 // The streamed pieces' text, joined as the agent wrote it.
 export function streamText(entries: readonly WireEntry[]): string {
-  return entries.map(pieceText).join('')
+  return sanitizeWireLogText(entries.map(pieceText).join(''))
 }
 
 export function streamLabel(entries: readonly WireEntry[]): string {
@@ -112,13 +112,13 @@ export function totalSize(entries: readonly WireEntry[]): string {
 }
 
 export function wireMatches(entry: WireEntry, needle: string): boolean {
-  return needle === '' || entry.text.toLowerCase().includes(needle) || wireLabel(entry).toLowerCase().includes(needle)
+  return needle === '' || sanitizeWireLogText(entry.text).toLowerCase().includes(needle) || wireLabel(entry).toLowerCase().includes(needle)
 }
 
 // What the expanded entry shows and copies: JSON laid out, anything else as it came.
 export function wireDetail(entry: WireEntry): string {
   const json = wireJson(entry)
-  const text = json === null ? entry.text : JSON.stringify(json, null, 2)
+  const text = sanitizeWireLogText(json === null ? entry.text : JSON.stringify(json, null, 2))
   return entry.cut === undefined ? text : t('wireEntries.originallyCharactersOnlyTheBeginningWasRecorded', { text: text, value2: entry.cut.toLocaleString(getLocale()) })
 }
 
@@ -147,5 +147,5 @@ export function mergeWireEntries(held: readonly WireEntry[], added: readonly Wir
 
 // The entries as a .jsonl, one per line as the log keeps them, for pasting into a bug report.
 export function wireJsonl(entries: readonly WireEntry[]): string {
-  return entries.map((entry) => JSON.stringify({ at: entry.at, dir: entry.dir, text: entry.text, ...(entry.cut !== undefined ? { cut: entry.cut } : {}) })).join('\n')
+  return entries.map((entry) => JSON.stringify({ at: entry.at, dir: entry.dir, text: sanitizeWireLogText(entry.text), ...(entry.cut !== undefined ? { cut: entry.cut } : {}) })).join('\n')
 }

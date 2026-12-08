@@ -5,11 +5,12 @@ import { ChatItems, clip } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
 import { Rejection } from '../../rejection'
-import { FREEHAND_EFFORTS, freehandModel, parseFreehandModels } from './freehand-cli'
+import { freehandModel, parseFreehandModels } from './freehand-cli'
 
 export const FREEHAND_MODES = ['ask', 'bypass'] as const
 
-const Options = z.object({ model: z.string().nullish(), effort: z.enum(FREEHAND_EFFORTS).nullish() })
+const Effort = z.string().regex(/^[^-\0][^\0]*$/)
+const Options = z.object({ model: z.string().nullish(), effort: Effort.nullish().catch(undefined) })
 const Usage = z.object({
   model_calls: z.number().nonnegative().catch(0),
   input_tokens: z.number().nonnegative().catch(0),
@@ -30,7 +31,7 @@ const Frame = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool_output'), name: z.string(), chunk: z.string() }),
   z.object({ type: z.literal('tool_end'), name: z.string(), result: z.string() }),
   z.object({ type: z.literal('usage_base'), usage: Usage }),
-  z.object({ type: z.literal('result'), status: z.string(), summary: z.string().nullish(), model: z.string().nullish(), usage: Usage.nullish() }),
+  Options.extend({ type: z.literal('result'), status: z.string(), summary: z.string().nullish(), usage: Usage.nullish() }),
   z.object({ type: z.literal('error'), message: z.string() }),
   z.object({ type: z.literal('turn_end'), status: z.string(), error: z.string().nullish() })
 ])
@@ -84,6 +85,7 @@ export class FreehandDriver implements ChatDriver {
   private models: ChatModel[] = []
   private model: string | null = null
   private effort: string | null = null
+  private readonly observedEfforts = new Map<string, Set<string>>()
   private mode: (typeof FREEHAND_MODES)[number] = 'ask'
   private optionPending = false
   private lastUsage: Usage | null = null
@@ -101,7 +103,7 @@ export class FreehandDriver implements ChatDriver {
     const preferred = this.options.preferred
     return [{
       type: 'init', cwd: this.options.cwd, resumeId: this.options.resume ?? undefined, listModels: true,
-      model: preferred?.model, effort: z.enum(FREEHAND_EFFORTS).safeParse(preferred?.effort).data,
+      model: preferred?.model, effort: Effort.safeParse(preferred?.effort).data,
       permissionMode: this.options.allowBypass && preferred?.permissionMode === 'bypass' ? 'bypass' : 'ask'
     }]
   }
@@ -147,14 +149,19 @@ export class FreehandDriver implements ChatDriver {
   // Unlike Pi, Freehand has no final frame that replaces its text and reasoning deltas.
   logged(frame: unknown): unknown | null { return Frame.safeParse(frame).data ?? null }
 
-  apply(record: ChatRecord): void {
+  apply(record: ChatRecord): false | void {
     switch (record.dir) {
       case 'out': {
         if (record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
-        this.sent(record)
+        if (this.sent(record) === false) return false
         break
       }
-      case 'in': this.receive(Frame.safeParse(record.frame).data, record.at); break
+      case 'in': {
+        const event = Frame.safeParse(record.frame)
+        if (!event.success) return false
+        this.receive(event.data, record.at)
+        break
+      }
       case 'queue': this.queue.apply(record); break
       case 'item': this.items.put(record.item, record.at); break
       case 'option':
@@ -171,7 +178,8 @@ export class FreehandDriver implements ChatDriver {
       }
     }
     const models = this.model && !this.models.some(({ id }) => id === this.model) ? [...this.models, freehandModel(this.model)] : this.models
-    this.state.set({ permissionMode: this.mode, permissionModes: this.options.allowBypass ? [...FREEHAND_MODES] : ['ask'], model: this.model, models, effort: this.effort, queued: this.queue.first, queue: this.queue.view })
+    const offered = models.map((model) => ({ ...model, efforts: [...new Set([...model.efforts, ...(this.observedEfforts.get(model.id) ?? [])])] }))
+    this.state.set({ permissionMode: this.mode, permissionModes: this.options.allowBypass ? [...FREEHAND_MODES] : ['ask'], model: this.model, models: offered, effort: this.effort, queued: this.queue.first, queue: this.queue.view })
     this.state.publish(record.at)
   }
 
@@ -181,13 +189,15 @@ export class FreehandDriver implements ChatDriver {
     if (this.optionPending) throw new Rejection('chat-option-changing', '请等待 Freehand 确认配置变更')
   }
 
-  private sent(record: Extract<ChatRecord, { dir: 'out' }>): void {
-    const command = Command.safeParse(record.frame).data
-    if (!command) return
+  private sent(record: Extract<ChatRecord, { dir: 'out' }>): false | void {
+    // Recordings of the CLI behind the bridge can carry the prompt directly on stdin.
+    const frame = typeof record.frame === 'string' && record.frame.trim() ? { type: 'prompt', text: record.frame } : record.frame
+    const command = Command.safeParse(frame).data
+    if (!command) return false
     if (command.type === 'init') {
       this.initialized = true
       this.model = command.model ?? null
-      this.effort = command.effort ?? null
+      this.observeEffort(command.effort ?? null)
       this.mode = command.permissionMode ?? 'ask'
     } else if (command.type === 'set_options') this.optionPending = true
     else if (command.type === 'cancel') { if (this.turn) this.turn.stopping = true }
@@ -201,13 +211,21 @@ export class FreehandDriver implements ChatDriver {
     }
   }
 
-  private receive(event: z.infer<typeof Frame> | undefined, at: number): void {
-    if (!event) return
+  private observeEffort(effort: string | null): void {
+    this.effort = effort
+    if (this.model && effort) {
+      const known = this.observedEfforts.get(this.model) ?? new Set<string>()
+      known.add(effort)
+      this.observedEfforts.set(this.model, known)
+    }
+  }
+
+  private receive(event: z.infer<typeof Frame>, at: number): void {
     const turn = this.turn
     switch (event.type) {
       case 'ready': this.acknowledged = true; this.sessionId = event.sessionId ?? null; break
       case 'models': this.models = parseFreehandModels(event.output); break
-      case 'options': this.model = event.model ?? null; this.effort = event.effort ?? null; this.optionPending = false; break
+      case 'options': this.model = event.model ?? null; this.observeEffort(event.effort ?? null); this.optionPending = false; break
       case 'session':
         if (turn && (event.id !== this.sessionId || event.resumed === false)) { turn.base = null; this.lastUsage = null }
         if (turn) turn.resumed = event.resumed ?? turn.resumed
@@ -231,6 +249,7 @@ export class FreehandDriver implements ChatDriver {
       case 'result': {
         if (!turn) break
         if (event.model) this.model = event.model
+        if (event.effort !== undefined) this.observeEffort(event.effort)
         const state = turnState(event.status, turn.stopping)
         if (state === 'completed' && event.summary && !this.reply(turn)) this.delta(turn, 'assistant', event.summary, at)
         const measured = metering(event.usage, turn, this.model ?? 'unknown')

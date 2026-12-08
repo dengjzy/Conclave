@@ -15,6 +15,8 @@ SHIM = SCRIPTS.parents[3] / "packages/core/src/agents/freehand/fixtures/fake-fre
 FIRST = "Freehand browser first turn"
 SECOND = "Freehand browser resumed turn"
 SESSION = "20261207-221055-2c14bb"
+FUTURE_EVENT = "fixture_future_event"
+WIRE_SECRET = "fixture-wire-log-secret"
 
 
 def sandbox(*args, env=None):
@@ -36,11 +38,30 @@ def rpc(page, url, method, params=None):
     })""", [url, method, params or {}])
 
 
+def check_wire(page):
+    tab = page.get_by_role("tab", name="Raw data", exact=True)
+    if not tab.is_visible():
+        page.get_by_role("button", name="Inspector", exact=True).click()
+    tab.click()
+    wire = page.locator(".wire-log")
+    wire.get_by_role("button", name=re.compile(FUTURE_EVENT)).click()
+    detail = wire.locator(".wire-entry-detail pre")
+    expect(detail).to_contain_text(FUTURE_EVENT)
+    expect(detail).to_contain_text("Bearer")
+    expect(detail).not_to_contain_text(WIRE_SECRET)
+    wire.get_by_role("button", name=re.compile(r"^Copy \d+ displayed lines \(jsonl\)$")).click()
+    expect(wire.get_by_role("button", name="Copied", exact=True)).to_be_visible()
+    entries = [json.loads(line) for line in page.evaluate("navigator.clipboard.readText()").splitlines()]
+    frames = [entry["text"] for entry in entries if FUTURE_EVENT in entry["text"]]
+    assert len(frames) == 1 and "Bearer" in frames[0] and WIRE_SECRET not in frames[0], "Future event was dropped or copied without redaction"
+
+
 def drive(out, info, errors, channel):
     url = info["wsUrl"]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, channel=channel)
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US",
+                               permissions=["clipboard-read", "clipboard-write"])
         page.set_default_timeout(15_000)
         page.add_init_script("localStorage.setItem('conclave.preferences', JSON.stringify({ language: 'en' }))")
         page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
@@ -51,6 +72,7 @@ def drive(out, info, errors, channel):
             page.goto(info["url"])
             check = next(entry for entry in rpc(page, url, "system.environment")["checks"] if entry["tool"] == "freehand")
             assert check["status"] == "ok" and check["version"] == "0.1.3" and check["signedIn"] is True, check
+            assert rpc(page, url, "system.setChatSettings", {"wireLog": True})["wireLog"]
             page.get_by_test_id("topbar-new-conversation").click()
             page.get_by_role("radio", name="Freehand").click()
             page.get_by_role("button", name="Permission mode：Default").click()
@@ -66,8 +88,11 @@ def drive(out, info, errors, channel):
             expect(chat.get_by_text("printf fixture", exact=True)).to_be_visible()
             convo = next(entry for entry in rpc(page, url, "conversations.list") if entry["agent"] == "freehand")
             ref = {"id": convo["id"]}
+            check_wire(page)
             page.reload()
             expect(chat.get_by_text(f"Freehand: {FIRST}", exact=True)).to_be_visible()
+            check_wire(page)
+            page.screenshot(path=out / "freehand-wire.png")
             rpc(page, url, "conversations.stop", ref)
             rpc(page, url, "conversations.continue", ref)
             rpc(page, url, "conversations.send", {**ref, "text": SECOND})
@@ -95,7 +120,8 @@ def main():
         command = Path(directory) / "freehand"
         shutil.copyfile(SHIM, command)
         command.chmod(0o700)
-        env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"]}
+        env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
+               "FREEHAND_HOME": str(Path(directory) / "home")}
         sandbox("start", "--out", out, env=env)
         descriptor = out / "sandbox.json"
         try:

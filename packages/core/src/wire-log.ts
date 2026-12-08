@@ -1,7 +1,8 @@
 import { appendFileSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, rmSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
-import { WireDirection, type WireEntry, type WireUsage } from '@conclave/protocol'
+import { sanitizeWireLogText, WireDirection, type WireEntry, type WireUsage } from '@conclave/protocol'
 
 export const WIRE_STAGE_LIMIT_BYTES = 50 * 1024 * 1024
 // An image sent as base64 makes a line of megabytes; the rest of it says nothing a person reads.
@@ -36,9 +37,10 @@ function endsInNewline(file: string, size: number): boolean {
 
 // What passed between core and each chat agent's process, kept apart from the stage's chat log:
 // that one is trimmed to what replaying the chat needs, this one keeps every line as it went, for
-// the user to debug with. Off unless the user turns it on; each stage's file stops at a limit.
+// the user to debug with after scrubbing credentials. Off unless the user turns it on; each stage's file stops at a limit.
 export class WireLog {
   private on = false
+  private readonly home = homedir()
   // Bytes in each stage's file as last written, by path; null once it reached the limit.
   private readonly sizes = new Map<string, number | null>()
 
@@ -73,8 +75,9 @@ export class WireLog {
     const entries: WireEntry[] = []
     let text = ''
     for (const input of inputs) {
-      const cut = input.text.length > WIRE_LINE_LIMIT_CHARS ? input.text.length : undefined
-      const entry = { at, dir: input.dir, text: cut ? input.text.slice(0, WIRE_LINE_LIMIT_CHARS) : input.text, ...(cut ? { cut } : {}) }
+      const safe = sanitizeWireLogText(input.text, this.home)
+      const cut = safe.length > WIRE_LINE_LIMIT_CHARS ? safe.length : undefined
+      const entry = { at, dir: input.dir, text: cut ? safe.slice(0, WIRE_LINE_LIMIT_CHARS) : safe, ...(cut ? { cut } : {}) }
       const line = `${JSON.stringify(entry)}\n`
       const bytes = Buffer.byteLength(line)
       if (size + bytes > WIRE_STAGE_LIMIT_BYTES) {
@@ -165,7 +168,7 @@ export class WireLog {
     if (!line.trim()) return null
     try {
       const parsed = Line.safeParse(JSON.parse(line))
-      return parsed.success ? { pos, ...parsed.data } : null
+      return parsed.success ? { pos, ...parsed.data, text: sanitizeWireLogText(parsed.data.text, this.home) } : null
     } catch {
       return null
     }

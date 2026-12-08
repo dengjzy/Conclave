@@ -7,7 +7,8 @@ import { promisify } from 'node:util'
 import { agentCliInstallations } from './agent-cli-installation'
 import { adapterOf } from './agents'
 import { launchFile, nodeLaunchHost } from '@conclave/protocol/node'
-import { AGENT_KINDS, agentDescriptor, ENVIRONMENT_TOOLS, isAgentKind, type DetectedAgent, type Environment, type EnvironmentCheck, type EnvironmentTool } from '@conclave/protocol'
+import { AGENT_KINDS, agentDescriptor, agentVersionDrift, ENVIRONMENT_TOOLS, isAgentKind, type DetectedAgent, type Environment, type EnvironmentCheck, type EnvironmentTool } from '@conclave/protocol'
+import type { AgentDetection } from './agents/agent-adapter'
 
 const execFileAsync = promisify(execFile)
 
@@ -66,7 +67,7 @@ export async function findOnPath(name: string, pathEnv: string, platform: NodeJS
 
 // "git version 2.39.3", "2.1.263 (Claude Code)", "codex-cli 0.156.1": the first dotted triple.
 export function parseVersion(output: string): string | null {
-  return /\d+\.\d+\.\d+/.exec(output)?.[0] ?? null
+  return /\d+\.\d+\.\d+(?:-[\w-]+(?:\.[\w-]+)*)?(?:\+[\w-]+(?:\.[\w-]+)*)?/.exec(output)?.[0] ?? null
 }
 
 async function discoverOtherAgents(pathEnv: string, platform: NodeJS.Platform, applicationDirs: string[]): Promise<DetectedAgent[]> {
@@ -116,6 +117,19 @@ async function probeAgentCli(file: string, platform: NodeJS.Platform): Promise<N
     return { status: 'responded', version: parseVersion(`${stdout}\n${stderr}`), reason: null }
   } catch {
     return { status: 'unverified', version: null, reason: 'probe-failed' }
+  }
+}
+
+export async function detectOnPath(tool: EnvironmentTool, pathEnv: string, platform: NodeJS.Platform, signedIn?: () => Promise<boolean>): Promise<AgentDetection> {
+  const path = await findOnPath(tool, pathEnv, platform)
+  if (!path) return { status: 'missing', version: null, path: null, signedIn: null }
+  const { version } = await probeAgentCli(path, platform)
+  return {
+    status: version === null ? 'unknown' : 'ok',
+    version,
+    path,
+    signedIn: signedIn ? await signedIn().catch(() => null) : null,
+    ...(version === null ? { problem: 'probe-failed' as const } : {})
   }
 }
 
@@ -199,30 +213,11 @@ export class EnvironmentService {
 
   private async detectTool(tool: EnvironmentTool): Promise<EnvironmentCheck> {
     const { pathEnv, platform, signedIn } = this.options
-    const detect = isAgentKind(tool) ? adapterOf(tool).detect : undefined
-    if (detect) return { tool, ...await detect(pathEnv, platform) }
-    const path = await findOnPath(tool, pathEnv, platform)
-    if (!path) return { tool, status: 'missing', version: null, path: null, signedIn: null }
-    const version = await this.version(path)
+    if (!isAgentKind(tool)) return { tool, ...await detectOnPath(tool, pathEnv, platform, signedIn[tool]) }
+    const check = await adapterOf(tool).detect(pathEnv, platform, signedIn[tool])
     return {
-      tool,
-      status: version === null ? 'unknown' : 'ok',
-      version,
-      path,
-      signedIn: signedIn[tool] ? await signedIn[tool]().catch(() => null) : null,
-      ...(version === null ? { problem: 'probe-failed' as const } : {})
-    }
-  }
-
-  private async version(file: string): Promise<string | null> {
-    // A shim only a shell could run goes unasked rather than through one.
-    const launch = versionLaunch(file, this.options.platform)
-    if (!launch) return null
-    try {
-      const { stdout } = await execFileAsync(launch.file, launch.args, { env: launch.env, timeout: VERSION_TIMEOUT_MS, windowsHide: true })
-      return parseVersion(stdout)
-    } catch {
-      return null
+      tool, ...check,
+      ...(check.status === 'missing' ? {} : { compatibility: agentVersionDrift(tool, check.version) })
     }
   }
 }

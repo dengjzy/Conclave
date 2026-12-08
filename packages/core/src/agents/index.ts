@@ -1,6 +1,7 @@
 import { agentDescriptor, type AgentKind } from '@conclave/protocol'
 import { Rejection } from '../rejection'
-import type { AgentAdapter } from './agent-adapter'
+import { detectOnPath } from '../environment-check'
+import type { AgentAdapter, AgentDetection } from './agent-adapter'
 import { claude } from './claude/claude-adapter'
 import { codex } from './codex/codex-adapter'
 import { cursor } from './cursor/cursor-adapter'
@@ -17,18 +18,27 @@ import { freehand } from './freehand/freehand-adapter'
 
 // Hooks that only work together: a stalled turn is stopped and offered for retry. An adapter
 // declaring one without the other fails as core starts rather than mid-turn.
-export function checkAdapter(adapter: AgentAdapter): AgentAdapter {
+type RegisteredAgentAdapter = Omit<AgentAdapter, 'detect'> & {
+  detect(pathEnv: string, platform: NodeJS.Platform, signedIn?: () => Promise<boolean>): Promise<AgentDetection>
+}
+
+export function checkAdapter(adapter: AgentAdapter): RegisteredAgentAdapter {
   const turns = adapter.turns
   if (turns?.firstFrameTimeoutMs && !(turns.stopAfterCancel && turns.retryByRestart)) {
     throw new Error(`agent ${adapter.kind} watches for stalled turns without stopAfterCancel and retryByRestart`)
   }
-  return adapter
+  const detect = adapter.detect?.bind(adapter)
+  return Object.assign(adapter, {
+    detect(pathEnv: string, platform: NodeJS.Platform, signedIn?: () => Promise<boolean>) {
+      return detect?.(pathEnv, platform) ?? detectOnPath(adapter.kind, pathEnv, platform, signedIn ?? adapter.signedIn)
+    }
+  })
 }
 
 // One adapter per agent kind: one left out fails to compile.
 export const AGENT_ADAPTERS = { claude: checkAdapter(claude), codex: checkAdapter(codex), cursor: checkAdapter(cursor), opencode: checkAdapter(opencode), pi: checkAdapter(pi), dsh: checkAdapter(dsh), antigravity: checkAdapter(antigravity), zcode: checkAdapter(zcode), kimi: checkAdapter(kimi), gemini: checkAdapter(gemini), grok: checkAdapter(grok), omp: checkAdapter(omp), freehand: checkAdapter(freehand) } satisfies Record<AgentKind, AgentAdapter>
 
-export function adapterOf(kind: AgentKind): AgentAdapter {
+export function adapterOf(kind: AgentKind): RegisteredAgentAdapter {
   return AGENT_ADAPTERS[kind]
 }
 

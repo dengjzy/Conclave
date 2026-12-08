@@ -123,6 +123,24 @@ describe('Freehand driver', () => {
     checkReplay()
   })
 
+  it('offers an effort reported by a newer CLI and keeps an active turn across unknown frames', () => {
+    const { live, out, incoming, checkReplay } = recording()
+    incoming({ type: 'options', model: 'next/model', effort: 'adaptive', upstreamField: true })
+    expect(live.items.get('state')).toMatchObject({ model: 'next/model', effort: 'adaptive', models: [{ id: 'next/model', efforts: expect.arrayContaining(['adaptive']) }] })
+    const [option] = live.setOption('effort', 'adaptive')
+    expect(option).toEqual({ type: 'set_options', effort: 'adaptive' })
+    out(option)
+    incoming({ type: 'options', model: 'next/model', effort: 'adaptive' })
+    out(live.send('fixture').logged, 'adaptive')
+    incoming({ type: 'future_event', delta: 'ignored' })
+    expect(live.activity()).toBe('running')
+    incoming({ type: 'text', delta: 'OK', upstreamField: { value: 1 } })
+    incoming({ type: 'result', status: 'done', model: 'next/model', effort: 'adaptive' })
+    expect(live.items.get('assistant:adaptive:0')).toMatchObject({ text: 'OK', streaming: false })
+    expect(live.items.get('turn:adaptive')).toMatchObject({ state: 'completed' })
+    checkReplay()
+  })
+
   it('keeps Freehand out of enforced read-only launches and provides a fallback effort list', async () => {
     const launch = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
     const stage = { stageId: 'stage', sessionsRoot: '/fixture', conversationId: 'chat', planOnly: false }

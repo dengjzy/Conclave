@@ -29,10 +29,12 @@ export function parsePiModelId(value: string): { provider: string; modelId: stri
 // The thinking levels a model takes, as Pi decides them: none for a model that does not reason.
 export function piEfforts(model: PiModel): string[] {
   if (!model.reasoning) return []
-  return THINKING_LEVELS.filter((level) => {
+  const standard = THINKING_LEVELS.filter((level) => {
     const mapped = model.thinkingLevelMap?.[level]
     return mapped !== null && (!OPTIONAL_LEVELS.has(level) || mapped !== undefined)
   })
+  const reported = Object.entries(model.thinkingLevelMap ?? {}).flatMap(([level, value]) => value === null ? [] : [level])
+  return [...new Set([...standard, ...reported])]
 }
 
 export function piModels(models: readonly PiModel[], current: string | null): ChatModel[] {

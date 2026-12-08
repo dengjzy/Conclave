@@ -70,6 +70,20 @@ describe('wire entries', () => {
     expect(wireJsonl([{ pos: 9, at: 1, dir: 'stdout', text: 'x' }])).toBe('{"at":1,"dir":"stdout","text":"x"}')
   })
 
+  it('redacts credentials in labels, details, matching and copied JSONL', () => {
+    const output = entry('stderr', 'Authorization: Bearer wire-secret')
+    const frame = entry('stdout', { method: 'probe', params: { url: 'https://example.test/?token=wire-secret&active=1' } })
+    expect(wireLabel(output)).toBe('Authorization: Bearer [REDACTED]')
+    expect(wireDetail(frame)).toContain('?token=[REDACTED]&active=1')
+    expect(wireMatches(output, 'wire-secret')).toBe(false)
+    expect(wireMatches(frame, 'wire-secret')).toBe(false)
+    expect(wireMatches(frame, '[redacted]')).toBe(true)
+    const exported = wireJsonl([output, frame])
+    expect(exported).not.toContain('wire-secret')
+    expect(exported).toContain('Bearer [REDACTED]')
+    expect(exported).toContain('?token=[REDACTED]&active=1')
+  })
+
   it('sizes in bytes, kilobytes and megabytes', () => {
     expect(formatBytes(12)).toBe('12 B')
     expect(formatBytes(2048)).toBe('2.0 KB')
@@ -103,5 +117,11 @@ describe('groupWireEntries', () => {
     expect(streamText(pieces)).toBe('Hello world')
     expect(streamLabel(pieces)).toBe('流式增量 × 4 · Hello world')
     expect(streamLabel([entry('stdout', { type: 'keep_alive' }), entry('stdout', { type: 'keep_alive' })])).toBe('流式增量 × 2')
+  })
+
+  it('redacts credentials split across streamed pieces', () => {
+    const pieces = [text('Authorization: Bear'), text('er key-part'), text('-secret')]
+    expect(streamText(pieces)).toBe('Authorization: Bearer [REDACTED]')
+    expect(streamLabel(pieces)).toContain('Bearer [REDACTED]')
   })
 })

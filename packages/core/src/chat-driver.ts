@@ -109,7 +109,8 @@ export type TurnSignal = 'prompt' | 'session-new' | 'session-load' | 'cancel' | 
 // rebuilt from its log end up the same; the frames it asks for are sent (and logged) by the host.
 export interface ChatDriver {
   readonly items: ChatItems
-  apply(record: ChatRecord): void
+  // False identifies a frame outside the protocol the driver understands.
+  apply(record: ChatRecord): false | void
   // Frames owed to the agent now: the handshake, answers to requests Conclave does not handle.
   due(): unknown[]
   // The handshake is done and a message may be sent.

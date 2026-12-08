@@ -10,7 +10,7 @@ import { Rejection } from '../../rejection'
 import { referencePathIn } from '../../reference-paths'
 import { withoutCost } from '../../model-metering'
 import type { AcpDialect } from './acp-dialect'
-import { AcpConfig, valuesOf, type AcpOptionValue } from './acp-schema'
+import { AcpConfigs, valuesOf, type AcpConfig, type AcpOptionValue } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
 const acpEnv = (env: Record<string, string> = {}) => Object.entries(env).map(([name, value]) => ({ name, value }))
@@ -18,7 +18,7 @@ const acpEnv = (env: Record<string, string> = {}) => Object.entries(env).map(([n
 const Id = z.union([z.string(), z.number()])
 const Frame = z.looseObject({ jsonrpc: z.literal('2.0').optional(), id: Id.optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.looseObject({ code: z.number(), message: z.string(), data: z.unknown().optional() }).optional() })
 type Frame = z.infer<typeof Frame>
-const Configs = z.looseObject({ configOptions: z.array(AcpConfig).optional() })
+const Configs = z.looseObject({ configOptions: AcpConfigs.optional() })
 const Opened = Configs.extend({
   sessionId: z.string().optional(),
   modes: z.looseObject({ currentModeId: z.string(), availableModes: z.array(z.looseObject({ id: z.string(), name: z.string(), description: z.string().nullish() })) }).optional(),
@@ -30,13 +30,21 @@ const Initialized = z.looseObject({
   authMethods: z.array(z.looseObject({ id: z.string() })).optional()
 })
 const Content = z.looseObject({ type: z.string(), text: z.string().optional(), data: z.string().optional() })
+const UpdateType = z.enum([
+  'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'subagent_spawned', 'subagent_state_update', 'plan',
+  'user_message_chunk', 'session_info_update', 'usage_update', 'config_option_update', 'current_mode_update', 'available_commands_update'
+])
 const Update = z.looseObject({
-  sessionUpdate: z.string(), content: z.unknown().optional(), toolCallId: z.string().optional(), name: z.string().optional(), title: z.string().optional(), kind: z.string().optional(),
+  sessionUpdate: UpdateType, content: z.unknown().optional(), toolCallId: z.string().optional(), name: z.string().optional(), title: z.string().optional(), kind: z.string().optional(),
   status: z.string().optional(), rawInput: z.unknown().optional(), rawOutput: z.unknown().optional(), locations: z.array(z.looseObject({ path: z.string(), line: z.number().optional() })).optional(),
-  entries: z.array(z.looseObject({ content: z.string(), status: z.string() })).optional(), currentModeId: z.string().optional(), configOptions: z.array(AcpConfig).optional(),
+  entries: z.array(z.looseObject({ content: z.string(), status: z.string() })).optional(), currentModeId: z.string().optional(), configOptions: AcpConfigs.optional(),
   availableCommands: z.array(z.looseObject({ name: z.string(), description: z.string(), input: z.looseObject({ hint: z.string().optional() }).nullish() })).optional()
 })
-const Permission = z.looseObject({ toolCall: Update.omit({ sessionUpdate: true }), options: z.array(z.looseObject({ optionId: z.string(), name: z.string(), kind: z.enum(['allow_once', 'allow_always', 'reject_once', 'reject_always']) })).min(1) })
+const PermissionOption = z.looseObject({ optionId: z.string(), name: z.string(), kind: z.enum(['allow_once', 'allow_always', 'reject_once', 'reject_always']) })
+const Permission = z.looseObject({ toolCall: Update.omit({ sessionUpdate: true }), options: z.array(z.unknown()).transform((options) => options.flatMap((option) => {
+  const parsed = PermissionOption.safeParse(option)
+  return parsed.success ? [parsed.data] : []
+})).pipe(z.array(PermissionOption).min(1)) })
 const Questions = z.looseObject({ title: z.string().optional(), toolCallId: z.string(), questions: z.array(z.looseObject({ id: z.string(), prompt: z.string(), allowMultiple: z.boolean().optional(), options: z.array(z.looseObject({ id: z.string(), label: z.string() })).catch([]) })).min(1) })
 const Plan = z.looseObject({ toolCallId: z.string(), plan: z.string(), name: z.string().optional(), overview: z.string().optional() })
 const Prompt = z.looseObject({ sessionId: z.string(), prompt: z.array(Content) })
@@ -191,13 +199,16 @@ export class AcpDriver implements ChatDriver {
     return method === 'session/request_permission' || (method !== undefined && (method === requests?.question || method === requests?.plan?.method))
   }
 
-  apply(record: ChatRecord): void {
+  apply(record: ChatRecord): false | void {
     if (record.dir === 'out' && record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
     if (record.dir === 'in' || record.dir === 'out') {
       const parsed = Frame.safeParse(record.frame)
-      if (parsed.success) {
-        if (record.dir === 'in') this.receive(parsed.data, record.at)
-        else this.sent(parsed.data, record.at, record.ref, record.images ?? [])
+      if (record.dir === 'in') {
+        if (!parsed.success || this.receive(parsed.data, record.at) === false) return false
+      } else {
+        const frame = parsed.data
+        if (!frame || (!frame.method && (frame.id === undefined || (!('result' in frame) && !frame.error)))) return false
+        this.sent(frame, record.at, record.ref, record.images ?? [])
       }
     } else if (record.dir === 'queue') {
       if (record.text === null && record.ref === this.execution?.ref) this.execution = null
@@ -457,20 +468,23 @@ export class AcpDriver implements ChatDriver {
     this.pending.delete(id)
   }
 
-  private receive(frame: Frame, at: number): void {
-    if (frame.method && frame.id !== undefined) { this.reverse(frame, at); return }
+  private receive(frame: Frame, at: number): false | void {
+    if (frame.method && frame.id !== undefined) {
+      this.reverse(frame, at)
+      if (!this.asked(frame.method) && !this.dialect.requests?.acknowledged?.includes(frame.method)) return false
+      return
+    }
     if (frame.method === 'session/update') {
       const update = z.looseObject({ sessionId: z.string(), update: Update }).safeParse(frame.params)
-      if (!update.success) return
+      if (!update.success) return false
       if (this.session && update.data.sessionId !== this.session) {
         const subagent = this.subagents.get(update.data.sessionId)
         if (subagent && this.turn) this.subagentUpdate(subagent, update.data.update, at)
         return
       }
-      this.update(update.data.update, frame, at)
-      return
+      return this.update(update.data.update, frame, at)
     }
-    if (frame.id === undefined) return
+    if (frame.method !== undefined || frame.id === undefined || (!('result' in frame) && !frame.error)) return false
     const id = keyOf(frame.id)
     const request = this.requests.get(id)
     if (!request || (request.method === 'session/prompt' && this.turn?.id !== id)) return

@@ -22,7 +22,14 @@ export const EnvironmentCheck = z.object({
   // Whether the tool has an account to run with; null for git, and for a tool that is not there.
   signedIn: z.boolean().nullable(),
   // Older cores leave the reason unknown; a version string alone does not prove incompatibility.
-  problem: z.enum(['incompatible-version', 'probe-failed']).optional()
+  problem: z.enum(['incompatible-version', 'probe-failed']).optional(),
+  // Advisory only. Readiness still uses the adapter's own checks.
+  compatibility: z.object({
+    state: z.enum(['verified', 'newer-unverified', 'older', 'unknown']),
+    verifiedVersion: z.string(),
+    minVersion: z.string().optional(),
+    protocolFamily: z.enum(['acp', 'app-server', 'stream-json', 'rpc', 'stdio-json'])
+  }).optional()
 })
 export type EnvironmentCheck = z.infer<typeof EnvironmentCheck>
 

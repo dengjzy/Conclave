@@ -2,6 +2,8 @@
 
 A standalone, zero-dependency Node.js process for getting external work into Conclave and delivering completed Lines. The Bridge keeps its own SQLite ledger and imports nothing from Conclave Core.
 
+> **Bridge boundary.** Conclave Core owns only the thin Entry, Context, and Exit interfaces and schemas. External connectors, relays, publishing workflows, and delivery ledgers belong in this process or a user bridge.
+
 ## Quickstart
 
 Use Node.js 22.13 or newer (`node:sqlite` may emit an experimental warning). No install or build is required. From this directory, create a `bridge.json` using the example below, point it at an existing workspace, and run:

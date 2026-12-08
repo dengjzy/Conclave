@@ -30,6 +30,7 @@
     "test": "pnpm --filter @conclave/plugin-sdk build && vitest run",
     "verify:plugin-sdk": "node scripts/verify-plugin-sdk.mjs",
     "test:dsh-runtime": "node --import tsx scripts/smoke-dsh-runtime.mjs",
+    "agent:compat": "node --import tsx scripts/agent-compat.mjs",
     "self:smoke": "node --import tsx scripts/self-smoke.mjs",
     "self:tests": "node scripts/self-test-policy.mjs"
   },

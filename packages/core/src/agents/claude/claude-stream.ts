@@ -465,14 +465,14 @@ export class ClaudeStream implements ChatDriver {
     if (options.providerModels) this.catalog = providerRows(options.providerModels)
   }
 
-  apply(record: ChatRecord): void {
+  apply(record: ChatRecord): false | void {
     if (record.dir === 'out' && record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
     switch (record.dir) {
       case 'in':
-        this.receive(record.frame, record.at)
+        if (this.receive(record.frame, record.at) === false) return false
         break
       case 'out':
-        this.sent(record.frame, record.at, record.ref, record.images ?? [])
+        if (this.sent(record.frame, record.at, record.ref, record.images ?? []) === false) return false
         break
       case 'note':
         this.items.notice(record.level, record.text, record.at, {
@@ -836,9 +836,9 @@ export class ClaudeStream implements ChatDriver {
     }
   }
 
-  private receive(frame: unknown, at: number): void {
+  private receive(frame: unknown, at: number): false | void {
     const head = Head.safeParse(frame)
-    if (!head.success) return
+    if (!head.success) return false
     switch (head.data.type) {
       case 'system':
         return this.system(frame, at)
@@ -858,12 +858,14 @@ export class ClaudeStream implements ChatDriver {
       case 'prompt_suggestion': {
         // Sent after the turn's result; a turn already under way has made it stale.
         const parsed = SuggestionFrame.safeParse(frame)
-        if (parsed.success && !this.turn) this.suggested = parsed.data.suggestion.trim() || null
+        if (!parsed.success) return false
+        if (!this.turn) this.suggested = parsed.data.suggestion.trim() || null
         return
       }
       case 'control_cancel_request': {
         const cancel = ControlCancel.safeParse(frame)
-        if (cancel.success) this.resolve(cancel.data.request_id, 'cancelled', null, at)
+        if (!cancel.success) return false
+        this.resolve(cancel.data.request_id, 'cancelled', null, at)
         return
       }
       case 'rate_limit_event': {
@@ -871,14 +873,20 @@ export class ClaudeStream implements ChatDriver {
         if (report) this.usage = mergeUsageReports(this.usage, report)
         const refusal = refusalResetsAt(frame)
         if (refusal) this.refused = refusal
+        return
       }
+      case 'keep_alive':
+        return
+      default:
+        return false
     }
   }
 
-  private system(frame: unknown, at: number): void {
+  private system(frame: unknown, at: number): false | void {
     const system = SystemFrame.safeParse(frame)
-    if (!system.success) return
+    if (!system.success) return false
     const { subtype, session_id, model, permissionMode, detail, compact_metadata, mcp_servers } = system.data
+    if (!subtype || !['init', 'status', 'task_summary', 'task_started', 'task_notification', 'compact_boundary', 'commands_changed', 'task_updated', 'background_tasks_changed', 'post_turn_summary', 'thinking_tokens'].includes(subtype)) return false
     if (subtype === 'init' && session_id) this.sessionId = session_id
     if (subtype === 'init') unreachableMcp(mcp_servers).forEach((server) => this.items.mcpUnreachable(server.name, at))
     if (subtype === 'init' && model) this.reportedModel = model
@@ -912,10 +920,12 @@ export class ClaudeStream implements ChatDriver {
     return !this.turn?.ref.startsWith('peer:') || previous === undefined || previous === this.turn.ref
   }
 
-  private stream(frame: unknown, at: number): void {
+  private stream(frame: unknown, at: number): false | void {
     const parsed = StreamFrame.safeParse(frame)
-    if (!parsed.success || parsed.data.parent_tool_use_id) return
+    if (!parsed.success) return false
     const { event } = parsed.data
+    if (!['message_start', 'message_delta', 'message_stop', 'content_block_start', 'content_block_delta', 'content_block_stop', 'ping'].includes(event.type)) return false
+    if (parsed.data.parent_tool_use_id) return
     if (event.type === 'message_start') {
       const id = event.message?.id
       this.streamMessage = id && this.ownsFrame(id) ? id : null
@@ -937,9 +947,9 @@ export class ClaudeStream implements ChatDriver {
     }
   }
 
-  private assistant(frame: unknown, at: number): void {
+  private assistant(frame: unknown, at: number): false | void {
     const parsed = AssistantFrame.safeParse(frame)
-    if (!parsed.success) return
+    if (!parsed.success) return false
     if (parsed.data.parent_tool_use_id) {
       const text = parsed.data.message.content.flatMap((block) => (block.type === 'text' && block.text?.trim() ? [block.text.trim()] : [])).at(-1)
       if (text) this.subagentText.set(`t:${parsed.data.parent_tool_use_id}`, text)
@@ -1040,9 +1050,10 @@ export class ClaudeStream implements ChatDriver {
     return { ...user.data, message: { ...user.data.message, content } }
   }
 
-  private toolResults(frame: unknown, at: number): void {
+  private toolResults(frame: unknown, at: number): false | void {
     const parsed = UserFrame.safeParse(frame)
-    if (!parsed.success || parsed.data.isReplay || parsed.data.parent_tool_use_id) return
+    if (!parsed.success) return false
+    if (parsed.data.isReplay || parsed.data.parent_tool_use_id) return
     const { content } = parsed.data.message
     if (typeof content === 'string') return
     for (const block of content) {
@@ -1144,9 +1155,9 @@ export class ClaudeStream implements ChatDriver {
     }, at)
   }
 
-  private result(frame: unknown, at: number): void {
+  private result(frame: unknown, at: number): false | void {
     const parsed = ResultFrame.safeParse(frame)
-    if (!parsed.success) return
+    if (!parsed.success) return false
     const result = parsed.data
     const window = this.windowOf(result.modelUsage)
     if (window) {
@@ -1251,13 +1262,13 @@ export class ClaudeStream implements ChatDriver {
     this.streaming.clear()
   }
 
-  private controlRequest(frame: unknown, at: number): void {
+  private controlRequest(frame: unknown, at: number): false | void {
     const parsed = ControlRequest.safeParse(frame)
-    if (!parsed.success) return
+    if (!parsed.success) return false
     const { request_id: requestId, request } = parsed.data
     if (request.subtype !== 'can_use_tool') {
       this.unanswered.add(requestId)
-      return
+      return false
     }
     const tool = request.tool_name ?? 'tool'
     const input = request.input ?? {}
@@ -1299,9 +1310,9 @@ export class ClaudeStream implements ChatDriver {
     this.pending.set(requestId, { kind: 'approval', tool, itemId, toolItemId, input, suggestions })
   }
 
-  private controlResponse(frame: unknown, at: number): void {
+  private controlResponse(frame: unknown, at: number): false | void {
     const parsed = ControlResponse.safeParse(frame)
-    if (!parsed.success) return
+    if (!parsed.success) return false
     const { request_id: requestId, subtype, error, response } = parsed.data.response
     const switched = this.optionRequests.get(requestId)
     if (switched) {
@@ -1341,12 +1352,13 @@ export class ClaudeStream implements ChatDriver {
     if (mode) this.permissionMode = PERMISSION_MODES[mode] ?? mode
   }
 
-  private sent(frame: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
+  private sent(frame: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): false | void {
     const head = Head.safeParse(frame)
-    if (!head.success) return
+    if (!head.success) return false
     if (head.data.type === 'user') {
       const user = OutgoingUser.safeParse(frame)
-      if (!user.success || !ref) return
+      if (!user.success) return false
+      if (!ref) return
       const text = user.data.message.content
       this.queue.sent(ref)
       this.suggested = null
@@ -1391,9 +1403,9 @@ export class ClaudeStream implements ChatDriver {
       }
       return
     }
-    if (head.data.type !== 'control_response') return
+    if (head.data.type !== 'control_response') return false
     const response = ControlResponse.safeParse(frame)
-    if (!response.success) return
+    if (!response.success) return false
     const { request_id: requestId, subtype } = response.data.response
     if (subtype === 'error') {
       this.unanswered.delete(requestId)

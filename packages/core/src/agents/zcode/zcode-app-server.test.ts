@@ -74,6 +74,23 @@ const permission = (requestId: string, toolName: string, input: object) => ({
 })
 
 describe('ZCode over its app-server', () => {
+  it('reports an unfamiliar row state and delta without ending the turn', () => {
+    const driver = opened()
+    const sent = sendText(driver, 'fixture', 'future')
+    const header = { kind: 'turnHeader', rowId: 4, sourceCommandId: Sent.parse(sent).params?.commandId }
+    receive(driver, topic('sess_1', { kind: 'deltas', deltas: [{ op: 'row.appended', row: { ...header, state: 'running' } }] }))
+    expect(driver.activity()).toBe('running')
+    expect(receive(driver, topic('sess_1', { kind: 'deltas', deltas: [
+      { op: 'future.delta' },
+      { op: 'row.upserted', row: { ...header, state: 'pausedForInput' } },
+      { op: 'row.appended', row: { rowId: 5, kind: 'assistantText', state: 'complete', text: 'OK', futureField: true } }
+    ] }, 1, 2))).toBe(false)
+    expect(driver.activity()).toBe('running')
+    expect(driver.items.get('assistant:5')).toMatchObject({ text: 'OK' })
+    receive(driver, topic('sess_1', { kind: 'deltas', deltas: [{ op: 'row.upserted', row: { ...header, state: 'completedSuccess' } }] }, 2, 3))
+    expect(driver.items.get('turn:future')).toMatchObject({ state: 'completed' })
+  })
+
   it.each<[string, ChatStageOptions]>([
     ['zcode-session', OPTIONS],
     ['zcode-resume', { ...OPTIONS, resume: SESSION, preferred: { permissionMode: 'ask' } }],
