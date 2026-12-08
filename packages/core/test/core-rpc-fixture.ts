@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { on, once } from 'node:events'
 import { request, type Server } from 'node:http'
 import { Socket } from 'node:net'
 import path from 'node:path'
 import { expect } from 'vitest'
 import { WebSocket } from 'ws'
-import { RpcFrame, rpcSchemas, type RpcMethod, type RpcParams } from '@conclave/protocol'
+import { RpcFrame, rpcSchemas, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParams } from '@conclave/protocol'
 import { AgentRunStore } from '../src/agent-run-store'
 import { AttachmentStore } from '../src/attachment-store'
 import { AttachmentUploads } from '../src/attachment-uploads'
@@ -17,14 +17,17 @@ import { ComputerAwakeService } from '../src/computer-awake-service'
 import { ConversationService } from '../src/conversation-service'
 import { ConversationStore } from '../src/conversation-store'
 import { CoreDatabase } from '../src/core-database'
+import { CoreNodeFederation } from '../src/core-node-federation'
+import { CredentialStore } from '../src/credential-store'
 import { EnvironmentService } from '../src/environment-check'
 import { fakeChatDaemon } from '../src/fake-chat-agent'
+import { FederatedRoutes } from '../src/federated-routes'
 import { GitFavoriteStore } from '../src/git-favorite-store'
 import { NodeRegistry } from '../src/node-registry'
 import { SpaceStore } from '../src/space-store'
 import { ProjectRegistry } from '../src/project-registry'
 import { createRpcHandlers } from '../src/rpc-handlers'
-import { createRpcServer } from '../src/rpc-server'
+import { createRpcServer, type Connection } from '../src/rpc-server'
 import { ScheduleService } from '../src/schedule-service'
 import { TerminalCommandStore } from '../src/terminal-commands'
 import { TerminalService } from '../src/terminal-service'
@@ -57,7 +60,7 @@ class MemorySocket extends Socket {
   }
 }
 
-function memoryConnection(server: Server): MemorySocket {
+export function memoryConnection(server: Server): Socket {
   const client = new MemorySocket()
   const peer = new MemorySocket()
   client.peer = peer
@@ -97,10 +100,13 @@ async function rpcFrame(server: Server, method: string, params: unknown) {
   const socket = new WebSocket(`ws://localhost/?token=${coreFixtureToken}`, { createConnection: () => memoryConnection(server) })
   try {
     await once(socket, 'open')
-    const response = once(socket, 'message')
+    const messages = on(socket, 'message', { close: ['close'] })
     socket.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }))
-    const [bytes] = await response
-    return RpcFrame.parse(JSON.parse(String(bytes)))
+    for await (const [bytes] of messages) {
+      const frame = RpcFrame.parse(JSON.parse(String(bytes)))
+      if ('id' in frame) return frame
+    }
+    throw new Error(`Core disconnected before responding to ${method}`)
   } finally {
     socket.terminate()
   }
@@ -112,7 +118,7 @@ async function callRpc<M extends RpcMethod>(server: Server, method: M, params: R
   return rpcSchemas[method].result.parse(frame.result)
 }
 
-export function openCore(home: string) {
+export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false } = {}) {
   const file = path.join(home, 'conclave.db')
   const sessions = path.join(home, 'sessions')
   const daemon = fakeChatDaemon()
@@ -120,7 +126,14 @@ export function openCore(home: string) {
   const store = new ConversationStore(file)
   const projects = new ProjectRegistry(file)
   const attachments = new AttachmentStore(path.join(home, 'attachments'))
-  const conversations = new ConversationService(store, daemon, sessions, () => {}, projects, attachments)
+  let connections: Iterable<Connection> = []
+  const broadcast = <N extends RpcNotificationName>(name: N, params: RpcNotificationParams<N>) => {
+    for (const connection of connections) connection.notify(name, params)
+  }
+  const conversations = new ConversationService(store, daemon, sessions, event => {
+    if (event.type === 'changed') broadcast('conversations.changed', { conversation: event.conversation })
+    if (event.type === 'deleted') broadcast('conversations.deleted', { id: event.id })
+  }, projects, attachments)
   daemon.deliver = (event) => {
     if (event.event === 'data') conversations.handleData(event)
     else if (event.event === 'exit') conversations.handleExit(event.sessionId, event.exitCode)
@@ -128,7 +141,6 @@ export function openCore(home: string) {
   }
 
   const gitFavorites = new GitFavoriteStore(file)
-  const usage = new UsageService({}, () => {})
   const terminals = new TerminalService(file, daemon, () => {})
   const worktrees = new WorktreeService(path.join(home, 'worktrees'), { list: () => [] }, () => {})
   const awake = new ComputerAwakeService(daemon, new AwakeConfigStore(path.join(home, 'awake.json')), () => {})
@@ -151,17 +163,23 @@ export function openCore(home: string) {
   const nodes = new NodeRegistry(db)
   const spaces = new SpaceStore(db, nodes)
   const topology = { db, nodes, spaces, worktreeInUse: () => false, changed: () => {} }
+  const federation = federate ? new CoreNodeFederation(
+    nodes, new FederatedRoutes(db), new CredentialStore(path.join(home, 'credentials.json')),
+    () => {}, (node, status) => nodes.setConnectionStatus(node, status), () => connections, () => terminals.list()
+  ) : undefined
   const handlers = createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
     store: attachments, uploads: new AttachmentUploads(attachments)
   }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire,
   undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, topology, undefined, home)
-  const { httpServer, wss } = createRpcServer({ port: 0, token: coreFixtureToken, handlers })
+  undefined, undefined, undefined, topology, federation, home)
+  const { httpServer, wss, connections: clients } = createRpcServer({ port: 0, token: coreFixtureToken, handlers })
+  connections = clients
   return {
-    daemon, conversations, http: httpServer, file, db,
+    daemon, conversations, federation, broadcast, http: httpServer, file, db,
     frame: (method: string, params: unknown) => rpcFrame(httpServer, method, params),
     rpc: <M extends RpcMethod>(method: M, params: RpcParams<M>) => callRpc(httpServer, method, params),
     async close() {
+      federation?.close()
       conversations.closeInitialMessages()
       for (const [id, session] of daemon.sessions) if (session.exitCode === null) daemon.exit(id, 0)
       await expect.poll(() => conversations.listAll().every((line) => !line.starting)).toBe(true)

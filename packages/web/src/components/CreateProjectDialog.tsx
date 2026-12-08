@@ -1,6 +1,6 @@
 import { MAX_CONVERSATION_PROJECTS } from '@conclave/protocol'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openConnectNode, openConversationDraft, useActiveSpace, useRemoteWorkspaceSupported } from '../core-store'
+import { addSpaceProjects, openConnectNode, openConversationDraft, useActiveSpace, useRemoteWorkspaceSupported } from '../core-store'
 import { t } from '../i18n'
 import { nodeTransportText, spaceNodes, useCoreNodes } from '../workspace-nodes'
 import { FolderBrowserModal } from './FolderBrowserModal'
@@ -36,10 +36,12 @@ export function CreateProjectDialog({ onClose }: { onClose: () => void }) {
     if (!canCreate) return
     if (mode === 'local') {
       onClose()
+      void addSpaceProjects(space.id, folders.map(path => ({ nodeId: 'local', path })))
       openConversationDraft(folders, null, 'local')
     } else if (selectedNode) {
       const directory = remoteDir.trim()
       onClose()
+      if (directory) void addSpaceProjects(space.id, [{ nodeId: selectedNode.id, path: directory }])
       openConversationDraft(directory ? [directory] : [], null, selectedNode.id)
     }
   }

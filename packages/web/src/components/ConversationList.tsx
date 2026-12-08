@@ -1,9 +1,9 @@
 import { localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Conversation } from '@conclave/protocol'
-import { markAllConversationsRead, openConnectNode, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore } from '../core-store'
+import { spaceProjects, type Conversation } from '@conclave/protocol'
+import { markAllConversationsRead, openConnectNode, openConversationDraft, removeSpaceProject, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore } from '../core-store'
 import { filterConversationsForSpace } from '../workbench-filter'
-import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineAwaitsInput, shownHistoryRows, sortHistory, statusBucket, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
+import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineAwaitsInput, lineNodeLabel, shownHistoryRows, sortHistory, statusBucket, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
 import { conversationState, timeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_SORTS, setPreference, usePreferences, type Preferences } from '../preferences'
@@ -12,12 +12,12 @@ import { ConversationStatus } from './ConversationStatus'
 import { ConversationPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity } from '../work-activity'
 import { ContextMenu, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, MenuSwitchItem, type MenuPoint } from './ContextMenu'
-import { AgentIcon, ArchiveIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderPlusIcon, MoreIcon, SlidersIcon, TerminalIcon } from './icons'
+import { AgentIcon, ArchiveIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, FolderPlusIcon, MoreIcon, PlusIcon, SlidersIcon, TerminalIcon } from './icons'
 import { projectName, projectNames } from './ProjectPicker'
 import { SidebarCollapseButton } from './SidebarCollapseButton'
 import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
 import { TitleEditor } from './TitleEditor'
-import { useNodeLabel } from '../workspace-nodes'
+import { spaceNodes, useNodeLabel } from '../workspace-nodes'
 import './line-controls.css'
 import { ConversationCreateMenu } from './ConversationCreateMenu'
 import { CreateProjectDialog } from './CreateProjectDialog'
@@ -124,21 +124,25 @@ function useMinute(): number {
   return now
 }
 
-function CustomizeSidebarMenu({ at, trigger, archived, filter, statuses, unreadIds, onFilterChange, onClose }: {
+function CustomizeSidebarMenu({ at, trigger, archived, filter, nodeFilter, nodeFilterLabel, nodeOptions, statuses, unreadIds, onFilterChange, onNodeFilterChange, onClose }: {
   at: MenuPoint
   trigger: HTMLElement | null
   archived: number
   filter: LineFilter
+  nodeFilter: string
+  nodeFilterLabel: string
+  nodeOptions: readonly { id: string; label: string }[]
   statuses: ReturnType<typeof historyByStatus>
   unreadIds: readonly string[]
   onFilterChange: (filter: LineFilter) => void
+  onNodeFilterChange: (nodeFilter: string) => void
   onClose: () => void
 }) {
   const groupBy = usePreferences((p) => p.conversationGroup)
   const sortBy = usePreferences((p) => p.conversationSort)
   const showArchived = usePreferences((p) => p.showArchivedConversations)
   const density = usePreferences((p) => p.conversationDensity)
-  const [open, setOpen] = useState<'group' | 'sort' | 'filter' | 'density' | null>(null)
+  const [open, setOpen] = useState<'group' | 'sort' | 'filter' | 'node-filter' | 'density' | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const closeSubmenu = () => setOpen(null)
   return (
@@ -185,6 +189,12 @@ function CustomizeSidebarMenu({ at, trigger, archived, filter, statuses, unreadI
                 onSelect={() => { onFilterChange(value); onClose() }} />
             ))}
           </MenuSubmenu>
+          <MenuSubmenu label={t('ConversationList.nodeFilter')} value={nodeFilterLabel} open={open === 'node-filter'} onOpen={() => setOpen('node-filter')} onClose={closeSubmenu}>
+            {nodeOptions.map(({ id, label }) => (
+              <MenuRadioItem key={id} label={label} checked={id === nodeFilter}
+                onSelect={() => { onNodeFilterChange(id); onClose() }} />
+            ))}
+          </MenuSubmenu>
           <MenuSubmenu label={t('ConversationList.density')} value={DENSITY_LABEL[density]} open={open === 'density'} onOpen={() => setOpen('density')} onClose={closeSubmenu}>
             {CONVERSATION_DENSITIES.map((value) => (
               <MenuRadioItem
@@ -209,11 +219,21 @@ function CustomizeSidebarMenu({ at, trigger, archived, filter, statuses, unreadI
 export function ConversationList() {
   const now = useMinute()
   const [filter, setFilter] = useState<LineFilter>('all')
+  const [nodeFilter, setNodeFilter] = useState('all')
   const unseen = useCore(s => s.unseen)
   const nodes = useCore(s => s.nodes)
   const [collapsed, setCollapsed] = useState(false)
   const allConversations = useCore((s) => s.conversations)
   const { space } = useActiveSpace()
+  const registeredProjects = useMemo(() => spaceProjects(space), [space])
+  const effectiveNodeId = nodeFilter === 'all' ? null : nodeFilter === 'default' ? space.defaultNodeId : nodeFilter
+  const filteredRegisteredProjects = effectiveNodeId === null ? registeredProjects : registeredProjects.filter(project => project.nodeId === effectiveNodeId)
+  const nodeOptions = [
+    { id: 'all', label: t('ConversationList.allNodes') },
+    { id: 'default', label: t('ConversationList.currentDefaultNode', { node: lineNodeLabel(space.defaultNodeId, nodes) }) },
+    ...spaceNodes(nodes, space.id).map(node => ({ id: node.id, label: node.id === 'local' ? t('Nodes.transportLocal') : node.label }))
+  ]
+  const nodeFilterLabel = nodeOptions.find(node => node.id === nodeFilter)?.label ?? lineNodeLabel(nodeFilter, nodes)
   const conversations = useMemo(
     () => filterConversationsForSpace(allConversations, space.id),
     [allConversations, space.id]
@@ -225,12 +245,14 @@ export function ConversationList() {
   const sortBy = usePreferences((p) => p.conversationSort)
   const archiveSupported = useConversationArchiveSupported()
   const free = conversationHistory(conversations)
+  const nodeEntries = effectiveNodeId === null ? free : free.filter(entry => (entry.value.nodeId ?? 'local') === effectiveNodeId)
   // Archived ones are out of the list unless asked for in the view menu, then in a group of their
   // own at the end; a search finds them either way.
-  const all = free.filter((entry) => entry.value.archivedAt == null)
-  const archivedAll = sortHistory(free.filter((entry) => entry.value.archivedAt != null), sortBy)
+  const all = nodeEntries.filter((entry) => entry.value.archivedAt == null)
+  const archivedAll = sortHistory(nodeEntries.filter((entry) => entry.value.archivedAt != null), sortBy)
   const showArchived = usePreferences((p) => p.showArchivedConversations)
   const [archivedOpen, setArchivedOpen] = useState(true)
+  const [projectsOpen, setProjectsOpen] = useState(true)
   // Null while the search box is closed. Groups left empty by a search drop out.
   const [query, setQuery] = useState<string | null>(null)
   const needle = query?.trim() ?? ''
@@ -243,7 +265,8 @@ export function ConversationList() {
     : all
   const statuses = historyByStatus(matches, unseen, now)
   const visible = filter === 'all' ? matches : statuses[filter]
-  const groups = arrangeHistory(visible, groupBy, sortBy, nodes, unseen)
+  const arranged = arrangeHistory(visible, groupBy, sortBy, nodes, unseen, filteredRegisteredProjects)
+  const groups = searching ? arranged.filter(group => group.items.length > 0) : arranged
   const archived = filter !== 'all' ? [] : archivedAll.filter((entry) => searching
     ? historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id))
     : showArchived)
@@ -361,7 +384,7 @@ export function ConversationList() {
           aria-haspopup="menu"
           aria-expanded={viewAt !== null}
           data-tooltip={t('ConversationList.customizeSidebar')}
-          data-active={filter !== 'all' || showArchived || undefined}
+          data-active={filter !== 'all' || nodeFilter !== 'all' || showArchived || undefined}
           onClick={(event) => {
             const box = event.currentTarget.getBoundingClientRect()
             setViewAt((current) => (current ? null : { x: box.right, y: box.bottom + 4 }))
@@ -379,24 +402,35 @@ export function ConversationList() {
         <span className="count">{statuses[filter].length}</span>
         <button type="button" className="icon-button" aria-label={t('ConversationList.clearFilter')} onClick={() => setFilter('all')}><CloseIcon /></button>
       </div>}
+      {nodeFilter !== 'all' && <div className="line-active-filter">
+        <span>{nodeFilterLabel}</span>
+        <button type="button" className="icon-button" aria-label={`${t('ConversationList.clearFilter')} (${t('ConversationList.nodeFilter')})`} onClick={() => setNodeFilter('all')}><CloseIcon /></button>
+      </div>}
       <div id="sidebar-conversations" className="sidebar-section-content" hidden={collapsed}>
-      {free.length === 0 ? <p className="task-list-empty">{t('ConversationHistory.empty')}</p> :
-        visible.length === 0 && archived.length === 0 ? (!searching || snippets) && <p className="task-list-empty">{searching ? tr('ConversationList.noConversationsMatch', { needle }) : t('LineList.noMatches')}</p> :
-        groups.map((group) => group.label === null
-          ? <ul key={group.key}>{group.items.map((entry) => row(entry))}</ul>
-          : <section key={group.key} className="conversation-group" aria-label={group.label}>
+      {groups.length === 0 && (free.length === 0 ? <p className="task-list-empty">{t('ConversationHistory.empty')}</p> :
+        archived.length === 0 && (!searching || snippets) && <p className="task-list-empty">{searching ? tr('ConversationList.noConversationsMatch', { needle }) : t('LineList.noMatches')}</p>)}
+      {groups.map((group) => {
+        if (group.label === null) return <ul key={group.key}>{group.items.map((entry) => row(entry))}</ul>
+        const project = group.project
+        const registeredProject = group.registeredProject
+        const newLabel = t('ConversationList.newConversationIn', { value1: group.label })
+        return <section key={group.key} className="conversation-group" aria-label={group.label}>
             <h3 className="conversation-group-title">
               <button type="button" className="conversation-group-fold" aria-expanded={!isFolded(group.key)} onClick={() => toggleFold(group.key)}>
                 <ChevronDownIcon />
                 {group.agent && <span className="conversation-group-agent"><AgentIcon agent={group.agent} /></span>}
                 {group.label}
+                {group.nodeId && group.nodeId !== 'local' && <span className="node-badge line-project-node-badge">{lineNodeLabel(group.nodeId, nodes)}</span>}
                 <span className="count">{group.items.length}</span>
               </button>
-              {group.project && (
-                <ConversationCreateMenu projects={[group.project]} className="icon-button conversation-group-new sidebar-add" label={t('ConversationList.newConversationIn', { value1: group.label })} />
+              {project && (
+                <button type="button" className="icon-button conversation-group-new sidebar-add" aria-label={newLabel} data-tooltip={newLabel}
+                  onClick={() => openConversationDraft([project], null, group.nodeId)}><PlusIcon /></button>
               )}
+              {registeredProject && <button type="button" className="icon-button conversation-group-remove" aria-label={t('ConversationList.removeProject')}
+                onClick={() => void removeSpaceProject(space.id, registeredProject)}><CloseIcon /></button>}
             </h3>
-            {!isFolded(group.key) && <ul>
+            {!isFolded(group.key) && (group.items.length === 0 ? <p className="sidebar-project-empty muted">{t('ConversationList.emptyProject')}</p> : <ul>
               {shownHistoryRows(group.items, selectedHistory, limitOf(group.key)).map((entry) => row(entry, group.key === 'pinned' ? 'none' : groupBy))}
               {!searching && group.items.length > GROUP_LIMIT && (() => {
                 const hidden = group.items.length - shownHistoryRows(group.items, selectedHistory, limitOf(group.key)).length
@@ -418,14 +452,43 @@ export function ConversationList() {
                   </li>
                 )
               })()}
-            </ul>}
-          </section>)}
+            </ul>)}
+          </section>
+      })}
       {archived.length > 0 && (
         <section className="conversation-group conversation-archive" aria-label={t('ConversationList.archived')}>
           <h3 className="conversation-group-title">
             <button type="button" className="conversation-group-fold" aria-expanded={searching || archivedOpen} onClick={() => setArchivedOpen(!archivedOpen)}>{tr('ConversationList.archived_718', { value1: <ChevronDownIcon />, value2: <span className="count">{archived.length}</span> })}</button>
           </h3>
           {(searching || archivedOpen) && <ul>{archived.map((entry) => row(entry))}</ul>}
+        </section>
+      )}
+      {groupBy !== 'project' && filteredRegisteredProjects.length > 0 && !searching && (
+        <section className="sidebar-projects-section" data-testid="sidebar-projects" aria-label={t('ConversationList.projectsSection')}>
+          <h3 className="conversation-group-title">
+            <button type="button" className="conversation-group-fold" aria-controls="sidebar-project-list" aria-expanded={projectsOpen} onClick={() => setProjectsOpen(open => !open)}>
+              <ChevronDownIcon />
+              {t('ConversationList.projectsSection')}
+              <span className="count">{filteredRegisteredProjects.length}</span>
+            </button>
+          </h3>
+          <ul id="sidebar-project-list" hidden={!projectsOpen}>{projectsOpen && filteredRegisteredProjects.map(project => {
+            const label = project.label ?? projectName(project.path)
+            const openDraft = () => openConversationDraft([project.path], null, project.nodeId)
+            const newLabel = t('ConversationList.newConversationIn', { value1: label })
+            return <li key={`${project.nodeId}:${project.path}`} className="sidebar-project-row menu-row">
+              <button type="button" className="sidebar-project-main" title={project.path} onClick={openDraft}>
+                <FolderIcon />
+                <span className="sidebar-project-name">{label}</span>
+                {project.nodeId !== 'local' && <span className="node-badge line-project-node-badge">{lineNodeLabel(project.nodeId, nodes)}</span>}
+              </button>
+              <div className="sidebar-project-actions">
+                <button type="button" className="icon-button sidebar-project-action" aria-label={newLabel} onClick={openDraft}><PlusIcon /></button>
+                <button type="button" className="icon-button sidebar-project-action" aria-label={t('ConversationList.removeProject')}
+                  onClick={() => void removeSpaceProject(space.id, project)}><CloseIcon /></button>
+              </div>
+            </li>
+          })}</ul>
         </section>
       )}
       </div>
@@ -436,7 +499,9 @@ export function ConversationList() {
       </ContextMenu>}
       {createProjectOpen && <CreateProjectDialog onClose={() => setCreateProjectOpen(false)} />}
       {viewAt && <CustomizeSidebarMenu at={viewAt} trigger={viewButton.current} archived={archivedAll.length}
-        filter={filter} statuses={statuses} unreadIds={Object.keys(conversations).filter(id => unseen[id])} onFilterChange={setFilter} onClose={closeView} />}
+        filter={filter} nodeFilter={nodeFilter} nodeFilterLabel={nodeFilterLabel} nodeOptions={nodeOptions}
+        statuses={statuses} unreadIds={Object.keys(conversations).filter(id => unseen[id])}
+        onFilterChange={setFilter} onNodeFilterChange={setNodeFilter} onClose={closeView} />}
       {menu && menuConversation && (
         <ConversationContextMenu
           conversation={menuConversation}

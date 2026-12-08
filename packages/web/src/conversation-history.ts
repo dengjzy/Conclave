@@ -1,4 +1,4 @@
-import { AGENT_KINDS, canReuseConversation, type AgentKind, type Conversation, type Node } from '@conclave/protocol'
+import { AGENT_KINDS, canReuseConversation, type AgentKind, type Conversation, type Node, type WorkspaceProject } from '@conclave/protocol'
 import { getLocale, t } from './i18n'
 import { conversationGlyph } from './conversation-state'
 import { agentLabel } from './labels'
@@ -10,6 +10,7 @@ type GroupBy = Preferences['conversationGroup']
 type SortBy = Preferences['conversationSort']
 export type ConversationHistoryGroup = {
   key: string; label: string | null; rank: number; items: ConversationHistoryEntry[]; project?: string; agent?: AgentKind
+  nodeId?: string; registeredProject?: WorkspaceProject
 }
 
 export const LINE_FILTERS = ['all', 'running', 'waiting', 'review'] as const
@@ -95,7 +96,7 @@ export function sortHistory(entries: readonly ConversationHistoryEntry[], sort: 
   })
 }
 
-export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by: GroupBy, sort: SortBy, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> = {}): ConversationHistoryGroup[] {
+export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by: GroupBy, sort: SortBy, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> = {}, registeredProjects: readonly WorkspaceProject[] = []): ConversationHistoryGroup[] {
   const sorted = sortHistory(entries, sort)
   const pinned = sorted.filter((entry) => entry.value.pinnedAt != null)
   const rest = sorted.filter((entry) => entry.value.pinnedAt == null)
@@ -105,11 +106,21 @@ export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by:
   for (const entry of rest) {
     const { label, rank } = historyGroupOf(entry, by, nodes, Boolean(unseen[entry.value.id]))
     const project = by === 'project' ? entry.value.projectPaths[0] : undefined
+    const nodeId = entry.value.nodeId ?? 'local'
     const agent = by === 'agent' && entry.kind === 'single' ? entry.value.agent : undefined
-    const key = by === 'node' ? `node:${entry.value.nodeId ?? 'local'}` : by === 'status' ? `status:${STATUS_BUCKETS[rank]}` : `group:${label}`
-    const group = groups.get(key) ?? { key, label, rank, items: [], ...(project ? { project } : {}), ...(agent ? { agent } : {}) }
+    const key = project ? `${nodeId}:${project}` : by === 'node' ? `node:${nodeId}` : by === 'status' ? `status:${STATUS_BUCKETS[rank]}` : `group:${label}`
+    const group = groups.get(key) ?? { key, label, rank, items: [], ...(project ? { project, nodeId } : {}), ...(agent ? { agent } : {}) }
     group.items.push(entry)
     groups.set(key, group)
+  }
+  if (by === 'project') {
+    for (const registeredProject of registeredProjects) {
+      const { nodeId, path, label } = registeredProject
+      const key = `${nodeId}:${path}`
+      const group = groups.get(key)
+      if (group) group.registeredProject = registeredProject
+      else groups.set(key, { key, label: label ?? projectName(path), rank: 0, items: [], project: path, nodeId, registeredProject })
+    }
   }
   return [...top, ...[...groups.values()].sort((a, b) => a.rank - b.rank || (a.label ?? '').localeCompare(b.label ?? '', getLocale()))]
 }

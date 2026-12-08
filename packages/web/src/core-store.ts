@@ -4,7 +4,8 @@ import { mergeCliStatuses } from './agent-cli-state'
 import { t } from './i18n'
 import {
   accountsSupported, activeAccount, canReuseConversation, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
-  coreUrl, spaceIdOf, WorkbenchSpaceV2, WorkflowSpaceInput, type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
+  coreUrl, MAX_CONVERSATION_PROJECTS, spaceIdOf, spaceProjects, WorkbenchSpaceV2, WorkflowSpaceInput, type WorkspaceProject,
+  type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
   type ModelProvider, type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
@@ -71,6 +72,8 @@ export type CoreState = {
   error: string | null
   usage: Partial<Record<AgentKind, AgentUsage>> | null
   accountUsage: AgentUsage[]
+  remoteUsageByNode: Record<string, Partial<Record<AgentKind, AgentUsage>> | null>
+  remoteAccountUsageByNode: Record<string, AgentUsage[]>
   accounts: AgentAccounts | null
   usageCardAgent: AgentKind | null
   terminals: Terminal[]
@@ -126,6 +129,8 @@ export const useCore = create<CoreState>()(() => ({
   error: null,
   usage: null,
   accountUsage: [],
+  remoteUsageByNode: {},
+  remoteAccountUsageByNode: {},
   accounts: null,
   usageCardAgent: null,
   terminals: [],
@@ -766,10 +771,14 @@ export function switchSpace(spaceId: string) {
 
 const workbenchWrites = new Map<string, Promise<WorkbenchSpaceV2 | null>>()
 
-export async function saveWorkbench(id: string, patch: Partial<RpcParams<'workbenchesV2.save'>>) {
+type WorkbenchPatch = Partial<RpcParams<'workbenchesV2.save'>>
+
+export async function saveWorkbench(id: string, patch: WorkbenchPatch | ((space: WorkbenchSpaceV2) => WorkbenchPatch)) {
   const write = async () => {
     const current = useCore.getState().spaces.find(space => space.id === id)
-    const saved = await perform(rpc => rpc.call('workbenchesV2.save', WorkflowSpaceInput.parse({ ...current, ...patch, id })))
+    const updates = typeof patch === 'function' ? current && patch(current) : patch
+    if (!updates) return null
+    const saved = await perform(rpc => rpc.call('workbenchesV2.save', WorkflowSpaceInput.parse({ ...current, ...updates, id })))
     if (saved) useCore.setState(s => ({
       spaces: s.spaces.some(space => space.id === id)
         ? s.spaces.map(space => space.id === id && space.updatedAt <= saved.updatedAt ? saved : space)
@@ -786,10 +795,29 @@ export async function saveWorkbench(id: string, patch: Partial<RpcParams<'workbe
   }
 }
 
+function spaceProjectPatch(projects: WorkspaceProject[]): WorkbenchPatch {
+  return {
+    projects,
+    // Older clients can read up to 20 local paths from this field.
+    projectPaths: projects.filter(project => project.nodeId === 'local').map(project => project.path).slice(0, 20)
+  }
+}
+
+export async function addSpaceProjects(spaceId: string, additions: readonly WorkspaceProject[]): Promise<boolean> {
+  return Boolean(await saveWorkbench(spaceId, space => spaceProjectPatch(spaceProjects({
+    projects: [...spaceProjects(space), ...additions], projectPaths: []
+  }))))
+}
+
+export async function removeSpaceProject(spaceId: string, target: Pick<WorkspaceProject, 'nodeId' | 'path'>): Promise<boolean> {
+  return Boolean(await saveWorkbench(spaceId, space => spaceProjectPatch(spaceProjects(space)
+    .filter(project => project.nodeId !== target.nodeId || project.path !== target.path))))
+}
+
 export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null, nodeId?: string, agent?: AgentKind, provider?: string): void {
   const { space } = activeSpaceSnapshot()
   const tab: WorkTab = {
-    kind: 'draft', id: crypto.randomUUID(), paths: [...(projects ?? space.projectPaths)], from,
+    kind: 'draft', id: crypto.randomUUID(), paths: [...(projects ?? space.projectPaths.slice(0, MAX_CONVERSATION_PROJECTS))], from,
     target: nodeId ? { nodeId, agent, provider } : null
   }
   const legacy = from?.key ?? `new-conversation:${space.id}`
@@ -943,6 +971,42 @@ export async function refreshUsage(): Promise<void> {
   if (usage) {
     useCore.setState((s) => withUsage(usage, s.accounts))
   }
+}
+
+const nodeUsageRequests = new Map<string, {
+  rpc: RpcConnection
+  spaceId: string
+  forceRefresh: boolean
+  pending: Promise<void>
+}>()
+
+export async function loadNodeUsage(nodeId: string, spaceId: string, forceRefresh = false): Promise<void> {
+  if (nodeId === 'local') {
+    if (forceRefresh) await refreshUsage()
+    return
+  }
+  const { rpc } = useCore.getState()
+  if (!rpc) return
+  const current = nodeUsageRequests.get(nodeId)
+  if (current?.rpc === rpc && current.spaceId === spaceId && (current.forceRefresh || !forceRefresh)) return current.pending
+  const pending = rpc.call(forceRefresh ? 'usage.refresh' : 'usage.list', { nodeId, spaceId, windowKinds: [...USAGE_WINDOW_KINDS] })
+    .then(list => {
+      if (nodeUsageRequests.get(nodeId)?.pending !== pending || useCore.getState().rpc !== rpc) return
+      const usage = byAgent(list, null)
+      for (const entry of list) {
+        const reading = usage[entry.agent]
+        if (!reading || (reading.status === 'signed-out' && entry.status !== 'signed-out')) usage[entry.agent] = entry
+      }
+      useCore.setState(s => ({
+        remoteUsageByNode: { ...s.remoteUsageByNode, [nodeId]: usage },
+        remoteAccountUsageByNode: { ...s.remoteAccountUsageByNode, [nodeId]: list }
+      }))
+    }, () => {})
+    .finally(() => {
+      if (nodeUsageRequests.get(nodeId)?.pending === pending) nodeUsageRequests.delete(nodeId)
+    })
+  nodeUsageRequests.set(nodeId, { rpc, spaceId, forceRefresh, pending })
+  return pending
 }
 
 // Signs in to a new account in the terminal panel, which opens on it.

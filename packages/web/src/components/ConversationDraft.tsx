@@ -1,16 +1,16 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { AGENT_KINDS, agentDescriptor, ChatPermissionMode, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
+import { agentDescriptor, ChatPermissionMode, quotaVerdict, usageLevel, type AgentUsage, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
 import { closeConversationDraft, completeConversationDraft, perform, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
 import { defaultAgent } from '../default-agent'
-import { useInstalledAgents } from '../installed-agents'
+import { useInstalledAgents, useNodeAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { conclaveEntries, type CommandEntry } from '../chat-commands'
 import { peerCommandEntry } from '../peer-command'
-import { AgentQuotaHint, confirmQuota, modelText, RecommendedMark, useRecommendation } from './AgentQuota'
+import { AgentQuotaHint, confirmQuota, modelText, quotaText, RecommendedMark, useRecommendation } from './AgentQuota'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { openWithFirstMessage, startOptions } from './ConversationActions'
@@ -32,7 +32,20 @@ import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-draft
 import { agentCatalogScope } from '../agent-models'
 import { catalogKey, providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
-import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeProviders } from '../workspace-nodes'
+import { useNow } from '../usage-format'
+import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeProviders, useNodeUsage } from '../workspace-nodes'
+
+const skeletonCards = [0, 1, 2, 3, 4]
+
+function RemoteAgentQuotaHint({ usage, model }: { usage: AgentUsage | undefined; model: string | null }) {
+  const display = usePreferences(s => s.usageDisplay)
+  const now = useNow(60_000)
+  const verdict = quotaVerdict(usage, now, model)
+  const text = quotaText(verdict, display, now)
+  if (!text || !verdict.window) return null
+  const level = verdict.state === 'exhausted' || verdict.state === 'tight' ? 'critical' : usageLevel(verdict.window.usedPercent)
+  return <span className="agent-quota" data-level={level}>{text}</span>
+}
 
 function ResumableDraftHint({ sessions, projectPaths, nodeId }: { sessions: readonly ExternalSession[] | null; projectPaths: readonly string[]; nodeId?: string }) {
   if (!sessions) return null
@@ -69,7 +82,8 @@ export function ConversationDraft() {
   const node = nodes.find(entry => entry.id === nodeId)
   const { inspection } = useNodeInspection(remote)
   const remoteEnvironment = inspection?.core?.environment
-  const installed = remote && remoteEnvironment ? AGENT_KINDS.filter(kind => remoteEnvironment.checks.some(check => check.tool === kind && check.status !== 'missing')) : remote ? AGENT_KINDS : localAgents
+  const { agents: installed, loading: agentsLoading } = useNodeAgents(nodeId)
+  const { usage } = useNodeUsage(nodeId)
   const recommendation = useRecommendation(localAgents)
   const initial = from?.configuration
   const composerId = useCore(s => s.conversationDraftKey)
@@ -221,7 +235,7 @@ export function ConversationDraft() {
   const chosenPreset = agent ? presets[agent] : undefined
   const preset = agentPresets ? (chosenPreset && agentPresets.options.some((opt) => opt.id === chosenPreset) ? chosenPreset : agentPresets.defaultPreset) : null
   const settingsLoading = Boolean(initial && agent && optionsSupported && catalog === undefined)
-  const canSend = !busy && !settingsLoading && (!remote || node?.status === 'online') && attached.uploading === 0 && agent !== null && (text.trim() !== '' || (imagesSupported && attached.images.length > 0))
+  const canSend = !busy && !agentsLoading && !settingsLoading && (!remote || node?.status === 'online') && attached.uploading === 0 && agent !== null && (text.trim() !== '' || (imagesSupported && attached.images.length > 0))
   // The model a start would run, as quota windows name models; unknown until its catalog is in.
   const modelFor = (kind: AgentKind) => {
     const models = catalogs[keyFor(kind)]?.models ?? []
@@ -303,7 +317,11 @@ export function ConversationDraft() {
           <div className="chat-list chat-draft">
             <div className="chat-draft-start">
               <h2 className="chat-draft-title">{from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart')}</h2>
-              <div className="chat-draft-agents" role="radiogroup" aria-label={t('ConversationDraft.agentPick')}>
+              {agentsLoading ? (
+                <div className="chat-draft-agents" aria-busy="true" aria-label={t('ConversationDraft.detectingAgents')}>
+                  {skeletonCards.map(card => <div key={card} className="chat-draft-agent-skeleton" aria-hidden="true" />)}
+                </div>
+              ) : <div className="chat-draft-agents" role="radiogroup" aria-label={t('ConversationDraft.agentPick')}>
                 {installed.map((kind) => {
                   const isSelected = agent === kind
                   return (
@@ -318,17 +336,19 @@ export function ConversationDraft() {
                       >
                         <AgentIcon agent={kind} />
                         <span>{agentLabel(kind)}</span>
-                        {providerOf(kind) ? <span className="chat-draft-agent-provider">{providerOf(kind)?.name}</span> : !remote && (
+                        {providerOf(kind) ? <span className="chat-draft-agent-provider">{providerOf(kind)?.name}</span> : (
                           <>
-                            {recommendation?.agent === kind && <RecommendedMark recommendation={recommendation} />}
-                            <AgentQuotaHint agent={kind} model={modelFor(kind)} />
+                            {!remote && recommendation?.agent === kind && <RecommendedMark recommendation={recommendation} />}
+                            {remote
+                              ? <RemoteAgentQuotaHint usage={usage?.[kind]} model={modelFor(kind)} />
+                              : <AgentQuotaHint agent={kind} model={modelFor(kind)} />}
                           </>
                         )}
                       </button>
                     </div>
                   )
                 })}
-              </div>
+              </div>}
               {from && <p className="chat-draft-hint muted">
                 {t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title })}
               </p>}

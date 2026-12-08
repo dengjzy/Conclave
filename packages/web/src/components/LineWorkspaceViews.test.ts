@@ -1,10 +1,11 @@
 import { expect, it, vi } from 'vitest'
-import { type Conversation } from '@conclave/protocol'
+import { AgentUsage, Node, USAGE_WINDOW_KINDS, type Conversation } from '@conclave/protocol'
 import { isValidElement } from 'react'
 import { beginRender, control, controls, dispatch } from '../../test/workbench-events'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
+import { saveCachedNodeAgents } from '../agent-detection-cache'
 import { arrangeHistory, conversationHistory, statusBucket } from '../conversation-history'
-import { markAllConversationsRead, openConversationDraft, openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
+import { loadNodeUsage, markAllConversationsRead, openConversationDraft, openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
 import { loadOpenTabs, loadUnseen } from '../line-workspace-storage'
 import { usePreferences } from '../preferences'
 import { ConversationDraft } from './ConversationDraft'
@@ -12,6 +13,7 @@ import { ConversationList } from './ConversationList'
 import { LineChildBar } from './LineChildBar'
 import { LineMonitorGrid } from './LineMonitorGrid'
 import { LineTabBar } from './LineTabBar'
+import { UsageBar } from './UsageBar'
 
 vi.mock('react-dom', async (importOriginal) => {
   const dom = await importOriginal<typeof import('react-dom')>()
@@ -24,9 +26,18 @@ const waiting: Conversation = { ...chat, id: id(12), title: 'Waiting Line', upda
 const unseen: Conversation = { ...chat, id: id(13), title: 'Finished Line', updatedAt: 25, chat: { turn: 'idle' } }
 const idle: Conversation = { ...chat, title: 'Idle Line', updatedAt: 50, chat: { turn: 'idle' } }
 const origin = { source: 'conclave://line', externalId: idle.id }
+const dell = Node.parse({ ...node, id: 'dell', label: 'Dell', supportsAgentHost: true, transport: { kind: 'core', url: 'http://127.0.0.1:3001' } })
+const remoteProject = { nodeId: dell.id, path: '/remote/repo', label: 'Remote repo' }
 
 function list(...lines: Conversation[]): Record<string, Conversation> {
   return Object.fromEntries(lines.map(line => [line.id, line]))
+}
+
+function codexQuota(usedPercent: number) {
+  return AgentUsage.parse({
+    agent: 'codex', status: 'ok', plan: null, error: null, updatedAt: Date.now(),
+    windows: [{ kind: 'weekly', model: null, usedPercent, windowMinutes: 7 * 24 * 60, resetsAt: null }]
+  })
 }
 
 function storage() {
@@ -68,6 +79,21 @@ it('buckets pinned, running, waiting or unseen, and idle Lines in order without 
   expect(statusBucket({ ...waiting, nodeOffline: true }, true)).toBe('unread')
   expect(statusBucket({ ...idle, sessionId: null, lastExit: { at: 1, code: 1 } }, false)).toBe('unread')
   expect(statusBucket(running, true)).toBe('running')
+})
+
+it('groups Lines by full project path and execution node and attaches matching registered projects', () => {
+  const local = { ...idle, projectPaths: [remoteProject.path] }
+  const remote = { ...running, nodeId: dell.id, projectPaths: [remoteProject.path] }
+  const otherPath = { ...waiting, nodeId: dell.id, projectPaths: ['/other/repo'] }
+  const noProject = { ...unseen, projectPaths: [] }
+  const groups = arrangeHistory(conversationHistory(list(local, remote, otherPath, noProject)), 'project', 'recent', [dell], {}, [remoteProject])
+  expect(groups).toHaveLength(4)
+  expect(groups.find(group => group.key === `local:${remoteProject.path}`)).toMatchObject({ nodeId: 'local', items: [{ value: { id: local.id } }] })
+  expect(groups.find(group => group.key === `${dell.id}:${remoteProject.path}`)).toMatchObject({
+    nodeId: dell.id, registeredProject: remoteProject, items: [{ value: { id: remote.id } }]
+  })
+  expect(groups.find(group => group.key === `${dell.id}:/other/repo`)?.items.map(entry => entry.value.id)).toEqual([otherPath.id])
+  expect(groups.at(-1)).toMatchObject({ rank: 1, items: [{ value: { id: noProject.id } }] })
 })
 
 it('writes the newest 200 unread ids, hydrates them, and clears opened Lines from storage', () => {
@@ -202,6 +228,102 @@ it('opens New Project and SSH Host from the sidebar project menu', () => {
   } finally { vi.unstubAllGlobals() }
 })
 
+it('shows collapsible registered projects below status groups and opens a project draft on its node', () => {
+  seedSpace()
+  useCore.setState({ spaces: [{ ...space, projectPaths: ['/local/repo'], projects: [remoteProject] }], nodes: [node, dell] })
+  const initial = sidebar()
+  expect(initial).toMatch(/aria-label="Idle".*class="sidebar-projects-section" data-testid="sidebar-projects" aria-label="Projects"/)
+  expect(initial).toContain('Projects<span class="count">2</span>')
+  expect(initial).toContain('title="/local/repo"')
+  expect(initial).toContain('class="node-badge line-project-node-badge">Dell</span>')
+  const toggleProjects = () => control('button', 'aria-controls', 'sidebar-project-list')
+  dispatch(toggleProjects(), 'onClick')
+  expect(sidebar()).not.toContain('sidebar-project-row')
+  expect(toggleProjects()['aria-expanded']).toBe(false)
+  dispatch(toggleProjects(), 'onClick')
+  sidebar()
+  dispatch(control('button', 'title', remoteProject.path), 'onClick')
+  expect(useCore.getState()).toMatchObject({ conversationDraftProjects: { paths: [remoteProject.path] }, conversationDraftTarget: { nodeId: dell.id } })
+  dispatch(control('button', 'aria-label', 'New conversation in repo'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ conversationDraftProjects: { paths: ['/local/repo'] }, conversationDraftTarget: { nodeId: 'local' } })
+  dispatch(control('button', 'aria-label', 'Search conversations'), 'onClick')
+  sidebar()
+  dispatch(control('input', 'aria-label', 'Search conversations'), 'onChange', { target: { value: 'side chat' } })
+  expect(sidebar()).not.toContain('data-testid="sidebar-projects"')
+})
+
+it('shows a registered remote project with zero Lines in project grouping and removes it from the space', async () => {
+  seedSpace()
+  const withProject = { ...space, projects: [remoteProject] }
+  useCore.setState({ spaces: [withProject], nodes: [node, dell], conversations: {} })
+  usePreferences.setState({ conversationGroup: 'project' })
+  const client = wire()
+  const grouped = sidebar()
+  expect(grouped).not.toContain('data-testid="sidebar-projects"')
+  expect(grouped).toMatch(/aria-label="Remote repo".*class="node-badge line-project-node-badge">Dell<\/span><span class="count">0<\/span>/)
+  expect(grouped).toContain('<p class="sidebar-project-empty muted">No Lines yet</p>')
+  dispatch(control('button', 'aria-label', 'New conversation in Remote repo'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ conversationDraftProjects: { paths: [remoteProject.path] }, conversationDraftTarget: { nodeId: dell.id } })
+  const remove = control('button', 'aria-label', 'Remove project from sidebar')
+  expect(remove.className).toBe('icon-button conversation-group-remove')
+  dispatch(remove, 'onClick')
+  expect(client.sent.find(frame => frame.method === 'workbenchesV2.save')?.params).toMatchObject({ id: space.id, projects: [], projectPaths: [] })
+  client.respond('workbenchesV2.save', { ...space, updatedAt: 2 })
+  await vi.waitFor(() => expect(sidebar()).not.toContain('aria-label="Remote repo"'))
+})
+
+it('filters Lines and registered projects by the selected or current default node from Customize Sidebar', () => {
+  seedSpace()
+  vi.stubGlobal('document', { activeElement: null, body: {} })
+  try {
+    const outside = { ...dell, id: 'outside', label: 'Other space node', allowedSpaces: ['other'] }
+    const withProjects = { ...space, defaultNodeId: dell.id, projectPaths: ['/local/repo'], projects: [remoteProject] }
+    useCore.setState({ spaces: [withProjects], nodes: [dell, outside], conversations: list(idle, { ...running, nodeId: dell.id }) })
+    const advanced = () => menuButton('Advanced')
+    const openAdvanced = () => {
+      openCustomize()
+      if (!advanced()['aria-expanded']) {
+        dispatch(advanced(), 'onClick')
+        sidebar()
+      }
+    }
+    sidebar()
+    openAdvanced()
+    dispatch(menuButton('Node filter'), 'onClick')
+    expect(sidebar()).not.toContain('Other space node')
+    expect(menuButton('All nodes', 'menuitemradio')['aria-checked']).toBe(true)
+    dispatch(menuButton('Current default (Dell)', 'menuitemradio'), 'onClick')
+    const remote = sidebar()
+    expect(remote).toContain('Working Line')
+    expect(remote).toContain('title="/remote/repo"')
+    expect(remote).not.toMatch(/Idle Line|title="\/local\/repo"/)
+    expect(customize()['data-active']).toBe(true)
+
+    useCore.setState({ spaces: [{ ...withProjects, defaultNodeId: 'local' }] })
+    const local = sidebar()
+    expect(local).toContain('Idle Line')
+    expect(local).toContain('title="/local/repo"')
+    expect(local).not.toMatch(/Working Line|title="\/remote\/repo"/)
+
+    openAdvanced()
+    dispatch(menuButton('Node filter'), 'onClick')
+    sidebar()
+    dispatch(menuButton('Dell', 'menuitemradio'), 'onClick')
+    expect(sidebar()).toContain('Working Line')
+    openAdvanced()
+    dispatch(menuButton('Filters'), 'onClick')
+    sidebar()
+    dispatch(menuButton('Running', 'menuitemradio'), 'onClick')
+    expect(sidebar().match(/class="line-active-filter"/g)).toHaveLength(2)
+    dispatch(control('button', 'aria-label', 'Clear filter (Node filter)'), 'onClick')
+    expect(sidebar().match(/class="line-active-filter"/g)).toHaveLength(1)
+    expect(customize()['data-active']).toBe(true)
+    dispatch(control('button', 'aria-label', 'Clear filter'), 'onClick')
+    expect(sidebar()).toContain('Idle Line')
+    expect(customize()['data-active']).toBeUndefined()
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('shows no draft hint when starting a fresh Line', () => {
   seedSpace()
   openConversationDraft([])
@@ -217,6 +339,65 @@ it('shows the hint when reusing another Line configuration', () => {
     configuration: { agent: 'claude', projectPaths: ['/repo'], permissionMode: null, model: null, effort: null }
   })
   expect(render(ConversationDraft, {})).toContain('<p class="chat-draft-hint muted">Using the configuration of “Idle Line” with a fresh conversation context.</p>')
+})
+
+it('shows the selected remote node’s cached Agent cards and usage as soon as the cache is available', () => {
+  seedSpace()
+  storage()
+  try {
+    wire(['core-node-federation', 'node-connection-test', 'usage-limit'])
+    useCore.setState({
+      nodes: [dell], usage: { codex: codexQuota(12) }, remoteUsageByNode: { [dell.id]: { codex: codexQuota(72) } }
+    })
+    openConversationDraft([remoteProject.path], null, dell.id)
+    const cold = render(ConversationDraft, {})
+    expect(cold).toContain('aria-busy="true" aria-label="Checking available Agents…"')
+    expect(controls().filter(({ props }) => props.className === 'chat-draft-agent-skeleton')).toHaveLength(5)
+    expect(cold).not.toContain('class="chat-draft-agent"')
+
+    saveCachedNodeAgents('local', ['claude'])
+    saveCachedNodeAgents(dell.id, ['codex'])
+    beginRender()
+    const cached = render(ConversationDraft, {})
+    expect(cached).not.toContain('chat-draft-agent-skeleton')
+    expect(controls().filter(({ props }) => props.className === 'chat-draft-agent')).toHaveLength(1)
+    expect(control('button', 'className', 'chat-draft-agent')['aria-checked']).toBe(true)
+    expect(cached).toMatch(/<span>Codex<\/span><span class="agent-quota"[^>]+>[^<]*72% used<\/span>/)
+    expect(cached).not.toContain('12% used')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('uses the online default node’s quotas and refresh target, then falls back to local usage offline', async () => {
+  seedSpace()
+  vi.stubGlobal('document', { body: {} })
+  vi.stubGlobal('window', { innerWidth: 1024, innerHeight: 768 })
+  try {
+    const client = wire(['core-node-federation', 'usage-limit'])
+    useCore.setState({ spaces: [{ ...space, defaultNodeId: dell.id }], nodes: [dell], usage: { codex: codexQuota(12) } })
+    const params = { nodeId: dell.id, spaceId: space.id, windowKinds: [...USAGE_WINDOW_KINDS] }
+    const bar = () => { beginRender(); return render(UsageBar, {}) }
+    expect(bar()).toMatch(/class="usage-node-tag" title="Dell">Dell<\/span><span class="statusbar-hint"/)
+    const pending = loadNodeUsage(dell.id, space.id)
+    expect(client.sent.at(-1)).toMatchObject({ method: 'usage.list', params })
+    const remote = codexQuota(72)
+    client.respond('usage.list', [remote])
+    await pending
+    expect(useCore.getState().remoteAccountUsageByNode[dell.id]).toEqual([remote])
+    expect(bar()).toMatch(/class="usage-node-tag" title="Dell">Dell<\/span><button.*72%/)
+    const segment = () => control('button', 'className', 'usage-segment')
+    dispatch(segment(), 'onClick', { currentTarget: { getBoundingClientRect: () => ({ top: 740, left: 40 }) } })
+    expect(bar()).toContain('72% used')
+    dispatch(control('button', 'className', 'link-button usage-card-refresh'), 'onClick')
+    expect(client.sent.at(-1)).toMatchObject({ method: 'usage.refresh', params })
+    client.respond('usage.refresh', [codexQuota(64)])
+    await vi.waitFor(() => expect(bar()).toContain('64% used'))
+    dispatch(segment(), 'onClick')
+
+    useCore.setState({ nodes: [{ ...dell, status: 'offline' }] })
+    const local = bar()
+    expect(local).toContain('12%')
+    expect(local).not.toMatch(/usage-node-tag|64%/)
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('filters the status-grouped sidebar from Advanced and clears unread markers only in the active space', () => {

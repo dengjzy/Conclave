@@ -21,7 +21,7 @@ import {
   type ResetCredits,
   type UsageWindow
 } from '@conclave/protocol'
-import { activateAccount, openUsageCard, refreshUsage, setSettingsOpen, spendResetCredit, useCore } from '../core-store'
+import { activateAccount, openUsageCard, setSettingsOpen, spendResetCredit, useActiveSpace, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
@@ -31,6 +31,7 @@ import { clearsText, formatBalance, formatClock, formatDuration, globalResetText
 import { AgentIcon, CheckIcon, InfoIcon } from './icons'
 import { Spinner } from './Spinner'
 import { forecastRunsOut, useQuotaForecasts } from '../quota-forecast'
+import { useNodeUsage } from '../workspace-nodes'
 
 function errorText(usage: AgentUsage): string {
   if (usage.error === 'api-key-rejected') return t('UsageBar.apiKeyRejected')
@@ -95,7 +96,7 @@ function SpendSteps({ usage, credit, spending, onSpend, onChange }: SpendProps &
   )
 }
 
-export function ResetCreditList({ usage, credits, now, spending, onSpend, onChange }: SpendProps & { usage: AgentUsage; credits: ResetCredits; now: number }) {
+export function ResetCreditList({ usage, credits, now, spending, onSpend, onChange, allowSpend = true }: SpendProps & { usage: AgentUsage; credits: ResetCredits; now: number; allowSpend?: boolean }) {
   if (credits.blockedBy === 'cli_version') {
     return <div className="usage-card-credits muted">{t('UsageBar.upgradeClaudeCodeToSeeAvailableResetCards')}</div>
   }
@@ -103,8 +104,8 @@ export function ResetCreditList({ usage, credits, now, spending, onSpend, onChan
   const busy = spending !== null && spending.phase !== 'done'
   const steps = (credit: ResetCredit | undefined) => spending && <SpendSteps usage={usage} credit={credit} spending={spending} onSpend={onSpend} onChange={onChange} />
   // Spent one by one where the service names them; where it does not, it picks the one to spend.
-  const byId = credits.usable === true && credits.credits.some((credit) => credit.id)
-  const unnamed = credits.usable === true && !byId && credits.available > 0
+  const byId = allowSpend && credits.usable === true && credits.credits.some((credit) => credit.id)
+  const unnamed = allowSpend && credits.usable === true && !byId && credits.available > 0
   const labels = byId ? [] : [...new Set(credits.credits.flatMap((credit) => (credit.label ? [credit.label] : [])))]
   return (
     <div className="usage-card-credits">
@@ -211,8 +212,8 @@ function AdviceList({ advice, now, alternative }: { advice: readonly QuotaAdvice
 
 // The agent's accounts, each with the window that would stop it first: picking one makes it the
 // account the agent's next process starts on.
-function AccountList({ accounts, active, now }: { accounts: readonly AgentAccount[]; active: string; now: number }) {
-  const readings = useCore((s) => s.accountUsage)
+function AccountList({ accounts, active, now, accountReadings }: { accounts: readonly AgentAccount[]; active: string; now: number; accountReadings?: readonly AgentUsage[] }) {
+  const readings = useCore((s) => accountReadings ?? s.accountUsage)
   const display = usePreferences((s) => s.usageDisplay)
   return (
     <div className="usage-card-accounts">
@@ -263,11 +264,13 @@ const CARD_HIDE_DELAY_MS = 200
 
 // Every window in full, above the segment. Rendered into <body> at a fixed position: inside the
 // status bar it would be clipped, and a button may not contain it.
-export function UsageCard({ usage, accounts, accountLabel, now, advice, alternative, showPace, anchor, id, cardRef, onEnter, onLeave, onRefresh, refreshing, spending, onSpend, onSpendingChange }: {
+export function UsageCard({ usage, accounts, accountLabel, accountReadings, local = true, now, advice, alternative, showPace, anchor, id, cardRef, onEnter, onLeave, onRefresh, refreshing, spending, onSpend, onSpendingChange }: {
   usage: AgentUsage
   // The agent's accounts, where it has more than one to switch between; the shown one's name.
   accounts: readonly AgentAccount[]
   accountLabel: string | null
+  accountReadings?: readonly AgentUsage[]
+  local?: boolean
   now: number
   // Empty, and no pace beside the windows, while the user has quota advice off.
   advice: readonly QuotaAdvice[]
@@ -314,7 +317,7 @@ export function UsageCard({ usage, accounts, accountLabel, now, advice, alternat
         const used = Math.round(window.usedPercent)
         const pace = showPace ? paceText(windowPace(window, now), now) : null
         // Said only where the window runs out before it resets: that it lasts, the bar already shows.
-        const runsOut = showPace && window.usedPercent < 100
+        const runsOut = local && showPace && window.usedPercent < 100
           ? forecastRunsOut(forecasts.find((forecast) => forecast.window.kind === window.kind && forecast.window.model === window.model))
           : null
         return (
@@ -349,10 +352,10 @@ export function UsageCard({ usage, accounts, accountLabel, now, advice, alternat
       ))}
       {advice.length > 0 && <AdviceList advice={advice} now={now} alternative={alternative} />}
       {usage.resetCredits && (usage.resetCredits.available > 0 || usage.resetCredits.blockedBy || spending) && (
-        <ResetCreditList usage={usage} credits={usage.resetCredits} now={now} spending={spending} onSpend={onSpend} onChange={onSpendingChange} />
+        <ResetCreditList usage={usage} credits={usage.resetCredits} now={now} spending={spending} onSpend={onSpend} onChange={onSpendingChange} allowSpend={local} />
       )}
       {usage.globalResets && <GlobalResetList resets={usage.globalResets} now={now} />}
-      {accounts.length > 1 && <AccountList accounts={accounts} active={usageAccount(usage)} now={now} />}
+      {local && accounts.length > 1 && <AccountList accounts={accounts} active={usageAccount(usage)} now={now} accountReadings={accountReadings} />}
       <div className="usage-card-footer">
         <span>{footer}</span>
         <button type="button" className="link-button usage-card-refresh" disabled={refreshing} onClick={onRefresh}>
@@ -370,19 +373,24 @@ function inlineWindows(windows: readonly UsageWindow[]): readonly UsageWindow[] 
   return shown.length ? shown : windows
 }
 
-function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
+function UsageSegment({ usage, now, allUsage, accountReadings, installed, local, onRefresh }: {
+  usage: AgentUsage
+  now: number
+  allUsage: readonly AgentUsage[]
+  accountReadings: readonly AgentUsage[]
+  installed: readonly AgentKind[]
+  local: boolean
+  onRefresh: () => Promise<void>
+}) {
   const display = usePreferences((s) => s.usageDisplay)
   const adviceOn = usePreferences((s) => s.quotaAdvice)
-  const allUsage = useCore((s) => s.usage)
-  const installed = useInstalledAgents()
-  const requested = useCore((s) => s.usageCardAgent === usage.agent)
-  const allAccounts = useCore((s) => s.accounts)
+  const requested = useCore((s) => local && s.usageCardAgent === usage.agent)
+  const allAccounts = useCore((s) => local ? s.accounts : null)
   const accounts = accountsOf(allAccounts, usage.agent)
   const shownAccount = accounts.length > 1 ? accounts.find((account) => account.id === usageAccount(usage)) : undefined
   const accountLabel = shownAccount ? accountName(shownAccount) : null
   const advice = adviceOn ? agentAdvice(usage, now) : []
-  const usages = AGENT_KINDS.map((agent) => allUsage?.[agent]).filter((entry) => entry !== undefined)
-  const alternative = advice.length > 0 ? alternativeAgent(usage.agent, usages, installed, now) : null
+  const alternative = advice.length > 0 ? alternativeAgent(usage.agent, allUsage, installed, now) : null
   // Worth a mark on the status bar: quota about to go unused, or running out early.
   const nudge = advice.find((item) => item.kind === 'use-more' || item.kind === 'slow-down')
   const windows = inlineWindows(usage.windows)
@@ -418,7 +426,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
     if (refreshing) return
     setRefreshing(true)
     try {
-      await refreshUsage()
+      await onRefresh()
     } finally {
       setRefreshing(false)
     }
@@ -529,6 +537,8 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
           usage={usage}
           accounts={accounts}
           accountLabel={accountLabel}
+          accountReadings={accountReadings}
+          local={local}
           now={now}
           advice={advice}
           alternative={alternative}
@@ -551,16 +561,23 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
 }
 
 export function UsageBar() {
-  const usage = useCore((s) => s.usage)
+  const { space } = useActiveSpace()
   const visible = usePreferences((s) => s.showUsage)
+  const remoteNode = useCore(s => s.nodes.find(node => node.id === space.defaultNodeId &&
+    node.id !== 'local' && node.transport.kind === 'core' && node.status === 'online' &&
+    (node.allowedSpaces === null || node.allowedSpaces.includes(space.id))
+  ))
+  const { usage, accountUsage, nodeId, refresh } = useNodeUsage(visible ? remoteNode?.id : undefined)
+  const localAgents = useInstalledAgents()
   const hidden = usePreferences((s) => s.hiddenUsageAgents)
   const now = useNow(60_000)
 
   // An older core has no usage methods: show nothing rather than a dead segment.
-  if (usage === null || !visible) {
+  if (!visible || (usage === null && !remoteNode)) {
     return null
   }
-  const known = AGENT_KINDS.map((agent) => usage[agent]).filter((entry) => entry !== undefined)
+  const known = AGENT_KINDS.map((agent) => usage?.[agent]).filter((entry) => entry !== undefined)
+  const installed = remoteNode ? known.map(entry => entry.agent) : localAgents
   const selected = known.filter((entry) => !hidden.includes(entry.agent))
   if (known.length > 0 && selected.length === 0) return null
   const shown = selected.filter((entry) => entry.status !== 'signed-out')
@@ -570,9 +587,11 @@ export function UsageBar() {
 
   return (
     <div className="statusbar-group" role="group" aria-label={t('UsageBar.agentUsageQuota')}>
+      {remoteNode && <span className="usage-node-tag" title={remoteNode.label}>{remoteNode.label}</span>}
       {hint && <span className="statusbar-hint" title={hint} aria-label={hint}>{t('SettingsPage.quota')} —</span>}
       {shown.map((entry) => (
-        <UsageSegment key={entry.agent} usage={entry} now={now} />
+        <UsageSegment key={`${nodeId}:${entry.agent}`} usage={entry} now={now} allUsage={known} accountReadings={accountUsage}
+          installed={installed} local={nodeId === 'local'} onRefresh={refresh} />
       ))}
     </div>
   )

@@ -1,8 +1,8 @@
 import { UsageSettings } from './UsageSettings'
-import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
+import { localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { WireUsage } from '@conclave/protocol'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
 import { AGENT_KINDS, agentDescriptor, agentModeText, PROTOCOL_VERSION, quickModel, UNATTENDED_MODES, type AgentKind } from '@conclave/protocol'
 import packageJson from '../../package.json'
 import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useChatCommandsSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useAccountsSupported, useProjectConfigEditSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
@@ -123,11 +123,6 @@ function useRunSettingsShown(): boolean {
   return chatSettings?.maxConcurrentAgents !== undefined || Boolean(chatSettings?.agentConcurrency) || (awakeSupported && Boolean(awake))
 }
 
-function usePermissionSettingsShown(): boolean {
-  const chatSettings = useCore((s) => s.chatSettings)
-  return Boolean(chatSettings?.unattendedMode) || chatSettings?.readHistory !== undefined
-}
-
 function RunSettings() {
   const awakeSupported = useAwakeSupported()
   const awake = useCore((s) => s.awake)
@@ -190,90 +185,134 @@ function RunSettings() {
   )
 }
 
-// What an agent may do while nobody answers it, and what of the user's it may reach.
+const INHERIT_PERMISSION = '__inherit__'
+
 function PermissionSettings() {
   const chatSettings = useCore((s) => s.chatSettings)
   const globalDefault = usePreferences((s) => s.globalDefaultPermission)
   const agentDefaults = usePreferences((s) => s.agentDefaultPermissions)
   const installed = useInstalledAgents()
-  const locale = useLocale()
+  const locale = useLocale((s) => s.locale)
+  const unattendedTitleId = useId()
+  const globalLabel = t('SettingsPage.permissionGlobalDefault')
+  const hasOverrides = Object.keys(agentDefaults).length > 0
 
-  const changeAgentMode = (agent: AgentKind, mode: string) => {
-    setPreference('agentDefaultPermissions', {
-      ...agentDefaults,
-      [agent]: mode
-    })
+  const changeAgentMode = (agent: AgentKind, next: string) => {
+    const overrides = { ...usePreferences.getState().agentDefaultPermissions }
+    if (next === INHERIT_PERMISSION) delete overrides[agent]
+    else overrides[agent] = next
+    setPreference('agentDefaultPermissions', overrides)
   }
 
   return (
     <>
-      <SettingsRow
-        label={t('SettingsPage.defaultPermissionMode')}
-        description={t('SettingsPage.defaultPermissionModeDescription')}
-        control={(labelId) => (
-          <Segmented
-            labelId={labelId}
-            value={globalDefault}
-            onChange={(mode: typeof globalDefault) => setPreference('globalDefaultPermission', mode)}
-            options={[
-              { value: 'auto', label: t('SettingsPage.permissionAuto') },
-              { value: 'acceptEdits', label: t('SettingsPage.permissionAcceptEdits') },
-              { value: 'ask', label: t('SettingsPage.permissionAsk') },
-              { value: 'plan', label: t('SettingsPage.permissionPlan') },
-              { value: 'bypass', label: t('SettingsPage.permissionBypass') }
-            ]}
-          />
-        )}
-      />
-      {installed.map((agent) => {
-        const desc = agentDescriptor(agent)
-        const currentMode = agentDefaults[agent] ?? globalDefault
-        const availableModes = [...desc.startModes, ...(desc.capabilities.autoMode ? ['auto' as const] : []), ...(desc.capabilities.bypass ? ['bypass' as const] : [])]
-        const modeDesc = agentModeText(agent, currentMode, getLocale())?.description ?? ''
-        return (
+      <section className="settings-card permissions-card" aria-label={globalLabel}>
+        <div data-tone={globalDefault === 'bypass' ? 'bypass' : undefined}>
           <SettingsRow
-            key={agent}
-            label={`${agentLabel(agent)} ${t('SettingsPage.defaultPermission')}`}
-            description={modeDesc}
+            label={globalLabel}
+            description={t('SettingsPage.defaultPermissionModeDescription')}
             control={(labelId) => (
-              <select
-                id={labelId}
-                className="select"
-                value={currentMode}
-                onChange={(e) => changeAgentMode(agent, e.target.value)}
-              >
-                {availableModes.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {agentModeText(agent, mode, getLocale())?.label ?? mode}
-                  </option>
-                ))}
-              </select>
+              <Segmented
+                labelId={labelId}
+                value={globalDefault}
+                onChange={(mode: typeof globalDefault) => setPreference('globalDefaultPermission', mode)}
+                options={[
+                  { value: 'auto', label: t('SettingsPage.permissionAuto') },
+                  { value: 'acceptEdits', label: t('SettingsPage.permissionAcceptEdits') },
+                  { value: 'ask', label: t('SettingsPage.permissionAsk') },
+                  { value: 'plan', label: t('SettingsPage.permissionPlan') },
+                  { value: 'bypass', label: t('SettingsPage.permissionBypass') }
+                ]}
+              />
             )}
           />
-        )
-      })}
-      {chatSettings?.unattendedMode && (
-        <SettingsRow
-          label={t('SettingsPage.scheduledRunPermissions')}
-          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis')}
-          control={(labelId) => (
-            <Segmented
-              labelId={labelId}
-              value={chatSettings.unattendedMode ?? 'acceptEdits'}
-              onChange={(unattendedMode) => void setChatSettings({ unattendedMode })}
-              options={UNATTENDED_MODES.map((value) => ({ value, label: UNATTENDED_LABEL[value] }))}
+        </div>
+        <div className="permissions-agent-list">
+          <div className="permissions-agent-list-header">
+            <h3 className="permissions-section-title">{t('SettingsPage.permissionPerAgent')}</h3>
+            {hasOverrides && (
+              <button type="button" className="link-button permissions-reset" onClick={() => setPreference('agentDefaultPermissions', {})}>
+                {t('SettingsPage.permissionResetAll')}
+              </button>
+            )}
+          </div>
+          {installed.map((agent) => {
+            const desc = agentDescriptor(agent)
+            const override = agentDefaults[agent]
+            const supportedModes = [...new Set([...desc.startModes, ...(desc.capabilities.autoMode ? ['auto' as const] : []), ...(desc.capabilities.bypass ? ['bypass' as const] : [])])]
+            const inheritedMode = supportedModes.includes(globalDefault) ? globalDefault
+              : globalDefault === 'auto' && supportedModes.includes('acceptEdits') ? 'acceptEdits'
+              : desc.defaultStartMode
+            const effectiveMode = supportedModes.find((mode) => mode === override) ?? inheritedMode
+            const effectiveText = agentModeText(agent, effectiveMode, locale)
+            const label = agentLabel(agent)
+            return (
+              <div key={agent} className="permissions-agent-row" data-override={Boolean(override) || undefined}>
+                <div className="permissions-agent-info">
+                  <span className="permissions-agent-icon"><AgentIcon agent={agent} /></span>
+                  <div>
+                    <div className="permissions-agent-title">
+                      <strong>{label}</strong>
+                      {override && <span className="permissions-override-badge">{t('SettingsPage.permissionCustom')}</span>}
+                    </div>
+                    <span className="settings-row-description">{effectiveText?.description ?? ''}</span>
+                  </div>
+                </div>
+                <div className="permissions-agent-control">
+                  <ChatPicker
+                    size="large"
+                    placement="below"
+                    align="end"
+                    label={label}
+                    value={override ?? INHERIT_PERMISSION}
+                    placeholder={effectiveText?.label ?? effectiveMode}
+                    tone={effectiveMode === 'bypass' ? 'bypass' : effectiveMode === 'plan' ? 'plan' : undefined}
+                    options={[
+                      {
+                        value: INHERIT_PERMISSION,
+                        label: t('SettingsPage.permissionFollowGlobal', { mode: agentModeText(agent, inheritedMode, locale)?.label ?? inheritedMode }),
+                        description: t('SettingsPage.permissionFollowGlobalHint')
+                      },
+                      ...supportedModes.map((mode) => {
+                        const text = agentModeText(agent, mode, locale)
+                        return { value: mode, label: text?.label ?? mode, description: text?.description }
+                      })
+                    ]}
+                    onChange={(next) => changeAgentMode(agent, next)}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+      {(chatSettings?.unattendedMode || chatSettings?.readHistory !== undefined) && (
+        <section className="settings-card permissions-card" aria-labelledby={unattendedTitleId}>
+          <h3 id={unattendedTitleId} className="permissions-section-title permissions-card-title">{t('SettingsPage.permissionUnattendedGroup')}</h3>
+          {chatSettings?.unattendedMode && (
+            <SettingsRow
+              label={t('SettingsPage.scheduledRunPermissions')}
+              description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis')}
+              control={(labelId) => (
+                <Segmented
+                  labelId={labelId}
+                  value={chatSettings.unattendedMode ?? 'acceptEdits'}
+                  onChange={(unattendedMode) => void setChatSettings({ unattendedMode })}
+                  options={UNATTENDED_MODES.map((value) => ({ value, label: UNATTENDED_LABEL[value] }))}
+                />
+              )}
             />
           )}
-        />
-      )}
-      {chatSettings?.readHistory !== undefined && (
-        <SettingsRow
-          label={t('SettingsPage.letAgentsReadYourConclaveRecords')}
-          description={t('SettingsPage.agentsCanListAndReadYourConversationsTasks')}
-          control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.readHistory ?? true} onChange={(next) => void setChatSettings({ readHistory: next })} />
+          {chatSettings?.readHistory !== undefined && (
+            <SettingsRow
+              label={t('SettingsPage.letAgentsReadYourConclaveRecords')}
+              description={t('SettingsPage.agentsCanListAndReadYourConversationsTasks')}
+              control={(labelId) => (
+                <Toggle labelId={labelId} checked={chatSettings.readHistory ?? true} onChange={(next) => void setChatSettings({ readHistory: next })} />
+              )}
+            />
           )}
-        />
+        </section>
       )}
     </>
   )
@@ -568,15 +607,15 @@ const RUN_SECTION: Section = localized(() => ({
   Body: RunSettings
 }))
 
-// What agents may do unattended and what of the user's they reach; it follows 运行.
 const PERMISSIONS_SECTION: Section = localized(() => ({
   id: 'permissions',
   group: 'Agent',
   title: t('SettingsPage.permissions'),
   description: t('SettingsPage.permissionsDescription'),
-  keywords: [t('SettingsPage.permissions'), 'permission', t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'), t('schedules.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourConclaveRecords'), t('SettingsPage.records'), t('SettingsPage.history')],
+  keywords: [t('SettingsPage.permissions'), 'permission', t('SettingsPage.permissionGlobalDefault'), t('SettingsPage.permissionPerAgent'), t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'), t('schedules.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourConclaveRecords'), t('SettingsPage.records'), t('SettingsPage.history')],
   Icon: LockIcon,
-  Body: PermissionSettings
+  Body: PermissionSettings,
+  grouped: true
 }))
 
 // How conversations behave: suggestions, to-dos, titles, archiving, the quick-task model.
@@ -726,7 +765,6 @@ export function SettingsPage() {
   const chatCommands = useChatCommandsSupported()
   const wireLog = useWireLogSupported()
   const run = useRunSettingsShown()
-  const permissions = usePermissionSettingsShown()
   const sections = useMemo(() => {
     const information = SECTIONS.filter((section) => section.id === 'support' || section.id === 'about')
     const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (section.id !== 'notifications' || canNotify()))
@@ -734,7 +772,7 @@ export function SettingsPage() {
         if (section.id === 'usage') return [section, HISTORY_SECTION]
         if (section.id === 'agents') {
           return [
-            section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(run ? [RUN_SECTION] : []), ...(permissions ? [PERMISSIONS_SECTION] : []),
+            section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(run ? [RUN_SECTION] : []), PERMISSIONS_SECTION,
             CONVERSATION_SECTION, SCHEDULES_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : []),
             ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : [])
           ]
@@ -742,7 +780,7 @@ export function SettingsPage() {
         return [section]
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
-  }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, permissions, locale])
+  }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, locale])
   const requested = useCore(s => s.settingsSection)
   const activeId = requested ?? 'appearance'
   const [query, setQuery] = useState('')

@@ -53,7 +53,7 @@ const AccountRef = z.object({ agent: AgentKind, id: AgentAccountId })
 const ConversationRef = z.object({ id: z.string().uuid() })
 const FileScopeParams = z.object({ ...NodeScope.shape, conversationId: z.string().uuid().optional(), roots: z.array(z.string().min(1).max(32_768)).min(1).max(20).optional() })
 // The usage window kinds this client reads; an older client names none, and reads session and weekly.
-const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
+const UsageParams = z.object({ ...NodeScope.shape, windowKinds: z.array(z.string()).optional() })
 export const CORE_FEATURES = [
   'conversation-session-cleanup', 'chat-references', 'conversation-references', 'chat-options',
   'chat-images', 'conversation-branches', 'conversation-commit-push', 'conversation-projects',

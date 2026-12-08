@@ -1,4 +1,4 @@
-import { CoreNodeUrl, DEFAULT_SPACE_ID, rpcNotifications, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
+import { canReuseConversation, CoreNodeUrl, DEFAULT_SPACE_ID, rpcNotifications, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
 import { z } from 'zod'
 import type { CredentialStore } from './credential-store'
 import { CoreNodeClient } from './core-node-client'
@@ -11,11 +11,17 @@ import type { Connection } from './rpc-server'
 
 type Scope = { nodeId?: string; spaceId?: string }
 type TerminalChunk = { data: string; offset: number }
+type PendingConversationRoutes = { requests: number; discoveries: Map<string, Conversation> }
 export { isCoreNode } from './core-node-endpoints'
 
 const credentialUrls = z.array(CoreNodeUrl)
 
 function key(node: RoutedNode): string { return `${node.id}/${node.transport.credentialKey ?? node.id}` }
+
+function discoverySpace(node: Node): string | null {
+  if (node.allowedSpaces === null) return DEFAULT_SPACE_ID
+  return node.allowedSpaces.length === 1 ? node.allowedSpaces[0] ?? null : null
+}
 
 function boundUrls(payload: Record<string, string>): string[] {
   try {
@@ -31,6 +37,8 @@ export class CoreNodeFederation {
   private readonly observedConnections = new WeakSet<Connection>()
   private readonly reconnect = setInterval(() => this.refresh(), 1_500)
   private readonly chatWrites = new Map<string, { page: RpcResult<'conversations.watchChat'>; timer: NodeJS.Timeout }>()
+  private readonly pendingConversationRoutes = new Map<string, PendingConversationRoutes>()
+  private readonly conversationReconciles = new Map<string, Set<string>>()
   private readonly tunnels: CoreNodeTunnelSupervisor
   private readonly editingConnections = new Set<string>()
   private edits: Promise<unknown> = Promise.resolve()
@@ -194,6 +202,19 @@ export class CoreNodeFederation {
     return this.visible(this.routes.all('terminal'), scope).map(route => this.routes.terminal(route, this.isOffline(route)))
   }
 
+  async withConversationRoutes<T>(nodeId: string, saveRoutes: () => Promise<T>): Promise<T> {
+    // Remote change notifications can arrive before the RPC identifies the new routes.
+    const pending = this.pendingConversationRoutes.get(nodeId) ?? { requests: 0, discoveries: new Map<string, Conversation>() }
+    this.pendingConversationRoutes.set(nodeId, pending)
+    pending.requests++
+    try { return await saveRoutes() } finally {
+      if (--pending.requests === 0) {
+        this.pendingConversationRoutes.delete(nodeId)
+        this.flushDiscoveries(nodeId, pending.discoveries)
+      }
+    }
+  }
+
   saveConversation(nodeId: string, spaceId: string | undefined, remote: Conversation): Conversation {
     const route = this.routes.remember('conversation', nodeId, spaceId ?? DEFAULT_SPACE_ID, remote)
     const conversation = this.routes.conversation(route, this.isOffline(route))
@@ -212,7 +233,10 @@ export class CoreNodeFederation {
     this.terminalOffsets.delete(route.id)
     this.resetChatWrite(route.id)
     if (route.kind === 'terminal') this.emitTerminals()
-    else this.emit('conversations.deleted', { id: route.id })
+    else {
+      this.recordConversationDeletion(route.nodeId, route.remoteId)
+      this.emit('conversations.deleted', { id: route.id })
+    }
   }
 
   async watch(route: FederatedRoute, connection: Connection): Promise<RpcResult<'conversations.watchChat'>> {
@@ -358,6 +382,8 @@ export class CoreNodeFederation {
   private drop(id: string): void {
     const client = this.clients.get(id)
     this.clients.delete(id)
+    this.conversationReconciles.delete(id)
+    this.pendingConversationRoutes.get(id)?.discoveries.clear()
     client?.close()
     this.pushOffline(id)
   }
@@ -378,15 +404,20 @@ export class CoreNodeFederation {
 
   private async reconcile(node: RoutedNode, client: CoreNodeClient): Promise<void> {
     const knownTerminals = this.visible(this.routes.all('terminal'), { nodeId: node.id })
+    const changedIds = new Set<string>()
+    this.conversationReconciles.set(node.id, changedIds)
     const [conversations, terminals] = await Promise.all([
       client.call('conversations.list', {}).catch(() => null),
       client.call('terminals.list', {}).catch(() => null)
     ])
+    if (this.conversationReconciles.get(node.id) !== changedIds) return
+    this.conversationReconciles.delete(node.id)
     if (this.clients.get(node.id) !== client || !client.compatible) return
     if (terminals) this.syncTerminals(node.id, terminals, knownTerminals)
     const byId = new Map(conversations?.map(conversation => [conversation.id, conversation]))
-    for (const route of this.visible(this.routes.all('conversation'), { nodeId: node.id })) {
-      const fresh = byId.get(route.remoteId)
+    const knownConversations = this.routes.all('conversation').filter(route => route.nodeId === node.id)
+    for (const route of this.visible(knownConversations, { nodeId: node.id })) {
+      const fresh = changedIds.has(route.remoteId) ? undefined : byId.get(route.remoteId)
       if (fresh) this.saveConversation(node.id, route.spaceId, fresh)
       if ([...this.connections()].some(connection => connection.watching.has(route.id))) {
         void client.call('conversations.watchChat', { id: route.remoteId }).then(page => {
@@ -395,6 +426,13 @@ export class CoreNodeFederation {
           this.routes.saveChat(route.id, page)
           this.emit('conversations.chatReplay', { conversationId: route.id, ...page }, route.id)
         }).catch(() => {})
+      }
+    }
+    const autoSpace = discoverySpace(this.nodes.get(node.id))
+    if (autoSpace !== null) {
+      const existingRemoteIds = new Set(knownConversations.map(route => route.remoteId))
+      for (const remote of byId.values()) {
+        if (!existingRemoteIds.has(remote.id) && !changedIds.has(remote.id)) this.discoverConversation(node.id, autoSpace, remote)
       }
     }
     for (const route of this.visible(this.routes.all('terminal'), { nodeId: node.id })) {
@@ -410,6 +448,27 @@ export class CoreNodeFederation {
         for (const chunk of queued) this.terminalData(route.id, chunk.data, chunk.offset)
       })
     }
+  }
+
+  private discoverConversation(nodeId: string, spaceId: string | null, remote: Conversation): void {
+    const pending = this.pendingConversationRoutes.get(nodeId)?.discoveries
+    if (spaceId === null || remote.archivedAt != null || remote.deletion || !canReuseConversation(remote)) pending?.delete(remote.id)
+    else if (pending) pending.set(remote.id, remote)
+    else this.saveConversation(nodeId, spaceId, remote)
+  }
+
+  private flushDiscoveries(nodeId: string, discoveries: Map<string, Conversation>): void {
+    if (!discoveries.size || !this.clients.get(nodeId)?.compatible) return
+    const autoSpace = discoverySpace(this.nodes.get(nodeId))
+    if (autoSpace === null) return
+    for (const remote of discoveries.values()) {
+      if (!this.routes.remote('conversation', nodeId, remote.id)) this.saveConversation(nodeId, autoSpace, remote)
+    }
+  }
+
+  private recordConversationDeletion(nodeId: string, remoteId: string): void {
+    this.conversationReconciles.get(nodeId)?.add(remoteId)
+    this.pendingConversationRoutes.get(nodeId)?.discoveries.delete(remoteId)
   }
 
   private syncTerminals(nodeId: string, terminals: Terminal[], known = this.visible(this.routes.all('terminal'), { nodeId })): void {
@@ -430,14 +489,18 @@ export class CoreNodeFederation {
     if (method === 'conversations.changed') {
       const changed = rpcNotifications['conversations.changed'].safeParse(params)
       if (!changed.success) return
-      const existing = this.routes.remote('conversation', nodeId, changed.data.conversation.id)
-      if (existing) this.saveConversation(nodeId, existing.spaceId, changed.data.conversation)
+      const { conversation } = changed.data
+      this.conversationReconciles.get(nodeId)?.add(conversation.id)
+      const existing = this.routes.remote('conversation', nodeId, conversation.id)
+      if (existing) this.saveConversation(nodeId, existing.spaceId, conversation)
+      else this.discoverConversation(nodeId, discoverySpace(this.nodes.get(nodeId)), conversation)
     }
     if (method === 'conversations.deleted') {
       const deleted = rpcNotifications['conversations.deleted'].safeParse(params)
       if (!deleted.success) return
       const existing = this.routes.remote('conversation', nodeId, deleted.data.id)
       if (existing) this.forget(existing)
+      else this.recordConversationDeletion(nodeId, deleted.data.id)
     }
     if (method === 'conversations.chatItems' || method === 'conversations.chatDelta') this.chatEvent(nodeId, method, params)
     if (method === 'terminals.changed') {

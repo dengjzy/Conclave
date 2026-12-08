@@ -199,6 +199,14 @@ export function createRpcHandlers(
     if (node) registry().spaces.requireSpace(scope.spaceId ?? DEFAULT_SPACE_ID)
     return node
   }
+  const usageTarget = (scope: NodeScope, connection: Connection) => {
+    try {
+      return federation?.target(scope, connection)
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'node-not-in-space') throw new Rejection('node-space-forbidden')
+      throw error
+    }
+  }
   const convRoute = (id: string, connection: Connection) =>
     connection.federated ? undefined : federation?.routes.get('conversation', id)
   const forwardImages = (remote: CoreNodeFederation, route: FederatedRoute, images: string[] | undefined) =>
@@ -281,8 +289,10 @@ export function createRpcHandlers(
         const agent = input.agent ?? topology?.spaces.space(spaceId ?? DEFAULT_SPACE_ID).defaultAgent ?? undefined
         return createLineEntry({ ...input, spaceId, agent }, conversations)
       }
-      const result = await federation.onNode(node, 'lines.create', input)
-      return { ...result, conversation: federation.saveConversation(node.id, spaceId, result.conversation) }
+      return federation.withConversationRoutes(node.id, async () => {
+        const result = await federation.onNode(node, 'lines.create', input)
+        return { ...result, conversation: federation.saveConversation(node.id, spaceId, result.conversation) }
+      })
     }
     if (!externalId) return create()
     const previous = lineCreations.get(externalId)
@@ -447,9 +457,10 @@ export function createRpcHandlers(
     'sessionImports.import': async ({ nodeId, spaceId, sessions }, connection) => {
       const node = target({ nodeId, spaceId }, connection)
       if (!node || !federation) return { conversations: await imports().import(sessions, spaceId) }
-      const result = await federation.onNode(node, 'sessionImports.import', { sessions })
-      const remote = result.conversations.map(conversation => federation.saveConversation(node.id, spaceId, conversation))
-      return { conversations: remote }
+      return federation.withConversationRoutes(node.id, async () => {
+        const result = await federation.onNode(node, 'sessionImports.import', { sessions })
+        return { conversations: result.conversations.map(conversation => federation.saveConversation(node.id, spaceId, conversation)) }
+      })
     },
     'sessionImports.delete': async ({ agent, sessionId }) => {
       await imports().deleteSessionSource(agent, sessionId)
@@ -633,8 +644,10 @@ export function createRpcHandlers(
       const node = target({ nodeId, spaceId }, connection)
       if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
-      const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options })
-      return federation.saveConversation(node.id, spaceId, remote)
+      return federation.withConversationRoutes(node.id, async () => {
+        const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options })
+        return federation.saveConversation(node.id, spaceId, remote)
+      })
     },
     'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId }, connection) => {
       const node = target({ nodeId, spaceId }, connection)
@@ -681,10 +694,13 @@ export function createRpcHandlers(
       const options = { deferStart: true, permissionMode: permissionMode ?? undefined, model: model ?? undefined, effort: effort ?? undefined, modelProvider, lineEntry: current.lineEntry }
       const ref = randomUUID()
       if (node && federation) {
-        const created = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options })
-        const mapped = federation.saveConversation(node.id, spaceId, created)
+        const created = await federation.withConversationRoutes(node.id, async () => {
+          const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options })
+          federation.saveConversation(node.id, spaceId, remote)
+          return remote
+        })
         const started = await federation.onNode(node, 'conversations.submit', { id: created.id, ref, text })
-        return federation.saveConversation(node.id, mapped.spaceId, started)
+        return federation.saveConversation(node.id, spaceId, started)
       }
       const created = await conversations.create(agent, paths, allowBypass, { ...options, spaceId })
       return conversations.submit(created.id, { ref, text })
@@ -693,8 +709,10 @@ export function createRpcHandlers(
       const { id, stageId, itemId, agent, context } = input
       const route = convRoute(id, connection)
       if (!route || !federation) return conversations.fork(id, stageId, itemId, { agent, context })
-      const remote = await federation.onRoute(route, 'conversations.fork', { ...input, id: route.remoteId })
-      return federation.saveConversation(route.nodeId, route.spaceId, remote)
+      return federation.withConversationRoutes(route.nodeId, async () => {
+        const remote = await federation.onRoute(route, 'conversations.fork', { ...input, id: route.remoteId })
+        return federation.saveConversation(route.nodeId, route.spaceId, remote)
+      })
     },
     'conversations.setOption': (input, connection) => routed('conversations.setOption', input, connection, async () => {
       await conversations.setOption(input.id, input.option, input.value)
@@ -912,8 +930,23 @@ export function createRpcHandlers(
       projects.forget(path)
       return OK
     },
-    'usage.list': ({ windowKinds }, connection) => readableUsage(connection.usageKinds, windowKinds, usage.list()),
-    'usage.refresh': async ({ windowKinds }, connection) => readableUsage(connection.usageKinds, windowKinds, await usage.requestRefresh()),
+    'usage.list': (params, connection) => {
+      const remote = usageTarget(params, connection)
+      const { windowKinds } = params
+      if (remote && federation) {
+        return federation.onNode(remote, 'usage.list', { windowKinds })
+          .then(remoteUsage => readableUsage(connection.usageKinds, windowKinds, remoteUsage))
+      }
+      return readableUsage(connection.usageKinds, windowKinds, usage.list())
+    },
+    'usage.refresh': async (params, connection) => {
+      const remote = usageTarget(params, connection)
+      const { windowKinds } = params
+      const readings = remote && federation
+        ? await federation.onNode(remote, 'usage.refresh', { windowKinds })
+        : await usage.requestRefresh()
+      return readableUsage(connection.usageKinds, windowKinds, readings)
+    },
     'usage.history': (filter) => { if (!analytics) throw new Rejection('usage-unavailable'); return analytics.history(filter) },
     'usage.scan': async () => { if (!analytics) throw new Rejection('usage-unavailable'); await analytics.scan(); return analytics.status() },
     'usage.forecasts': () => analytics?.forecasts(usage.list()) ?? [],

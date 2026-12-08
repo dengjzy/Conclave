@@ -694,6 +694,27 @@ button.pane-chip:focus-visible { outline: 2px solid var(--focus); outline-offset
   height: 12px;
 }
 
+.task-list-header .sidebar-search-toggle {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard), background var(--duration-fast), color var(--duration-fast);
+}
+
+.task-list-header:hover .sidebar-search-toggle,
+.task-list-header:focus-within .sidebar-search-toggle,
+.task-list-header .sidebar-search-toggle[aria-pressed='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .task-list-header .sidebar-search-toggle { opacity: 1; pointer-events: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-list-header .sidebar-search-toggle { transition: none; }
+}
+
 /* Once the box is open the label would only cover it. */
 .sidebar-search-toggle[aria-pressed='true']::after {
   display: none;
@@ -3100,7 +3121,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   left: var(--space-3);
   bottom: max(var(--space-3), env(safe-area-inset-bottom));
   z-index: 20;
-  max-width: calc(100vw - 2 * var(--space-3));
+  max-width: min(220px, calc(100vw - 2 * var(--space-3)));
   margin: 0;
   padding: 3px var(--space-2);
   border: 1px solid var(--border-2);
@@ -3108,6 +3129,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   background: var(--surface);
   box-shadow: var(--shadow-float);
 }
+.statusbar[data-variant='corner'] .statusbar-group .usage-window-name { display: none; }
+.statusbar[data-variant='corner'] .statusbar-group .usage-meter { width: 22px; }
+.statusbar[data-variant='corner'] .statusbar-group .usage-segment { font-size: 11px; }
 
 .app:has(> .statusbar[data-variant='corner']) .line-workspace .chat-dock {
   margin-block-end: calc(36px + max(var(--space-3), env(safe-area-inset-bottom)));
@@ -3181,6 +3205,19 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-inline-start: 1px solid var(--border-2);
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.usage-node-tag {
+  flex-shrink: 0;
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--fill-2);
+  color: var(--text-muted);
 }
 
 .statusbar-group .usage-segment {
@@ -4562,6 +4599,65 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .segmented button:focus-visible,
 .stepper button:focus-visible {
   outline: 2px solid var(--focus);
+}
+
+.permissions-card + .permissions-card { margin-block-start: var(--space-6); }
+.permissions-card .segmented { flex-wrap: wrap; }
+.permissions-card > [data-tone='bypass'] .segmented button[aria-checked='true'] {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+  box-shadow: none;
+}
+
+.permissions-section-title { margin: 0; font-size: 14px; font-weight: 600; }
+.permissions-card-title { padding-block-start: var(--space-3); }
+.permissions-agent-list { border-top: 1px solid var(--border); }
+.permissions-agent-list-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+}
+.permissions-agent-list-header .permissions-reset { margin: 0; color: var(--text-muted); font-size: 12px; }
+.permissions-agent-list-header .permissions-reset:hover { color: var(--accent); }
+
+.permissions-agent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 224px;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.permissions-agent-info { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.permissions-agent-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--space-8);
+  height: var(--space-8);
+  border-radius: var(--radius);
+  background: var(--fill);
+}
+.permissions-agent-icon .agent-mark { width: var(--space-5); height: var(--space-5); }
+.permissions-agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.permissions-agent-info .settings-row-description { display: block; }
+.permissions-override-badge {
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--fill-2);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.permissions-agent-control .chat-picker { width: 100%; justify-content: space-between; text-align: start; }
+.permissions-agent-control .chat-picker[data-tone='bypass'] { color: var(--danger); }
+.permissions-agent-control .chat-picker[data-tone='plan'] { color: var(--accent); }
+
+@container settings-content (max-width: 440px) {
+  .permissions-agent-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .permissions-agent-control { width: min(224px, 100%); justify-self: end; }
 }
 
 /* The palettes, each as a card in its own colours, light side and dark side. */
@@ -7795,16 +7891,34 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-title { margin: 0; font-size: 16px; font-weight: 600; }
 .chat-draft-agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 
+.chat-draft-agent, .chat-draft-agent-skeleton {
+  width: 140px;
+  min-height: calc(66px + 1lh);
+  border-radius: var(--radius);
+}
+
+.chat-draft-agent-skeleton {
+  background: var(--fill);
+  animation: draft-agent-pulse 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes draft-agent-pulse {
+  from { opacity: .6; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-draft-agent-skeleton { animation: none; }
+}
+
 .chat-draft-agent {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: 140px;
   padding: 16px 12px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font: inherit;

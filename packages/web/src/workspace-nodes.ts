@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ModelProvider, Node, NodeInspection, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
-import { saveWorkbench, useActiveSpace, useCore } from './core-store'
+import type { AgentUsage, ModelProvider, Node, NodeInspection, RpcConnection, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
+import { loadNodeUsage, refreshUsage, saveWorkbench, useActiveSpace, useCore } from './core-store'
 import { t } from './i18n'
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]'])
@@ -102,19 +102,71 @@ export function useNodeProviders(nodeId?: string) {
 
 const emptyProviders: ModelProvider[] = []
 
+const emptyAccountUsage: AgentUsage[] = []
+
+export function useNodeUsage(nodeId = 'local') {
+  const { space } = useActiveSpace()
+  const rpc = useCore(s => s.rpc)
+  const remote = useCore(s => nodeId !== 'local' && s.nodes.some(node =>
+    node.id === nodeId && node.transport.kind === 'core' && node.status === 'online' &&
+    (node.allowedSpaces === null || node.allowedSpaces.includes(space.id))
+  ))
+  const usage = useCore(s => nodeId === 'local' ? s.usage : remote ? s.remoteUsageByNode[nodeId] ?? null : null)
+  const accountUsage = useCore(s => nodeId === 'local' ? s.accountUsage : remote ? s.remoteAccountUsageByNode[nodeId] ?? emptyAccountUsage : emptyAccountUsage)
+  const refreshRemote = useCallback(async () => {
+    if (remote) await loadNodeUsage(nodeId, space.id, true)
+  }, [nodeId, remote, space.id])
+  useEffect(() => {
+    if (!rpc || !remote) return
+    const load = () => { void loadNodeUsage(nodeId, space.id) }
+    load()
+    const interval = setInterval(load, 60_000)
+    return () => clearInterval(interval)
+  }, [rpc, nodeId, remote, space.id])
+  return { usage, accountUsage, nodeId, refresh: nodeId === 'local' ? refreshUsage : refreshRemote }
+}
+
+type NodeInspectionRequest = { status: Node['status'] | undefined; promise: Promise<RpcResult<'nodes.inspect'>> }
+type NodeInspectionCache = {
+  results: Map<string, RpcResult<'nodes.inspect'>>
+  requests: Map<string, NodeInspectionRequest>
+}
+
+const inspectionCaches = new WeakMap<RpcConnection, NodeInspectionCache>()
+
+function inspectNode(rpc: RpcConnection, nodeId: string, status: Node['status'] | undefined) {
+  let cache = inspectionCaches.get(rpc)
+  if (!cache) {
+    cache = { results: new Map(), requests: new Map() }
+    inspectionCaches.set(rpc, cache)
+  }
+  const { results, requests } = cache
+  const pending = requests.get(nodeId)
+  if (pending && pending.status === status) return pending.promise
+  const request = rpc.call('nodes.inspect', { id: nodeId }).then(inspection => {
+    if (requests.get(nodeId)?.promise === request) results.set(nodeId, inspection)
+    return inspection
+  }).finally(() => {
+    if (requests.get(nodeId)?.promise === request) requests.delete(nodeId)
+  })
+  requests.set(nodeId, { status, promise: request })
+  return request
+}
+
 export function useNodeInspection(nodeId?: string, includeLocal = false) {
   const rpc = useCore(s => s.rpc)
   const status = useCore(s => s.nodes.find(node => node.id === nodeId)?.status)
-  const [result, setResult] = useState<RpcResult<'nodes.inspect'>>()
+  const [, setResult] = useState<RpcResult<'nodes.inspect'>>()
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision(current => current + 1), [])
   useEffect(() => {
     if (!rpc?.features.includes('node-connection-test') || !nodeId || (nodeId === 'local' && !includeLocal)) return
     let live = true
-    void rpc.call('nodes.inspect', { id: nodeId }).then(inspected => {
+    void inspectNode(rpc, nodeId, status).then(inspected => {
       if (live) setResult(inspected)
     }).catch(() => {})
     return () => { live = false }
   }, [rpc, nodeId, status, revision, includeLocal])
-  return { inspection: result?.id === nodeId ? result : undefined, refresh }
+  const inspection = rpc && nodeId && (nodeId !== 'local' || includeLocal) ? inspectionCaches.get(rpc)?.results.get(nodeId) : undefined
+  return { inspection, refresh }
 }
