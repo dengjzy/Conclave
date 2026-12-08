@@ -28,7 +28,7 @@ As models and native coding agents keep getting stronger, a connector/orchestrat
 2. **Lines & Thin Index Instead of Heavy Project Management** (inspired by [PenEcho](https://github.com/penecho/penecho))  
    No project templates or mandatory ticket types—every task starts directly as a **Line**. Each Line automatically maintains a lightweight `.conclave/lines/<slug>.md` index with per-turn Work summaries, paired with a pure-Git **Branch Map** and an **Off-main** area for non-code research and discussion.
 3. **Location-Transparent Multi-Node Execution**  
-   Whether an agent runs locally or on a federated remote Core node, browsing and creating directories, editing files, `@` mentions, image uploads, Git diffs, and branch checks work consistently—and Lines across different nodes can be watched side by side in Split View.
+   Whether an agent runs locally or on a federated remote Core node, browsing and creating directories, editing files, `@` mentions, image uploads, Git diffs, and branch checks work consistently—and Live Grid shows what Lines on different nodes are doing.
 4. **External Integrations Live Outside Core in `conclave-bridge`**  
    Webhooks, GitHub Issues, RSS/Atom intake, outbound notifications, and artifact archiving are decoupled into the standalone, zero-dependency [`conclave-bridge/`](conclave-bridge/README.md) package speaking a tiny contract ([`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)).
 
@@ -36,8 +36,9 @@ As models and native coding agents keep getting stronger, a connector/orchestrat
 
 ## Core Capabilities
 
-- **Lines & Branch Map**: Filter Lines by live status (All / Running / Waiting / To review) and group by project or node. Switch across three focused top-level views (**Lines**, **Branch Map**, **Nodes**), and stage one-click **Review** handoffs or **Merge drafts** into the composer without firing anything behind your back.
-- **Seamless Cross-Agent Handoff & Fork**: Switch any active Line to another installed agent—or another node—preserving history and workspace continuity. Fork from any completed turn to explore parallel approaches, or monitor two Lines side by side in Split View.
+- **Lines & Branch Map**: Group Lines by status, project, or node. Project and Node groupings also offer All / Running / Waiting / To review filters. Switch across three focused top-level views (**Lines**, **Branch Map**, **Nodes**), and stage one-click **Review** handoffs or **Merge drafts** into the composer without firing anything behind your back.
+- **Seamless Cross-Agent Handoff & Fork**: Switch any active Line to another installed agent—or another node—preserving history and workspace continuity. Fork from any completed turn to explore parallel approaches.
+- **Line workbench**: The Running / Unread / Idle sidebar and Live Grid surface current work and approvals. Session Tabs keep one Line full-width; Child Line pills link to Lines spawned with the built-in `/peer` command.
 - **Thin Index & Entry/Exit Inspector**: Inspect `.conclave/lines/<slug>.md` (with Work count and token estimate) alongside the **Entry/Exit** tab showing external `origin` metadata and one-click triggers for `~/.conclave/exits.json`.
 - **Location-Transparent Remote Nodes**: Connect federated Core nodes to browse/create remote directories, attach images, inspect remote Git branches/diffs, and start or hand off agents remotely.
 - **Persistent Daemon & Native CLI Reuse**: Runs your locally installed and authenticated Agent CLIs directly with their existing credentials. Agent processes and PTYs are hosted by the independent Rust daemon (with TypeScript fallback), so closing or reloading a browser tab never stops a running agent.
@@ -87,19 +88,10 @@ See [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md) for the contr
 
 ## Architecture
 
-```
-Web Client (React + Vite + xterm.js + CodeMirror)
-       │  JSON-RPC 2.0 over WebSocket (Token auth)
-       ▼
-Core Engine (packages/core) ◄───► Federated Core Nodes / Agent CLI / conclave-bridge
-       │  NDJSON over Unix Socket / Named Pipe (daemon protocol v3)
-       ▼
-Daemon Host (crates/conclave-daemon Rust preferred · packages/daemon TS fallback)
-       │  stdio pipes / OS PTY
-       ▼
-13 Locally Installed Agent CLIs
-```
+![Conclave Architecture](docs/assets/conclave-architecture.svg)
 
+- **Thin bridge contract**: Core exposes Entry / Context / Exit. The external `conclave-bridge` handles webhook, GitHub, and RSS intake and publishes results.
+- **Upstream compatibility**: Run `pnpm agent:compat` to compare installed CLIs with the verified baseline. Settings reports newer unverified versions without blocking launch.
 - **Single protocol source of truth**: `packages/protocol` defines all Zod schemas (Core protocol v19, Daemon protocol v3).
 - **Strict process boundaries**: `daemon` owns every agent process and PTY; `core` owns Lines, thin indexes, federated routing, Git, and SQLite persistence; `web` is a pure browser client with no Electron dependency.
 - See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for architecture details and migration notes.
@@ -168,7 +160,8 @@ Once ready, the terminal prints your authenticated URL:
 |---|---|
 | <kbd>⌘</kbd> <kbd>N</kbd> / <kbd>Alt</kbd> <kbd>N</kbd> | New Line draft |
 | <kbd>⌘</kbd> <kbd>K</kbd> / <kbd>Ctrl</kbd> <kbd>K</kbd> | Command palette |
-| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | Toggle split view |
+| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | Toggle Live Grid |
+| <kbd>⌘</kbd> <kbd>1–9</kbd> / <kbd>Ctrl</kbd> <kbd>1–9</kbd> | Switch open tabs |
 | <kbd>Ctrl</kbd> <kbd>`</kbd> | Toggle terminal drawer |
 | <kbd>⌘</kbd> <kbd>,</kbd> / <kbd>Ctrl</kbd> <kbd>,</kbd> | Open settings |
 | <kbd>Enter</kbd> | Send message (queues while busy) |

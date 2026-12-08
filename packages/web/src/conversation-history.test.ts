@@ -31,7 +31,7 @@ describe('conversation history', () => {
   })
 
   it('matches titles and projects and groups by status and agent', () => {
-    const running = { ...single(1), projectPaths: ['/projects/cache'], sessionId: 's1' }
+    const running = { ...single(1), projectPaths: ['/projects/cache'], sessionId: 's1', chat: { turn: 'running' as const } }
     const entry = { kind: 'single', value: running } as const
     expect(historyMatches(entry, 'cache')).toBe(true)
     expect(historyMatches(entry, 'single 1')).toBe(true)

@@ -1,5 +1,5 @@
 import type { UtilityPanelKind } from './utility-panel-order'
-import { conversationDraftVisible, focusSplitPane, openConversationDraft, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleSplit, toggleTerminalPanel, useCore, useSplitPanes } from './core-store'
+import { conversationDraftVisible, openConversationDraft, selectTabIndex, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleLiveGrid, toggleTerminalPanel, useCore, useOpenTabs } from './core-store'
 import { t, useLocale } from './i18n'
 import { useEffect, useState } from 'react'
 import { SettingsPage } from './components/SettingsPage'
@@ -8,7 +8,8 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { ConversationList } from './components/ConversationList'
 import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
-import { ConversationSplit } from './components/ConversationSplit'
+import { LineMonitorGrid } from './components/LineMonitorGrid'
+import { LineTabBar } from './components/LineTabBar'
 import { ConversationDrafts } from './components/ConversationDrafts'
 import { CallDock } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
@@ -38,7 +39,8 @@ export function App() {
   const activeSpaceId = usePreferences(s => s.activeSpaceId)
   const section = useCore(s => s.section)
   const selectedConversationId = useCore(s => s.selectedConversationId)
-  const splitPanes = useSplitPanes()
+  const openTabs = useOpenTabs()
+  const liveGridOpen = useCore(s => s.liveGridOpen)
   const showingDraft = useCore(conversationDraftVisible)
   const error = useCore(s => s.error)
   const settingsOpen = useCore(s => s.settingsOpen)
@@ -85,6 +87,8 @@ export function App() {
         return
       }
 
+      const state = useCore.getState()
+      const inLines = state.section === 'conversations' && !state.settingsOpen
       if (plain && event.key.toLowerCase() === 'p' && !inTerminal(event)) {
         // ⌘P as in VS Code; Ctrl+P inside a shell is its own (previous command).
         event.preventDefault()
@@ -98,13 +102,13 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         setSettingsOpen(!useCore.getState().settingsOpen)
-      } else if (plain && (event.key === '1' || event.key === '2') && focusSplitPane(event.key === '1' ? 0 : 1)) {
+      } else if (plain && inLines && event.key >= '1' && event.key <= '9' && event.key.length === 1 && selectTabIndex(Number(event.key) - 1)) {
         event.preventDefault()
         event.stopPropagation()
-      } else if (plain && event.key === '\\' && useCore.getState().section === 'conversations' && !useCore.getState().settingsOpen) {
+      } else if (plain && event.key === '\\' && inLines) {
         event.preventDefault()
         event.stopPropagation()
-        toggleSplit()
+        toggleLiveGrid()
       } else if (event.key === 'Escape' && useCore.getState().settingsOpen) {
         setSettingsOpen(false)
       }
@@ -146,10 +150,10 @@ export function App() {
   const content = settingsOpen ? <SettingsPage />
     : section === 'map' ? <LineBranchMap key={activeSpaceId} />
     : section === 'nodes' ? <NodesHubView key={activeSpaceId} />
+    : showingLines && liveGridOpen ? <LineMonitorGrid />
     : showingDraft ? <ConversationDrafts />
     : selectedConversationId ? (
-      splitPanes ? <ConversationSplit panes={splitPanes} active={selectedConversationId} />
-        : <ConversationView key={selectedConversationId} id={selectedConversationId} />
+      <ConversationView key={selectedConversationId} id={selectedConversationId} />
     ) : (
       <div className="detail-empty">
         <button className="button" type="button" onClick={() => openConversationDraft()}>{t('ConversationDraft.newConversation')}</button>
@@ -168,7 +172,10 @@ export function App() {
             <ConversationList key={activeSpaceId} />
           </Sidebar>
         )}
-        {content}
+        {showingLines ? <div className="line-workspace">
+          {!liveGridOpen && openTabs.length > 0 && <LineTabBar tabs={openTabs} />}
+          {content}
+        </div> : content}
         {(portsPanelOpen || terminalPanelOpen || filesPanelOpen) && (
           <UtilityPanelDock
             open={{ terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen }}

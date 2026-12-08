@@ -1,8 +1,8 @@
-import { openConversationDraft, setFileQuickOpen, setSection, setSettingsOpen, toggleSplit, useCore, useSplitPanes } from '../core-store'
+import { openConversationDraft, setFileQuickOpen, setSection, setSettingsOpen, toggleLiveGrid, useCore } from '../core-store'
 import { t } from '../i18n'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { LINE_PAGES, linePageLabel } from '../workspace-tabs'
-import { GearIcon, PlusIcon, SearchIcon, SidebarIcon, SplitIcon } from './icons'
+import { GearIcon, LiveGridIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
 import { ConversationSidebarToggle } from './WindowBrand'
 
@@ -10,8 +10,7 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
   const section = useCore(s => s.section)
   const settingsOpen = useCore(s => s.settingsOpen)
   const showingLines = section === 'conversations' && !settingsOpen
-  const panes = useSplitPanes()
-  const hasLine = useCore(s => Boolean(s.selectedConversationId))
+  const liveGridOpen = useCore(s => s.liveGridOpen)
   return (
     <header className="topbar">
       <div className="topbar-space">
@@ -35,10 +34,10 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
       </button>
       <div className="topbar-actions">
         <div className="topbar-node"><NodeQuickSwitcher /></div>
-        <button type="button" className="button ghost topbar-split" aria-label={t('LineShell.split')}
-          title={`${t('LineShell.split')} (${PRIMARY_KEY_LABEL}\\)`} aria-pressed={Boolean(panes) && showingLines}
-          disabled={!showingLines || !hasLine} onClick={toggleSplit}>
-          <SplitIcon /><span>{t('LineShell.split')}</span>
+        <button type="button" className="button ghost topbar-live-grid" data-testid="topbar-live-grid" aria-label={t('LineShell.liveGrid')}
+          title={`${t('LineShell.liveGrid')} (${PRIMARY_KEY_LABEL}\\)`} aria-pressed={liveGridOpen && showingLines}
+          disabled={!showingLines} onClick={toggleLiveGrid}>
+          <LiveGridIcon /><span>{t('LineShell.liveGrid')}</span>
         </button>
         <button type="button" className="button primary topbar-new" data-testid="topbar-new-conversation"
           aria-label={t('ConversationDraft.newConversation')} title={`${t('ConversationDraft.newConversation')} (${PRIMARY_KEY_LABEL}N)`}

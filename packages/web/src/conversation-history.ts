@@ -16,6 +16,25 @@ export const LINE_FILTERS = ['all', 'running', 'waiting', 'review'] as const
 export type LineFilter = typeof LINE_FILTERS[number]
 const RECENT_LINE_MS = 24 * 60 * 60 * 1000
 
+export const STATUS_BUCKETS = ['running', 'unread', 'idle'] as const
+export type StatusBucket = typeof STATUS_BUCKETS[number]
+
+export function lineAwaitsInput(conversation: Conversation): boolean {
+  return !conversation.nodeOffline && (conversation.chat?.turn === 'awaiting' || Boolean(conversation.chat?.request))
+}
+
+export function statusBucket(conversation: Conversation, unseen: boolean): StatusBucket {
+  if (!conversation.nodeOffline && (conversation.starting || conversation.chat?.turn === 'running' || conversation.delegation?.open)) return 'running'
+  if (lineAwaitsInput(conversation) || unseen || (conversation.sessionId === null && (conversation.lastExit?.code ?? 0) !== 0)) return 'unread'
+  return 'idle'
+}
+
+export type LineDisplayStatus = StatusBucket | 'awaiting'
+
+export function lineDisplayStatus(conversation: Conversation, unseen: boolean): LineDisplayStatus {
+  return lineAwaitsInput(conversation) ? 'awaiting' : statusBucket(conversation, unseen)
+}
+
 export function lineStatus(conversation: Conversation, unseen: boolean, now: number): Exclude<LineFilter, 'all'> | 'idle' {
   const glyph = conversationGlyph(conversation, unseen)
   if (!conversation.nodeOffline && (glyph === 'awaiting' || conversation.chat?.request)) return 'waiting'
@@ -56,15 +75,15 @@ export function historyMatches(entry: ConversationHistoryEntry, query: string): 
   return fields.some((text) => text.toLocaleLowerCase().includes(needle))
 }
 
-export function historyGroupOf(entry: ConversationHistoryEntry, by: Exclude<GroupBy, 'none'>, nodes: readonly Pick<Node, 'id' | 'label'>[] = []): { label: string; rank: number } {
+export function historyGroupOf(entry: ConversationHistoryEntry, by: Exclude<GroupBy, 'none'>, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen = false): { label: string; rank: number } {
   if (by === 'project') return { label: primaryProjectName(entry.value.projectPaths), rank: entry.value.projectPaths.length > 0 ? 0 : 1 }
   if (by === 'agent') return { label: agentLabel(entry.value.agent), rank: AGENT_KINDS.indexOf(entry.value.agent) }
   if (by === 'node') {
     const node = entry.value.nodeId ?? 'local'
     return { label: lineNodeLabel(node, nodes), rank: node === 'local' ? 0 : 1 }
   }
-  const running = Boolean(entry.value.sessionId)
-  return running ? { label: t('ConversationList.running'), rank: 0 } : { label: t('ConversationList.stopped'), rank: 1 }
+  const bucket = statusBucket(entry.value, unseen)
+  return { label: t(`LineStatus.${bucket}`), rank: STATUS_BUCKETS.indexOf(bucket) }
 }
 
 export function sortHistory(entries: readonly ConversationHistoryEntry[], sort: SortBy): ConversationHistoryEntry[] {
@@ -76,7 +95,7 @@ export function sortHistory(entries: readonly ConversationHistoryEntry[], sort: 
   })
 }
 
-export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by: GroupBy, sort: SortBy, nodes: readonly Pick<Node, 'id' | 'label'>[] = []): ConversationHistoryGroup[] {
+export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by: GroupBy, sort: SortBy, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> = {}): ConversationHistoryGroup[] {
   const sorted = sortHistory(entries, sort)
   const pinned = sorted.filter((entry) => entry.value.pinnedAt != null)
   const rest = sorted.filter((entry) => entry.value.pinnedAt == null)
@@ -84,10 +103,10 @@ export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by:
   if (by === 'none') return rest.length ? [...top, { key: 'all', label: null, rank: 0, items: rest }] : top
   const groups = new Map<string, ConversationHistoryGroup>()
   for (const entry of rest) {
-    const { label, rank } = historyGroupOf(entry, by, nodes)
+    const { label, rank } = historyGroupOf(entry, by, nodes, Boolean(unseen[entry.value.id]))
     const project = by === 'project' ? entry.value.projectPaths[0] : undefined
     const agent = by === 'agent' && entry.kind === 'single' ? entry.value.agent : undefined
-    const key = by === 'node' ? `node:${entry.value.nodeId ?? 'local'}` : `group:${label}`
+    const key = by === 'node' ? `node:${entry.value.nodeId ?? 'local'}` : by === 'status' ? `status:${STATUS_BUCKETS[rank]}` : `group:${label}`
     const group = groups.get(key) ?? { key, label, rank, items: [], ...(project ? { project } : {}), ...(agent ? { agent } : {}) }
     group.items.push(entry)
     groups.set(key, group)

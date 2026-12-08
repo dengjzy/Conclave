@@ -474,7 +474,7 @@ type Section = {
 function ShortcutsSettings() {
   const shortcuts = [
     ['ConversationDraft.newConversation', `${PRIMARY_KEY_LABEL}N`], ['Shell.command', `${PRIMARY_KEY_LABEL}K`],
-    ['LineShell.split', `${PRIMARY_KEY_LABEL}\\`], ['LineShell.terminal', 'Ctrl+`'], ['LineShell.settings', `${PRIMARY_KEY_LABEL},`]
+    ['LineShell.liveGrid', `${PRIMARY_KEY_LABEL}\\`], ['LineShell.switchTab', `${PRIMARY_KEY_LABEL}1–9`], ['LineShell.terminal', 'Ctrl+`'], ['LineShell.settings', `${PRIMARY_KEY_LABEL},`]
   ] as const
   return <>{shortcuts.map(([label, key]) => <SettingsRow key={label} label={t(label)} control={() => <kbd>{key}</kbd>} />)}</>
 }

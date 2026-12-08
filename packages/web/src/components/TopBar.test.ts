@@ -1,9 +1,8 @@
 import { expect, it } from 'vitest'
 import { beginRender, control, dispatch } from '../../test/workbench-events'
-import { chat, id, node, render, seedSpace } from '../../test/workbench-fixture'
-import { selectConversation, useCore } from '../core-store'
+import { chat, node, render, seedSpace } from '../../test/workbench-fixture'
+import { selectConversation, setSection, useCore } from '../core-store'
 import { setLocale } from '../i18n'
-import { usePreferences } from '../preferences'
 import { TopBar } from './TopBar'
 
 function header(drawerOpen = false, onToggleDrawer = () => {}) {
@@ -53,14 +52,20 @@ it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar ope
   }
 })
 
-it('toggles a cross-node split from the active Line', () => {
+it('toggles Live Grid even without an active Line and marks it pressed only on Lines', () => {
   seedSpace()
-  const peer = { ...chat, id: id(13), nodeId: node.id }
-  useCore.setState({ conversations: { [chat.id]: chat, [peer.id]: peer } })
+  header()
+  const grid = () => control('button', 'data-testid', 'topbar-live-grid')
+  expect(grid().disabled).toBe(false)
+  expect(grid()['aria-pressed']).toBe(false)
+  dispatch(grid(), 'onClick')
+  expect(useCore.getState()).toMatchObject({ liveGridOpen: true, selectedConversationId: null })
+  header()
+  expect(grid()['aria-pressed']).toBe(true)
+  setSection('nodes')
+  header()
+  expect(grid().disabled).toBe(true)
+  expect(grid()['aria-pressed']).toBe(false)
   selectConversation(chat.id)
-  header()
-  dispatch(control('button', 'aria-label', 'Split view'), 'onClick')
-  expect(usePreferences.getState().splitPanes).toEqual([chat.id, peer.id])
-  header()
-  expect(control('button', 'aria-label', 'Split view')['aria-pressed']).toBe(true)
+  expect(useCore.getState().liveGridOpen).toBe(false)
 })

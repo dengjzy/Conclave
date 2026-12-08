@@ -116,7 +116,7 @@ async function killPid(pid) {
   return { pid, stopped: true, signal: 'SIGKILL' }
 }
 
-async function writeFakeClaudeShim(scratchDir) {
+async function writeFakeClaudeShim(scratchDir, version) {
   const binDir = path.join(scratchDir, 'bin')
   const configDir = path.join(scratchDir, 'claude-config')
   await mkdir(binDir, { recursive: true })
@@ -130,7 +130,7 @@ async function writeFakeClaudeShim(scratchDir) {
 import readline from 'node:readline'
 
 if (process.argv.includes('--version')) {
-  console.log('2.1.282 (Claude Code)')
+  console.log(${JSON.stringify(`${version} (Claude Code)`)})
   process.exit(0)
 }
 
@@ -263,7 +263,7 @@ async function startCore(sandbox, outDir, env = processEnvironment(sandbox)) {
 async function cmdStart(flags) {
   const outArg = flags.out
   if (typeof outArg !== 'string' || !outArg) {
-    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi]')
+    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi] [--fixture-agent-drift]')
   }
   const repoRoot = typeof flags.repo === 'string' ? path.resolve(flags.repo) : DEFAULT_REPO_ROOT
   const outDir = path.resolve(outArg)
@@ -291,7 +291,7 @@ async function cmdStart(flags) {
 
   const env = processEnvironment({ home, scratchDir, fakeAgents, fakePi })
   await mkdir(env.HOME, { recursive: true, mode: 0o700 })
-  if (fakeAgents) await writeFakeClaudeShim(scratchDir)
+  if (fakeAgents) await writeFakeClaudeShim(scratchDir, flags['fixture-agent-drift'] ? '2.1.999' : '2.1.282')
   if (fakePi) {
     const binDir = path.join(scratchDir, 'bin')
     await mkdir(binDir, { recursive: true })

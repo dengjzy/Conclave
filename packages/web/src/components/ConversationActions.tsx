@@ -3,16 +3,15 @@ import {
   canReuseConversation, ChatPermissionMode, spaceIdOf, type AgentKind, type ChatReference, type ChatImage,
   type ChatItem, type Conversation
 } from '@conclave/protocol'
-import { completeConversationDraft, openBeside, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
+import { completeConversationDraft, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { proposeHandoff, useHandoffs } from '../chat-handoff'
 import { agentLabel } from '../labels'
 import { offerDraft } from '../chat-drafts'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
-import { ArchiveIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, StopIcon, TrashIcon } from './icons'
+import { ArchiveIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, StopIcon, TrashIcon } from './icons'
 import { appendDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
-import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from '../installed-agents'
 import { askConfirm } from '../confirm-dialog'
 import { localizeChatImages } from '../attachment-images'
@@ -167,14 +166,12 @@ export function conversationSessionId(conversation: Pick<Conversation, 'id' | 'p
 }
 
 // The row's right-click menu: the header's actions, and the one place a conversation is deleted.
-export function ConversationContextMenu({ conversation, at, onClose, onRename, onHandoff, split = null }: {
+export function ConversationContextMenu({ conversation, at, onClose, onRename, onHandoff }: {
   conversation: Conversation
   at: MenuPoint
   onClose: () => void
   onRename: () => void
   onHandoff: () => void
-  // Where it can open beside the conversation in front: on the right, or in the other column.
-  split?: 'right' | 'other' | null
 }) {
   const pick = (action: () => void) => () => {
     onClose()
@@ -192,7 +189,6 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
   const sessionInfo = conversationSessionId(conversation)
   return (
     <ContextMenu at={at} label={t('ConversationActions.actionsForConversation', { value1: conversation.title })} onClose={onClose}>
-      {split && <MenuItem label={split === 'right' ? t('ConversationActions.openInRightSplitPane') : t('ConversationActions.openInOtherPane')} icon={<SplitIcon />} hint={t('ConversationActions.click', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })} onSelect={pick(() => openBeside(conversation.id))} />}
       {pinnable && !archived && <MenuItem label={pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin')} icon={<PinIcon />} onSelect={pick(() => void pinConversation(conversation.id, !pinned))} />}
       <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
       <MenuItem label={t('ConversationActions.copySessionId')} icon={<CopyIcon />} hint={sessionInfo.short} onSelect={pick(() => { void navigator.clipboard?.writeText(sessionInfo.full) })} />

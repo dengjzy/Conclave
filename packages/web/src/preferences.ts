@@ -68,9 +68,7 @@ const Preferences = z.object({
   fileTreeWidth: z.number().int().min(MIN_FILE_TREE_WIDTH).max(MAX_FILE_TREE_WIDTH).catch(DEFAULT_FILE_TREE_WIDTH),
   // The app the file panel's open button uses, by its id; empty until one is picked.
   openWithApp: z.string().max(100).catch(''),
-  // The two conversations side by side, left then right; empty, one conversation at a time. The
-  // last pair is the one put away last, which ⌘\ brings back as it was; the ratio is the right
-  // column's share.
+  // Legacy two-pane layout retained for compatibility.
   splitPanes: z.array(z.string()).max(2).catch([]),
   splitLast: z.array(z.string()).max(2).catch([]),
   spaceSplits: z.record(z.string(), z.object({
@@ -81,7 +79,7 @@ const Preferences = z.object({
   splitRatio: z.number().min(0.25).max(0.75).catch(0.5),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitPushRejectedUpdate: z.enum(['ask', 'merge', 'rebase']).catch('ask'),
-  conversationGroup: z.enum(CONVERSATION_GROUPS).catch('project'),
+  conversationGroup: z.enum(CONVERSATION_GROUPS).catch('status'),
   // Conversation groups folded in the sidebar, by grouping and group ("project:group:conclave").
   foldedConversationGroups: z.array(z.string()).catch([]),
   conversationSort: z.enum(CONVERSATION_SORTS).catch('recent'),

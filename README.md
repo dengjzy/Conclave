@@ -28,7 +28,7 @@ Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · D
 2. **用「工作线（Line）」与极薄索引替代重型项目管理**（受 [PenEcho](https://github.com/penecho/penecho) 启发）  
    没有预定义项目类型或繁琐配置，一切直接从一条对话开始。每条工作线自动在工作区沉淀极薄的 `.conclave/lines/<slug>.md` 索引和按轮拆分的 Work 摘要，配合纯 Git 驱动的「分支图（Branch Map）」与「Off-main」非代码讨论区，清晰呈现多线并行与分支脉络。
 3. **位置透明的多节点执行**  
-   无论 Agent 跑在本机还是远端机器（通过联邦 Core 节点），选目录、建目录、文件编辑、`@` 搜索、图片附件、Git diff 和分支检查保持一致体验，可在双栏分屏里同时照看不同节点的工作线。
+   无论 Agent 跑在本机还是远端机器（通过联邦 Core 节点），选目录、建目录、文件编辑、`@` 搜索、图片附件、Git diff 和分支检查保持一致体验，也可以在并发总览中同时照看不同节点的工作线。
 4. **外围集成彻底抽离到 `conclave-bridge`**  
    Webhook、GitHub Issues、RSS/Atom 采集、通知回写、归档与自动化规则不属于核心工作台，全部放到零依赖独立组件 [`conclave-bridge/`](conclave-bridge/README.md)，通过清晰稳定的契约（[`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)）与 Conclave 对接。
 
@@ -37,7 +37,8 @@ Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · D
 ## 核心能力
 
 - **工作线（Lines）与分支图**：侧栏按状态（全部 / 运行 / 等你 / 待审）与分组（按项目 / 按节点）组织会话；主视图提供「工作线」「分支图」「节点」三种极简视角，一键生成 Review 移交或 Merge 检查草稿，所有发给 Agent 的操作都先落入输入框，由人确认再发送。
-- **跨 Agent 无缝移交与分叉**：任意工作线中一键切换另一个已安装 Agent（甚至切换到另一个节点），完整上下文与工作区直接延续；支持从任意已结束回合分叉（Fork）探索平行方案，以及双栏分屏对比。
+- **跨 Agent 无缝移交与分叉**：任意工作线中一键切换另一个已安装 Agent（甚至切换到另一个节点），完整上下文与工作区直接延续；支持从任意已结束回合分叉（Fork）探索平行方案。
+- **工作线工作台**：侧栏按运行中 / 未读 / 空闲分组，并发总览集中显示进度与待处理请求。活动标签保留全宽会话，关联子线可跳到用内置 `/peer` 命令派出的工作线。
 - **薄索引与入口/出口检视**：会话右侧 Inspector 内置 `line.md` 预览（含 Work 计数与 Token 估算）以及 `入口/出口` 面板，查看外部来源（`origin`）并按需触发 `~/.conclave/exits.json` 中配置的出口动作。
 - **位置透明多节点**：连接远端 Core 节点后，直接浏览或创建远端目录、上传图片附件、查看远端分支与 Git 变更、在远端节点启动或移交 Agent。
 - **Daemon 守护与本机零配置复用**：直接驱动你本机已安装并登录的 Agent CLI，沿用原有登录态与配置；Agent 与终端进程由独立 Rust daemon（提供 TypeScript 回退）托管，刷新或关闭浏览器页面不会中断正在运行的 Agent。
@@ -87,19 +88,10 @@ node ./bin/conclave.mjs stop <conversationId>
 
 ## 架构设计
 
-```
-Web 客户端 (React + Vite + xterm.js + CodeMirror)
-       │  JSON-RPC 2.0 over WebSocket（Token 鉴权）
-       ▼
-Core 引擎 (packages/core) ◄───► 联邦远端 Core 节点 / Agent CLI / conclave-bridge
-       │  NDJSON over Unix Socket / Named Pipe（daemon 协议 3）
-       ▼
-Daemon 守护进程 (crates/conclave-daemon Rust 优先 · packages/daemon TS 回退)
-       │  stdio 管道 / 系统 PTY
-       ▼
-本机已安装的 13 种 Agent CLI
-```
+![Conclave Architecture](docs/assets/conclave-architecture.svg)
 
+- **薄桥契约**：Core 只提供 Entry / Context / Exit；Webhook、GitHub、RSS 接入与结果发布由外部 `conclave-bridge` 负责。
+- **上游兼容性**：运行 `pnpm agent:compat` 查看 CLI 版本与已验证基线；设置里的「新版未验证」提示不会阻止运行。
 - **单协议真相源**：`packages/protocol` 定义全部 Zod schema（Core 协议 19，Daemon 协议 3）。
 - **严格进程边界**：`daemon` 独占 Agent 进程与 PTY；`core` 管理工作线、索引、联邦节点、Git 与 SQLite 持久化；`web` 为纯浏览器客户端，不含 Electron 依赖。
 - 详细架构与迁移说明见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
@@ -168,7 +160,8 @@ pnpm start
 |---|---|
 | <kbd>⌘</kbd> <kbd>N</kbd> / <kbd>Alt</kbd> <kbd>N</kbd> | 新建工作线草稿 |
 | <kbd>⌘</kbd> <kbd>K</kbd> / <kbd>Ctrl</kbd> <kbd>K</kbd> | 打开命令面板 |
-| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | 切换双栏分屏 |
+| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | 切换并发总览 |
+| <kbd>⌘</kbd> <kbd>1–9</kbd> / <kbd>Ctrl</kbd> <kbd>1–9</kbd> | 切换活动标签 |
 | <kbd>Ctrl</kbd> <kbd>`</kbd> | 打开 / 关闭内置终端抽屉 |
 | <kbd>⌘</kbd> <kbd>,</kbd> / <kbd>Ctrl</kbd> <kbd>,</kbd> | 打开设置 |
 | <kbd>Enter</kbd> | 发送消息（Agent 繁忙时自动排队） |

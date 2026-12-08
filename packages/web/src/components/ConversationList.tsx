@@ -1,21 +1,18 @@
 import { localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Conversation } from '@conclave/protocol'
-import { openBeside, selectConversation, useActiveSpace, useCore, useSplitPanes } from '../core-store'
+import { selectConversation, useActiveSpace, useConversationArchiveSupported, useCore } from '../core-store'
 import { filterConversationsForSpace } from '../workbench-filter'
-import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, shownHistoryRows, sortHistory, toggleLineFilter, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
-import { canSplit } from '../conversation-split'
-import { endConversationDrag, startConversationDrag } from '../conversation-drag'
-import { hasPrimaryModifier } from '../shortcut-keys'
+import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineAwaitsInput, shownHistoryRows, sortHistory, statusBucket, toggleLineFilter, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
 import { conversationState, timeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_GROUPS, CONVERSATION_SORTS, setPreference, usePreferences, type Preferences } from '../preferences'
-import { beginHandoff, ConversationContextMenu, renameConversation } from './ConversationActions'
+import { archiveConversation, beginHandoff, ConversationContextMenu, renameConversation } from './ConversationActions'
 import { ConversationStatus } from './ConversationStatus'
 import { ConversationPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
-import { AgentIcon, ChatIcon, ChevronDownIcon, SlidersIcon } from './icons'
+import { AgentIcon, ArchiveIcon, ChatIcon, ChevronDownIcon, MoreIcon, SlidersIcon } from './icons'
 import { projectName, projectNames } from './ProjectPicker'
 import { SidebarCollapseButton } from './SidebarCollapseButton'
 import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
@@ -24,6 +21,7 @@ import { useNodeLabel } from '../workspace-nodes'
 import { Segmented } from './SettingsControls'
 import './line-controls.css'
 import { ConversationCreateMenu } from './ConversationCreateMenu'
+import { LineStatusMark } from './LineStatusMark'
 
 type GroupBy = Preferences['conversationGroup']
 type SortBy = Preferences['conversationSort']
@@ -106,10 +104,10 @@ function ConversationMeta({ conversation, heading = 'none' }: { conversation: Co
   const projects = metaProjects(conversation.projectPaths, heading === 'project')
   return (
     <>
-      {heading !== 'agent' && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>}
+      {heading !== 'agent' && heading !== 'status' && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>}
       {projects !== null && <>{projects}{' · '}</>}
       {conversation.nodeId && conversation.nodeId !== 'local' && <span className="node-badge line-row-tag" title={nodeLabel}>{nodeLabel}</span>}
-      {conversation.origin && <span className="line-row-tag muted" title={conversation.origin.source}>Bridge</span>}
+      {conversation.origin && <span className="line-row-tag muted" title={conversation.origin.source}>{conversation.origin.source === 'conclave://line' ? t('LineChildBar.peer') : 'Bridge'}</span>}
       <span className="conversation-live" data-state={activity?.state}>{state}</span>
     </>
   )
@@ -197,16 +195,11 @@ export function ConversationList() {
     [allConversations, space.id]
   )
   const selected = useCore((s) => s.selectedConversationId)
-  const panes = useSplitPanes()
-  // Opening beside the conversation in front: there has to be one, and another to put next to it.
-  const splitWith = (conversation: Conversation): 'right' | 'other' | null => {
-    const front = section === 'conversations' && selected ? conversations[selected] : undefined
-    if (!front || front.id === conversation.id || !canSplit(front) || !canSplit(conversation) || panes?.includes(conversation.id)) return null
-    return panes ? 'other' : 'right'
-  }
+  const liveGridOpen = useCore(s => s.liveGridOpen)
   const section = useCore((s) => s.section)
   const groupBy = usePreferences((p) => p.conversationGroup)
   const sortBy = usePreferences((p) => p.conversationSort)
+  const archiveSupported = useConversationArchiveSupported()
   const free = conversationHistory(conversations)
   // Archived ones are out of the list unless asked for in the view menu, then in a group of their
   // own at the end; a search finds them either way.
@@ -224,10 +217,11 @@ export function ConversationList() {
   const matches = searching
     ? all.filter((entry) => historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id)))
     : all
-  const statuses = historyByStatus(matches, unseen, now)
-  const visible = statuses[filter]
-  const groups = arrangeHistory(visible, groupBy, sortBy, nodes)
-  const archived = filter !== 'all' ? [] : archivedAll.filter((entry) => searching
+  const effectiveFilter = groupBy === 'status' ? 'all' : filter
+  const statuses = groupBy === 'status' ? null : historyByStatus(matches, unseen, now)
+  const visible = statuses?.[effectiveFilter] ?? matches
+  const groups = arrangeHistory(visible, groupBy, sortBy, nodes, unseen)
+  const archived = effectiveFilter !== 'all' ? [] : archivedAll.filter((entry) => searching
     ? historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id))
     : showArchived)
   // A search opens every group, so nothing it found is folded away.
@@ -258,7 +252,11 @@ export function ConversationList() {
   // heading: what the group the row is listed under is named after (its primary project, its agent).
   const conversationRow = (conversation: Conversation, heading: GroupBy = 'none') => {
     const snippet = searching ? snippets?.get(conversation.id) : undefined
-    return <li key={conversation.id}>
+    const bucket = groupBy === 'status' && conversation.archivedAt == null ? statusBucket(conversation, Boolean(unseen[conversation.id])) : null
+    const quickActions = bucket === 'idle' && renamingId !== conversation.id
+    const canArchive = archiveSupported && !conversation.taskId && !conversation.discussionId && !conversation.nodeOffline && !conversation.deletion
+    const menuLabel = t('ConversationActions.actionsForConversation', { value1: conversation.title })
+    return <li key={conversation.id} className={quickActions ? 'line-row-with-actions' : undefined} data-actions-open={quickActions && menu?.id === conversation.id || undefined}>
       {renamingId === conversation.id
         ? <div className="task-row conversation-row" data-renaming>
           <ConversationStatus conversation={conversation} />
@@ -270,26 +268,31 @@ export function ConversationList() {
           className="task-row conversation-row"
           data-conversation-id={conversation.id}
           data-menu-open={menu?.id === conversation.id || undefined}
-          aria-current={section === 'conversations' && selected === conversation.id}
-          draggable={canSplit(conversation)}
+          aria-current={section === 'conversations' && !liveGridOpen && selected === conversation.id}
           {...rowProps(conversation.id)}
-          onDragStart={(event) => startConversationDrag(event.dataTransfer, conversation.id)}
-          onDragEnd={endConversationDrag}
-          // ⌘-click opens it beside the one in front, as a link opens in a new tab.
-          onClick={(event) => (hasPrimaryModifier(event) && splitWith(conversation) ? openBeside(conversation.id) : selectConversation(conversation.id))}
+          onClick={() => selectConversation(conversation.id)}
           onContextMenu={(event) => {
             event.preventDefault()
             setMenu({ id: conversation.id, at: menuPoint(event) })
           }}
         >
-          <ConversationStatus conversation={conversation} />
+          {bucket ? <span className="line-row-agent" title={agentLabel(conversation.agent)}><AgentIcon agent={conversation.agent} /></span> : <ConversationStatus conversation={conversation} />}
           <span className="task-row-title">{conversation.title}</span>
-          {panes?.includes(conversation.id)
-            ? <span className="pane-chip" data-active={selected === conversation.id} aria-label={t('ConversationList.inPane', { value1: panes.indexOf(conversation.id) + 1 })}>{panes.indexOf(conversation.id) + 1}</span>
+          {bucket === 'running' || bucket === 'unread'
+            ? <span className="line-row-status"><LineStatusMark status={bucket === 'unread' && lineAwaitsInput(conversation) ? 'awaiting' : bucket} animated /></span>
             : <span className="conversation-age">{timeAgo(conversation.updatedAt, now)}</span>}
-          <span className="task-row-meta"><ConversationMeta conversation={conversation} heading={heading} /></span>
+          <span className="task-row-meta"><ConversationMeta conversation={conversation} heading={bucket ? 'status' : heading} /></span>
           {snippet && <span className="conversation-snippet"><Highlighted text={snippet} query={needle} /></span>}
         </button>}
+      {quickActions && <div className="line-row-actions">
+        {canArchive && <button type="button" className="icon-button" aria-label={t('ConversationActions.archive')} title={t('ConversationActions.archive')}
+          onClick={() => void archiveConversation(conversation.id, true)}><ArchiveIcon /></button>}
+        <button type="button" className="icon-button" aria-label={menuLabel} title={menuLabel} aria-haspopup="menu" aria-expanded={menu?.id === conversation.id}
+          onClick={event => {
+            const box = event.currentTarget.getBoundingClientRect()
+            setMenu({ id: conversation.id, at: { x: box.left, y: box.bottom } })
+          }}><MoreIcon /></button>
+      </div>}
     </li>
   }
   const row = (entry: ConversationHistoryEntry, heading: GroupBy = 'none') => conversationRow(entry.value, heading)
@@ -324,17 +327,17 @@ export function ConversationList() {
         <ConversationCreateMenu />
       </header>
       {!collapsed && <div className="line-list-controls">
-        <div className="line-filter-chips" role="group" aria-label={t('LineList.statusFilter')}>
+        {statuses && <div className="line-filter-chips" role="group" aria-label={t('LineList.statusFilter')}>
           {LINE_FILTERS.map(status => (
             <button key={status} type="button" aria-pressed={filter === status} className="button ghost line-filter-chip"
               onClick={() => setFilter(current => toggleLineFilter(current, status))}>
               {t(`LineList.${status}`)} <span>{statuses[status].length}</span>
             </button>
           ))}
-        </div>
+        </div>}
         <span id={groupLabel} className="visually-hidden">{t('ConversationList.groupBy')}</span>
         <Segmented labelId={groupLabel} value={groupBy} onChange={value => setPreference('conversationGroup', value)} options={[
-          { value: 'project', label: t('LineList.byProject') }, { value: 'node', label: t('LineList.byNode') }
+          { value: 'status', label: t('LineList.byStatus') }, { value: 'project', label: t('LineList.byProject') }, { value: 'node', label: t('LineList.byNode') }
         ]} />
       </div>}
       {query !== null && !collapsed && (
@@ -399,7 +402,6 @@ export function ConversationList() {
           onClose={closeMenu}
           onRename={() => setRenamingId(menuConversation.id)}
           onHandoff={() => beginHandoff(menuConversation)}
-          split={splitWith(menuConversation)}
         />
       )}
     </nav>

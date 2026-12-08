@@ -1,9 +1,9 @@
 import type { ConversationPane } from './conversation-pane'
 import { t, tr } from '../i18n'
 import { RouteBadge } from './RouteBadge'
-import { useCallback, useState, type DragEvent } from 'react'
+import { useCallback, useState } from 'react'
 import { useChat, usePlans } from '../chat-state'
-import { openBeside, selectConversation, setConversationInspectorOpen, useCore, useWireLogShown } from '../core-store'
+import { closeConversationTab, selectConversation, setConversationInspectorOpen, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { primaryProjectName } from './ProjectPicker'
@@ -13,16 +13,16 @@ import { ConversationChat } from './ConversationChat'
 import { ConversationInspector } from './ConversationInspector'
 import { ConversationStatus } from './ConversationStatus'
 import { beginHandoff, forkConversation, newConversationFrom, renameConversation, useReuseConversationSupported } from './ConversationActions'
-import { CloseIcon, CopyIcon, ForkIcon, InspectorIcon, SplitIcon } from './icons'
+import { CloseIcon, CopyIcon, ForkIcon, InspectorIcon } from './icons'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { DEFAULT_SIDE_PANEL_RATIO } from './side-panel-size'
 import { TitleEditor } from './TitleEditor'
-import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-drag'
 import { canReuseConversation, type AgentKind, type Conversation } from '@conclave/protocol'
 import { useHandoffReceipts } from '../chat-handoff'
 import { useNodeLabel } from '../workspace-nodes'
 import { LinePeerMenu } from './LinePeerMenu'
 import { LineOriginBadge } from './LineOriginBadge'
+import { LineChildBar } from './LineChildBar'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -75,8 +75,6 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
   const inspectorOpen = useCore((state) => state.conversationInspectorOpen)
   const [panelRatio, setPanelRatio] = useState(DEFAULT_SIDE_PANEL_RATIO)
   const { hasPanel, wire, hint } = useConversationPanel(conversation)
-  // A conversation dragged from the list over the right half opens there, beside this one.
-  const [dropping, setDropping] = useState(false)
   if (!conversation) return null
   // The agent starts with the next message and goes when idle: no continue or stop to press.
   const state = conversationState(conversation)
@@ -90,25 +88,6 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
   }
   const rename = (title: string) => void action(() => renameConversation(id, title))
   const inspecting = inspectorOpen && (!pane || pane.active)
-  const dropProps = pane || onClose ? {} : {
-    onDragOver: (event: DragEvent) => {
-      if (!event.dataTransfer.types.includes(CONVERSATION_DRAG_TYPE) || draggedConversation() === id) return
-      event.preventDefault()
-      event.dataTransfer.dropEffect = 'move'
-      if (!dropping) setDropping(true)
-    },
-    onDragLeave: (event: DragEvent) => {
-      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropping(false)
-    },
-    onDrop: (event: DragEvent) => {
-      const dropped = event.dataTransfer.getData(CONVERSATION_DRAG_TYPE)
-      setDropping(false)
-      if (dropped && dropped !== id) {
-        event.preventDefault()
-        openBeside(dropped)
-      }
-    }
-  }
   return <section
     className="detail terminal-view conversation-view"
     aria-label={pane ? t('ConversationView.pane', { value1: pane.index + 1, value2: conversation.title }) : t('ConversationView.conversation', { value1: conversation.title })}
@@ -117,7 +96,6 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
     // Working anywhere in a column brings it to the front, the click or key going on as it was.
     onPointerDownCapture={pane && !pane.active ? pane.focus : undefined}
     onFocusCapture={pane && !pane.active ? pane.focus : undefined}
-    {...dropProps}
   >
     <header className="detail-header conversation-header">
       {pane && <button type="button" className="pane-chip" data-active={pane.active} aria-label={t('ConversationView.pane_729', { value1: pane.index + 1, value2: pane.active ? t('ConversationView.active') : '', PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL, value4: pane.index + 1 })} data-tooltip={`${PRIMARY_KEY_LABEL}${pane.index + 1}`} onClick={pane.focus}>{pane.index + 1}</button>}
@@ -165,14 +143,14 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
         <span className="toolbar-separator" aria-hidden="true" />
         {pane
           ? <button type="button" className="tool-button" aria-label={t('ConversationView.closeThisPane')} data-tooltip={t('ConversationView.closeThisPane')} onClick={pane.onClose}><CloseIcon /></button>
-          : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => selectConversation(null))}><CloseIcon /></button>}
+          : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => closeConversationTab(id))}><CloseIcon /></button>}
       </div>
     </header>
+    <LineChildBar parentId={id} />
     {conversation.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
     <div className="terminal-body">
       <ConversationChat conversation={conversation} onHandoff={conversation.workflowManaged || conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff} />
       {!pane && hasPanel && inspectorOpen && <ConversationInspector conversation={conversation} widthRatio={panelRatio} onWidthRatioChange={setPanelRatio} wire={wire} />}
     </div>
-    {dropping && <div className="split-drop" aria-hidden="true"><SplitIcon /><strong>{t('ConversationView.releaseToOpenInARightSplitPane')}</strong></div>}
   </section>
 }

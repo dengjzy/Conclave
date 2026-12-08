@@ -3,7 +3,7 @@ import type { ChatEdit, InspectorFile } from './inspector-file'
 import { mergeCliStatuses } from './agent-cli-state'
 import { t } from './i18n'
 import {
-  accountsSupported, activeAccount, isHelper, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
+  accountsSupported, activeAccount, canReuseConversation, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
   coreUrl, spaceIdOf, WorkbenchSpaceV2, WorkflowSpaceInput, type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
@@ -29,6 +29,7 @@ import { replaySummaryChanges } from './attention-summaries'
 import { DEFAULT_WORKSPACE, isLineTab, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
 import { workspaceFeatureSupported } from './workspace-capabilities'
+import { boundedUnseen, loadOpenTabs, loadUnseen, saveOpenTabs, saveUnseen } from './line-workspace-storage'
 
 export type ConnectionState = 'waiting-for-core' | 'connecting' | 'connected'
 export type Section = GlobalPage | 'terminal'
@@ -41,6 +42,8 @@ export type CoreState = {
   rpc: RpcConnection | null
   conversations: Record<string, Conversation>
   unseen: Readonly<Record<string, true>>
+  openTabsBySpace: Record<string, string[]>
+  liveGridOpen: boolean
   section: Section
   selectedConversationId: string | null
   conversationDraft: boolean
@@ -92,7 +95,9 @@ export const useCore = create<CoreState>()(() => ({
   connection: 'connecting',
   rpc: null,
   conversations: {},
-  unseen: {},
+  unseen: loadUnseen(),
+  openTabsBySpace: loadOpenTabs(),
+  liveGridOpen: false,
   section: 'conversations',
   selectedConversationId: null,
   conversationDraft: false,
@@ -143,6 +148,8 @@ export const useCore = create<CoreState>()(() => ({
 }))
 
 useCore.subscribe((next, previous) => {
+  if (next.unseen !== previous.unseen) saveUnseen(next.unseen)
+  if (next.openTabsBySpace !== previous.openTabsBySpace) saveOpenTabs(next.openTabsBySpace)
   const patch = exclusivePanels(next, previous)
   if (patch) useCore.setState(patch)
 })
@@ -175,7 +182,7 @@ function showGlobalPage(page: GlobalPage, patch: Partial<CoreState> = {}): void 
 export function setSection(section: Section): void {
   const state = useCore.getState()
   if (section === 'conversations') {
-    if (state.selectedConversationId || state.conversationDraft) {
+    if (state.selectedConversationId || state.conversationDraft || state.liveGridOpen) {
       useCore.setState({ section, settingsOpen: false })
       return
     }
@@ -478,22 +485,106 @@ export function showFilesPanel(scope?: FileScope | null): void {
   })
 }
 
+function canOpenTab(chat: Conversation | undefined, spaceId: string): boolean {
+  return Boolean(chat && spaceIdOf(chat) === spaceId && !chat.workflowManaged && chat.archivedAt == null && chat.deletion?.state !== 'running')
+}
+
+function availableTabs(state: Pick<CoreState, 'openTabsBySpace' | 'conversations'>, spaceId: string): string[] {
+  const ids = Object.hasOwn(state.openTabsBySpace, spaceId) ? state.openTabsBySpace[spaceId] ?? [] : []
+  return ids.filter(id => canOpenTab(state.conversations[id], spaceId))
+}
+
+function reconcileOpenTabs(tabs: CoreState['openTabsBySpace'], conversations: CoreState['conversations']): CoreState['openTabsBySpace'] {
+  return Object.fromEntries(Object.keys(tabs).map(spaceId => [spaceId, availableTabs({ openTabsBySpace: tabs, conversations }, spaceId)]))
+}
+
+function forgetOpenTab(id: string): void {
+  useCore.setState(s => {
+    const spaces = Object.entries(s.openTabsBySpace).filter(([, tabs]) => tabs.includes(id))
+    if (!spaces.length) return s
+    const updated = Object.fromEntries(spaces.map(([spaceId, tabs]) => [spaceId, tabs.filter(tab => tab !== id)]))
+    return { openTabsBySpace: { ...s.openTabsBySpace, ...updated } }
+  })
+}
+
+export function openTabs(spaceId: string): string[] {
+  return availableTabs(useCore.getState(), spaceId)
+}
+
+export function useOpenTabs(): string[] {
+  const { space } = useActiveSpace()
+  const tabs = useCore(s => s.openTabsBySpace)
+  const conversations = useCore(s => s.conversations)
+  return useMemo(() => availableTabs({ openTabsBySpace: tabs, conversations }, space.id), [tabs, conversations, space.id])
+}
+
+function tabsWithSelection(state: CoreState, spaceId: string, id: string | null): CoreState['openTabsBySpace'] {
+  const current = state.openTabsBySpace[spaceId]
+  const tabs = availableTabs(state, spaceId)
+  const chat = id ? state.conversations[id] : undefined
+  if (id && canOpenTab(chat, spaceId) && !tabs.includes(id)) tabs.push(id)
+  return current?.length === tabs.length && current.every((id, index) => id === tabs[index])
+    ? state.openTabsBySpace : { ...state.openTabsBySpace, [spaceId]: tabs }
+}
+
+export function selectTabIndex(index: number): boolean {
+  const id = openTabs(activeSpaceSnapshot().space.id)[index]
+  if (!id) return false
+  selectConversation(id)
+  return true
+}
+
+export function closeConversationTab(id: string): void {
+  const spaceId = activeSpaceSnapshot().space.id
+  const { selectedConversationId, settingsOpen, settingsSection } = useCore.getState()
+  const tabs = openTabs(spaceId)
+  const index = tabs.indexOf(id)
+  const remaining = tabs.filter(each => each !== id)
+  useCore.setState(s => ({ openTabsBySpace: { ...s.openTabsBySpace, [spaceId]: remaining } }))
+  const key = `conversation:${id}`
+  updateWorkspace(layout => ({ ...layout, tabs: layout.tabs.filter(tab => workTabKey(tab) !== key), active: layout.active === key ? null : layout.active }))
+  if (selectedConversationId === id) {
+    selectConversation(remaining[index - 1] ?? remaining[index] ?? null)
+    if (settingsOpen) useCore.setState({ settingsOpen, settingsSection })
+  }
+}
+
+export function setLiveGridOpen(open: boolean): void {
+  useCore.setState(s => {
+    if (s.liveGridOpen === open) return s
+    if (!open && s.section === 'conversations' && !s.settingsOpen && s.selectedConversationId && s.unseen[s.selectedConversationId]) {
+      const { [s.selectedConversationId]: _seen, ...unseen } = s.unseen
+      return { liveGridOpen: open, unseen }
+    }
+    return { liveGridOpen: open }
+  })
+}
+
+export function toggleLiveGrid(): void {
+  setLiveGridOpen(!useCore.getState().liveGridOpen)
+}
+
 export function selectConversation(id: string | null, preserveSplit = false): void {
   const s = useCore.getState()
   const conversation = id ? s.conversations[id] : null
-  if (conversation && (conversation.workflowManaged || spaceIdOf(conversation) !== activeSpaceSnapshot().space.id)) return
+  const spaceId = activeSpaceSnapshot().space.id
+  if (conversation && (conversation.workflowManaged || spaceIdOf(conversation) !== spaceId)) return
   const current = s.section === 'conversations' ? s.selectedConversationId : null
   if (!preserveSplit) setSplitPanes(panesAfterSelect(savedPanes(), current, id))
   if (id) {
     const partner = shownPanes(savedPanes(), id)?.find(each => each !== id)
-    const companion: WorkTab[] = partner && splitPartner(s.conversations[partner], activeSpaceSnapshot().space.id)
+    const companion: WorkTab[] = partner && splitPartner(s.conversations[partner], spaceId)
       ? [{ kind: 'conversation', id: partner }] : []
     rememberWorkTab({ kind: 'conversation', id }, companion)
   }
   else if (workspaceOf().active) updateWorkspace(layout => ({ ...layout, active: null }))
   useCore.setState((s) => {
     const { [id ?? '']: _seen, ...unseen } = s.unseen
-    return { ...clearSelection, selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, settingsOpen: false, unseen }
+    return {
+      ...clearSelection, selectedConversationId: id, section: 'conversations', liveGridOpen: false,
+      inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null,
+      settingsOpen: false, unseen: _seen ? unseen : s.unseen, openTabsBySpace: tabsWithSelection(s, spaceId, id)
+    }
   })
 }
 
@@ -581,10 +672,9 @@ export function focusPaneInput(index: 0 | 1): void {
 }
 
 function finishedUnseen(s: CoreState, previous: Conversation | undefined, next: Conversation): boolean {
-  if (next.workflowManaged || next.delegation?.open || isHelper(next) || next.routineId || next.discussionId || next.squadRunId || next.parentConversationId) return false
+  if (!canReuseConversation(next) || next.archivedAt != null || next.deletion?.state === 'running' || next.delegation?.open) return false
   const working = previous?.chat?.turn === 'running' || previous?.chat?.turn === 'awaiting'
-  // Both columns of a split are in view: neither one finishing is news.
-  const looking = s.section === 'conversations' && (s.selectedConversationId === next.id || Boolean(visiblePanes(s)?.includes(next.id)))
+  const looking = s.section === 'conversations' && !s.settingsOpen && !s.liveGridOpen && s.selectedConversationId === next.id
   return working && next.chat?.turn !== 'running' && next.chat?.turn !== 'awaiting' && !looking
 }
 
@@ -635,7 +725,7 @@ export async function refreshSpace() {
 
 function resetSpace() {
   ++loadSequence
-  showGlobalPage('conversations')
+  showGlobalPage('conversations', { liveGridOpen: false })
   useCore.setState(s => {
     const terminals = visibleTerminals(s.terminals)
     return {
@@ -737,7 +827,7 @@ export function activateWorkTab(tab: WorkTab): void {
     case 'draft':
       rememberWorkTab(tab)
       useCore.setState({
-        ...clearSelection, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: tab.id,
+        ...clearSelection, section: 'conversations', settingsOpen: false, liveGridOpen: false, conversationDraft: true, conversationDraftKey: tab.id,
         conversationDraftProjects: { paths: tab.paths }, conversationDraftFrom: tab.from, conversationDraftTarget: tab.target
       })
       break
@@ -750,7 +840,15 @@ export function closeWorkTab(key: string): void {
   if (!tab) return
   const active = layout.active === key
   const panes = savedPanes()
+  if (tab.kind === 'conversation' && !panes?.includes(tab.id)) {
+    closeConversationTab(tab.id)
+    return
+  }
   const partner = tab.kind === 'conversation' && panes?.includes(tab.id) ? closePane(panes, tab.id) : null
+  if (tab.kind === 'conversation') {
+    const spaceId = activeSpaceSnapshot().space.id
+    useCore.setState(s => ({ openTabsBySpace: { ...s.openTabsBySpace, [spaceId]: openTabs(spaceId).filter(id => id !== tab.id) } }))
+  }
   if (partner) usePreferences.setState({ splitPanes: [], splitLast: [] })
   if (tab.kind === 'draft') saveComposerDraft(tab.id, EMPTY_DRAFT)
   updateWorkspace(current => ({ ...current, tabs: current.tabs.filter(tab => workTabKey(tab) !== key), active: active ? null : current.active }))
@@ -780,7 +878,7 @@ function restoreWorkspace(): void {
   const layout = workspaceOf()
   const tab = layout.tabs.find(tab => workTabKey(tab) === layout.active)
   const state = useCore.getState()
-  if (!tab || !isLineTab(tab) || state.section !== 'conversations' || state.settingsOpen) return
+  if (!tab || !isLineTab(tab) || state.section !== 'conversations' || state.settingsOpen || state.liveGridOpen) return
   const current = {
     conversation: state.selectedConversationId,
     terminal: state.terminalWorkTabId, draft: state.conversationDraft ? state.conversationDraftKey : null
@@ -1105,21 +1203,24 @@ export function startCoreConnection(): void {
             if (state.selectedConversationId === conversation.id) {
               const { settingsOpen, settingsSection } = state
               if (other && state.conversations[other]) selectConversation(other, true)
-              else selectConversation(null)
+              else closeConversationTab(conversation.id)
               if (settingsOpen) useCore.setState({ settingsOpen, settingsSection })
             }
           }
-          useCore.setState((s) => {
-            return {
-              conversations: { ...s.conversations, [conversation.id]: conversation },
-              ...(finishedUnseen(s, s.conversations[conversation.id], conversation) ? { unseen: { ...s.unseen, [conversation.id]: true } } : {})
-            }
+          useCore.setState(s => {
+            const { [conversation.id]: wasUnseen, ...others } = s.unseen
+            const clear = conversation.archivedAt != null || conversation.deletion?.state === 'running'
+            const unseen = finishedUnseen(s, s.conversations[conversation.id], conversation)
+              ? boundedUnseen({ ...others, [conversation.id]: true }) : clear && wasUnseen ? others : s.unseen
+            return { unseen, conversations: { ...s.conversations, [conversation.id]: conversation } }
           })
+          if (!canOpenTab(conversation, spaceIdOf(conversation))) forgetOpenTab(conversation.id)
         })
         rpc.on('conversations.deleted', ({ id }) => {
           forgetFileTabs(fileScopeKey({ conversationId: id, roots: [] }))
           const key = `conversation:${id}`
           closeWorkTab(key)
+          forgetOpenTab(id)
           for (const [spaceId, layout] of Object.entries(usePreferences.getState().workspaceTabs)) {
             if (layout.tabs.some(tab => workTabKey(tab) === key)) {
               updateWorkspace(current => ({ ...current, tabs: current.tabs.filter(tab => workTabKey(tab) !== key), active: current.active === key ? null : current.active }), spaceId)
@@ -1132,7 +1233,8 @@ export function startCoreConnection(): void {
           if (!initialized) conversationChanges.set(id, null)
           useCore.setState((s) => {
             const { [id]: _removed, ...conversations } = s.conversations
-            return { conversations, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
+            const { [id]: seen, ...unseen } = s.unseen
+            return { conversations, unseen: seen ? unseen : s.unseen, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
           })
         })
         rpc.on('conversations.chatItems', ({ conversationId, items }) => receiveChatItems(conversationId, items))
@@ -1200,10 +1302,11 @@ export function startCoreConnection(): void {
         if (rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         const accounts = rpc.features.includes('agent-accounts') ? await rpc.call('accounts.list', {}).catch(() => null) : null
         if (rpc.features.includes('environment')) void rpc.call('system.environment', {}).then((environment) => useCore.setState({ environment })).catch(() => {})
+        const catalog = replaySummaryChanges(conversations, conversationChanges)
         useCore.setState((s) => ({
           rpc,
           connection: 'connected',
-          conversations: replaySummaryChanges(conversations, conversationChanges), schedules: changedSchedules ?? schedules,
+          conversations: catalog, openTabsBySpace: reconcileOpenTabs(s.openTabsBySpace, catalog), schedules: changedSchedules ?? schedules,
           accounts, ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
           modelProviders, terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
         }))
@@ -1224,7 +1327,10 @@ export function startCoreConnection(): void {
         focus.terminal = null
         restoreWorkspace()
         const state = useCore.getState()
-        if (state.section === 'conversations' && !state.settingsOpen && !state.selectedConversationId && !state.conversationDraft) setSection('conversations')
+        if (state.section === 'conversations' && !state.settingsOpen && !state.selectedConversationId && !state.conversationDraft && !state.liveGridOpen) {
+          const spaceId = activeSpaceSnapshot().space.id
+          if (!selectTabIndex(0) && !Object.hasOwn(state.openTabsBySpace, spaceId)) setSection('conversations')
+        }
         initialized = true
         conversationChanges.clear()
         await refreshSpace()

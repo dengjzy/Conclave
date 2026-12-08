@@ -1,6 +1,6 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AGENT_KINDS, agentDescriptor, agentReadiness, type AgentCliInstallation, type AgentKind, type DetectedAgent, type EnvironmentCheck, type AgentSmokeTestReport } from '@conclave/protocol'
+import { AGENT_KINDS, agentDescriptor, agentReadiness, agentVersionDrift, type AgentCliInstallation, type AgentKind, type DetectedAgent, type EnvironmentCheck, type AgentSmokeTestReport } from '@conclave/protocol'
 import { refreshAgentCli, upgradeAgentCli, upgradeAllAgentClis, cancelAgentCliUpgrade, selectConversation, installAgentCli, refreshEnvironment, runSmokeTest, showTerminal, useCore } from '../core-store'
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
@@ -147,6 +147,7 @@ function AgentRow({ kind, check, enabled, last, smokeReport }: { kind: AgentKind
   const currentVersion = cliStatus?.currentVersion
   const version = currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   const appVersion = cliStatus?.appVersion
+  const compat = check.compatibility ?? agentVersionDrift(kind, check.version)
   const [opening, setOpening] = useState(false)
   const running = opening || cliStatus?.phase === 'starting' || cliStatus?.phase === 'running'
   const canUpgrade = Boolean(cliStatus?.canUpgrade && cliStatus?.availability === 'available' && cliStatus?.latestVersion)
@@ -169,6 +170,9 @@ function AgentRow({ kind, check, enabled, last, smokeReport }: { kind: AgentKind
         <div className="agent-row-head">
           <span id={labelId} className="settings-row-label">{agentLabel(kind)}</span>
           {version && <span className="agent-row-version mono" title={check.path ?? undefined}>{version}</span>}
+          {compat.state === 'newer-unverified' && <span className="agent-row-pill agent-compat-pill" title={t('InstalledAgentsSettings.compatHint')}>
+            {t('InstalledAgentsSettings.newerUnverified', { version: `v${compat.verifiedVersion.replace(/^v/i, '')}` })}
+          </span>}
           {appVersion && <span className="agent-row-version mono" title="App Version">App {appVersion}</span>}
           {canUpgrade && (
             <button
