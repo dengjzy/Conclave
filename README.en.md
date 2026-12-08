@@ -50,8 +50,8 @@ As models and native coding agents keep getting stronger, a connector/orchestrat
 Conclave works both as a human Web workbench and as a unified CLI (`./bin/conclave.mjs`) for agents and scripts:
 
 ```bash
-# Discover detected agents and active Lines
-node ./bin/conclave.mjs agents
+# Discover detected agents (add --all-nodes to include online federated Core nodes) and active Lines
+node ./bin/conclave.mjs agents --all-nodes
 node ./bin/conclave.mjs ls
 
 # Start a Line and wait for its turn (--progress emits stderr heartbeats; add --node for remote nodes)
@@ -66,9 +66,11 @@ node ./bin/conclave.mjs read <conversationId> --limit 10
 node ./bin/conclave.mjs stop <conversationId>
 ```
 
-### Opt-In Agent Peer CLI
+### Agent Peer CLI (Default-On + Multi-Node Target Menu + Origin Links)
 
-By default, Conclave strips `CONCLAVE_HOME` and `CONCLAVE_CONVERSATION_ID` from child agent processes to prevent accidental recursion. Toggling **Agent peer CLI** (`Agent 自由互通`) in a Line header passes both variables on that Line's next agent launch, letting an agent call `conclave` CLI to inspect sibling Lines, delegate sub-tasks, or hand off work to another agent—while every turn stays live and human-steerable in the Web UI.
+Ordinary human-created Lines enable Agent Peer CLI **by default**: Core installs an atomic `conclave` launcher under `CONCLAVE_HOME/bin`, appends it to the end of `PATH`, and passes `CONCLAVE_HOME`, `CONCLAVE_CONVERSATION_ID`, and `CONCLAVE_BIN` without injecting hidden system prompts. External bridge/webhook entries and peer-spawned child Lines default to off to guard against untrusted crossover and runaway recursion, and can be enabled anytime.
+
+Click **Agent peer CLI** in a Line header to toggle interop, switch between **All available** and a custom allowlist spanning local and online federated Core node agents, or restart an idle session so changes take effect immediately. Child Lines created via `conclave ask` automatically record `conclave://line` origin provenance and display clickable caller links in the header and Entry/Exit inspector.
 
 ---
 

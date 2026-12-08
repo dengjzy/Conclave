@@ -50,8 +50,8 @@ Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · D
 Conclave 既是面向人的 Web 工作台，也是一个面向 Agent 或脚本的统一 CLI（`./bin/conclave.mjs`）：
 
 ```bash
-# 查看已检测到的 Agent 与运行中的工作线
-node ./bin/conclave.mjs agents
+# 查看已检测到的 Agent（可加 --all-nodes 同时列出所有在线联邦节点）与运行中的工作线
+node ./bin/conclave.mjs agents --all-nodes
 node ./bin/conclave.mjs ls
 
 # 启动一条新工作线并等待本轮结果（--progress 向 stderr 输出心跳；可加 --node 指定远端节点）
@@ -66,9 +66,11 @@ node ./bin/conclave.mjs read <conversationId> --limit 10
 node ./bin/conclave.mjs stop <conversationId>
 ```
 
-### Agent 自由互通（按工作线显式开启）
+### Agent 自由互通（默认开启 + 轻量目标菜单 + 来源溯源）
 
-默认情况下，Conclave 会清理 Agent 子进程中的 `CONCLAVE_HOME` 与 `CONCLAVE_CONVERSATION_ID`，避免误触发递归调用。在会话顶栏开启 **「Agent 自由互通」** 后，从该会话下一次启动 Agent 起会注入这两个环境变量，让 Agent 可以直接通过 `conclave` CLI 查看同空间工作线、拉起其他 Agent 或将工作移交给更合适的模型，所有协作过程都在 Web 工作台里实时可见、随时可人工介入。
+普通人工创建的工作线**默认开启** Agent 自由互通：Core 会在 `CONCLAVE_HOME/bin` 下原子生成 `conclave` 启动器并追加到子进程 `PATH` 末尾，同时注入 `CONCLAVE_HOME`、`CONCLAVE_CONVERSATION_ID` 与 `CONCLAVE_BIN`（不向对话里偷塞系统提示词）。外部 Bridge/Webhook 入口草稿与通过 `conclave ask` 派生的子工作线默认关闭互通以防越界或无限递归，均可一键开启。
+
+点击顶栏 **「Agent 自由互通」** 弹出轻量菜单，可随时开关、在「全部可用」与「自选目标」（覆盖本机及所有在线联邦节点的 Agent）之间切换，空闲会话可直接点「立即生效」重启进程。通过 `conclave ask` 派生出的子工作线会自动记录 `conclave://line` 来源，并在顶栏和 Inspector 中显示可点击的 `← 来自 <原工作线>` 跳转链接。
 
 ---
 
