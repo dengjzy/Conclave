@@ -6,52 +6,75 @@ import { createMcpHandler } from './mcp-server'
 const day = (date: number, hour = 12) => new Date(2026, 9, date, hour).getTime()
 const CHAT = 'aaaaaaaa-0000-4000-8000-000000000001'
 const OLD = '00000000-0000-4000-8000-000000000002'
-const MATTER = '00000000-0000-4000-8000-000000000003'
-const SPACE = 'default'
 
 const conversation = (id: string, title: string, at: number, agent = 'claude') => ({ id, title, agent, projectPaths: ['/code/conclave'], createdAt: at, updatedAt: at, archivedAt: null })
 const message = (conversationId: string, role: 'user' | 'assistant', text: string, at: number, agent = 'codex') => ({ conversationId, role, text, agent, createdAt: at })
 
-// A core that answers each method as the test says.
-function fakeCore(answers: Record<string, (params: { id?: string; query?: string }) => unknown>) {
-  const rpc = { call: async (method: string, params: { id?: string; query?: string }) => answers[method]?.(params) }
-  // Only call is used; the rest of a connection never is.
-  return async <T>(work: (connection: RpcConnection) => Promise<T>): Promise<T> => work(Object.assign(Object.create(null), rpc))
+type Answers = Record<string, (params: { id?: string; query?: string }) => unknown>
+
+// A core that answers each method as the test says, and remembers what was asked of it.
+function fakeCore(answers: Answers) {
+  const calls: string[] = []
+  const connection = Object.assign(Object.create(null), {
+    call: async (method: string, params: { id?: string; query?: string }) => {
+      calls.push(method)
+      return answers[method]?.(params)
+    }
+  })
+  const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => work(connection)
+  return { calls, withCore }
+}
+
+// The methods a retired core rejects: history must not touch them at all.
+const retired = (): never => {
+  throw new Error('workflow-runs-retired: 这个接口已经移除')
 }
 
 const core = fakeCore({
   'conversations.list': () => [conversation(CHAT, '修登录页', day(8), 'codex'), conversation(OLD, '上个月的事', day(1))],
-  'workbenchesV2.list': () => [{ id: SPACE, name: '开发' }],
-  'matters.list': () => [{ id: MATTER, spaceId: SPACE, title: '加缓存', stage: '发布', createdAt: day(6), updatedAt: day(7) }],
   'conversations.search': ({ query }) => (query === 'redis' ? [{ conversationId: CHAT, snippet: 'redis' }] : []),
   'conversations.get': () => conversation(CHAT, '修登录页', day(8), 'codex'),
   'conversations.messages': ({ id }) => id === CHAT
     ? [message(CHAT, 'user', '按钮点不了', day(8, 9)), message(CHAT, 'assistant', '修好了，是 z-index', day(8, 10)), message(CHAT, 'user', '再看看手机上', day(9, 9))]
     : [],
-  'matters.get': () => ({ id: MATTER, title: '加缓存', stage: '发布', body: '给列表接口加 redis 缓存' })
+  'workbenchesV2.list': retired,
+  'matters.list': retired,
+  'matters.get': retired
 })
 
 describe('history tools', () => {
-  const tools = historyToolsOverCore(core, CHAT, () => day(10))
+  const tools = historyToolsOverCore(core.withCore, CHAT, () => day(10))
 
-  it('lists what had activity in a stretch, any agent\'s, newest first, the asking one marked', async () => {
-    const { text } = await tools.call('list', { since: '2026-10-05', until: '2026-10-11' })
-    expect(text).toContain('现在是 2026-10-10 12:00。共 2 条：')
-    expect(text.indexOf(`会话 ${CHAT}「修登录页」· Codex · conclave · 就是这条会话`)).toBeLessThan(text.indexOf(`事项 ${MATTER}「加缓存」· 发布 · 开发`))
+  it('lists conversations only, newest first, the asking one marked, without the retired workbench and matter methods', async () => {
+    const { text, isError } = await tools.call('list', { since: '2026-10-05', until: '2026-10-11' })
+    expect(isError).toBeFalsy()
+    expect(text).toContain('现在是 2026-10-10 12:00。共 1 条：')
+    expect(text).toContain(`会话 ${CHAT}「修登录页」· Codex · conclave · 就是这条会话`)
     expect(text).not.toContain('上个月的事')
-    expect((await tools.call('list', { query: 'redis' })).text).toContain(`共 1 条：\n- 会话 ${CHAT}`)
+    expect(text).not.toContain('事项')
+    expect(core.calls).not.toContain('workbenchesV2.list')
+    expect(core.calls).not.toContain('matters.list')
+    expect(core.calls).not.toContain('matters.get')
     expect((await tools.call('list', { since: 'last week' })).isError).toBe(true)
   })
 
-  it('reads what was said, by any agent, within the stretch asked, and a matter with its body', async () => {
+  it('searches the user\'s conversations by what they said, and filters by time', async () => {
+    const found = await tools.call('list', { query: 'redis' })
+    expect(found.isError).toBeFalsy()
+    expect(found.text).toContain(`共 1 条：\n- 会话 ${CHAT}`)
+    const empty = await tools.call('list', { query: 'kubernetes' })
+    expect(empty.text).toContain('这段时间里没有会话。')
+    expect((await tools.call('list', { until: '2026-10-02' })).text).toContain(`会话 ${OLD}`)
+    expect((await tools.call('list', { since: '2026-10-09' })).text).toContain('这段时间里没有会话。')
+  })
+
+  it('reads what was said, by any agent, within the stretch asked', async () => {
     const chat = (await tools.call('read', { id: CHAT.slice(0, 8), until: '2026-10-08' })).text
     expect(chat).toContain('会话「修登录页」· Codex')
     expect(chat).toContain('[2026-10-08 09:00] 用户：\n按钮点不了\n\n[2026-10-08 10:00] Codex：\n修好了，是 z-index')
     expect(chat).not.toContain('再看看手机上')
-    const task = (await tools.call('read', { id: MATTER })).text
-    expect(task).toContain('事项「加缓存」· 发布 · 开发')
-    expect(task).toContain('给列表接口加 redis 缓存')
     expect(await tools.call('read', { id: 'ffffffff' })).toMatchObject({ isError: true })
+    expect(core.calls).not.toContain('matters.get')
   })
 
   it('keeps the head and the tail of what is too long', () => {
@@ -64,6 +87,7 @@ describe('history tools', () => {
     const gone = await tools.call('read', { id: 'conclave://conversation/ffffffff-0000-4000-8000-000000000001' })
     expect(gone.isError).toBe(true)
     expect(gone.text).toContain('可能已删除')
+    expect(gone.text).toContain('没有 id 为 ffffffff-0000-4000-8000-000000000001 的会话')
     expect(gone.text).not.toContain('修好了')
   })
 
@@ -78,10 +102,10 @@ describe('history tools', () => {
     expect(await listed(false)).not.toContain('history_')
   })
 
-  it('refuses once the user turns reading their records off', async () => {
+  it('refuses both tools once the user turns reading their records off', async () => {
     let readHistory = true
-    const gated = fakeCore({ 'system.chatSettings': () => ({ promptSuggestions: true, readHistory }), 'conversations.list': () => [], 'workbenchesV2.list': () => [] })
-    const history = historyToolsOverCore(gated, CHAT, () => day(10))
+    const gated = fakeCore({ 'system.chatSettings': () => ({ promptSuggestions: true, readHistory }), 'conversations.list': () => [conversation(CHAT, '修登录页', day(8))] })
+    const history = historyToolsOverCore(gated.withCore, CHAT, () => day(10))
     expect((await history.call('list', {})).isError).toBeFalsy()
     readHistory = false
     for (const kind of ['list', 'read'] as const) {
@@ -90,5 +114,6 @@ describe('history tools', () => {
       expect(refused.text).toContain('关闭了读取 Conclave 记录')
     }
     expect((await history.call('read', { id: `conclave://conversation/${CHAT}` })).isError).toBe(true)
+    expect(gated.calls.filter((method) => method === 'conversations.get' || method === 'conversations.messages')).toEqual([])
   })
 })
