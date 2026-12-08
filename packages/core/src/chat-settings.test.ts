@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -120,5 +120,30 @@ describe('ChatSettingsStore', () => {
     expect(store.current().readHistory).toBe(false)
     await store.update({ readHistory: true })
     expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ readHistory: true, resetAnnouncements: false })
+  })
+
+  it('keeps both patches of overlapping updates, in memory and on disk', async () => {
+    const store = new ChatSettingsStore(file, (settings) => changes.push(settings))
+    await store.load()
+    await Promise.all([store.update({ maxConcurrentAgents: 3 }), store.update({ agentConcurrency: { claude: 2 } })])
+    expect(store.current()).toMatchObject({ maxConcurrentAgents: 3, agentConcurrency: { ...defaultConcurrency, claude: 2 } })
+    expect(changes).toHaveLength(2)
+    expect(changes.at(-1)).toMatchObject({ maxConcurrentAgents: 3, agentConcurrency: { ...defaultConcurrency, claude: 2 } })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ maxConcurrentAgents: 3, agentConcurrency: { ...defaultConcurrency, claude: 2 } })
+  })
+
+  it('goes on after a failed write without keeping the patch or blocking the next update', async () => {
+    const store = new ChatSettingsStore(file, (settings) => changes.push(settings))
+    await store.load()
+    // A directory where the file belongs makes the write fail, not the queue.
+    mkdirSync(file)
+    const failed = [store.update({ maxConcurrentAgents: 3 }), store.update({ agentConcurrency: { claude: 2 } })]
+    for (const run of failed) await expect(run).rejects.toThrow()
+    expect(store.current()).toMatchObject({ maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency })
+    expect(changes).toEqual([])
+    rmSync(file, { recursive: true })
+    await store.update({ wireLog: true })
+    expect(store.current()).toMatchObject({ maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: true })
+    expect(await new ChatSettingsStore(file, () => {}).load()).toMatchObject({ maxConcurrentAgents: 20, agentConcurrency: defaultConcurrency, wireLog: true })
   })
 })

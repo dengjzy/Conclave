@@ -38,6 +38,7 @@ const Saved = z.object({
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
 export class ChatSettingsStore {
   private settings: ResolvedChatSettings = DEFAULTS
+  private queue: Promise<unknown> = Promise.resolve()
 
   constructor(
     private readonly file: string,
@@ -61,7 +62,14 @@ export class ChatSettingsStore {
     return this.settings
   }
 
-  async update(patch: Partial<ChatSettings>): Promise<ResolvedChatSettings> {
+  // One at a time: two patches read and write the same file, so the second must see what the first saved.
+  update(patch: Partial<ChatSettings>): Promise<ResolvedChatSettings> {
+    const run = this.queue.catch(() => {}).then(() => this.apply(patch))
+    this.queue = run
+    return run
+  }
+
+  private async apply(patch: Partial<ChatSettings>): Promise<ResolvedChatSettings> {
     const next: ResolvedChatSettings = {
       promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
       titleNaming: patch.titleNaming ?? this.settings.titleNaming,
