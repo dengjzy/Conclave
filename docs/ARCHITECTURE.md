@@ -260,7 +260,7 @@ Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer �
 
 `bin/conclave.mjs` 的 `agents`、`ls`、`ask`、`send`、`wait`、`read`、`handoff` 和 `stop ID` 命令由 `scripts/agent-cli.mjs` 实现。CLI 用 `scripts/local-core-rpc.mjs` 读取 `CONCLAVE_HOME`（默认 `~/.conclave`）下的 `core.json`，通过 WebSocket 调用已启动的 Core。指定 `--node ID` 时，主 Core 按现有联邦路由访问对应节点。后续命令使用 Core 返回的会话 ID。跨节点移交、指定 `--dir` 或指定 `--provider` 都会返回新 ID。单独运行 `conclave stop` 停止本地 Core。
 
-普通会话默认启用 Agent CLI 互通。Line 入口和 `origin.source` 为 `conclave://line` 的会话需要显式启用。`conversations.setPeerCli` 持久化此设置，在下次启动 Agent 时生效。启用后 Core 提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`，找到 CLI 入口时还会提供 `CONCLAVE_BIN` 并把专用启动器目录追加到 `PATH`。启动参数和用户消息保持原样。
+普通会话默认启用 Agent CLI 互通。Line 入口和 `origin.source` 为 `conclave://line` 的会话需要显式启用。`conversations.setPeerCli` 持久化此设置，在下次启动 Agent 时生效。启用后 Core 提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`，找到 CLI 入口时还会提供 `CONCLAVE_BIN` 并把专用启动器目录追加到 `PATH`。启动参数和用户消息保持原样。Web 输入框内置 `/peer`，在新草稿和启用互通的普通会话中将 CLI 用法、可用目标与任务展开为可编辑的消息，不自动发送，也不安装 Skill。
 
 `conversations.create` 的 `peerCliTargets` 和 `conversations.setPeerCli` 的 `targets` 支持 `{ nodeId, agent }` 列表。限制通过 `CONCLAVE_PEER_TARGETS` 传给 Agent CLI，作用于 `agents`、`ask` 和 `handoff`。传入 `null` 允许所有目标，空数组拒绝所有目标，更新时省略 `targets` 保留原设置。`agents --all-nodes` 枚举本机及在线 Core 节点。Agent 调用 `ask` 时，新会话的 `origin` 保存调用者的会话 ID，以及可读取的标题和节点 ID。
 
@@ -499,7 +499,7 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 `core-node-endpoints` 在同一协议版本上增加可选的 `fallbackUrls`。连接优先重试上次成功的地址，再按配置顺序尝试其余地址，并通过 `activeUrl` 报告当前连接。配对 Token 绑定到规范化的地址集合。`nodes.save` 必须附带新 Token 或显式传入 `keepCredential: true` 才能将凭据绑定到此前未获授权的地址。
 
-副 Core 可绑定环回地址，通过 SSH 本地转发提供入口。启用 `sshTarget.manageTunnel` 后，主 Core 针对首个环回端点管理 `ssh -N -L`，并绑定本地 `127.0.0.1`。远端端口由 `sshTarget.remotePort` 配置，默认 43551。如果本地端口已接受连接，主 Core 复用该监听器。监听器中断后，主 Core 可自行建立转发，SSH 失败后按退避间隔重试。`activeUrl`、`tunnelState` 和 `tunnelError` 由运行时计算，重启时使用已保存的传输配置恢复。
+副 Core 可绑定环回地址，通过 SSH 本地转发提供入口。启用 `sshTarget.manageTunnel` 后，主 Core 针对首个环回端点管理 `ssh -N -L`，并绑定本地 `127.0.0.1`。远端端口由 `sshTarget.remotePort` 配置，默认 43551。如果本地端口已接受连接，主 Core 复用该监听器。监听器中断后，主 Core 可自行建立转发，SSH 失败后按退避间隔重试。`activeUrl`、`tunnelState` 和 `tunnelError` 由运行时计算，重启时使用已保存的传输配置恢复。Web 节点页显示当前地址、是否使用备用地址以及隧道状态。节点配置表单留空配对令牌时用 `keepCredential` 保留已配对节点的凭据。顶部节点切换器保存当前工作台的默认节点，未指定目标的新会话草稿使用具备 Agent 能力的默认 Core，否则使用本机。
 
 自由会话和交互终端在主 Core 的 `federated_routes` 表保存公开 ID、节点、远端 ID 和所属工作台空间。进程与原生会话存档仍由副节点托管。主 Core 重连后用远端快照更新映射，恢复聊天订阅和终端数据流。副节点离线时，客户端仍可查看已缓存的聊天页。跨节点移交在同一工作台空间创建目标会话，通过首条消息发送近期上下文与备注。节点页按副节点属地目录分组外部会话，导入和增量同步也在副节点执行。工作流的 SSH 执行和 HTTP Worker 继续使用各自的传输。
 

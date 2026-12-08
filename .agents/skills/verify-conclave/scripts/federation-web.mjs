@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectRpc } from '../../../../packages/protocol/src/client.ts'
 import { providerName } from './fixtures/federation-model.mjs'
-import { externalFile, externalSession, otherSpace, remoteNode, runWithFederation, saveOtherSpace, writeJson } from './fixtures/federation-sandbox.mjs'
+import { externalFile, externalSession, otherSpace, remoteNode, runWithFederation, saveOtherSpace, unusedLoopbackUrl, writeJson } from './fixtures/federation-sandbox.mjs'
 
 const evidence = path.resolve(process.argv[2] ?? await mkdtemp(path.join(os.tmpdir(), 'conclave-federation-web-')))
 const python = process.argv[3] ?? 'python3'
@@ -28,8 +28,9 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
       { id: 'fixture', label: 'Remote fixture exit', kind: 'command', command: [process.execPath, '-e', 'console.log("Remote exit ran")'] }
     ] })
     const terminalProof = path.join(b.sampleRepo, 'federation-terminal-proof.txt')
+    const refusedUrl = await unusedLoopbackUrl()
     const config = {
-      url: a.url, primaryPort: a.port, otherSpaceId: otherSpace.id, remoteNode, externalSession, externalProject,
+      url: a.url, primaryPort: a.port, otherSpaceId: otherSpace.id, remoteNode, externalSession, externalProject, refusedUrl,
       remote: { url: new URL(b.url).origin, token: b.token }, providerName, terminalProof, prompt, followup, handoff,
       externalTranscript: externalFile(b, 'fixture')
     }
@@ -47,6 +48,11 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
     const nodes = await primary.call('nodes.list', { spaceId: 'default' })
     const paired = nodes.find((node) => node.label === remoteNode)
     assert.ok(paired?.hasCredential)
+    assert.deepEqual(paired.transport.fallbackUrls, [refusedUrl])
+    assert.deepEqual(paired.transport.sshTarget, { host: 'fixture-ssh', remotePort: 43551, manageTunnel: true })
+    const spaces = await primary.call('workbenchesV2.list', {})
+    assert.equal(spaces.find(({ id }) => id === 'default')?.defaultNodeId, paired.id)
+    assert.equal(spaces.find(({ id }) => id === otherSpace.id)?.defaultNodeId, 'local')
     assert.ok(!(await primary.call('nodes.list', { spaceId: otherSpace.id })).some((node) => node.id === paired.id))
     const scope = { nodeId: paired.id, spaceId: 'default' }
     const conversations = await primary.call('conversations.list', scope)

@@ -10,12 +10,14 @@ export function SpaceFormDialog({ title, close, children }: { title: string; clo
   useEffect(() => { dialog.current?.showModal() }, [])
   return (
     <dialog ref={dialog} className="modal space-form" onCancel={close} aria-label={title}>
-      <header>
-        <h2>{title}</h2>
-        <button className="icon-button" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button>
-      </header>
-      {children}
-      {error && <p className="space-form-error" role="alert">{error}</p>}
+      <div className="modal-body space-form-body">
+        <header className="modal-header">
+          <h2>{title}</h2>
+          <button type="button" className="icon-button" aria-label={t('BackdropPicker.close')} onClick={close}><CloseIcon /></button>
+        </header>
+        {children}
+        {error && <p className="space-form-error" role="alert">{error}</p>}
+      </div>
     </dialog>
   )
 }

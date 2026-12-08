@@ -27,8 +27,8 @@ export function NodeCardActions({ node, onProbe }: { node: Node; onProbe?: () =>
   }
   return (
     <>
-      {node.transport.kind !== 'core' && space.defaultNodeId !== node.id && <button type="button" className="button ghost" disabled={Boolean(pending)}
-        onClick={() => void makeDefault()}>{t('Nodes.makeDefault')}</button>}
+      {node.id !== 'local' && node.transport.kind !== 'core' && space.defaultNodeId !== node.id && <button type="button" className="button ghost" disabled={Boolean(pending)}
+        onClick={() => void makeDefault()}>{t('Nodes.setAsDefault')}</button>}
       <button type="button" className="button ghost" data-testid="node-test" disabled={!supported || Boolean(pending)}
         title={supported ? undefined : t('Nodes.testUnsupported')} onClick={() => void probe()}>{t(pending === 'probe' ? 'Nodes.testing' : 'Nodes.testConnection')}</button>
       {result && <span className="node-probe-result" role="status">{result}</span>}

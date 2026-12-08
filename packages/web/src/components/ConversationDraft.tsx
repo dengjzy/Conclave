@@ -9,6 +9,7 @@ import { defaultAgent } from '../default-agent'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { conclaveEntries, type CommandEntry } from '../chat-commands'
+import { peerCommandEntry } from '../peer-command'
 import { AgentQuotaHint, confirmQuota, modelText, RecommendedMark, useRecommendation } from './AgentQuota'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
@@ -61,7 +62,9 @@ export function ConversationDraft() {
   const target = useCore(s => s.conversationDraftTarget)
   const { space } = useActiveSpace()
   const nodes = useCoreNodes(false).filter(node => node.supportsAgentHost)
-  const [nodeId, setNodeId] = useState(target?.nodeId ?? 'local')
+  const initialNodeId = target?.nodeId ?? (nodes.some(node => node.id === space.defaultNodeId) ? space.defaultNodeId : 'local')
+  const [previousInitialNodeId, setPreviousInitialNodeId] = useState(initialNodeId)
+  const [nodeId, setNodeId] = useState(initialNodeId)
   const remote = nodeId === 'local' ? undefined : nodeId
   const node = nodes.find(entry => entry.id === nodeId)
   const { inspection } = useNodeInspection(remote)
@@ -99,6 +102,18 @@ export function ConversationDraft() {
   } : {})
   // The model provider picked, for whichever agent it serves; null is the agent's own account.
   const [providerId, setProviderId] = useState<string | null>(() => target?.provider ?? initial?.modelProvider ?? (remote ? null : space.modelProvider ?? null))
+  const pickNode = (next: string) => {
+    setNodeId(next)
+    setRemoteDirectory('')
+    setAgent(defaultAgentKind ?? null)
+    setProviderId(next === 'local' ? initial?.modelProvider ?? space.modelProvider ?? null : null)
+    setPicks({})
+  }
+  // Apply a changed default without remounting the draft or resetting a manual pick on every refresh.
+  if (initialNodeId !== previousInitialNodeId) {
+    setPreviousInitialNodeId(initialNodeId)
+    if (!target && nodeId !== initialNodeId) pickNode(initialNodeId)
+  }
   const { providers } = useNodeProviders(remote)
   const accounts = useCore((s) => s.accounts)
   const environment = useCore((s) => s.environment)
@@ -145,9 +160,12 @@ export function ConversationDraft() {
     argumentHint: null,
     command: { id: 'builtin:schedule', createdAt: 0, name: 'schedule', prompt: '', description: '', projectPath: null }
   }) : null, [canSchedule, getLocale()])
+  const onlineNodes = useCoreNodes(true)
+  const locale = getLocale()
+  const peerCommand = useMemo(() => peerCommandEntry({ localAgents, onlineNodes, locale }), [localAgents, onlineNodes, locale])
   const commandEntries = useMemo(
-    () => [...(scheduleCommand ? [scheduleCommand] : []), ...conclaveEntries(chatCommands, projectPaths)],
-    [scheduleCommand, chatCommands, projectPaths, getLocale()]
+    () => [...(scheduleCommand ? [scheduleCommand] : []), peerCommand, ...conclaveEntries(chatCommands, projectPaths)],
+    [scheduleCommand, peerCommand, chatCommands, projectPaths, locale]
   )
   const commandMenu = useChatCommandMenu({
     text,
@@ -379,14 +397,7 @@ export function ConversationDraft() {
               />
               <div className="chat-options">
                 {imagesSupported && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
-                {(nodes.length > 0 || remote) && <select className="input node-picker composer-node-picker" aria-label={t('Nodes.target')} data-testid="draft-node" value={nodeId} disabled={busy} onChange={event => {
-                  const next = event.target.value
-                  setNodeId(next)
-                  setRemoteDirectory('')
-                  setAgent(defaultAgentKind ?? null)
-                  setProviderId(next === 'local' ? initial?.modelProvider ?? space.modelProvider ?? null : null)
-                  setPicks({})
-                }}>
+                {(nodes.length > 0 || remote) && <select className="input node-picker composer-node-picker" aria-label={t('Nodes.target')} data-testid="draft-node" value={nodeId} disabled={busy} onChange={event => pickNode(event.target.value)}>
                   <option value="local">{localNodeLabel()}</option>
                   {remote && !node && <option value={remote} disabled>{remote}</option>}
                   {nodes.map(entry => <option key={entry.id} value={entry.id} disabled={entry.status !== 'online'}>{entry.label + (entry.status === 'online' ? '' : ' · ' + t(`Nodes.status.${entry.status}`))}</option>)}

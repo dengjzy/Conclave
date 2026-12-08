@@ -1,15 +1,38 @@
-.space-form { max-width: min(38rem, calc(100vw - 2rem)); }
-.space-form > header, .node-form footer {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+.modal.space-form {
+  width: min(38rem, calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--space-8));
+  overflow-y: auto;
 }
-.node-form footer { justify-content: flex-end; }
-.node-form { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
-.node-form label { display: grid; gap: var(--space-1); color: var(--text-muted); font-size: 0.875rem; }
-.node-form .input { width: 100%; min-width: 0; color: var(--text); }
-.node-form .node-check-field { display: flex; align-items: center; gap: var(--space-2); color: var(--text); }
+.space-form .space-form-body {
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+}
+.space-form-body > header {
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.space-form-body > header h2 { min-width: 0; overflow-wrap: anywhere; }
+.space-form-body > header button { flex: none; }
+.node-form { display: grid; gap: var(--space-4); }
+.node-form footer {
+  display: flex; justify-content: flex-end; gap: var(--space-2);
+  padding-top: var(--space-4); border-top: 1px solid var(--border);
+}
+.node-form label { display: grid; min-width: 0; gap: var(--space-1); color: var(--text-muted); font-size: 0.875rem; }
+.node-form .input { width: 100%; min-width: 0; padding: var(--space-2) var(--space-3); color: var(--text); }
+.node-form .input.mono { font-family: var(--mono); }
+.node-form textarea { resize: vertical; }
+.node-form .node-check-field { display: flex; align-items: baseline; gap: var(--space-2); color: var(--text); }
+.node-check-field input { flex: none; margin: 0; accent-color: var(--accent); }
 .node-field-group { display: grid; gap: var(--space-1); }
 .node-field-title { color: var(--text-muted); font-size: 0.875rem; }
 .node-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .node-field-span { grid-column: 1 / -1; }
-.space-form-error { color: var(--danger); }
+.node-ssh-section { border: 1px solid var(--border-2); border-radius: var(--radius); }
+.node-ssh-section > summary { cursor: pointer; padding: var(--space-2) var(--space-3); border-radius: var(--radius); }
+.node-ssh-section > summary:hover { background: var(--fill); }
+.node-ssh-section > .node-field-grid { padding: var(--space-3); border-top: 1px solid var(--border); }
+.node-field-hint { margin: 0; color: var(--text-muted); font-size: 0.75rem; }
+.space-form-error { margin: 0; color: var(--danger); }
 @media (max-width: 600px) { .node-field-grid { grid-template-columns: minmax(0, 1fr); } }

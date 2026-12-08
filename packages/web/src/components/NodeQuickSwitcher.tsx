@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { setSection, useActiveSpace, useCore } from '../core-store'
+import { useActiveSpace, useCore } from '../core-store'
 import { t } from '../i18n'
 import { spaceNodes, nodeTransportText, saveDefaultNode } from '../workspace-nodes'
 import { ChevronDownIcon } from './icons'
@@ -9,8 +9,7 @@ import './nodes-hub.css'
 export function NodeQuickSwitcher() {
   const { space } = useActiveSpace()
   const all = spaceNodes(useCore(s => s.nodes), space.id)
-  const nodes = all.filter(node => node.transport.kind !== 'core')
-  const current = nodes.find(node => node.id === space.defaultNodeId)
+  const current = all.find(node => node.id === space.defaultNodeId) ?? all[0]
   const [openSpace, setOpenSpace] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const open = openSpace === space.id
@@ -38,7 +37,7 @@ export function NodeQuickSwitcher() {
             <span>{label}</span><span>{t('Nodes.onlineCount', { online, total: all.length })}</span>
           </div>
           <div className="node-options">
-            {nodes.map(node => {
+            {all.map(node => {
               const selected = node.id === space.defaultNodeId
               const status = t(`Nodes.status.${node.status}`)
               const availability = node.status === 'online' ? t('Nodes.idle') : status
@@ -57,9 +56,6 @@ export function NodeQuickSwitcher() {
                 </button>
               )
             })}
-          </div>
-          <div className="node-switcher-footer">
-            <button className="link-button" onClick={() => { setOpenSpace(null); setSection('nodes') }}>{t('Nodes.hub')}</button>
           </div>
         </Popover>
       )}

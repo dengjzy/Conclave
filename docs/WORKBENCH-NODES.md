@@ -1,6 +1,6 @@
 # Core 节点与空间
 
-节点是一等 Core 对象。打开「节点与会话」可接入 Core、测试连接、浏览项目会话，以及在当前空间允许的节点上打开 Line 或终端。快速切换器通过 `workbenchesV2.save` 保存该空间的默认节点。SSH / HTTP 节点的旧传输配置和元数据仍可读取和测试；要跨节点运行 Line 和 PTY，请配对远程 Core。
+节点是一等 Core 对象。打开「节点」可接入 Core、测试连接、浏览项目会话，以及在当前空间允许的节点上打开 Line 或终端。快速切换器通过 `workbenchesV2.save` 保存该空间的默认节点。SSH / HTTP 节点的旧传输配置和元数据仍可读取和测试；要跨节点运行 Line 和 PTY，请配对远程 Core。
 
 ## 历史归档
 
@@ -40,7 +40,7 @@ ssh "${CONCLAVE_SSH_OPTS[@]}" -o ExitOnForwardFailure=yes -fN \
     node ./bin/conclave.mjs node-pair ubuntu-build ubuntu-build http://127.0.0.1:43552
 ```
 
-也可以在「节点与会话」选择 **Conclave Core** 并填写同一个隧道地址和 Token。需要在注销后保持用户服务时，在 Ubuntu 验证 `loginctl show-user swrd -p Linger`，并按主机管理方式启用 linger。
+也可以在「节点」选择 **Conclave Core** 并填写同一个隧道地址和 Token。需要在注销后保持用户服务时，在 Ubuntu 验证 `loginctl show-user swrd -p Linger`，并按主机管理方式启用 linger。
 
 ### 配置 Pi 的 DeepSeek 或 Strata 路线
 

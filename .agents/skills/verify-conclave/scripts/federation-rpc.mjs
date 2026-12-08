@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdtemp, readFile, realpath, stat } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { connectRpc } from '../../../../packages/protocol/src/client.ts'
@@ -10,7 +8,7 @@ import { PROTOCOL_VERSION } from '../../../../packages/protocol/src/rpc.ts'
 import { runAgentCli } from '../../../../scripts/agent-cli.mjs'
 import { modelNames, providerKey, providerName } from './fixtures/federation-model.mjs'
 import {
-  appendExternalTurn, externalSession, nodeInput, otherSpace, remoteNode, runWithFederation, saveOtherSpace, until, writeJson
+  appendExternalTurn, externalSession, nodeInput, otherSpace, remoteNode, runWithFederation, saveOtherSpace, until, unusedLoopbackUrl, writeJson
 } from './fixtures/federation-sandbox.mjs'
 
 const evidence = path.resolve(process.argv[2] ?? await mkdtemp(path.join(os.tmpdir(), 'conclave-federation-rpc-')))
@@ -46,14 +44,6 @@ async function readyTurn(client, id, reply) {
     const { items } = await client.call('conversations.watchChat', { id })
     return items.some(assistant(reply)) && items.at(-1)?.kind === 'turn' && items.at(-1).state === 'completed' && items
   }, reply)
-}
-
-async function unusedLoopbackUrl() {
-  const server = createServer().listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address()
-  await new Promise(resolve => server.close(resolve))
-  return `http://127.0.0.1:${port}`
 }
 
 let evidenceIds

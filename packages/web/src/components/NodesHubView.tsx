@@ -7,7 +7,7 @@ import {
 import { t } from '../i18n'
 import { detectedAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
-import { nodeTransportText, spaceNodes, useFederationSupported, useNodeInspection } from '../workspace-nodes'
+import { nodeConnectionInfo, nodeTransportText, saveDefaultNode, spaceNodes, useFederationSupported, useNodeInspection } from '../workspace-nodes'
 import { SpaceFormDialog } from './SpaceFormDialog'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { NodeCardActions } from './NodeCard'
@@ -37,12 +37,21 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
   const daemon = runtime?.rustDaemon ? 'Rust Daemon' : 'Daemon'
   const checks = environment?.checks.filter(check => check.status !== 'missing')
   const transport = node.transport
+  const connection = nodeConnectionInfo(node, inspection)
   return (
     <div className="node-inspection-grid" data-testid="node-inspection">
       <div className="node-check">
         <span>{t('Nodes.connection')}</span>
-        <strong><NodeDot node={node} />{t(`Nodes.status.${node.status}`)}</strong>
-        <small>{nodeTransportText(node)}</small>
+        <div className="node-connection-status">
+          <strong><NodeDot node={node} />{t(`Nodes.status.${node.status}`)}</strong>
+          {connection?.onFallback && <span className="node-badge">{t('Nodes.fallbackActive')}</span>}
+        </div>
+        <small className="node-description" title={connection?.activeUrl}>{connection?.text ?? nodeTransportText(node)}</small>
+        {connection && connection.fallbackCount > 0 && <small>{t('Nodes.fallbackCount', { count: connection.fallbackCount })}</small>}
+        {connection?.manageTunnel && <>
+          {connection.tunnelState && <small className="node-tunnel-status" data-state={connection.tunnelState}>{t(`Nodes.tunnelState.${connection.tunnelState}`)}</small>}
+          {connection.tunnelError && <small className="node-tunnel-error">{connection.tunnelError}</small>}
+        </>}
       </div>
       <div className="node-check">
         <span>{t('Nodes.runtime')}</span>
@@ -130,8 +139,10 @@ function NodeDetail({ node, project, edit, erase, busy }: {
   const core = federation && node.transport.kind === 'core'
   const direct = local || (core && node.status === 'online')
   const canChat = direct && (local || node.supportsAgentHost)
+  const canSetDefault = node.id !== space.defaultNodeId && (local || (node.transport.kind === 'core' && node.supportsAgentHost))
   const { inspection, refresh } = useNodeInspection(local || core ? node.id : undefined, true)
   const [opening, setOpening] = useState(false)
+  const [savingDefault, setSavingDefault] = useState(false)
   const [showRuntime, setShowRuntime] = useState(false)
   const runtimeExpanded = !project || showRuntime
   const transport = node.transport
@@ -144,18 +155,26 @@ function NodeDetail({ node, project, edit, erase, busy }: {
     setOpening(true)
     try { await openTerminal(local ? workPath : node.sharedMountRoot ?? undefined, node.id) } finally { setOpening(false) }
   }
+  const setDefault = async () => {
+    setSavingDefault(true)
+    try { await saveDefaultNode(space, node.id) } finally { setSavingDefault(false) }
+  }
   return (
     <div className="node-detail" data-testid="node-detail">
       <header className="node-detail-header node-surface">
         <div className="node-detail-name">
           <div><h1>{node.label}</h1><span className="node-badge">{core ? t('Nodes.coreTransport') + ' · ' : ''}{nodeKind(node)}</span></div>
-          <p className="node-description">{nodeTransportText(node)}{workPath && ' · ' + workPath}</p>
+          <p className="node-description">{nodeTransportText(node, inspection)}{workPath && ' · ' + workPath}</p>
         </div>
-        {(direct || core) && <div className="node-detail-launch">
-          <button type="button" className="button" data-testid="node-open-terminal" disabled={!direct || opening}
-            onClick={() => void open()}>{t('Nodes.openTerminal')}</button>
-          <button type="button" className="button" data-testid="node-new-conversation" disabled={!canChat}
-            onClick={() => openConversationDraft(paths, null, node.id)}>{t('Nodes.openSession')}</button>
+        {(direct || core || canSetDefault) && <div className="node-detail-launch">
+          {canSetDefault && <button type="button" className="button ghost" data-testid="node-set-default" disabled={savingDefault}
+            onClick={() => void setDefault()}>{t('Nodes.setAsDefault')}</button>}
+          {(direct || core) && <>
+            <button type="button" className="button" data-testid="node-open-terminal" disabled={!direct || opening}
+              onClick={() => void open()}>{t('Nodes.openTerminal')}</button>
+            <button type="button" className="button" data-testid="node-new-conversation" disabled={!canChat}
+              onClick={() => openConversationDraft(paths, null, node.id)}>{t('Nodes.openSession')}</button>
+          </>}
         </div>}
       </header>
       <section className="node-runtime node-surface">

@@ -1,9 +1,10 @@
-import { expect, it } from 'vitest'
-import type { Terminal } from '@conclave/protocol'
+import { expect, it, vi } from 'vitest'
+import { Node, type Terminal } from '@conclave/protocol'
+import { beginRender, control, dispatch } from '../../test/workbench-events'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
-import { saveDefaultNode } from '../workspace-nodes'
+import { nodeConnectionInfo, saveDefaultNode } from '../workspace-nodes'
 import { NodesHubView } from './NodesHubView'
 import { NodeCardActions } from './NodeCard'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
@@ -87,4 +88,98 @@ it('enables connection testing only on cores advertising node-connection-test', 
   const capableCore = render(NodeCardActions, { node })
   expect(capableCore).toContain('Test connection')
   expect(capableCore).not.toContain('disabled=""')
+})
+
+const dell = Node.parse({
+  ...node, id: 'dell', label: 'Dell', hasCredential: true, supportsAgentHost: true,
+  transport: {
+    kind: 'core', url: 'http://100.65.115.153:43551', fallbackUrls: ['http://127.0.0.1:43552'],
+    sshTarget: { host: 'swrd-netbird', remotePort: 43551, manageTunnel: true }
+  },
+  activeUrl: 'http://127.0.0.1:43552', tunnelState: 'active'
+})
+
+function view() {
+  beginRender()
+  return render(NodesHubView, {})
+}
+
+it('lists federated nodes in the switcher and saves a Core selection without a hub footer', async () => {
+  seedSpace()
+  const client = wire(['core-node-federation'])
+  useCore.setState({ nodes: [node, dell, { ...dell, id: 'ubuntu', label: 'Ubuntu Build' }] })
+  render(NodeQuickSwitcher, {})
+  dispatch(control('button', 'data-testid', 'node-switcher'), 'onClick')
+  beginRender()
+  const html = render(NodeQuickSwitcher, {})
+  expect(html).toContain('Dell')
+  expect(html).toContain('Ubuntu Build')
+  expect(html).toContain('127.0.0.1:43552 → swrd-netbird')
+  expect(html).not.toMatch(/node-switcher-footer|Nodes &amp; sessions|节点与会话/)
+  dispatch(control('button', 'data-node-id', dell.id), 'onClick')
+  expect(client.sent).toContainEqual(expect.objectContaining({ method: 'workbenchesV2.save', params: expect.objectContaining({ defaultNodeId: dell.id }) }))
+  client.respond('workbenchesV2.save', { ...space, defaultNodeId: dell.id })
+  await vi.waitFor(() => expect(useCore.getState().spaces[0]?.defaultNodeId).toBe(dell.id))
+})
+
+it('shows the active tunnel, fallback badge, direct address and managed tunnel status', () => {
+  seedSpace()
+  wire(['core-node-federation'])
+  const direct = Node.parse({ ...dell, id: 'direct', label: 'Direct node', activeUrl: 'http://100.65.115.153:43551/' })
+  useCore.setState({ nodes: [dell, direct], selectedNodeId: dell.id })
+  setLocale('zh-CN')
+  const html = view()
+  expect(html).toContain('SSH 隧道 · 127.0.0.1:43552 → swrd-netbird')
+  expect(html).toContain('直连 · 100.65.115.153:43551 · SSH 主机：swrd-netbird')
+  expect(html).toContain('class="node-badge">备用地址</span>')
+  expect(html).toContain('1 个备用地址')
+  expect(html).toContain('隧道已保活')
+  expect(control('button', 'data-testid', 'node-set-default').children).toBe('设为默认')
+  expect(nodeConnectionInfo(direct)?.onFallback).toBe(false)
+  useCore.setState({ nodes: [{ ...dell, tunnelState: 'error', tunnelError: 'SSH connection failed' }, direct] })
+  expect(view()).toContain('隧道异常')
+  expect(view()).toContain('SSH connection failed')
+})
+
+it('validates fallbacks inline and saves Core settings with the existing pairing token', async () => {
+  seedSpace()
+  const client = wire(['core-node-federation'])
+  useCore.setState({ nodes: [dell], selectedNodeId: dell.id })
+  view()
+  dispatch(control('button', 'data-testid', 'node-edit'), 'onClick')
+  const html = view()
+  expect(html).toMatch(/class="modal-body space-form-body".*data-testid="node-core-fallbacks".*data-testid="node-core-ssh-host"/)
+  expect(html).toContain('Leave blank to reuse the pairing token')
+  expect(control('textarea', 'data-testid', 'node-core-fallbacks').value).toBe('http://127.0.0.1:43552')
+  expect(control('details', 'className', 'node-ssh-section').open).toBe(true)
+  expect(control('input', 'data-testid', 'node-core-token').required).toBe(false)
+
+  const data = new FormData()
+  data.set('name', dell.label)
+  data.set('coreUrl', 'http://100.65.115.154:43551')
+  data.set('fallbackUrls', '\nnot a Core URL')
+  data.set('sshHost', ' swrd-netbird ')
+  data.set('sshRemotePort', '43551')
+  data.set('manageTunnel', 'on')
+  data.set('supportsAgentHost', 'on')
+  const formData = vi.spyOn(globalThis, 'FormData').mockImplementation(function () { return data })
+  const submit = () => dispatch(control('form', 'data-testid', 'node-form'), 'onSubmit', { preventDefault() {} })
+  try {
+    submit()
+    expect(view()).toContain('Line 2 is not a valid Core URL')
+    expect(client.sent).toHaveLength(0)
+    data.set('fallbackUrls', ' http://127.0.0.1:43552  \n\nhttp://127.0.0.1:43552/\nhttp://100.65.115.154:43551/')
+    submit()
+  } finally { formData.mockRestore() }
+  const save = client.sent.find(frame => frame.method === 'nodes.save')?.params
+  expect(save).toMatchObject({ id: dell.id, keepCredential: true, transport: {
+    kind: 'core', url: 'http://100.65.115.154:43551', fallbackUrls: ['http://127.0.0.1:43552'],
+    sshTarget: { host: 'swrd-netbird', remotePort: 43551, manageTunnel: true }
+  } })
+  for (const field of ['token', 'activeUrl', 'tunnelState', 'tunnelError', 'hasCredential']) expect(save).not.toHaveProperty(field)
+  client.respond('nodes.save', dell)
+  await vi.waitFor(() => expect(client.sent.map(frame => frame.method)).toContain('nodes.list'))
+  client.respond('nodes.list', [dell])
+  client.respond('terminals.list', [])
+  await vi.waitFor(() => expect(view()).not.toContain('data-testid="node-form"'))
 })

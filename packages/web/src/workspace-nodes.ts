@@ -1,9 +1,38 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ModelProvider, Node, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
+import type { ModelProvider, Node, NodeInspection, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
 import { saveWorkbench, useActiveSpace, useCore } from './core-store'
 import { t } from './i18n'
 
-export function nodeTransportText(node: Node) {
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+export function isLoopbackUrl(value: string): boolean {
+  return URL.canParse(value) && loopbackHosts.has(new URL(value).hostname)
+}
+
+export function nodeConnectionInfo(node: Node, inspection?: NodeInspection) {
+  const { transport } = node
+  if (transport.kind !== 'core') return undefined
+  const activeUrl = node.activeUrl ?? inspection?.core?.activeUrl ?? transport.url
+  const url = new URL(activeUrl)
+  const loopback = loopbackHosts.has(url.hostname)
+  const target = transport.sshTarget
+  const sshLabel = target?.host ? `${target.user ? target.user + '@' : ''}${target.host}${target.port ? ':' + target.port : ''}` : undefined
+  const method = loopback ? (sshLabel ? 'Nodes.connectionSshTunnel' : 'Nodes.connectionLocalTunnel') : 'Nodes.connectionDirect'
+  const address = url.host + (url.pathname === '/' ? '' : url.pathname)
+  const sshRoute = sshLabel ? (loopback ? ` → ${sshLabel}` : ` · ${t('Nodes.connectionSshHost', { host: sshLabel })}`) : ''
+  return {
+    text: `${t(method)} · ${address}${sshRoute}`,
+    activeUrl,
+    sshLabel,
+    onFallback: url.href !== new URL(transport.url).href,
+    fallbackCount: transport.fallbackUrls?.length ?? 0,
+    manageTunnel: target?.manageTunnel ?? false,
+    tunnelState: node.tunnelState ?? inspection?.tunnelState,
+    tunnelError: node.tunnelError ?? inspection?.tunnelError
+  }
+}
+
+export function nodeTransportText(node: Node, inspection?: NodeInspection): string {
   const transport = node.transport
   switch (transport.kind) {
     case 'ssh':
@@ -12,10 +41,8 @@ export function nodeTransportText(node: Node) {
       const url = new URL(transport.url)
       return 'HTTP · ' + url.host + (url.pathname === '/' ? '' : url.pathname)
     }
-    case 'core': {
-      const url = new URL(transport.url)
-      return t('Nodes.coreTransport') + ' · ' + url.host + (url.pathname === '/' ? '' : url.pathname)
-    }
+    case 'core':
+      return nodeConnectionInfo(node, inspection)?.text ?? t('Nodes.coreTransport')
     case 'custom_command':
       return t('Nodes.transportCmd') + ' · ' + transport.command
     case 'local':

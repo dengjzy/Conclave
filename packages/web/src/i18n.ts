@@ -16,20 +16,24 @@ export function setLocale(locale: UiLocale): void {
 }
 
 const plurals = new Intl.PluralRules('en')
-function message<K extends MessageKey>(key: K, values: Values<K> | undefined): string {
+function message<K extends MessageKey>(key: K, values: Values<K> | undefined, locale = getLocale()): string {
   const item = (MESSAGES as Record<string, { zh: string; en: string }>)[key]
   if (!item) {
     console.warn(`[i18n] Missing message key: "${String(key)}"`)
     return String(key)
   }
-  const text = (getLocale() === 'en' ? item.en : item.zh) ?? item.zh ?? item.en ?? String(key)
+  const text = (locale === 'en' ? item.en : item.zh) ?? item.zh ?? item.en ?? String(key)
   return text.replace(/\{(\w+), plural, one \{([^{}]*)\} other \{([^{}]*)\}\}/g, (_match, name: string, one: string, other: string) =>
     plurals.select(Number(values && Reflect.get(values, name))) === 'one' ? one : other)
 }
 
 // Interpolate values once: user content containing braces is never interpreted as a message.
-export function t<K extends MessageKey>(key: K, ...[values]: Args<K>): string {
-  return message(key, values).replace(/\{(\w+)\}/g, (match, name: string) => values && Object.hasOwn(values, name) ? String(Reflect.get(values, name) ?? '') : match)
+export function t<K extends MessageKey>(key: K, ...args: Args<K>): string {
+  return translate(getLocale(), key, ...args)
+}
+
+export function translate<K extends MessageKey>(locale: UiLocale, key: K, ...[values]: Args<K>): string {
+  return message(key, values, locale).replace(/\{(\w+)\}/g, (match, name: string) => values && Object.hasOwn(values, name) ? String(Reflect.get(values, name) ?? '') : match)
 }
 
 // Inline elements stay React nodes, so translation never parses content as HTML.

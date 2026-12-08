@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process'
 import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { createServer } from 'node:net'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +23,14 @@ export const externalSession = {
 
 export async function writeJson(pathname, data) {
   await writeFile(pathname, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
+}
+
+export async function unusedLoopbackUrl() {
+  const server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const { port } = server.address()
+  await new Promise(resolve => server.close(resolve))
+  return `http://127.0.0.1:${port}`
 }
 
 export async function until(check, label, timeout = 25_000) {

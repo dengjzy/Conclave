@@ -15,14 +15,13 @@
   width: min(20rem, calc(100vw - 16px)); min-width: 0; max-height: min(26rem, calc(100dvh - 72px));
   padding: var(--space-2); border-radius: var(--radius-lg); box-shadow: var(--shadow-float);
 }
-.node-switcher-heading, .node-switcher-footer, .node-option-title {
+.node-switcher-heading, .node-option-title {
   display: flex; align-items: center; gap: var(--space-2);
 }
-.node-switcher-heading, .node-switcher-footer {
+.node-switcher-heading {
   justify-content: space-between; padding: var(--space-2);
 }
 .node-switcher-heading { color: var(--text-muted); font-size: 12px; }
-.node-switcher-footer { margin-top: var(--space-1); border-top: 1px solid var(--border); }
 .node-option {
   display: grid; gap: var(--space-1); width: 100%; padding: var(--space-3) var(--space-2); border: 0;
   border-radius: var(--radius); background: transparent; color: var(--text); text-align: start;
@@ -90,7 +89,6 @@
 .node-detail-name h1 { margin: 0; font-size: 18px; line-height: 1.3; overflow-wrap: anywhere; }
 .node-detail-name p { margin: var(--space-1) 0 0; }
 .node-detail-launch, .node-runtime-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.node-detail-launch { flex-wrap: nowrap; }
 .node-runtime { padding: var(--space-3) var(--space-4); }
 .node-runtime > header { flex-wrap: wrap; }
 .node-detail h2 { margin: 0; font-size: 14px; font-weight: 600; }
@@ -107,7 +105,11 @@
 .node-check > span, .node-check > small, .node-directory-row > small, .node-live-row small {
   color: var(--text-muted); font-size: 12px;
 }
-.node-check > strong { font-size: 12px; font-weight: 600; }
+.node-check > strong, .node-connection-status > strong { font-size: 12px; font-weight: 600; }
+.node-connection-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.node-check > .node-tunnel-status[data-state='active'] { color: var(--status-done); }
+.node-check > .node-tunnel-status[data-state='reconnecting'] { color: var(--warning); }
+.node-check > .node-tunnel-status[data-state='error'], .node-check > .node-tunnel-error { color: var(--danger); }
 .node-check .node-dot { margin-inline-end: var(--space-1); vertical-align: 1px; }
 .node-route-settings { padding: var(--space-3) var(--space-4); }
 .node-provider-routes > header { flex-wrap: wrap; }

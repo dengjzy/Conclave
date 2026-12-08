@@ -17,3 +17,5 @@ The focused tests run with isolated database and workspace folders. They also ch
 Use the [Line workbench journey](16-line-workbench.md) to verify the Web controls: enable Agent peer CLI for a bridged Line, uncheck a local target, reload, and use Apply now to release an idle Agent. Open a peer-spawned Line’s caller from the header and from Entry/Exit. Open Review without sending, view `line.md`, and explicitly run a configured exit. The [federation journey](10-core-node-federation.md) reads the remote index and runs an action configured only on the remote Core.
 
 The live Bridge journey starts both processes on loopback and records the actual exit receipt in `bridge-result.json`. Run `pnpm build` first.
+
+In a fresh human draft, select `/peer` from the slash menu and enter a task. Confirm Enter expands the CLI instructions and online-node scope into editable text without sending. On a Line with a saved target list, verify the expansion lists only allowed pairs. The federation browser journey covers both and records `default-node-peer-draft.png` and `restricted-peer-prompt.png`.
