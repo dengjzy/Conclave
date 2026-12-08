@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { spaceProjects, type Conversation } from '@conclave/protocol'
 import { markAllConversationsRead, openConnectNode, openConversationDraft, removeSpaceProject, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore, useProjectConfigEditSupported } from '../core-store'
 import { filterConversationsForSpace } from '../workbench-filter'
-import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineAwaitsInput, lineNodeLabel, shownHistoryRows, sortHistory, statusBucket, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
+import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineNodeLabel, shownHistoryRows, sortHistory, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
+import { aggregateLineStatus, peerChildrenOf } from '../peer-child-lines'
 import { conversationState, timeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_SORTS, setPreference, usePreferences, type Preferences } from '../preferences'
@@ -98,7 +99,7 @@ export function metaProjects(paths: readonly string[], underProject: boolean): s
 // Its agent and projects, then how it stands: while its agent works, what it is on; while it waits
 // on the user, what it asked. `heading` is what the group it is listed under is named after, which
 // the row leaves out.
-function ConversationMeta({ conversation, heading = 'none' }: { conversation: Conversation; heading?: GroupBy }) {
+function ConversationMeta({ conversation, childCount, heading = 'none' }: { conversation: Conversation; childCount: number; heading?: GroupBy }) {
   const agent = agentLabel(conversation.agent)
   const activity = conversation.deletion ? null : conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? conversationState(conversation).label
@@ -109,7 +110,8 @@ function ConversationMeta({ conversation, heading = 'none' }: { conversation: Co
       {heading !== 'agent' && heading !== 'status' && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>}
       {projects !== null && <>{projects}{' · '}</>}
       {conversation.nodeId && conversation.nodeId !== 'local' && <span className="node-badge line-row-tag" title={nodeLabel}>{nodeLabel}</span>}
-      {conversation.origin && <span className="line-row-tag muted" title={conversation.origin.source}>{conversation.origin.source === 'conclave://line' ? t('LineChildBar.peer') : 'Bridge'}</span>}
+      {conversation.origin && <span className="line-row-tag muted" title={conversation.origin.source}>{conversation.origin.source === 'conclave://line' ? t('LineChildren.child') : 'Bridge'}</span>}
+      {childCount > 0 && <span className="line-row-tag line-row-child-count muted" data-testid="line-row-children">{t('LineChildren.count', { count: childCount })}</span>}
       <span className="conversation-live" data-state={activity?.state}>{state}</span>
     </>
   )
@@ -268,14 +270,14 @@ export function ConversationList() {
   // Null until core has answered this query.
   const snippets = messageHits.query === needle ? messageHits.snippets : null
   const matches = searching
-    ? all.filter((entry) => historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id)))
+    ? all.filter((entry) => historyMatches(entry, needle, conversations) || Boolean(snippets?.has(entry.value.id)))
     : all
-  const statuses = historyByStatus(matches, unseen, now)
+  const statuses = historyByStatus(matches, unseen, now, conversations)
   const visible = filter === 'all' ? matches : statuses[filter]
-  const arranged = arrangeHistory(visible, groupBy, sortBy, nodes, unseen, filteredRegisteredProjects)
+  const arranged = arrangeHistory(visible, groupBy, sortBy, nodes, unseen, filteredRegisteredProjects, conversations)
   const groups = searching ? arranged.filter(group => group.items.length > 0) : arranged
   const archived = filter !== 'all' ? [] : archivedAll.filter((entry) => searching
-    ? historyMatches(entry, needle) || Boolean(snippets?.has(entry.value.id))
+    ? historyMatches(entry, needle, conversations) || Boolean(snippets?.has(entry.value.id))
     : showArchived)
   // A search opens every group, so nothing it found is folded away.
   const folded = usePreferences((p) => p.foldedConversationGroups)
@@ -309,8 +311,10 @@ export function ConversationList() {
   // heading: what the group the row is listed under is named after (its primary project, its agent).
   const conversationRow = (conversation: Conversation, heading: GroupBy = 'none') => {
     const snippet = searching ? snippets?.get(conversation.id) : undefined
-    const bucket = groupBy === 'status' && conversation.archivedAt == null ? statusBucket(conversation, Boolean(unseen[conversation.id])) : null
-    const quickActions = bucket === 'idle' && renamingId !== conversation.id
+    const children = peerChildrenOf(conversation.id, conversations)
+    const status = aggregateLineStatus(conversation, children, unseen)
+    const statusGroup = groupBy === 'status' && conversation.archivedAt == null
+    const quickActions = statusGroup && status === 'idle' && renamingId !== conversation.id
     const canArchive = archiveSupported && !conversation.taskId && !conversation.discussionId && !conversation.nodeOffline && !conversation.deletion
     const menuLabel = t('ConversationActions.actionsForConversation', { value1: conversation.title })
     return <li key={conversation.id} className={quickActions ? 'line-row-with-actions' : undefined} data-actions-open={quickActions && menu?.id === conversation.id || undefined}>
@@ -318,7 +322,7 @@ export function ConversationList() {
         ? <div className="task-row conversation-row" data-renaming>
           <ConversationStatus conversation={conversation} />
           <TitleEditor title={conversation.title} label={t('ConversationList.conversationTitle')} onSave={(title) => void renameConversation(conversation.id, title)} onDone={() => setRenamingId(null)} />
-          <span className="task-row-meta"><ConversationMeta conversation={conversation} heading={heading} /></span>
+          <span className="task-row-meta"><ConversationMeta conversation={conversation} childCount={children.length} heading={heading} /></span>
         </div>
         : <button
           type="button"
@@ -333,12 +337,12 @@ export function ConversationList() {
             setMenu({ id: conversation.id, at: menuPoint(event) })
           }}
         >
-          {bucket ? <span className="line-row-agent" title={agentLabel(conversation.agent)}><AgentIcon agent={conversation.agent} /></span> : <ConversationStatus conversation={conversation} />}
+          {statusGroup ? <span className="line-row-agent" title={agentLabel(conversation.agent)}><AgentIcon agent={conversation.agent} /></span> : children.length > 0 ? <LineStatusMark status={status} /> : <ConversationStatus conversation={conversation} />}
           <span className="task-row-title">{conversation.title}</span>
-          {bucket === 'running' || bucket === 'unread'
-            ? <span className="line-row-status"><LineStatusMark status={bucket === 'unread' && lineAwaitsInput(conversation) ? 'awaiting' : bucket} animated /></span>
+          {statusGroup && status !== 'idle'
+            ? <span className="line-row-status"><LineStatusMark status={status} animated /></span>
             : <span className="conversation-age">{timeAgo(conversation.updatedAt, now)}</span>}
-          <span className="task-row-meta"><ConversationMeta conversation={conversation} heading={bucket ? 'status' : heading} /></span>
+          <span className="task-row-meta"><ConversationMeta conversation={conversation} childCount={children.length} heading={statusGroup ? 'status' : heading} /></span>
           {snippet && <span className="conversation-snippet"><Highlighted text={snippet} query={needle} /></span>}
         </button>}
       {quickActions && <div className="line-row-actions">

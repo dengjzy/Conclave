@@ -69,7 +69,7 @@ export function LineBranchMap() {
   const { space } = useActiveSpace()
   const conversations = useCore(s => s.conversations)
   const nodes = useCore(s => s.nodes)
-  const lines = useMemo(() => sortHistory(conversationHistory(filterConversationsForSpace(conversations, space.id)), 'recent')
+  const lines = useMemo(() => sortHistory(conversationHistory(filterConversationsForSpace(conversations, space.id), { includePeerChildren: true }), 'recent')
     .map(entry => entry.value).filter(line => line.archivedAt == null), [conversations, space.id])
   const reads = useBranchReads(lines)
   const { branches, offMain, unavailable, loading } = mapBranches(lines, reads)

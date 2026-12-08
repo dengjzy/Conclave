@@ -1,5 +1,5 @@
 import type { LineOrigin } from '@conclave/protocol'
-import { selectConversation, useCore } from '../core-store'
+import { selectConversation, setSelectedChild, useCore } from '../core-store'
 import { t } from '../i18n'
 
 function safeWebUrl(value: string): string | null {
@@ -16,9 +16,14 @@ export function ExternalUrl({ value, label = value }: { value: string; label?: s
   return href ? <a href={href} target="_blank" rel="noreferrer">{label}</a> : <span>{label}</span>
 }
 
+export function openLineCaller(id: string) {
+  setSelectedChild(id, null)
+  selectConversation(id)
+}
+
 function LineCaller({ id, label }: { id: string; label?: string }) {
   const caller = useCore(s => s.conversations[id])
-  return <button type="button" className="link-button line-origin-link" onClick={() => selectConversation(id)}>
+  return <button type="button" className="link-button line-origin-link" onClick={() => openLineCaller(id)}>
     {t('LineBridge.fromLine', { title: caller?.title ?? label ?? id.slice(0, 8) })}
   </button>
 }

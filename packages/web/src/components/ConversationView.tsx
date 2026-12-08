@@ -1,9 +1,9 @@
 import type { ConversationPane } from './conversation-pane'
 import { t, tr } from '../i18n'
 import { RouteBadge } from './RouteBadge'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useChat, usePlans } from '../chat-state'
-import { closeConversationTab, selectConversation, setConversationInspectorOpen, useCore, useWireLogShown } from '../core-store'
+import { closeConversationTab, selectConversation, setConversationInspectorOpen, setSelectedChild, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { primaryProjectName } from './ProjectPicker'
@@ -22,7 +22,9 @@ import { useHandoffReceipts } from '../chat-handoff'
 import { useNodeLabel } from '../workspace-nodes'
 import { LinePeerMenu } from './LinePeerMenu'
 import { LineOriginBadge } from './LineOriginBadge'
-import { LineChildBar } from './LineChildBar'
+import { LineChildPanel } from './LineChildPanel'
+import { LineStatusMark } from './LineStatusMark'
+import { aggregateLineStatus, peerChildrenOf } from '../peer-child-lines'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -58,7 +60,19 @@ export function useConversationPanel(conversation: Conversation | undefined) {
 // One conversation: the whole pane, or, in a split, one of its two columns (pane), whose header
 // says which and closes the column rather than the conversation. A split's inspector is its own.
 export function ConversationView({ id, pane, onClose }: { id: string; onClose?: () => void; pane?: ConversationPane & { onClose: () => void } }) {
-  const conversation = useCore((state) => state.conversations[id])
+  const conversations = useCore(state => state.conversations)
+  const conversation = conversations[id]
+  const children = useMemo(() => peerChildrenOf(id, conversations), [id, conversations])
+  const selectedChildId = useCore(state => state.selectedChildByParent[id])
+  const unseen = useCore(state => state.unseen)
+  const inspectorOpen = useCore(state => state.conversationInspectorOpen)
+  const selectedChild = children.find(child => child.id === selectedChildId)
+  const activeChild = !pane && !inspectorOpen ? selectedChild : undefined
+  useEffect(() => {
+    if (selectedChildId && (!selectedChild || (!pane && inspectorOpen))) setSelectedChild(id, null)
+  }, [id, selectedChildId, selectedChild, pane, inspectorOpen])
+  const [firstChild, ...otherChildren] = children
+  const childStatus = firstChild ? aggregateLineStatus(firstChild, otherChildren, unseen) : 'idle'
   const nodeLabel = useNodeLabel(conversation?.nodeId)
   const bridge = useCore(state => state.rpc?.features.includes('line-bridge'))
   const forkSupported = useCore(state => state.rpc?.features.includes('conversation-fork'))
@@ -72,8 +86,8 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
   const [renaming, setRenaming] = useState(false)
   const [busy, setBusy] = useState(false)
   const reuseSupported = useReuseConversationSupported()
-  const inspectorOpen = useCore((state) => state.conversationInspectorOpen)
   const [panelRatio, setPanelRatio] = useState(DEFAULT_SIDE_PANEL_RATIO)
+  const [childRatio, setChildRatio] = useState(DEFAULT_SIDE_PANEL_RATIO)
   const { hasPanel, wire, hint } = useConversationPanel(conversation)
   if (!conversation) return null
   // The agent starts with the next message and goes when idle: no continue or stop to press.
@@ -126,6 +140,11 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
           <button type="button" className="button line-header-action" disabled={busy || !editable}
             title={t('LineBridge.reviewHint')} onClick={() => beginHandoff(conversation, undefined, t('LineBridge.reviewNote'))}>Review</button>
         </>}
+        {!pane && firstChild && <button type="button" className="button line-header-action line-children-toggle" data-testid="line-children-toggle"
+          aria-pressed={Boolean(activeChild)} onClick={() => setSelectedChild(id, activeChild ? null : firstChild.id)}>
+          {t('LineChildren.toggle', { count: children.length })}
+          {childStatus !== 'idle' && <LineStatusMark status={childStatus} />}
+        </button>}
         {(showFork || showReuse || hasPanel) && <span className="toolbar-separator" aria-hidden="true" />}
         {showFork && <button type="button" className="tool-button" aria-label="Fork" title={t('LineBridge.forkHint')}
           disabled={busy || conversation.nodeOffline || Boolean(conversation.deletion) || !forkPoint}
@@ -149,10 +168,11 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
           : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => closeConversationTab(id))}><CloseIcon /></button>}
       </div>
     </header>
-    <LineChildBar parentId={id} />
     {conversation.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
     <div className="terminal-body">
-      <ConversationChat conversation={conversation} onHandoff={conversation.workflowManaged || conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff} />
+      <ConversationChat conversation={conversation} autoShowPlan={!activeChild} onHandoff={conversation.workflowManaged || conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff} />
+      {activeChild && <LineChildPanel parent={conversation} children={children} activeChild={activeChild}
+        ratio={childRatio} onRatioChange={setChildRatio} />}
       {!pane && hasPanel && inspectorOpen && <ConversationInspector conversation={conversation} widthRatio={panelRatio} onWidthRatioChange={setPanelRatio} wire={wire} />}
     </div>
   </section>

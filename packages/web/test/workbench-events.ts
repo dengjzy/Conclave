@@ -47,7 +47,8 @@ vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
 
 export function controls() { return captured.nodes }
 
-export function beginRender() {
+export function beginRender({ fresh = false } = {}) {
+  if (fresh) captured.values.clear()
   captured.nodes.length = 0
   captured.cursor = 0
 }
@@ -64,7 +65,4 @@ export function dispatch(props: Record<string, unknown>, event: string, detail?:
   handler(detail)
 }
 
-beforeEach(() => {
-  captured.values.clear()
-  beginRender()
-})
+beforeEach(() => beginRender({ fresh: true }))

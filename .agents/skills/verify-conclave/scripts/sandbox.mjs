@@ -168,6 +168,7 @@ rl.on('line', (line) => {
     return
   }
   if (frame.type === 'user') {
+    if (frame.message?.content === 'Hold the child turn.') return
     const text = 'Fake Claude sandbox response.'
     emit({
       type: 'assistant',

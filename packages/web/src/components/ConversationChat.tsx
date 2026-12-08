@@ -606,7 +606,7 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
 // A conversation whose latest stage runs in chat mode: every stage in order, then the composer.
 // What it does beyond itself comes from the surface it is shown on: a free conversation's own
 // unless another is given, as a task's chat does.
-export function ConversationChat({ conversation, surface, onHandoff, variant = 'full' }: { conversation: Conversation; surface?: ChatSurface; onHandoff?: (agent?: AgentKind) => void; variant?: 'full' | 'compact' }) {
+export function ConversationChat({ conversation, surface, onHandoff, variant = 'full', autoShowPlan = true }: { conversation: Conversation; surface?: ChatSurface; onHandoff?: (agent?: AgentKind) => void; variant?: 'full' | 'compact'; autoShowPlan?: boolean }) {
   const { id } = conversation
   const initialMessage = useInitialMessage(conversation)
   const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
@@ -808,10 +808,10 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const shownPlan = useRef<string | null>(null)
   const showPlan = shown.showPlan
   useEffect(() => {
-    if (!waitingPlanKey || shownPlan.current === waitingPlanKey) return
+    if (!autoShowPlan || !waitingPlanKey || shownPlan.current === waitingPlanKey) return
     shownPlan.current = waitingPlanKey
     showPlan(waitingPlanKey)
-  }, [waitingPlanKey, showPlan])
+  }, [autoShowPlan, waitingPlanKey, showPlan])
 
   // The working line comes and goes with the turn, below the entries: pinned to the end, the list
   // follows it too, or the line (and the relay's dot that runs to it) sits just under the edge.

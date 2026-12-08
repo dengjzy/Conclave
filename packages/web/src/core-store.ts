@@ -26,7 +26,7 @@ import { askProjectTrust } from './project-trust'
 import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
 import { exclusivePanels } from './side-panels'
 import { filterConversationsForSpace } from './workbench-filter'
-import { isEmbeddedPeerChild, rootPeerParentId } from './peer-child-lines'
+import { isActivePeerChild, isEmbeddedPeerChild, rootPeerParentId } from './peer-child-lines'
 import { replaySummaryChanges } from './attention-summaries'
 import { DEFAULT_WORKSPACE, isLineTab, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
@@ -214,7 +214,7 @@ export function setSection(section: Section): void {
 
 export function showInspectorFile(kind: InspectorFile['kind'], id: string, project: string, file: string, edit: ChatEdit | null = null): void {
   useCore.setState((s) => ({
-    conversationInspectorOpen: true, conversationInspectorTab: 'changes',
+    ...openConversationInspector(s), conversationInspectorTab: 'changes',
     inspectorFile: { kind, id, project, file, revision: (s.inspectorFile?.revision ?? 0) + 1, edit }
   }))
 }
@@ -248,8 +248,17 @@ export async function setConversationPeerCli(id: string, enabled: boolean, targe
   return true
 }
 
+function openConversationInspector(s: CoreState): Partial<CoreState> {
+  const parentId = s.selectedConversationId
+  return {
+    conversationInspectorOpen: true,
+    ...(parentId && s.selectedChildByParent[parentId]
+      ? { selectedChildByParent: { ...s.selectedChildByParent, [parentId]: null } } : {})
+  }
+}
+
 export function setConversationInspectorOpen(open: boolean): void {
-  useCore.setState({ conversationInspectorOpen: open })
+  useCore.setState(s => open ? openConversationInspector(s) : { conversationInspectorOpen: false })
 }
 
 export function setConversationInspectorTab(tab: InspectorTab): void {
@@ -257,12 +266,12 @@ export function setConversationInspectorTab(tab: InspectorTab): void {
 }
 
 export function showConversationChanges(): void {
-  useCore.setState({ conversationInspectorOpen: true, conversationInspectorTab: 'changes', inspectorFile: null })
+  useCore.setState(s => ({ ...openConversationInspector(s), conversationInspectorTab: 'changes', inspectorFile: null }))
 }
 
 // One of the conversation's plans by item key, or null for its newest.
 export function showConversationPlan(key: string | null): void {
-  useCore.setState({ conversationInspectorOpen: true, conversationInspectorTab: 'plan', conversationPlan: key })
+  useCore.setState(s => ({ ...openConversationInspector(s), conversationInspectorTab: 'plan', conversationPlan: key }))
 }
 
 type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized'>
@@ -628,7 +637,8 @@ export function openEmbeddedChild(parentId: string, childId: string | null): boo
   const spaceId = activeSpaceSnapshot().space.id
   const parent = s.conversations[parentId]
   if (!parent || parent.workflowManaged || spaceIdOf(parent) !== spaceId) return false
-  const validChildId = childId && s.conversations[childId] && rootPeerParentId(childId, s.conversations) === parentId ? childId : null
+  const child = childId ? s.conversations[childId] : undefined
+  const validChildId = child && isActivePeerChild(child, parentId, s.conversations) ? child.id : null
   const current = s.section === 'conversations' ? s.selectedConversationId : null
   if (current !== parentId) {
     setSplitPanes(panesAfterSelect(savedPanes(), current, parentId))
@@ -645,6 +655,7 @@ export function openEmbeddedChild(parentId: string, childId: string | null): boo
     return {
       ...clearSelection, selectedConversationId: parentId, section: 'conversations', liveGridOpen: false, settingsOpen: false,
       inspectorFile: state.section === 'conversations' && state.selectedConversationId === parentId ? state.inspectorFile : null,
+      conversationInspectorOpen: validChildId ? false : state.conversationInspectorOpen,
       selectedChildByParent: { ...state.selectedChildByParent, [parentId]: validChildId },
       unseen: cleared ? unseen : state.unseen, openTabsBySpace: tabsWithSelection(state, spaceId, parentId)
     }
@@ -656,15 +667,17 @@ export function openEmbeddedChild(parentId: string, childId: string | null): boo
 export function setSelectedChild(parentId: string, childId: string | null): void {
   useCore.setState((state) => {
     if (!state.conversations[parentId]) return state
-    const validChildId = childId && state.conversations[childId] && rootPeerParentId(childId, state.conversations) === parentId ? childId : null
+    const child = childId ? state.conversations[childId] : undefined
+    const validChildId = child && isActivePeerChild(child, parentId, state.conversations) ? child.id : null
     const current = state.selectedChildByParent[parentId] ?? null
     const seen = validChildId != null && Object.hasOwn(state.unseen, validChildId)
-    if (current === validChildId && !seen) return state
+    if (current === validChildId && !seen && !(validChildId && state.conversationInspectorOpen)) return state
     const selectedChildByParent = { ...state.selectedChildByParent, [parentId]: validChildId }
-    if (!seen) return { selectedChildByParent }
+    const selection = { selectedChildByParent, conversationInspectorOpen: validChildId ? false : state.conversationInspectorOpen }
+    if (!seen) return selection
     const unseen = { ...state.unseen }
     delete unseen[validChildId]
-    return { selectedChildByParent, unseen }
+    return { ...selection, unseen }
   })
 }
 
@@ -754,7 +767,9 @@ export function focusPaneInput(index: 0 | 1): void {
 function finishedUnseen(s: CoreState, previous: Conversation | undefined, next: Conversation): boolean {
   if (!canReuseConversation(next) || next.archivedAt != null || next.deletion?.state === 'running' || next.delegation?.open) return false
   const working = previous?.chat?.turn === 'running' || previous?.chat?.turn === 'awaiting'
-  const looking = s.section === 'conversations' && !s.settingsOpen && !s.liveGridOpen && s.selectedConversationId === next.id
+  const parentId = s.selectedConversationId
+  const looking = s.section === 'conversations' && !s.settingsOpen && !s.liveGridOpen && parentId &&
+    (parentId === next.id || (!s.conversationInspectorOpen && s.selectedChildByParent[parentId] === next.id))
   return working && next.chat?.turn !== 'running' && next.chat?.turn !== 'awaiting' && !looking
 }
 

@@ -10,7 +10,9 @@ import { loadOpenTabs, loadUnseen } from '../line-workspace-storage'
 import { usePreferences } from '../preferences'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationList } from './ConversationList'
-import { LineChildBar } from './LineChildBar'
+import { ConversationView } from './ConversationView'
+import { setLocale } from '../i18n'
+import { setChatPage, useChat } from '../chat-state'
 import { LineMonitorGrid } from './LineMonitorGrid'
 import { LineTabBar } from './LineTabBar'
 import { UsageBar } from './UsageBar'
@@ -144,23 +146,124 @@ it('monitors active-space Lines in status order, shows requests, stops without o
   expect(useCore.getState()).toMatchObject({ liveGridOpen: false, selectedConversationId: unseen.id, unseen: {} })
 })
 
-it('links the parent to non-archived peer children and opens the child inside the parent Line', () => {
+it('lists only the parent, rolls up child status and finds the parent by child title or project', () => {
   seedSpace()
-  const child = { ...running, origin }
+  const child = { ...running, origin, projectPaths: ['/child-project'] }
   const gone = { ...waiting, origin, archivedAt: 5 }
-  useCore.setState({ conversations: list(idle, child, gone, unseen, { ...waiting, id: id(50), origin, deletion: { state: 'running' } }), unseen: { [child.id]: true } })
-  const html = render(LineChildBar, { parentId: idle.id })
-  expect(html).toContain('Spawned Lines')
-  expect(html).toContain('Bench')
-  expect(html).toContain('Working Line')
-  expect(html).not.toMatch(/Finished Line|Waiting Line/)
-  dispatch(control('button', 'data-child-line', child.id), 'onClick')
-  expect(useCore.getState()).toMatchObject({ selectedConversationId: idle.id, selectedChildByParent: { [idle.id]: child.id }, unseen: {} })
-  const sidebarHtml = sidebar()
-  expect(sidebarHtml).toContain('Idle Line')
-  // A peer child lives inside its parent's tab, so the sidebar no longer lists it as a Line of its own.
-  expect(sidebarHtml).not.toMatch(/Peer<\/span>|Working Line/)
-  expect(sidebarHtml).not.toContain('Filter by Line status')
+  const deleting = { ...waiting, id: id(50), origin, deletion: { state: 'running' as const } }
+  const outside = { ...waiting, id: id(51), origin, spaceId: 'private' }
+  useCore.setState({ conversations: list(idle, child, gone, deleting, outside, unseen), unseen: { [child.id]: true } })
+  setLocale('zh-CN')
+  const chinese = sidebar()
+  expect(chinese).toContain('data-testid="line-row-children">子线 1</span>')
+  setLocale('en')
+  const main = sidebar()
+  expect(main).toContain('aria-label="Running"')
+  expect(main).toContain('line-row-status"><span class="line-running-dots"')
+  expect(main).toContain('Idle Line')
+  expect(main).not.toMatch(/Working Line|Waiting Line|Filter by Line status/)
+
+  const awaiting = { ...child, chat: waiting.chat }
+  useCore.setState({ conversations: list(idle, awaiting, unseen) })
+  const waitingSidebar = sidebar()
+  expect(waitingSidebar).toContain('aria-label="Unread"')
+  expect(waitingSidebar).toContain('data-status="awaiting"')
+  expect(render(LineTabBar, { tabs: [idle.id] })).toContain('data-status="awaiting"')
+  vi.stubGlobal('document', { activeElement: null, body: {} })
+  try {
+    openCustomize()
+    dispatch(menuButton('Advanced'), 'onClick')
+    sidebar()
+    dispatch(menuButton('Filters'), 'onClick')
+    sidebar()
+    dispatch(menuButton('Waiting', 'menuitemradio'), 'onClick')
+    expect(sidebar()).toContain('Idle Line')
+    expect(sidebar()).not.toContain('Finished Line')
+    dispatch(control('button', 'aria-label', 'Clear filter'), 'onClick')
+  } finally { vi.unstubAllGlobals() }
+  sidebar()
+  dispatch(control('button', 'aria-label', 'Search conversations'), 'onClick')
+  for (const value of [child.title, 'child-project']) {
+    sidebar()
+    dispatch(control('input', 'aria-label', 'Search conversations'), 'onChange', { target: { value } })
+    expect(sidebar()).toContain('Idle Line')
+    expect(controls().filter(({ props }) => props['data-conversation-id']).map(({ props }) => props['data-conversation-id'])).toEqual([idle.id])
+  }
+})
+
+it('keeps a parent with a running child in Active, stops the child, and opens it without a tab of its own', () => {
+  seedSpace()
+  const { sent, respond } = wire()
+  const child = { ...running, origin, projectPaths: ['/child-project'] }
+  useCore.setState({ conversations: list(idle, child, unseen), unseen: { [child.id]: true }, conversationInspectorOpen: true })
+  setLiveGridOpen(true)
+  const monitor = () => { beginRender(); return render(LineMonitorGrid, {}) }
+  expect(monitor()).toContain('line-monitor-children')
+  expect(controls().filter(({ type }) => type === 'article').map(({ props }) => props['data-line-card'])).toEqual([idle.id, unseen.id])
+  dispatch(control('button', 'children', 'Active'), 'onClick')
+  const active = monitor()
+  expect(active).toContain(`data-line-card="${idle.id}" data-status="running"`)
+  expect(active).toContain(`data-child-card="${child.id}" data-status="running"`)
+  expect(active).toContain('Inspecting parser')
+  expect(active).toContain('Bench')
+  expect(active).toContain('child-project')
+  expect(active).not.toContain('Finished Line')
+  const stopPropagation = vi.fn()
+  dispatch(control('button', 'children', 'Stop'), 'onClick', { stopPropagation })
+  expect(stopPropagation).toHaveBeenCalledTimes(1)
+  expect(sent.at(-1)).toMatchObject({ method: 'conversations.stop', params: { id: child.id } })
+  respond('conversations.stop', { ok: true })
+  expect(useCore.getState().liveGridOpen).toBe(true)
+  dispatch(control('li', 'data-child-card', child.id), 'onClick', { stopPropagation })
+  expect(stopPropagation).toHaveBeenCalledTimes(2)
+  expect(useCore.getState()).toMatchObject({ liveGridOpen: false, selectedConversationId: idle.id,
+    selectedChildByParent: { [idle.id]: child.id }, conversationInspectorOpen: false, unseen: {} })
+  expect(openTabs(space.id)).toEqual([idle.id])
+})
+
+it('opens the chat inside the parent, switches children, and keeps the parent inspector separate', () => {
+  seedSpace()
+  const child = { ...running, origin, projectPaths: ['/child-project'] }
+  const second = { ...waiting, origin }
+  useCore.setState({ conversations: list(idle, child, second), unseen: { [second.id]: true } })
+  selectConversation(idle.id)
+  setChatPage(child.id, { before: null, items: [{ kind: 'assistant', id: 'reply', stageId: 'stage', revision: 1, text: 'A reply from the child', streaming: true, at: 20 }] })
+  const view = () => { beginRender({ fresh: true }); return render(ConversationView, { id: idle.id }) }
+  const toggle = () => control('button', 'data-testid', 'line-children-toggle')
+  try {
+    setLocale('zh-CN')
+    expect(view()).toContain('子线 (2)')
+    setLocale('en')
+    const closed = view()
+    expect(closed).toContain('Child lines (2)')
+    expect(closed).not.toMatch(/line-child-bar|data-child-panel/)
+    expect(toggle()['aria-pressed']).toBe(false)
+    dispatch(control('button', 'aria-label', 'Inspector'), 'onClick')
+    expect(view()).toContain('aria-label="Conversation inspector"')
+    dispatch(toggle(), 'onClick')
+    expect(view()).toContain(`data-child-panel="${second.id}"`)
+    expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: false, unseen: {}, selectedChildByParent: { [idle.id]: second.id } })
+    expect(toggle()['aria-pressed']).toBe(true)
+    dispatch(control('button', 'data-child-line', child.id), 'onClick')
+    const switched = view()
+    expect(switched).toContain(`data-child-panel="${child.id}"`)
+    expect(switched).toContain('A reply from the child')
+    expect(switched).toContain('child-project')
+    expect(switched).toContain('Bench')
+    expect(control('button', 'data-child-line', child.id)['aria-current']).toBe(true)
+    expect(useCore.getState().selectedChildByParent[idle.id]).toBe(child.id)
+    expect(openTabs(space.id)).toEqual([idle.id])
+    dispatch(control('button', 'aria-label', 'Inspector'), 'onClick')
+    expect(view()).not.toContain('data-child-panel')
+    expect(useCore.getState().selectedChildByParent[idle.id]).toBeNull()
+    dispatch(toggle(), 'onClick')
+    useCore.setState({ conversations: list(idle, child, { ...second, archivedAt: 5 }) })
+    expect(view()).not.toContain('data-child-panel')
+    expect(view()).toContain('Child lines (1)')
+    dispatch(toggle(), 'onClick')
+    useCore.setState({ conversations: list(idle) })
+    expect(view()).not.toMatch(/data-child-panel|line-children-toggle/)
+  } finally { useChat.setState({}, true) }
 })
 
 it('replaces inline controls with Customize Sidebar for grouping and archived visibility', () => {

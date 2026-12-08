@@ -33,11 +33,14 @@ export function isEmbeddedPeerChild(conversation: Conversation, conversations: R
   return rootPeerParentId(conversation.id, conversations) !== null
 }
 
+export function isActivePeerChild(child: Conversation, parentId: string, conversations: Readonly<Record<string, Conversation>>): boolean {
+  return child.id !== parentId && canReuseConversation(child) && child.archivedAt == null && child.deletion?.state !== 'running'
+    && rootPeerParentId(child.id, conversations) === parentId
+}
+
 export function peerChildrenOf(parentId: string, conversations: Readonly<Record<string, Conversation>>): Conversation[] {
   return Object.values(conversations)
-    .filter(child => child.id !== parentId
-      && rootPeerParentId(child.id, conversations) === parentId
-      && canReuseConversation(child) && child.archivedAt == null && child.deletion?.state !== 'running')
+    .filter(child => isActivePeerChild(child, parentId, conversations))
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
 }
 

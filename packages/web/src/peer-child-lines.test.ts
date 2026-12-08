@@ -94,7 +94,11 @@ it('hides embedded peer children from the Line list while keeping the parent and
   const grandchild = line(42, { origin: peerOf(child.id) })
   const orphan = line(43, { origin: peerOf(id(97)) })
   const archivedChild = line(44, { origin: peerOf(parent.id), archivedAt: 7 })
-  const entries = conversationHistory(index(parent, child, grandchild, orphan, archivedChild))
+  const all = index(parent, child, grandchild, orphan, archivedChild)
+  const entries = conversationHistory(all)
+  expect(conversationHistory(all, { includePeerChildren: true }).map(entry => entry.value.id)).toEqual(
+    [parent.id, child.id, grandchild.id, orphan.id, archivedChild.id]
+  )
   expect(entries.map(entry => entry.value.id)).toEqual([parent.id, orphan.id])
 })
 

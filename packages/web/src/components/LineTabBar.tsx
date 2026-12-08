@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { lineDisplayStatus } from '../conversation-history'
+import { aggregateLineStatus, peerChildrenOf } from '../peer-child-lines'
 import { closeConversationTab, openConversationDraft, selectConversation, useCore } from '../core-store'
 import { t } from '../i18n'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
@@ -29,7 +29,7 @@ export function LineTabBar({ tabs }: { tabs: readonly string[] }) {
               aria-current={active === id || undefined} onClick={() => selectConversation(id)} title={line.title}>
               <AgentIcon agent={line.agent} />
               <span className="line-truncate">{line.title}</span>
-              <LineStatusMark status={lineDisplayStatus(line, Boolean(unseen[id]))} />
+              <LineStatusMark status={aggregateLineStatus(line, peerChildrenOf(id, conversations), unseen)} />
             </button>
             <button type="button" className="icon-button line-tab-close" aria-label={closeLabel} title={closeLabel} onClick={() => closeConversationTab(id)}><CloseIcon /></button>
           </div>

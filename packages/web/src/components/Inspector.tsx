@@ -62,8 +62,8 @@ export function InspectorPanel({ label, ratio, onRatioChange, tabs = GIT_TABS, t
   // Above the tabs, whose it is where that is not plain: a split's column.
   owner?: ReactNode
   label: string
-  ratio: number
-  onRatioChange: (ratio: number) => void
+  ratio?: number
+  onRatioChange?: (ratio: number) => void
   tabs?: readonly InspectorTab[]
   tab: InspectorTab
   onTab: (tab: InspectorTab) => void
@@ -72,14 +72,15 @@ export function InspectorPanel({ label, ratio, onRatioChange, tabs = GIT_TABS, t
   onClose: () => void
   children: ReactNode
 }) {
+  const embedded = ratio === undefined
   return (
     <>
-      {!maximized && <PanelSeparator panelName={t('ConversationView.inspector')} ratio={ratio} onRatioChange={onRatioChange} />}
+      {!embedded && !maximized && onRatioChange && <PanelSeparator panelName={t('ConversationView.inspector')} ratio={ratio} onRatioChange={onRatioChange} />}
       <aside
-        className="side-panel inspector-panel"
+        className={embedded ? "line-child-inspector inspector-panel" : "side-panel inspector-panel"}
         data-maximized={maximized || undefined}
         aria-label={label}
-        style={{ flexBasis: maximized ? '100%' : `calc((100% - var(--side-panel-separator-size)) * ${ratio})` }}
+        style={embedded ? undefined : { flexBasis: maximized ? '100%' : `calc((100% - var(--side-panel-separator-size)) * ${ratio})` }}
       >
         {owner && <div className="inspector-owner">{owner}</div>}
         <header className="inspector-header">
@@ -213,13 +214,14 @@ export function FileList({ files, onOpen }: { files: readonly ChangedFile[]; onO
 // commentKey names the diff for comments on its lines, where the inspector has a chat to send them
 // to; it outlasts a reload, as loadKey does not.
 // edit is the turn that changed the file, offered once git no longer has it changed.
-export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit }: {
+export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit, onRevealEdit = revealChatEdit }: {
   file: string
   loadKey: string
   commentKey?: string
   load: () => Promise<FileDiff>
   onBack: () => void
   edit?: ChatEdit | null
+  onRevealEdit?: (edit: ChatEdit) => void
 }) {
   const conversationId = useContext(DiffCommentConversation)
   const [result, setResult] = useState<{ key: string; diff: FileDiff | null; gone: boolean } | null>(null)
@@ -247,7 +249,7 @@ export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit }: 
       ) : !shown.diff ? (
         <div className="inspector-empty muted">
           <p>{shown.gone ? t('Inspector.thisFileIsNoLongerChangedItMay') : t('Inspector.failedToReadDiff')}</p>
-          {shown.gone && edit && <button type="button" className="button" onClick={() => revealChatEdit(edit)}>{t('Inspector.viewThisTurnSEdits')}</button>}
+          {shown.gone && edit && <button type="button" className="button" onClick={() => onRevealEdit(edit)}>{t('Inspector.viewThisTurnSEdits')}</button>}
         </div>
       ) : (
         <>

@@ -57,10 +57,10 @@ export function lineNodeLabel(nodeId: string, nodes: readonly Pick<Node, 'id' | 
 
 export const historyKey = (entry: ConversationHistoryEntry): string => `${entry.kind}:${entry.value.id}`
 
-export function conversationHistory(conversations: Record<string, Conversation>): ConversationHistoryEntry[] {
+export function conversationHistory(conversations: Readonly<Record<string, Conversation>>, { includePeerChildren = false } = {}): ConversationHistoryEntry[] {
   return Object.values(conversations)
     .filter((conversation) => canReuseConversation(conversation) && conversation.deletion?.state !== 'running'
-      && !isEmbeddedPeerChild(conversation, conversations))
+      && (includePeerChildren || !isEmbeddedPeerChild(conversation, conversations)))
     .map((value) => ({ kind: 'single', value }))
 }
 
@@ -77,12 +77,6 @@ export function historyMatches(entry: ConversationHistoryEntry, query: string, c
     .some((child) => matchesQuery([child.title, ...child.projectPaths.map(projectName)], needle))
 }
 
-function unseenFields(ids: readonly (string | null)[]): Readonly<Record<string, true>> {
-  const record: Record<string, true> = {}
-  for (const id of ids) if (id) record[id] = true
-  return record
-}
-
 export function historyGroupOf(entry: ConversationHistoryEntry, by: Exclude<GroupBy, 'none'>, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> | boolean = false, conversations?: Readonly<Record<string, Conversation>>): { label: string; rank: number } {
   if (by === 'project') return { label: primaryProjectName(entry.value.projectPaths), rank: entry.value.projectPaths.length > 0 ? 0 : 1 }
   if (by === 'agent') return { label: agentLabel(entry.value.agent), rank: AGENT_KINDS.indexOf(entry.value.agent) }
@@ -91,7 +85,7 @@ export function historyGroupOf(entry: ConversationHistoryEntry, by: Exclude<Grou
     return { label: lineNodeLabel(node, nodes), rank: node === 'local' ? 0 : 1 }
   }
   const bucket = conversations
-    ? aggregateStatusBucket(entry.value, peerChildrenOf(entry.value.id, conversations), unseenFields([entry.value.id, ...(typeof unseen === 'boolean' ? [] : Object.keys(unseen))]))
+    ? aggregateStatusBucket(entry.value, peerChildrenOf(entry.value.id, conversations), typeof unseen === 'boolean' ? (unseen ? { [entry.value.id]: true } : {}) : unseen)
     : statusBucket(entry.value, typeof unseen === 'boolean' ? unseen : Boolean(unseen[entry.value.id]))
   return { label: t(`LineStatus.${bucket}`), rank: STATUS_BUCKETS.indexOf(bucket) }
 }

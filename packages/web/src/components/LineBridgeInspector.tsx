@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Conversation, LineExitAction, LineExitOutcome, LineIndexSnapshot, LineOrigin, RpcConnection } from '@conclave/protocol'
 import { t } from '../i18n'
-import { selectConversation, useCore } from '../core-store'
+import { useCore } from '../core-store'
 import { CopyButton } from './CopyButton'
-import { ExternalUrl } from './LineOriginBadge'
+import { ExternalUrl, openLineCaller } from './LineOriginBadge'
 import './line-controls.css'
 
 export function approximateLineTokens(text: string): number {
@@ -31,7 +31,7 @@ export function LineEntryDetails({ origin }: { origin: LineOrigin | null | undef
       {origin.label && <><dt>{t('LineBridge.originLabel')}</dt><dd>{origin.label}</dd></>}
       {origin.nodeId && <><dt>{t('LineBridge.originNode')}</dt><dd>{origin.nodeId}</dd></>}
       {externalId && <><dt>{t('LineBridge.externalId')}</dt><dd>{origin.source === 'conclave://line'
-        ? <button type="button" className="link-button" onClick={() => selectConversation(externalId)}>{externalId}</button>
+        ? <button type="button" className="link-button" onClick={() => openLineCaller(externalId)}>{externalId}</button>
         : externalId}</dd></>}
       {origin.url && <><dt>URL</dt><dd><ExternalUrl value={origin.url} /></dd></>}
     </dl> : <p className="muted">{t('LineBridge.noOrigin')}</p>}

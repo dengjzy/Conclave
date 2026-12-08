@@ -10,6 +10,7 @@ import { ChangedFiles, CommitList, FileDiffView, GIT_TABS, InspectorPanel, useFo
 import { projectName } from './ProjectPicker'
 import { WireLogView } from './WireLogView'
 import { LineBridgeInspector } from './LineBridgeInspector'
+import type { ChatEdit, InspectorFile } from '../inspector-file'
 import { DiffCommentConversation } from './DiffComments'
 
 // Read again whenever the conversation changes (every agent turn and exit), the window regains
@@ -56,19 +57,28 @@ function ChangeList({ changes, onOpen }: { changes: FolderChanges[] | null; onOp
   )
 }
 
-// Beside the transcript, opened by the user or by a plan the agent proposes. A conversation in
-// Conclave's own folder has no changes of the user's to show, only its plans. With wire set, the
-// raw traffic with its agent too (settings → 调试).
-export function ConversationInspector({ conversation, widthRatio, onWidthRatioChange, wire = false, owner }: {
+type EmbeddedInspector = {
+  tab: InspectorTab
+  plan: string | null
+  file: InspectorFile | null
+  onTab: (tab: InspectorTab) => void
+  onPlan: (key: string | null) => void
+  onFile: (project: string, file: string) => void
+  onBack: () => void
+  onRevealEdit: (edit: ChatEdit) => void
+  onClose: () => void
+}
+export function ConversationInspector({ conversation, widthRatio, onWidthRatioChange, wire = false, owner, embedded }: {
   conversation: Conversation
   owner?: ReactNode
-  widthRatio: number
-  onWidthRatioChange: (ratio: number) => void
   wire?: boolean
-}) {
+} & (
+  | { embedded: EmbeddedInspector; widthRatio?: never; onWidthRatioChange?: never }
+  | { embedded?: never; widthRatio: number; onWidthRatioChange: (ratio: number) => void }
+)) {
   const rpc = useCore((state) => state.rpc)
-  const wanted = useCore((state) => state.conversationInspectorTab)
-  const selectedPlan = useCore((state) => state.conversationPlan)
+  const wanted = useCore((state) => embedded ? embedded.tab : state.conversationInspectorTab)
+  const selectedPlan = useCore((state) => embedded ? embedded.plan : state.conversationPlan)
   const plans = usePlans(conversation.id)
   const git = conversation.projectPaths.length > 0 && (!conversation.nodeId || conversation.nodeId === 'local')
   const bridge = rpc?.features.includes('line-bridge') && canReuseConversation(conversation)
@@ -81,7 +91,7 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const [gitMaximized, setGitMaximized] = useState(false)
   useEffect(() => { setGitMaximized(false) }, [wanted, conversation.id])
 
-  const selected = useCore((state) => state.inspectorFile?.kind === 'conversation' && state.inspectorFile.id === conversation.id ? state.inspectorFile : null)
+  const selected = useCore((state) => embedded ? embedded.file : state.inspectorFile?.kind === 'conversation' && state.inspectorFile.id === conversation.id ? state.inspectorFile : null)
   const changes = useFolderChanges(conversation.id, conversation.updatedAt, refreshCount, git && tab === 'changes')
   const heads = useProjectHeads({ kind: 'conversation', id: conversation.id }, conversation.updatedAt, refreshCount, git && tab === 'branch')
   const fileCount = changes?.reduce((sum, folder) => sum + folder.files.length, 0) ?? 0
@@ -94,17 +104,17 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
       onRatioChange={onWidthRatioChange}
       tabs={tabs}
       tab={tab}
-      onTab={setConversationInspectorTab}
+      onTab={embedded?.onTab ?? setConversationInspectorTab}
       fileCount={fileCount}
       onRefresh={() => setRefreshCount((count) => count + 1)}
-      onClose={() => setConversationInspectorOpen(false)}
+      onClose={embedded?.onClose ?? (() => setConversationInspectorOpen(false))}
     >
       <DiffCommentConversation.Provider value={conversation.id}>
         {bridge && <LineBridgeInspector key={conversation.id} conversation={conversation} tab={tab === 'index' || tab === 'exits' ? tab : null} refresh={refreshCount} />}
         {tab === 'index' || tab === 'exits' ? null : tab === 'wire' ? (
           <WireLogView conversationId={conversation.id} />
         ) : tab === 'plan' ? (
-          <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={showConversationPlan} />
+          <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={embedded?.onPlan ?? showConversationPlan} />
         ) : tab === 'branch' ? (
           <GitInspector target={{ kind: 'conversation', id: conversation.id }} heads={heads} updatedAt={conversation.updatedAt} refresh={refreshCount} maximized={gitMaximized} onMaximize={() => setGitMaximized((value) => !value)} />
         ) : selected && rpc ? (
@@ -113,11 +123,12 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
             loadKey={`${conversation.id}\0${selected.project}\0${selected.file}\0${selected.revision}\0${refreshCount}`}
             commentKey={`conversation:${conversation.id}\0${selected.project}\0${selected.file}`}
             load={() => rpc.call('conversations.diff', { id: conversation.id, project: selected.project, file: selected.file })}
-            onBack={clearInspectorFile}
+            onBack={embedded?.onBack ?? clearInspectorFile}
+            onRevealEdit={embedded?.onRevealEdit}
             edit={selected.edit}
           />
         ) : (
-          <ChangeList changes={changes} onOpen={(project, file) => showInspectorFile('conversation', conversation.id, project, file)} />
+          <ChangeList changes={changes} onOpen={embedded?.onFile ?? ((project, file) => showInspectorFile('conversation', conversation.id, project, file))} />
         )}
       </DiffCommentConversation.Provider>
     </InspectorPanel>
