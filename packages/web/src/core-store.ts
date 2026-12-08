@@ -26,6 +26,7 @@ import { askProjectTrust } from './project-trust'
 import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
 import { exclusivePanels } from './side-panels'
 import { filterConversationsForSpace } from './workbench-filter'
+import { isEmbeddedPeerChild, rootPeerParentId } from './peer-child-lines'
 import { replaySummaryChanges } from './attention-summaries'
 import { DEFAULT_WORKSPACE, isLineTab, workTabKey, type GlobalPage, type WorkspaceTabs, type WorkTab } from './workspace-tabs'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
@@ -47,6 +48,8 @@ export type CoreState = {
   liveGridOpen: boolean
   section: Section
   selectedConversationId: string | null
+  // The peer child shown inside its parent's Line; the child never takes a tab of its own.
+  selectedChildByParent: Record<string, string | null>
   conversationDraft: boolean
   conversationDraftKey: string
   conversationDraftProjects: { paths: readonly string[] } | null
@@ -105,6 +108,7 @@ export const useCore = create<CoreState>()(() => ({
   liveGridOpen: false,
   section: 'conversations',
   selectedConversationId: null,
+  selectedChildByParent: {},
   conversationDraft: false,
   conversationDraftKey: 'blank',
   conversationDraftProjects: null,
@@ -494,13 +498,21 @@ export function showFilesPanel(scope?: FileScope | null): void {
   })
 }
 
-function canOpenTab(chat: Conversation | undefined, spaceId: string): boolean {
-  return Boolean(chat && spaceIdOf(chat) === spaceId && !chat.workflowManaged && chat.archivedAt == null && chat.deletion?.state !== 'running')
+function canOpenTab(chat: Conversation | undefined, spaceId: string, conversations: CoreState['conversations']): boolean {
+  return Boolean(chat && spaceIdOf(chat) === spaceId && !chat.workflowManaged && chat.archivedAt == null && chat.deletion?.state !== 'running'
+    && !isEmbeddedPeerChild(chat, conversations))
 }
 
 function availableTabs(state: Pick<CoreState, 'openTabsBySpace' | 'conversations'>, spaceId: string): string[] {
   const ids = Object.hasOwn(state.openTabsBySpace, spaceId) ? state.openTabsBySpace[spaceId] ?? [] : []
-  return ids.filter(id => canOpenTab(state.conversations[id], spaceId))
+  const tabs: string[] = []
+  // Tabs saved before peer children moved inside their parent still hold child ids.
+  for (const id of ids) {
+    const tab = rootPeerParentId(id, state.conversations) ?? id
+    if (tabs.includes(tab) || !canOpenTab(state.conversations[tab], spaceId, state.conversations)) continue
+    tabs.push(tab)
+  }
+  return tabs
 }
 
 function reconcileOpenTabs(tabs: CoreState['openTabsBySpace'], conversations: CoreState['conversations']): CoreState['openTabsBySpace'] {
@@ -531,7 +543,7 @@ function tabsWithSelection(state: CoreState, spaceId: string, id: string | null)
   const current = state.openTabsBySpace[spaceId]
   const tabs = availableTabs(state, spaceId)
   const chat = id ? state.conversations[id] : undefined
-  if (id && canOpenTab(chat, spaceId) && !tabs.includes(id)) tabs.push(id)
+  if (id && canOpenTab(chat, spaceId, state.conversations) && !tabs.includes(id)) tabs.push(id)
   return current?.length === tabs.length && current.every((id, index) => id === tabs[index])
     ? state.openTabsBySpace : { ...state.openTabsBySpace, [spaceId]: tabs }
 }
@@ -585,6 +597,9 @@ export function markAllConversationsRead(ids?: readonly string[]): void {
 
 export function selectConversation(id: string | null, preserveSplit = false): void {
   const s = useCore.getState()
+  const root = id ? rootPeerParentId(id, s.conversations) : null
+  // A peer child opens inside its parent, wherever the request came from.
+  if (id && root && openEmbeddedChild(root, id)) return
   const conversation = id ? s.conversations[id] : null
   const spaceId = activeSpaceSnapshot().space.id
   if (conversation && (conversation.workflowManaged || spaceIdOf(conversation) !== spaceId)) return
@@ -604,6 +619,52 @@ export function selectConversation(id: string | null, preserveSplit = false): vo
       inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null,
       settingsOpen: false, unseen: _seen ? unseen : s.unseen, openTabsBySpace: tabsWithSelection(s, spaceId, id)
     }
+  })
+}
+
+// Shows a peer child inside its parent's Line: one tab, the parent, with the child in front of it.
+export function openEmbeddedChild(parentId: string, childId: string | null): boolean {
+  const s = useCore.getState()
+  const spaceId = activeSpaceSnapshot().space.id
+  const parent = s.conversations[parentId]
+  if (!parent || parent.workflowManaged || spaceIdOf(parent) !== spaceId) return false
+  const validChildId = childId && s.conversations[childId] && rootPeerParentId(childId, s.conversations) === parentId ? childId : null
+  const current = s.section === 'conversations' ? s.selectedConversationId : null
+  if (current !== parentId) {
+    setSplitPanes(panesAfterSelect(savedPanes(), current, parentId))
+    const partner = shownPanes(savedPanes(), parentId)?.find(each => each !== parentId)
+    const companion: WorkTab[] = partner && splitPartner(s.conversations[partner], spaceId)
+      ? [{ kind: 'conversation', id: partner }] : []
+    rememberWorkTab({ kind: 'conversation', id: parentId }, companion)
+  }
+  useCore.setState((state) => {
+    const unseen = { ...state.unseen }
+    delete unseen[parentId]
+    if (validChildId) delete unseen[validChildId]
+    const cleared = Object.keys(unseen).length !== Object.keys(state.unseen).length
+    return {
+      ...clearSelection, selectedConversationId: parentId, section: 'conversations', liveGridOpen: false, settingsOpen: false,
+      inspectorFile: state.section === 'conversations' && state.selectedConversationId === parentId ? state.inspectorFile : null,
+      selectedChildByParent: { ...state.selectedChildByParent, [parentId]: validChildId },
+      unseen: cleared ? unseen : state.unseen, openTabsBySpace: tabsWithSelection(state, spaceId, parentId)
+    }
+  })
+  return true
+}
+
+// Moves the view between a parent's peer children without re-arranging tabs or panes.
+export function setSelectedChild(parentId: string, childId: string | null): void {
+  useCore.setState((state) => {
+    if (!state.conversations[parentId]) return state
+    const validChildId = childId && state.conversations[childId] && rootPeerParentId(childId, state.conversations) === parentId ? childId : null
+    const current = state.selectedChildByParent[parentId] ?? null
+    const seen = validChildId != null && Object.hasOwn(state.unseen, validChildId)
+    if (current === validChildId && !seen) return state
+    const selectedChildByParent = { ...state.selectedChildByParent, [parentId]: validChildId }
+    if (!seen) return { selectedChildByParent }
+    const unseen = { ...state.unseen }
+    delete unseen[validChildId]
+    return { selectedChildByParent, unseen }
   })
 }
 
@@ -1305,7 +1366,7 @@ export function startCoreConnection(): void {
               ? boundedUnseen({ ...others, [conversation.id]: true }) : clear && wasUnseen ? others : s.unseen
             return { unseen, conversations: { ...s.conversations, [conversation.id]: conversation } }
           })
-          if (!canOpenTab(conversation, spaceIdOf(conversation))) forgetOpenTab(conversation.id)
+          if (!canOpenTab(conversation, spaceIdOf(conversation), useCore.getState().conversations)) forgetOpenTab(conversation.id)
         })
         rpc.on('conversations.deleted', ({ id }) => {
           forgetFileTabs(fileScopeKey({ conversationId: id, roots: [] }))

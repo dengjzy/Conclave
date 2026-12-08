@@ -3,7 +3,12 @@ import { getLocale, t } from './i18n'
 import { conversationGlyph } from './conversation-state'
 import { agentLabel } from './labels'
 import type { Preferences } from './preferences'
+import { aggregateStatusBucket, isEmbeddedPeerChild, peerChildrenOf } from './peer-child-lines'
+import { statusBucket, STATUS_BUCKETS } from './line-status'
 import { primaryProjectName, projectName } from './components/ProjectPicker'
+
+export { aggregateLineStatus, aggregateStatusBucket, peerChildCounts } from './peer-child-lines'
+export { lineAwaitsInput, lineDisplayStatus, statusBucket, STATUS_BUCKETS, type LineDisplayStatus, type StatusBucket } from './line-status'
 
 export type ConversationHistoryEntry = { kind: 'single'; value: Conversation }
 type GroupBy = Preferences['conversationGroup']
@@ -17,25 +22,6 @@ export const LINE_FILTERS = ['all', 'running', 'waiting', 'review'] as const
 export type LineFilter = typeof LINE_FILTERS[number]
 const RECENT_LINE_MS = 24 * 60 * 60 * 1000
 
-export const STATUS_BUCKETS = ['running', 'unread', 'idle'] as const
-export type StatusBucket = typeof STATUS_BUCKETS[number]
-
-export function lineAwaitsInput(conversation: Conversation): boolean {
-  return !conversation.nodeOffline && (conversation.chat?.turn === 'awaiting' || Boolean(conversation.chat?.request))
-}
-
-export function statusBucket(conversation: Conversation, unseen: boolean): StatusBucket {
-  if (!conversation.nodeOffline && (conversation.starting || conversation.chat?.turn === 'running' || conversation.delegation?.open)) return 'running'
-  if (lineAwaitsInput(conversation) || unseen || (conversation.sessionId === null && (conversation.lastExit?.code ?? 0) !== 0)) return 'unread'
-  return 'idle'
-}
-
-export type LineDisplayStatus = StatusBucket | 'awaiting'
-
-export function lineDisplayStatus(conversation: Conversation, unseen: boolean): LineDisplayStatus {
-  return lineAwaitsInput(conversation) ? 'awaiting' : statusBucket(conversation, unseen)
-}
-
 export function lineStatus(conversation: Conversation, unseen: boolean, now: number): Exclude<LineFilter, 'all'> | 'idle' {
   const glyph = conversationGlyph(conversation, unseen)
   if (!conversation.nodeOffline && (glyph === 'awaiting' || conversation.chat?.request)) return 'waiting'
@@ -45,10 +31,17 @@ export function lineStatus(conversation: Conversation, unseen: boolean, now: num
   return 'idle'
 }
 
-export function historyByStatus(entries: readonly ConversationHistoryEntry[], unseen: Readonly<Record<string, true>>, now: number) {
+function rolledLineStatus(conversation: Conversation, unseen: Readonly<Record<string, true>>, now: number, conversations?: Readonly<Record<string, Conversation>>): Exclude<LineFilter, 'all'> | 'idle' {
+  if (!conversations) return lineStatus(conversation, Boolean(unseen[conversation.id]), now)
+  const statuses = [conversation, ...peerChildrenOf(conversation.id, conversations)].map(line => lineStatus(line, Boolean(unseen[line.id]), now))
+  for (const status of ['running', 'waiting', 'review'] as const) if (statuses.includes(status)) return status
+  return 'idle'
+}
+
+export function historyByStatus(entries: readonly ConversationHistoryEntry[], unseen: Readonly<Record<string, true>>, now: number, conversations?: Readonly<Record<string, Conversation>>) {
   const statuses = { all: entries, running: Array<ConversationHistoryEntry>(), waiting: Array<ConversationHistoryEntry>(), review: Array<ConversationHistoryEntry>() }
   for (const entry of entries) {
-    const status = lineStatus(entry.value, Boolean(unseen[entry.value.id]), now)
+    const status = rolledLineStatus(entry.value, unseen, now, conversations)
     if (status !== 'idle') statuses[status].push(entry)
   }
   return statuses
@@ -66,24 +59,40 @@ export const historyKey = (entry: ConversationHistoryEntry): string => `${entry.
 
 export function conversationHistory(conversations: Record<string, Conversation>): ConversationHistoryEntry[] {
   return Object.values(conversations)
-    .filter((conversation) => canReuseConversation(conversation) && conversation.deletion?.state !== 'running')
+    .filter((conversation) => canReuseConversation(conversation) && conversation.deletion?.state !== 'running'
+      && !isEmbeddedPeerChild(conversation, conversations))
     .map((value) => ({ kind: 'single', value }))
 }
 
-export function historyMatches(entry: ConversationHistoryEntry, query: string): boolean {
-  const needle = query.toLocaleLowerCase()
-  const fields = [entry.value.title, ...entry.value.projectPaths.map(projectName), entry.value.origin?.source ?? '']
+function matchesQuery(fields: readonly string[], needle: string): boolean {
   return fields.some((text) => text.toLocaleLowerCase().includes(needle))
 }
 
-export function historyGroupOf(entry: ConversationHistoryEntry, by: Exclude<GroupBy, 'none'>, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen = false): { label: string; rank: number } {
+export function historyMatches(entry: ConversationHistoryEntry, query: string, conversations?: Readonly<Record<string, Conversation>>): boolean {
+  const needle = query.toLocaleLowerCase()
+  if (matchesQuery([entry.value.title, ...entry.value.projectPaths.map(projectName), entry.value.origin?.source ?? ''], needle)) return true
+  // A Line found by a child's title or project is found through the parent that now holds it.
+  if (!conversations || !needle) return false
+  return peerChildrenOf(entry.value.id, conversations)
+    .some((child) => matchesQuery([child.title, ...child.projectPaths.map(projectName)], needle))
+}
+
+function unseenFields(ids: readonly (string | null)[]): Readonly<Record<string, true>> {
+  const record: Record<string, true> = {}
+  for (const id of ids) if (id) record[id] = true
+  return record
+}
+
+export function historyGroupOf(entry: ConversationHistoryEntry, by: Exclude<GroupBy, 'none'>, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> | boolean = false, conversations?: Readonly<Record<string, Conversation>>): { label: string; rank: number } {
   if (by === 'project') return { label: primaryProjectName(entry.value.projectPaths), rank: entry.value.projectPaths.length > 0 ? 0 : 1 }
   if (by === 'agent') return { label: agentLabel(entry.value.agent), rank: AGENT_KINDS.indexOf(entry.value.agent) }
   if (by === 'node') {
     const node = entry.value.nodeId ?? 'local'
     return { label: lineNodeLabel(node, nodes), rank: node === 'local' ? 0 : 1 }
   }
-  const bucket = statusBucket(entry.value, unseen)
+  const bucket = conversations
+    ? aggregateStatusBucket(entry.value, peerChildrenOf(entry.value.id, conversations), unseenFields([entry.value.id, ...(typeof unseen === 'boolean' ? [] : Object.keys(unseen))]))
+    : statusBucket(entry.value, typeof unseen === 'boolean' ? unseen : Boolean(unseen[entry.value.id]))
   return { label: t(`LineStatus.${bucket}`), rank: STATUS_BUCKETS.indexOf(bucket) }
 }
 
@@ -96,7 +105,7 @@ export function sortHistory(entries: readonly ConversationHistoryEntry[], sort: 
   })
 }
 
-export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by: GroupBy, sort: SortBy, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> = {}, registeredProjects: readonly WorkspaceProject[] = []): ConversationHistoryGroup[] {
+export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by: GroupBy, sort: SortBy, nodes: readonly Pick<Node, 'id' | 'label'>[] = [], unseen: Readonly<Record<string, true>> = {}, registeredProjects: readonly WorkspaceProject[] = [], conversations?: Readonly<Record<string, Conversation>>): ConversationHistoryGroup[] {
   const sorted = sortHistory(entries, sort)
   const pinned = sorted.filter((entry) => entry.value.pinnedAt != null)
   const rest = sorted.filter((entry) => entry.value.pinnedAt == null)
@@ -104,7 +113,7 @@ export function arrangeHistory(entries: readonly ConversationHistoryEntry[], by:
   if (by === 'none') return rest.length ? [...top, { key: 'all', label: null, rank: 0, items: rest }] : top
   const groups = new Map<string, ConversationHistoryGroup>()
   for (const entry of rest) {
-    const { label, rank } = historyGroupOf(entry, by, nodes, Boolean(unseen[entry.value.id]))
+    const { label, rank } = historyGroupOf(entry, by, nodes, unseen, conversations)
     const project = by === 'project' ? entry.value.projectPaths[0] : undefined
     const nodeId = entry.value.nodeId ?? 'local'
     const agent = by === 'agent' && entry.kind === 'single' ? entry.value.agent : undefined

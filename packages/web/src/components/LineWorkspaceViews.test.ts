@@ -144,20 +144,22 @@ it('monitors active-space Lines in status order, shows requests, stops without o
   expect(useCore.getState()).toMatchObject({ liveGridOpen: false, selectedConversationId: unseen.id, unseen: {} })
 })
 
-it('links the parent to non-archived peer children and shows a Peer tag in the status sidebar', () => {
+it('links the parent to non-archived peer children and opens the child inside the parent Line', () => {
   seedSpace()
   const child = { ...running, origin }
   const gone = { ...waiting, origin, archivedAt: 5 }
-  useCore.setState({ conversations: list(idle, child, gone, unseen, { ...waiting, id: id(50), origin, deletion: { state: 'running' } }) })
+  useCore.setState({ conversations: list(idle, child, gone, unseen, { ...waiting, id: id(50), origin, deletion: { state: 'running' } }), unseen: { [child.id]: true } })
   const html = render(LineChildBar, { parentId: idle.id })
   expect(html).toContain('Spawned Lines')
   expect(html).toContain('Bench')
   expect(html).toContain('Working Line')
   expect(html).not.toMatch(/Finished Line|Waiting Line/)
   dispatch(control('button', 'data-child-line', child.id), 'onClick')
-  expect(useCore.getState().selectedConversationId).toBe(child.id)
+  expect(useCore.getState()).toMatchObject({ selectedConversationId: idle.id, selectedChildByParent: { [idle.id]: child.id }, unseen: {} })
   const sidebarHtml = sidebar()
-  expect(sidebarHtml).toContain('>Peer</span>')
+  expect(sidebarHtml).toContain('Idle Line')
+  // A peer child lives inside its parent's tab, so the sidebar no longer lists it as a Line of its own.
+  expect(sidebarHtml).not.toMatch(/Peer<\/span>|Working Line/)
   expect(sidebarHtml).not.toContain('Filter by Line status')
 })
 
