@@ -86,8 +86,12 @@ export function scheduleState(run: ScheduledRun, now: number): string {
   }
 }
 
+export function isLegacySchedule(run: ScheduledRun): boolean {
+  return run.target.kind === 'task' || run.target.kind === 'routine'
+}
+
 export function openRuns(runs: readonly ScheduledRun[]): ScheduledRun[] {
-  return runs.filter(isScheduleOpen)
+  return runs.filter((run) => !isLegacySchedule(run) && isScheduleOpen(run))
 }
 
 // The runs the user scheduled in a conversation; a resume core scheduled shows on its limit's card.

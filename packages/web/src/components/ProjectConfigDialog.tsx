@@ -11,22 +11,22 @@ type Loaded =
   | { state: 'broken'; message: string }
 
 // The fields as the user edits them: the files to copy one a line.
-export type Draft = { copy: string; setup: string; check: string }
+export type Draft = { copy: string; setup: string }
 
-const draftOf = (config: ProjectConfig): Draft => ({ copy: (config.copy ?? []).join('\n'), setup: config.setup ?? '', check: config.check ?? '' })
+const draftOf = (config: ProjectConfig): Draft => ({ copy: (config.copy ?? []).join('\n'), setup: config.setup ?? '' })
 
 // What a config holds, in a few words, for the project's row.
 export function projectConfigSummary(config: ProjectConfig): string | null {
-  const parts = [config.copy?.length ? t('ProjectConfigDialog.copyFiles', { value1: config.copy.length }) : null, config.setup ? 'setup' : null, config.check ? 'check' : null].filter(Boolean)
+  const parts = [config.copy?.length ? t('ProjectConfigDialog.copyFiles', { value1: config.copy.length }) : null, config.setup ? 'setup' : null].filter(Boolean)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
-const FIELD_NAMES: Record<keyof Draft, string> = localized(() => ({ copy: t('ProjectConfigDialog.filesToCopy'), setup: 'setup', check: 'check' }))
+const FIELD_NAMES: Record<keyof Draft, string> = localized(() => ({ copy: t('ProjectConfigDialog.filesToCopy'), setup: 'setup' }))
 
 // Fills the fields left empty from a suggestion, the user's own words kept; and says what it did.
 export function fillFromSuggestion(draft: Draft, suggestion: { config: ProjectConfig; from: string[] }): { draft: Draft; note: string } {
   const suggested = draftOf(suggestion.config)
-  const filled = (Object.keys(FIELD_NAMES) as (keyof Draft)[]).filter((name) => !draft[name].trim() && suggested[name])
+  const filled = (['copy', 'setup'] as const).filter((name) => !draft[name].trim() && suggested[name])
   const next = { ...draft, ...Object.fromEntries(filled.map((name) => [name, suggested[name]])) }
   if (suggestion.from.length === 0 && filled.length === 0) return { draft, note: t('ProjectConfigDialog.projectTypeNotRecognizedUseTheExamplesIn') }
   if (filled.length === 0) return { draft, note: t('ProjectConfigDialog.allFieldsAlreadyHaveValuesNothingChangedClear') }
@@ -34,19 +34,18 @@ export function fillFromSuggestion(draft: Draft, suggestion: { config: ProjectCo
   return { draft: next, note: t('ProjectConfigDialog.filledReviewTheCommandsBeforeSaving', { by: by, value2: filled.map((name) => FIELD_NAMES[name]).join('、') }) }
 }
 
-export function configOf(draft: Draft): ProjectConfig {
-  return tidyProjectConfig({ copy: draft.copy.split('\n'), setup: draft.setup, check: draft.check })
+export function configOf(draft: Draft, existing: ProjectConfig = {}): ProjectConfig {
+  const config = tidyProjectConfig({ copy: draft.copy.split('\n'), setup: draft.setup })
+  return (config.copy || config.setup) && existing.check !== undefined ? { ...config, check: existing.check } : config
 }
 
-// A project's .conclave/project.json as a form: what a new worktree copies from the project, the
-// command that readies it, and the one a task's work must pass before review. Saving writes the
-// file in the project, where it is meant to be committed.
 export function ProjectConfigDialog({ projectPath, onClose, onSaved }: { projectPath: string; onClose: () => void; onSaved?: (config: ProjectConfig | null) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const rpc = useCore((s) => s.rpc)
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' })
-  const [draft, setDraft] = useState<Draft>({ copy: '', setup: '', check: '' })
+  const [draft, setDraft] = useState<Draft>({ copy: '', setup: '' })
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [suggesting, setSuggesting] = useState(false)
   const [note, setNote] = useState<string | null>(null)
 
@@ -68,18 +67,22 @@ export function ProjectConfigDialog({ projectPath, onClose, onSaved }: { project
   }, [rpc, projectPath])
 
   const save = async () => {
-    if (saving) return
+    if (saving || loaded.state === 'loading') return
     setSaving(true)
+    setSaveError(null)
+    let saved
     try {
-      const config = configOf(draft)
-      const saved = await perform((connection) => connection.call('projects.writeConfig', { path: projectPath, config }))
-      if (saved !== null || Object.keys(config).length === 0) {
-        onSaved?.(saved?.config ?? null)
-        onClose()
-      }
+      if (!rpc) throw new Error(t('coreStore.notConnectedToConclaveCore'))
+      const config = configOf(draft, loaded.state === 'ready' ? loaded.config : undefined)
+      saved = await rpc.call('projects.writeConfig', { path: projectPath, config })
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error))
+      return
     } finally {
       setSaving(false)
     }
+    onSaved?.(saved?.config ?? null)
+    onClose()
   }
   const suggest = async () => {
     if (suggesting) return
@@ -118,11 +121,8 @@ export function ProjectConfigDialog({ projectPath, onClose, onSaved }: { project
         <span className="modal-label">{tr('ProjectConfigDialog.setupRunOnceAfterCreatingAWorktree', { value1: <span className="modal-optional">{t('ProjectConfigDialog.forExampleInstallDependencies')}</span> })}</span>
         <textarea className="input modal-textarea mono" rows={2} spellCheck={false} placeholder="pnpm install、go mod download、uv sync…" disabled={loaded.state === 'loading'} {...field('setup')} />
       </label>
-      <label className="modal-field">
-        <span className="modal-label">{tr('ProjectConfigDialog.checkRunBeforeSubmittingATaskForReview', { value1: <span className="modal-optional">{t('ProjectConfigDialog.onFailureKeepRunningAndSendOutputTo')}</span> })}</span>
-        <textarea className="input modal-textarea mono" rows={2} spellCheck={false} placeholder="pnpm test、go test ./...、mvn -q test…" disabled={loaded.state === 'loading'} {...field('check')} />
-      </label>
       <p className="project-trust-note">{t('ProjectConfigDialog.commandsRunInYourLoginShellAtThe')}</p>
+      {saveError && <p className="modal-error" role="alert">{t('ProjectConfigDialog.saveFailed', { error: saveError })}</p>}
       <footer className="modal-footer"><button type="button" className="button ghost" onClick={onClose}>{t('ChatCommandSettings.cancel')}</button><button type="submit" className="button primary" disabled={loaded.state === 'loading' || saving}>{saving ? t('McpSettingsSection.saving') : t('FileEditor.save')}</button></footer>
     </form>
   </dialog>

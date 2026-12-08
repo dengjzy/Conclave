@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { Node, type ExternalSession } from '@conclave/protocol'
-import { beginRender, control, controls, dispatch } from '../../test/workbench-events'
+import { control, controls, dispatch } from '../../test/workbench-events'
+import { captureWorkbenchEffects } from '../../test/workbench-effects'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
+import { useConfirmDialog } from '../confirm-dialog'
 
 const local = Node.parse({ ...node, id: 'local' })
 const peer = Node.parse({ ...node, transport: { kind: 'core', url: 'http://127.0.0.1:4444' } })
@@ -15,34 +17,13 @@ function imported(n: number) {
   return { ...chat, id: id(n), sessionId: null }
 }
 
-const effects: { deps?: readonly unknown[]; cleanup?: () => void }[] = []
-const pendingEffects: (() => void)[] = []
-let effectIndex = 0
-
-const react = await import('react')
-const captureEffect: typeof react.useEffect = (setup, deps) => {
-  const index = effectIndex++
-  const prior = effects[index]
-  if (prior?.deps && deps?.length === prior.deps.length && deps.every((dep, i) => Object.is(dep, prior.deps?.[i]))) return
-  pendingEffects.push(() => {
-    prior?.cleanup?.()
-    effects[index] = { deps, cleanup: setup() || undefined }
-  })
-}
-vi.doMock('react', () => ({ ...react, useEffect: captureEffect }))
+const withEffects = await captureWorkbenchEffects()
 const { isTempOrMissingFolder, ProjectSessions } = await import('./ProjectSessions')
 
 beforeEach(seedSpace)
-afterEach(() => {
-  for (const effect of effects.splice(0)) effect.cleanup?.()
-})
 
 function view(target = peer) {
-  beginRender()
-  effectIndex = 0
-  const html = render(ProjectSessions, { node: target })
-  for (const run of pendingEffects.splice(0)) run()
-  return html
+  return withEffects(() => render(ProjectSessions, { node: target }))
 }
 
 async function scanned(sessions: ExternalSession[], target = peer) {
@@ -236,4 +217,87 @@ it('keeps temp folders visible by default, filters invalid folders, and sorts wi
   change(control('input', 'type', 'search'), { value: 'Session b2' })
   view()
   expect(displayedFolders()).toEqual([birch])
+})
+
+it('never exposes source cleanup or selection of imported and missing sessions on a remote node', async () => {
+  await scanned([session('ready'), session('done', '/projects/atlas', { status: 'imported', conversationId: chat.id }), session('gone', '/projects/atlas', { problem: 'missing-cwd' })])
+  const html = view()
+  expect(html).not.toContain('Delete source')
+  expect(html).not.toContain('project-folder-delete-visible')
+  expect(html).not.toContain('Select Session done')
+  expect(html).not.toContain('Select Session gone')
+  expect(control('button', 'data-testid', 'project-sessions-select-all').children).toBe('Select all (1)')
+})
+
+it('deletes only displayed folder entries, and only after confirmation', async () => {
+  const client = await scanned([session('visible'), session('hidden')], local)
+  change(control('input', 'type', 'search'), { value: 'visible' })
+  view(local)
+  expect(control('button', 'data-testid', 'project-folder-delete-visible').children).toBe('Delete 1 shown')
+  click('project-folder-delete-visible')
+  expect(useConfirmDialog.getState().current?.message).toContain('scan limit')
+  useConfirmDialog.getState().current?.answer(false)
+  await vi.waitFor(() => { view(local); expect(control('button', 'data-testid', 'project-folder-delete-visible').disabled).toBe(false) })
+  expect(client.sent.filter(frame => frame.method === 'sessionImports.delete')).toHaveLength(0)
+  click('project-folder-delete-visible')
+  useConfirmDialog.getState().current?.answer(true)
+  const calls = () => client.sent.filter(frame => frame.method === 'sessionImports.delete')
+  await vi.waitFor(() => expect(calls()).toHaveLength(1))
+  expect(calls()[0]?.params).toEqual({ agent: 'claude', sessionId: 'visible' })
+  client.respond('sessionImports.delete', { ok: true })
+  await vi.waitFor(() => expect(view(local)).toContain('Deleted 1 external session file'))
+  change(control('input', 'type', 'search'), { value: '' })
+  expect(view(local)).toContain('Session hidden')
+  expect(view(local)).not.toContain('Session visible')
+})
+
+it('counts hidden selections and retains failed, unsupported, and missing sources after a mixed delete', async () => {
+  const client = await scanned([
+    session('done', '/projects/atlas', { status: 'imported', conversationId: chat.id }),
+    session('gone', '/projects/gone', { problem: 'missing-cwd' }),
+    session('unsupported'), session('failed')
+  ], local)
+  click('project-sessions-select-all')
+  expect(view(local)).toContain('Import selected (2)')
+  change(control('input', 'type', 'search'), { value: 'Session done' })
+  expect(view(local)).toContain('3 outside current filters')
+  // The old protocol codec strips extra fields; inject them at the typed client boundary.
+  const original = client.rpc.call
+  vi.spyOn(client.rpc, 'call').mockImplementation(async (method, params) => {
+    const result = await original(method, params)
+    if (method !== 'sessionImports.delete' || !('sessionId' in params)) return result
+    return Object.assign({}, result, { status: params.sessionId === 'gone' ? 'not-found' : params.sessionId === 'unsupported' ? 'unsupported' : 'deleted' })
+  })
+  click('project-sessions-delete-selected')
+  expect(useConfirmDialog.getState().current).toMatchObject({ danger: true, message: expect.stringContaining('3 outside current filters') })
+  useConfirmDialog.getState().current?.answer(true)
+  const calls = () => client.sent.filter(frame => frame.method === 'sessionImports.delete')
+  for (let i = 1; i <= 3; i++) {
+    await vi.waitFor(() => expect(calls()).toHaveLength(i))
+    client.respond('sessionImports.delete', { ok: true })
+  }
+  await vi.waitFor(() => expect(calls()).toHaveLength(4))
+  client.rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: calls().at(-1)?.id, error: { code: -32603, message: 'Cannot delete' } }))
+  await vi.waitFor(() => expect(view(local)).toContain('3 not deleted'))
+  expect(view(local)).toContain('Deleted 1 external session file')
+  change(control('input', 'type', 'search'), { value: '' })
+  expect(view(local)).not.toContain('Session done')
+  for (const id of ['gone', 'unsupported', 'failed']) expect(control('input', 'aria-label', `Select Session ${id}`).checked).toBe(true)
+  expect(useCore.getState().conversations[chat.id]).toEqual(chat)
+})
+
+it('deletes a single missing-folder source without touching other selections', async () => {
+  const client = await scanned([session('missing', '/projects/atlas', { problem: 'missing-cwd' }), session('keep')], local)
+  change(control('input', 'aria-label', 'Select Session keep'), { checked: true })
+  view(local)
+  click('project-session-delete')
+  expect(useConfirmDialog.getState().current?.message).toContain('Session missing')
+  useConfirmDialog.getState().current?.answer(true)
+  await vi.waitFor(() => expect(client.sent).toContainEqual(expect.objectContaining({
+    method: 'sessionImports.delete', params: { agent: 'claude', sessionId: 'missing' }
+  })))
+  client.respond('sessionImports.delete', { ok: true })
+  await vi.waitFor(() => expect(view(local)).toContain('Deleted 1 external session file'))
+  expect(view(local)).not.toContain('Session missing')
+  expect(control('input', 'aria-label', 'Select Session keep').checked).toBe(true)
 })

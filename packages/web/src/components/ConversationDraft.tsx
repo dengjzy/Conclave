@@ -8,7 +8,7 @@ import { ConversationTip } from './ConversationTip'
 import { defaultAgent } from '../default-agent'
 import { useInstalledAgents, useNodeAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
-import { conclaveEntries, type CommandEntry } from '../chat-commands'
+import { conclaveEntries, SCHEDULE_COMMAND_NAME, type CommandEntry } from '../chat-commands'
 import { peerCommandEntry } from '../peer-command'
 import { AgentQuotaHint, confirmQuota, modelText, quotaText, RecommendedMark, useRecommendation } from './AgentQuota'
 import { usePreferences } from '../preferences'
@@ -22,7 +22,8 @@ import { useChatCommandMenu } from './ChatCommandMenu'
 import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { defaultStartMode, effortLabel, modeOptions, modeTone, startModes } from './ChatOptionsBar'
+import { effortLabel, modeOptions, modeTone } from './ChatOptionsBar'
+import { defaultStartMode, startModes } from '../start-permissions'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
 import { AgentIcon, CloseIcon, EnterIcon, FolderIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
@@ -169,10 +170,10 @@ export function ConversationDraft() {
   const chatCommands = useCore((s) => s.chatCommands)
   const scheduleCommand = useMemo((): CommandEntry | null => canSchedule ? ({
     source: 'conclave',
-    name: 'schedule',
+    name: SCHEDULE_COMMAND_NAME,
     description: t('ChatComposer.scheduleMessage'),
     argumentHint: null,
-    command: { id: 'builtin:schedule', createdAt: 0, name: 'schedule', prompt: '', description: '', projectPath: null }
+    command: { id: 'builtin:schedule', createdAt: 0, name: SCHEDULE_COMMAND_NAME, prompt: '', description: '', projectPath: null }
   }) : null, [canSchedule, getLocale()])
   const onlineNodes = useCoreNodes(true)
   const locale = getLocale()
@@ -187,7 +188,7 @@ export function ConversationDraft() {
     agentLabel: agent ? agentLabel(agent) : '',
     setText,
     sendCommand: (command) => {
-      if (command === '/schedule') {
+      if (command === `/${SCHEDULE_COMMAND_NAME}`) {
         setText('')
         setScheduleOpen(true)
         return
@@ -284,7 +285,7 @@ export function ConversationDraft() {
   }
   // Open before launching; the first message keeps its own delivery and retry state.
   const send = async () => {
-    if (written.trim() === '/schedule') {
+    if (written.trim() === `/${SCHEDULE_COMMAND_NAME}`) {
       setText('')
       setScheduleOpen(true)
       return

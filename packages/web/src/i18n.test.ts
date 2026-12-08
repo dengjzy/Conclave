@@ -30,6 +30,15 @@ describe('message catalog', () => {
     expect(t('chatTools.readFiles', { count: 1 })).toBe('读取 1 个文件')
   })
 
+  it('keeps the schedule and local source cleanup actions searchable or count-specific in both languages', () => {
+    setLocale('en')
+    expect(messageSearchText(t('SettingsPage.sectionSchedules'))).toContain('定时发送与续跑')
+    expect(t('ProjectSessions.deleteVisible', { count: 3 })).toBe('Delete 3 shown')
+    setLocale('zh-CN')
+    expect(t('ProjectSessions.deleteVisible', { count: 3 })).toBe('删除当前显示的 3 条')
+    expect(t('SessionImportSettings.hiddenSelected', { count: 2 })).toBe('其中 2 个不在当前筛选中')
+  })
+
   it('keeps user values literal and escapes rich text without parsing HTML', () => {
     setLocale('en')
     const user = '中文 <script>{label}</script>'

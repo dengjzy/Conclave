@@ -1,32 +1,31 @@
 import { setSettingsOpen, useCore } from './core-store'
 
-export const assemblyCategories = [
-  { id: 'in', sections: ['plugins', 'schedules'] },
-  { id: 'context', sections: ['projects', 'appearance', 'notifications'] },
-  { id: 'out', sections: [] },
-  { id: 'tools', sections: ['mcp', 'skills', 'chat-commands'] },
-  { id: 'runtime', sections: ['agents', 'accounts', 'model-providers', 'usage', 'history', 'session-import', 'permissions', 'run', 'conversation', 'debug', 'support', 'about'] }
-] as const
-export type AssemblyCategory = typeof assemblyCategories[number]['id']
-
-export function assemblyCategory(section: string): AssemblyCategory {
-  return assemblyCategories.find(c => c.id === section || c.sections.some(s => s === section))?.id ?? 'runtime'
-}
+export const SECTION_CATEGORY = {
+  shortcuts: 'shortcuts', notifications: 'shortcuts', about: 'shortcuts',
+  agents: 'agents', run: 'agents', permissions: 'agents', conversation: 'agents', 'chat-commands': 'agents',
+  usage: 'usage', history: 'usage',
+  accounts: 'accounts', 'model-providers': 'model-providers', mcp: 'mcp', skills: 'skills',
+  plugins: 'plugins', appearance: 'appearance', debug: 'debug', schedules: 'schedules'
+} as const
 
 export function startSettingsLinks() {
   const section = () => /^#(?:settings|assembly)(?:[/:]([a-z-]+))?$/.exec(location.hash)
+  const clearLink = () => history.replaceState(history.state, '', location.pathname + location.search)
   const openLink = () => {
     const match = section()
-    if (match) setSettingsOpen(true, match[1] ?? 'appearance')
+    if (match) {
+      setSettingsOpen(true, match[1] ?? 'appearance')
+      if (!useCore.getState().settingsOpen && section()) clearLink()
+    }
     else if (useCore.getState().settingsOpen) setSettingsOpen(false)
   }
-  if (section()) openLink()
   window.addEventListener('hashchange', openLink)
   useCore.subscribe((next, previous) => {
     if (next.settingsOpen === previous.settingsOpen && next.settingsSection === previous.settingsSection) return
     if (next.settingsOpen) {
       const link = '#settings/' + (next.settingsSection ?? 'appearance')
       if (location.hash !== link) history.replaceState(history.state, '', link)
-    } else if (section()) history.replaceState(history.state, '', location.pathname + location.search)
+    } else if (section()) clearLink()
   })
+  if (section()) openLink()
 }

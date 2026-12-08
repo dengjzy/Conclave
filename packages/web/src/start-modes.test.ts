@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { defaultStartMode, modeLabel, startModes } from './components/ChatOptionsBar'
+import { modeLabel } from './components/ChatOptionsBar'
+import { defaultStartMode, startModes } from './start-permissions'
 import { handoffMode } from './components/ChatHandoff'
 
 const model = (autoMode?: boolean) => ({ id: 'opus', label: 'Opus', description: null, efforts: [], isDefault: true, ...(autoMode === undefined ? {} : { autoMode }) })

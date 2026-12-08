@@ -1,3 +1,4 @@
+import { awakeProblem } from '../awake-status'
 import { localized, t } from '../i18n'
 import { useState } from 'react'
 import { setAwakeMode, setSchedulesOpen, setSettingsOpen, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useCore, useSchedulesOpen, useSchedulesSupported, type ConnectionState } from '../core-store'
@@ -124,7 +125,8 @@ function AwakeButton() {
     status.workingAgents > 0 && t('StatusBar.agentsWorking', { value1: status.workingAgents }),
     (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns })
   ].filter(Boolean).join('，')
-  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasons ? ` · ${reasons}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
+  const problem = awakeProblem(status)
+  const detail = problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasons ? ` · ${reasons}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
   return (
     <span className="menu-anchor statusbar-awake-anchor">
       <button
@@ -151,7 +153,7 @@ function AwakeButton() {
               <span className="menu-check">{status.mode === mode && <CheckIcon />}</span>
             </button>
           ))}
-          {status.problem && <div className="menu-note">{status.problem}</div>}
+          {problem && <div className="menu-note">{problem}</div>}
         </Popover>
       )}
     </span>
@@ -162,10 +164,10 @@ function AwakeButton() {
 // them. Shown while there is anything to show there.
 function ScheduleButton() {
   const supported = useSchedulesSupported()
-  // A routine's runs are the routine's, shown on its own page.
-  const runs = useCore((s) => s.schedules).filter((run) => run.target.kind !== 'routine')
+  const runs = useCore((s) => s.schedules)
+  const loadFailed = useCore((s) => s.schedulesError)
   const open = useSchedulesOpen()
-  if (!supported || (runs.length === 0 && !open)) return null
+  if (!supported || (runs.length === 0 && !open && !loadFailed)) return null
   const waiting = openRuns(runs).length
   const failed = runs.filter((run) => run.status === 'failed').length
   return (

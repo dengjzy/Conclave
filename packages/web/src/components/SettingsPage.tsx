@@ -5,7 +5,7 @@ import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
 import { AGENT_KINDS, agentDescriptor, agentModeText, PROTOCOL_VERSION, quickModel, UNATTENDED_MODES, type AgentKind } from '@conclave/protocol'
 import packageJson from '../../package.json'
-import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useChatCommandsSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useAccountsSupported, useProjectConfigEditSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
+import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useActiveSpace, useChatOptionsSupported, useChatCommandsSupported, useMcpServersSupported, useModelProvidersSupported, useAccountsSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
 import { setPreference, usePreferences } from '../preferences'
 import { UNATTENDED_LABEL } from '../schedules'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
@@ -14,7 +14,7 @@ import { ChatPicker } from './ChatPicker'
 import { PluginSettings } from './PluginSettings'
 import { InstalledAgentsSettings } from './InstalledAgentsSettings'
 import { agentLabel } from '../labels'
-import { appVersion, canNotify } from '../desktop-bridge'
+import { appVersion, canNotify, notificationPermission, requestNotificationPermission } from '../desktop-bridge'
 import { formatBytes } from '../wire-entries'
 import {
   AgentIcon,
@@ -23,14 +23,12 @@ import {
   BugIcon,
   ChatIcon,
   ContrastIcon,
-  FolderIcon,
   GaugeIcon,
   GlobeIcon,
   InfoIcon,
   PlugIcon,
   CloudIcon,
   PersonIcon,
-  DownloadIcon,
   PuzzleIcon,
   SearchIcon,
   SparkIcon,
@@ -43,15 +41,14 @@ import {
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
-import { SessionImportSettings } from './SessionImportSettings'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
-import { CopyButton } from './CopyButton'
-import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
-import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
-import { SupportSettings } from './SupportSettings'
-import { ProjectConfigDialog, projectConfigSummary } from './ProjectConfigDialog'
+import { AboutLinks } from './SupportSettings'
+import { SECTION_CATEGORY } from '../assembly-navigation'
+import { awakeProblem } from '../awake-status'
+import { providerFor } from '../model-provider-choice'
+import { resolveStartMode, startModes } from '../start-permissions'
 import { AppearanceSettings } from './AppearanceSettings'
 import { SchedulesPanel } from './SchedulesPanel'
 import { DashboardPanel } from './DashboardPanel'
@@ -59,12 +56,23 @@ import './settings-page.css'
 
 function NotificationSettings() {
   const notifications = usePreferences((s) => s.notifications)
-  if (!canNotify()) return <></>
+  const [permission, setPermission] = useState(notificationPermission)
+  useEffect(() => {
+    const refresh = () => setPermission(notificationPermission())
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [])
+  const status = permission === 'denied' ? 'SettingsPage.notificationsBlocked'
+    : notifications && permission === 'default' ? 'SettingsPage.notificationsNeedPermission' : null
   return (
     <SettingsRow
       label={t('SettingsPage.systemNotifications')}
-      description={t('SettingsPage.whenTheWindowIsInTheBackgroundNotify')}
-      control={(labelId) => <Toggle labelId={labelId} checked={notifications} onChange={(next) => setPreference('notifications', next)} />}
+      description={<>{t('SettingsPage.whenTheWindowIsInTheBackgroundNotify')}{status && <span className="settings-row-status" role="status">{t(status)}</span>}</>}
+      control={(labelId) => <Toggle labelId={labelId} checked={notifications} onChange={(next) => {
+        setPreference('notifications', next)
+        if (next) void requestNotificationPermission().then(setPermission)
+        else setPermission(notificationPermission())
+      }} />}
     />
   )
 }
@@ -130,6 +138,7 @@ function RunSettings() {
   // Turned off still counts: its limit holds once it is back on.
   const found = detectedAgents(useCore((s) => s.environment))
   const [perAgentOpen, setPerAgentOpen] = useState(false)
+  const problem = awakeProblem(awake)
   const concurrency = chatSettings?.agentConcurrency
   return (
     <>
@@ -166,7 +175,9 @@ function RunSettings() {
       {awakeSupported && awake && (
         <SettingsRow
           label={t('SettingsPage.keepComputerAwake')}
-          description={t('SettingsPage.agentsWaitingForYourInputDoNotPrevent')}
+          description={<>{t('SettingsPage.agentsWaitingForYourInputDoNotPrevent')}
+            {problem && <span className="settings-row-status" role="status">{problem}</span>}
+          </>}
           control={(labelId) => (
             <Segmented
               labelId={labelId}
@@ -187,12 +198,66 @@ function RunSettings() {
 
 const INHERIT_PERMISSION = '__inherit__'
 
+function AgentPermissionRow({ agent, globalDefault, override, onChange }: {
+  agent: AgentKind; globalDefault: string; override?: string; onChange: (mode: string) => void
+}) {
+  const locale = useLocale((s) => s.locale)
+  const { space } = useActiveSpace()
+  const providers = useCore((s) => s.modelProviders)
+  const provider = providerFor(providers, space.modelProvider, agent)
+  const optionsSupported = useChatOptionsSupported()
+  const catalog = useAgentCatalog(agent, optionsSupported, provider)
+  const offered = startModes(agent, catalog?.models.find((model) => model.isDefault))
+  const inheritedMode = resolveStartMode(agent, offered, globalDefault)
+  const effectiveMode = resolveStartMode(agent, offered, globalDefault, override)
+  const effectiveText = agentModeText(agent, effectiveMode, locale)
+  const label = agentLabel(agent)
+  // Keep Auto configurable for drafts that select a model offering it.
+  const supportedModes = [...new Set([...offered, ...(agentDescriptor(agent).capabilities.autoMode ? ['auto'] : [])])]
+  return (
+    <div className="permissions-agent-row" data-override={Boolean(override) || undefined}>
+      <div className="permissions-agent-info">
+        <span className="permissions-agent-icon"><AgentIcon agent={agent} /></span>
+        <div>
+          <div className="permissions-agent-title">
+            <strong>{label}</strong>
+            {override && <span className="permissions-override-badge">{t('SettingsPage.permissionCustom')}</span>}
+          </div>
+          <span className="settings-row-description">{effectiveText?.description ?? ''}</span>
+        </div>
+      </div>
+      <div className="permissions-agent-control">
+        <ChatPicker
+          size="large"
+          placement="below"
+          align="end"
+          label={label}
+          value={override ?? INHERIT_PERMISSION}
+          placeholder={effectiveText?.label ?? effectiveMode}
+          tone={effectiveMode === 'bypass' ? 'bypass' : effectiveMode === 'plan' ? 'plan' : undefined}
+          options={[
+            {
+              value: INHERIT_PERMISSION,
+              label: t('SettingsPage.permissionFollowGlobal', { mode: agentModeText(agent, inheritedMode, locale)?.label ?? inheritedMode }),
+              description: t('SettingsPage.permissionFollowGlobalHint')
+            },
+            ...supportedModes.map((mode) => {
+              const text = agentModeText(agent, mode, locale)
+              return { value: mode, label: text?.label ?? mode, description: text?.description }
+            })
+          ]}
+          onChange={onChange}
+        />
+      </div>
+    </div>
+  )
+}
+
 function PermissionSettings() {
   const chatSettings = useCore((s) => s.chatSettings)
   const globalDefault = usePreferences((s) => s.globalDefaultPermission)
   const agentDefaults = usePreferences((s) => s.agentDefaultPermissions)
   const installed = useInstalledAgents()
-  const locale = useLocale((s) => s.locale)
   const unattendedTitleId = useId()
   const globalLabel = t('SettingsPage.permissionGlobalDefault')
   const hasOverrides = Object.keys(agentDefaults).length > 0
@@ -236,54 +301,8 @@ function PermissionSettings() {
               </button>
             )}
           </div>
-          {installed.map((agent) => {
-            const desc = agentDescriptor(agent)
-            const override = agentDefaults[agent]
-            const supportedModes = [...new Set([...desc.startModes, ...(desc.capabilities.autoMode ? ['auto' as const] : []), ...(desc.capabilities.bypass ? ['bypass' as const] : [])])]
-            const inheritedMode = supportedModes.includes(globalDefault) ? globalDefault
-              : globalDefault === 'auto' && supportedModes.includes('acceptEdits') ? 'acceptEdits'
-              : desc.defaultStartMode
-            const effectiveMode = supportedModes.find((mode) => mode === override) ?? inheritedMode
-            const effectiveText = agentModeText(agent, effectiveMode, locale)
-            const label = agentLabel(agent)
-            return (
-              <div key={agent} className="permissions-agent-row" data-override={Boolean(override) || undefined}>
-                <div className="permissions-agent-info">
-                  <span className="permissions-agent-icon"><AgentIcon agent={agent} /></span>
-                  <div>
-                    <div className="permissions-agent-title">
-                      <strong>{label}</strong>
-                      {override && <span className="permissions-override-badge">{t('SettingsPage.permissionCustom')}</span>}
-                    </div>
-                    <span className="settings-row-description">{effectiveText?.description ?? ''}</span>
-                  </div>
-                </div>
-                <div className="permissions-agent-control">
-                  <ChatPicker
-                    size="large"
-                    placement="below"
-                    align="end"
-                    label={label}
-                    value={override ?? INHERIT_PERMISSION}
-                    placeholder={effectiveText?.label ?? effectiveMode}
-                    tone={effectiveMode === 'bypass' ? 'bypass' : effectiveMode === 'plan' ? 'plan' : undefined}
-                    options={[
-                      {
-                        value: INHERIT_PERMISSION,
-                        label: t('SettingsPage.permissionFollowGlobal', { mode: agentModeText(agent, inheritedMode, locale)?.label ?? inheritedMode }),
-                        description: t('SettingsPage.permissionFollowGlobalHint')
-                      },
-                      ...supportedModes.map((mode) => {
-                        const text = agentModeText(agent, mode, locale)
-                        return { value: mode, label: text?.label ?? mode, description: text?.description }
-                      })
-                    ]}
-                    onChange={(next) => changeAgentMode(agent, next)}
-                  />
-                </div>
-              </div>
-            )
-          })}
+          {installed.map((agent) => <AgentPermissionRow key={agent} agent={agent} globalDefault={globalDefault}
+            override={agentDefaults[agent]} onChange={(next) => changeAgentMode(agent, next)} />)}
         </div>
       </section>
       {(chatSettings?.unattendedMode || chatSettings?.readHistory !== undefined) && (
@@ -345,71 +364,6 @@ function ConversationSettings() {
   )
 }
 
-function ProjectSettings() {
-  const connected = useCore((s) => s.connection === 'connected')
-  const [projects, setProjects] = useState<string[] | null>(null)
-
-  useEffect(() => {
-    if (connected) {
-      void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setProjects(recent ?? []))
-    }
-  }, [connected])
-
-  const forget = async (projectPath: string) => {
-    if (await perform((rpc) => rpc.call('projects.forget', { path: projectPath }))) {
-      setProjects((current) => current?.filter((entry) => entry !== projectPath) ?? null)
-    }
-  }
-
-  if (!connected) {
-    return <p className="settings-empty">{t('ChatCommandSettings.connectToConclaveCoreToView')}</p>
-  }
-  if (projects === null) {
-    return <p className="settings-empty">{t('DashboardPanel.loading')}</p>
-  }
-  if (projects.length === 0) {
-    return <p className="settings-empty">{t('SettingsPage.noRecentProjectsProjectsAddedToTasksOr')}</p>
-  }
-  return (
-    <>
-      <p className="settings-note">{t('SettingsPage.projectConfigurationIsStoredInConclaveProjectJson')}</p>
-      <ul className="settings-project-list">
-        {projects.map((projectPath) => <ProjectRow key={projectPath} projectPath={projectPath} onForget={() => void forget(projectPath)} />)}
-      </ul>
-    </>
-  )
-}
-
-// What a project's config holds, in a few words; asked of core when the row shows and after a save.
-function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: () => void }) {
-  const editable = useProjectConfigEditSupported()
-  const rpc = useCore((s) => s.rpc)
-  const [summary, setSummary] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
-  const [reads, setReads] = useState(0)
-  useEffect(() => {
-    if (!rpc || !editable) return
-    let current = true
-    rpc.call('projects.config', { path: projectPath }).then(
-      (info) => { if (current) setSummary(info ? projectConfigSummary(info.config) : null) },
-      () => { if (current) setSummary(t('SettingsPage.invalidFormat')) }
-    )
-    return () => { current = false }
-  }, [rpc, editable, projectPath, reads])
-  return (
-    <li className="settings-project">
-      <span className="settings-project-name">{projectName(projectPath)}</span>
-      <span className="settings-project-path mono" title={projectPath}>
-        {projectPath}
-      </span>
-      {summary && <span className="settings-project-config muted">{summary}</span>}
-      {editable && <button type="button" className="button" onClick={() => setEditing(true)}>{t('ProjectConfigDialog.projectConfiguration')}</button>}
-      <button type="button" className="button" onClick={onForget}>{t('ChatQuoteCards.remove')}</button>
-      {editing && <ProjectConfigDialog projectPath={projectPath} onClose={() => setEditing(false)} onSaved={() => setReads((count) => count + 1)} />}
-    </li>
-  )
-}
-
 // Read when the section opens and after each change: the wire log grows while agents run.
 function DebugSettings() {
   const rpc = useCore((s) => s.rpc)
@@ -447,34 +401,7 @@ function DebugSettings() {
   )
 }
 
-const CONNECTION_TEXT = localized(() => ({ connected: t('SettingsPage.connected'), connecting: t('SettingsPage.connecting'), 'waiting-for-core': t('SettingsPage.waitingForCoreToStart') } as const))
-
-// Not an agent, but every task needs it for its worktree: what core found, and how to install it.
-function GitRow() {
-  const git = useCore((s) => s.environment?.checks.find((check) => check.tool === 'git'))
-  if (!git) return null
-  const missing = git.status === 'missing'
-  return (
-    <SettingsRow
-      label="Git"
-      description={missing ? t('SettingsPage.eachTaskRunsInItsOwnWorktreeWhich') : (git.path ?? undefined)}
-      control={() => (
-        <span className="git-status">
-          <span className="environment-pill" data-level={missing ? 'danger' : 'ok'}>{checkStatusText(git)}</span>
-          {missing && (
-            <span className="environment-fix">
-              <code>{GIT_INSTALL_HINT()}</code>
-              <CopyButton text={GIT_INSTALL_HINT()} label={t('InstalledAgentsSettings.copyCommand')} />
-            </span>
-          )}
-        </span>
-      )}
-    />
-  )
-}
-
 function AboutSettings() {
-  const connection = useCore((s) => s.connection)
   // What runs, not what the renderer was built from: a beta build sets its own version.
   const [version, setVersion] = useState(packageJson.version)
   useEffect(() => {
@@ -482,24 +409,15 @@ function AboutSettings() {
   }, [])
   return (
     <>
-      <SettingsRow label={t('SettingsPage.desktopVersion')} control={() => <span className="mono">{version}</span>} />
+      <SettingsRow label={t(window.conclave ? 'SettingsPage.desktopVersion' : 'SettingsPage.appVersion')} control={() => <span className="mono">{version}</span>} />
       <SettingsRow label={t('SettingsPage.protocolVersion')} control={() => <span className="mono">{PROTOCOL_VERSION}</span>} />
-      <SettingsRow
-        label="Conclave core"
-        control={() => (
-          <span className="connection" data-state={connection}>
-            <span className="connection-dot" aria-hidden="true" />
-            {CONNECTION_TEXT[connection]}
-          </span>
-        )}
-      />
-      <GitRow />
+      <AboutLinks />
     </>
   )
 }
 
 type Section = {
-  id: string
+  id: keyof typeof SECTION_CATEGORY
   group: string
   title: string
   description: string
@@ -512,8 +430,11 @@ type Section = {
 
 function ShortcutsSettings() {
   const shortcuts = [
-    ['ConversationDraft.newConversation', `${PRIMARY_KEY_LABEL}N`], ['Shell.command', `${PRIMARY_KEY_LABEL}K`],
-    ['LineShell.liveGrid', `${PRIMARY_KEY_LABEL}\\`], ['LineShell.switchTab', `${PRIMARY_KEY_LABEL}1–9`], ['LineShell.terminal', 'Ctrl+`'], ['LineShell.settings', `${PRIMARY_KEY_LABEL},`]
+    ['SettingsPage.newLineShortcut', `${PRIMARY_KEY_LABEL}N`], ['Shell.command', `${PRIMARY_KEY_LABEL}K`],
+    ['SettingsPage.quickOpenShortcut', `${PRIMARY_KEY_LABEL}P`], ['SettingsPage.liveGridShortcut', `${PRIMARY_KEY_LABEL}\\`],
+    ['SettingsPage.switchTabShortcut', `${PRIMARY_KEY_LABEL}1–9`], ['SettingsPage.sidebarShortcut', `${PRIMARY_KEY_LABEL}B`],
+    ['SettingsPage.filesShortcut', `${PRIMARY_KEY_LABEL}${PRIMARY_KEY_LABEL === '⌘' ? '⇧' : 'Shift+'}E`],
+    ['SettingsPage.terminalShortcut', 'Ctrl+`'], ['LineShell.settings', `${PRIMARY_KEY_LABEL},`], ['SettingsPage.closeSettingsShortcut', 'Esc']
   ] as const
   return <>{shortcuts.map(([label, key]) => <SettingsRow key={label} label={t(label)} control={() => <kbd>{key}</kbd>} />)}</>
 }
@@ -532,7 +453,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
   {
     id: 'shortcuts',
     group: t('SettingsPage.interface'),
-    title: t('LineShell.shortcuts'),
+    title: t('LineShell.shortcutKeys'),
     description: '',
     keywords: ['shortcut', 'keyboard', '快捷键'],
     Icon: BoltIcon,
@@ -568,29 +489,11 @@ const SECTIONS: readonly Section[] = localized(() => ([
     grouped: true
   },
   {
-    id: 'projects',
-    group: t('ChatMentionMenu.project'),
-    title: t('ChatMentionMenu.project'),
-    description: t('SettingsPage.recentProjectsFilesCopiedIntoNewWorktreesSetup'),
-    keywords: [t('ChatMentionMenu.project'), t('SettingsPage.repository'), t('ProjectPicker.recent'), t('SettingsPage.path'), t('SettingsPage.folder'), t('ProjectConfigDialog.projectConfiguration'), 'setup', 'check', 'worktree', t('CopyButton.copy'), '.env', t('SettingsPage.installDependencies'), t('SettingsPage.tests'), t('SettingsPage.review')],
-    Icon: FolderIcon,
-    Body: ProjectSettings
-  },
-  {
-    id: 'support',
-    group: t('ChatFontPicker.other'),
-    title: t('SupportSettings.title'),
-    description: t('SupportSettings.description'),
-    keywords: [t('SupportSettings.share'), t('SupportSettings.copyShare'), t('SettingsPage.projectWebsite'), t('SupportSettings.feedback'), 'GitHub', 'share', 'feedback', 'support', 'issues'],
-    Icon: ChatIcon,
-    Body: SupportSettings
-  },
-  {
     id: 'about',
     group: t('ChatFontPicker.other'),
     title: t('SettingsPage.about'),
-    description: t('SettingsPage.versionsConnectionAndGit'),
-    keywords: ['about', '关于', t('SettingsPage.version'), t('SettingsPage.protocol'), t('SettingsPage.connection'), 'core', 'git', t('SettingsPage.environment')],
+    description: t('SettingsPage.aboutDescription'),
+    keywords: ['about', '关于', t('SettingsPage.version'), t('SettingsPage.protocol'), t('SupportSettings.title'), t('SupportSettings.share'), 'GitHub', 'feedback', 'support', 'issues'],
     Icon: InfoIcon,
     Body: AboutSettings
   }
@@ -602,7 +505,7 @@ const RUN_SECTION: Section = localized(() => ({
   group: 'Agent',
   title: t('ChatCodeRun.run'),
   description: t('SettingsPage.runDescription'),
-  keywords: [t('SettingsPage.maximumConcurrentAgents'), t('SettingsPage.perAgentLimits'), t('SettingsPage.keepComputerAwake'), '并发', 'concurrency', 'awake', t('ChatPlan.execute'), t('GitInspector.task'), t('SettingsPage.planning'), ...AGENT_KINDS],
+  keywords: [t('SettingsPage.maximumConcurrentAgents'), t('SettingsPage.perAgentLimits'), t('SettingsPage.keepComputerAwake'), '并发', 'concurrency', 'awake', t('SettingsPage.sectionSchedules'), ...AGENT_KINDS],
   Icon: PulseIcon,
   Body: RunSettings
 }))
@@ -612,19 +515,18 @@ const PERMISSIONS_SECTION: Section = localized(() => ({
   group: 'Agent',
   title: t('SettingsPage.permissions'),
   description: t('SettingsPage.permissionsDescription'),
-  keywords: [t('SettingsPage.permissions'), 'permission', t('SettingsPage.permissionGlobalDefault'), t('SettingsPage.permissionPerAgent'), t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'), t('schedules.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourConclaveRecords'), t('SettingsPage.records'), t('SettingsPage.history')],
+  keywords: [t('SettingsPage.permissions'), 'permission', t('SettingsPage.permissionGlobalDefault'), t('SettingsPage.permissionPerAgent'), t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'), t('schedules.schedules'), t('SettingsPage.access'), t('SettingsPage.letAgentsReadYourConclaveRecords'), t('SettingsPage.records'), t('SettingsPage.history')],
   Icon: LockIcon,
   Body: PermissionSettings,
   grouped: true
 }))
 
-// How conversations behave: suggestions, to-dos, titles, archiving, the quick-task model.
 const CONVERSATION_SECTION: Section = localized(() => ({
   id: 'conversation',
-  group: t('sidebar.conversations'),
+  group: 'Agent',
   title: t('sidebar.conversations'),
   description: t('SettingsPage.conversationDescription'),
-  keywords: [t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.suggestNextStepsAfterEachTurn'), t('chatTools.toDos'), 'todo', t('ConversationList.title'), t('SettingsPage.naming'), t('ConversationActions.rename'), t('SettingsPage.firstTurn'), t('SettingsPage.everyTurn'), t('ConversationActions.archive'), t('SettingsPage.autoArchive'), t('SettingsPage.inactive'), t('SettingsPage.cleanup'), t('AgentModelPicker.model'), t('SettingsPage.quick'), t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), 'haiku'],
+  keywords: [t('SettingsPage.chat'), t('SettingsPage.suggestNextStepsAfterEachTurn'), t('SettingsPage.modelForQuickTasks_1609'), t('ConversationBranches.commitMessage'), 'haiku'],
   Icon: ChatIcon,
   Body: ConversationSettings
 }))
@@ -632,7 +534,7 @@ const CONVERSATION_SECTION: Section = localized(() => ({
 // On a core that keeps them: the user's own slash commands; it follows 会话.
 const CHAT_COMMANDS_SECTION: Section = localized(() => ({
   id: 'chat-commands',
-  group: t('sidebar.conversations'),
+  group: 'Agent',
   title: t('SettingsPage.chatCommands'),
   description: t('SettingsPage.savedPromptsAvailableWithInTheComposerEdit'),
   keywords: [t('chatTools.command'), t('SettingsPage.slash'), '/', t('ChatCommandSettings.prompt'), t('RoutinesSection.templates'), 'prompt', t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.shortcut')],
@@ -699,16 +601,6 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-const SESSION_IMPORT_SECTION: Section = localized(() => ({
-  id: 'session-import',
-  group: t('sidebar.conversations'),
-  title: t('Nodes.sessionCleanup'),
-  description: t('Nodes.sessionCleanupDescription'),
-  keywords: [t('SettingsPage.sessionImport'), t('SettingsPage.import'), t('BrowserPanel.conversation'), t('SettingsPage.terminal'), 'import', 'session', 'resume', 'terminal', 'cli', ...AGENT_KINDS],
-  Icon: DownloadIcon,
-  Body: SessionImportSettings
-}))
-
 // On a core that keeps them: third-party coding plans agents can run on; it follows 账号.
 const MODEL_PROVIDERS_SECTION: Section = localized(() => ({
   id: 'model-providers',
@@ -745,10 +637,6 @@ const PLUGINS_SECTION: Section = localized(() => ({
 
 const PRIMARY_SECTIONS = new Set(['agents', 'accounts', 'model-providers', 'mcp', 'skills', 'plugins', 'appearance', 'shortcuts', 'usage', 'debug'])
 
-function settingsCategory(id: string): string {
-  return PRIMARY_SECTIONS.has(id) ? id : id === 'history' ? 'usage' : 'shortcuts'
-}
-
 function matches(section: Section, needle: string): boolean {
   return [section.title, section.description, ...section.keywords].some((text) => messageSearchText(text).toLowerCase().includes(needle))
 }
@@ -759,40 +647,38 @@ export function SettingsPage() {
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const skills = useSkillsSupported()
   const mcp = useMcpServersSupported()
-  const sessionImport = useSessionImportSupported()
+  const schedules = useCore((s) => s.rpc?.features.includes('schedules') ?? false)
   const modelProviders = useModelProvidersSupported()
   const accounts = useAccountsSupported()
   const chatCommands = useChatCommandsSupported()
   const wireLog = useWireLogSupported()
   const run = useRunSettingsShown()
-  const sections = useMemo(() => {
-    const information = SECTIONS.filter((section) => section.id === 'support' || section.id === 'about')
-    const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (section.id !== 'notifications' || canNotify()))
-      .flatMap((section) => {
-        if (section.id === 'usage') return [section, HISTORY_SECTION]
-        if (section.id === 'agents') {
-          return [
-            section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(run ? [RUN_SECTION] : []), PERMISSIONS_SECTION,
-            CONVERSATION_SECTION, SCHEDULES_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : []),
-            ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : [])
-          ]
-        }
-        return [section]
-      })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...(wireLog ? [DEBUG_SECTION] : []), ...information]
-  }, [skills, mcp, sessionImport, accounts, modelProviders, chatCommands, wireLog, plugins, run, locale])
+  const sections = useMemo(() => SECTIONS.flatMap((section): Section[] => {
+    if (section.id === 'notifications' && !canNotify()) return []
+    if (section.id === 'usage') return [section, HISTORY_SECTION]
+    if (section.id === 'agents') return [
+      section, ...(run ? [RUN_SECTION] : []), PERMISSIONS_SECTION, CONVERSATION_SECTION,
+      ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(accounts ? [ACCOUNTS_SECTION] : []),
+      ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []),
+      ...(plugins ? [PLUGINS_SECTION] : [])
+    ]
+    return [section]
+  }).concat(schedules ? [SCHEDULES_SECTION] : [], wireLog ? [DEBUG_SECTION] : []), [skills, mcp, schedules, accounts, modelProviders, chatCommands, wireLog, plugins, run, locale])
   const requested = useCore(s => s.settingsSection)
-  const activeId = requested ?? 'appearance'
+  const activeId = requested === 'support' ? 'about' : requested ?? 'appearance'
+  useEffect(() => {
+    if (requested === 'session-import') setSettingsOpen(true, requested)
+  }, [requested])
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [activeId])
   const needle = query.trim().toLowerCase()
   const visible = needle ? sections.filter((section) => matches(section, needle)) : sections
   // While searching, stay on the chosen section if it still matches, else show the first match.
-  const active = visible.find((section) => section.id === activeId) ?? visible[0]
-  const category = active && settingsCategory(active.id)
+  const active = visible.find((section) => section.id === activeId) ?? (needle ? visible[0] : sections.find((section) => section.id === 'appearance'))
+  const category = active && SECTION_CATEGORY[active.id]
   const navigation = needle ? visible : sections.filter(section => PRIMARY_SECTIONS.has(section.id))
   const categories = [...new Set(navigation.map(section => section.group))]
-  const related = needle ? [] : sections.filter(section => settingsCategory(section.id) === category)
+  const related = needle ? [] : sections.filter(section => SECTION_CATEGORY[section.id] === category)
   const choose = (id: string) => { useCore.setState({ settingsSection: id }); setQuery('') }
   useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [active?.id])
 
@@ -830,7 +716,7 @@ export function SettingsPage() {
                     onClick={() => choose(section.id)}
                   >
                     <section.Icon />
-                    {section.title}
+                    {!needle && section.id === 'shortcuts' ? t('LineShell.shortcuts') : section.title}
                   </button>
                 ))}
             </div>
@@ -843,7 +729,7 @@ export function SettingsPage() {
           {related.length > 1 && <nav className="settings-related" aria-label={t('SettingsPage.settingsCategories')}>
             {related.map(section => <button key={section.id} type="button" className="button ghost"
               data-testid={`settings-option-${section.id}`} aria-current={section.id === active?.id ? 'page' : undefined}
-              onClick={() => choose(section.id)}>{section.id === 'shortcuts' ? t('LineShell.shortcutKeys') : section.title}</button>)}
+              onClick={() => choose(section.id)}>{section.title}</button>)}
           </nav>}
           {active ? (
             <section aria-labelledby={`settings-${active.id}`}>

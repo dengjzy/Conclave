@@ -13,6 +13,8 @@ import { ModelProviderSettings } from './ModelProviderSettings'
 import { NodeCardActions } from './NodeCard'
 import { ProjectSessions } from './ProjectSessions'
 import { NodeEditor } from './NodeEditor'
+import { checkStatusText, gitInstallHint } from '../environment-text'
+import { CopyButton } from './CopyButton'
 import { askConfirm } from '../confirm-dialog'
 import { AgentIcon, PlusIcon, TerminalIcon } from './icons'
 import './nodes-hub.css'
@@ -36,6 +38,8 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
   const routes = node.id === 'local' ? providers : runtime?.modelProviders
   const daemon = runtime?.rustDaemon ? 'Rust Daemon' : 'Daemon'
   const checks = environment?.checks.filter(check => check.status !== 'missing')
+  const missingGit = node.id === 'local' ? environment?.checks.find(check => check.tool === 'git' && check.status === 'missing') : undefined
+  const install = missingGit ? gitInstallHint() : null
   const transport = node.transport
   const connection = nodeConnectionInfo(node, inspection)
   return (
@@ -71,6 +75,13 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
           {checks?.map(check => [check.tool, check.version].filter(Boolean).join(' ')).join(' · ') ||
             t(environment ? 'Nodes.noTools' : 'Nodes.checkPending')}
         </small>
+        {missingGit && install && <>
+          <small>{`Git · ${checkStatusText(missingGit)} · ${t('Nodes.gitWorktreesRequirement')}`}</small>
+          <div className="environment-fix">
+            {install.command ? <code>{install.text}</code> : <small>{install.text}</small>}
+            <CopyButton text={install.text} label={t(install.command ? 'InstalledAgentsSettings.copyCommand' : 'CopyButton.copy')} />
+          </div>
+        </>}
       </div>
       <div className="node-check">
         <span>{t('Nodes.routeSummary')}</span>

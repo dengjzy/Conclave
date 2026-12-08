@@ -36,7 +36,7 @@ export function detectedPlatform(): string {
 
 export async function appVersion(): Promise<string | null> {
   const version = await window.conclave?.appVersion?.().catch(() => null)
-  return typeof version === 'string' && version ? version : '0.2.0'
+  return typeof version === 'string' && version ? version : null
 }
 
 export function hasNativeFolderPicker(): boolean {
@@ -126,6 +126,17 @@ export function canNotify(): boolean {
   return typeof Notification !== 'undefined' || window.conclave?.notify !== undefined
 }
 
+export function notificationPermission(): NotificationPermission | null {
+  return window.conclave?.notify || typeof Notification === 'undefined' ? null : Notification.permission
+}
+
+export async function requestNotificationPermission(): Promise<NotificationPermission | null> {
+  const permission = notificationPermission()
+  if (permission !== 'default') return permission
+  try { return await Notification.requestPermission() }
+  catch { return notificationPermission() }
+}
+
 const notificationListeners = new Set<(target: Notice['target']) => void>()
 
 export function notify(notice: Notice): void {
@@ -133,21 +144,16 @@ export function notify(notice: Notice): void {
     void window.conclave.notify(notice).catch(() => {})
     return
   }
-  if (typeof Notification !== 'undefined') {
-    if (Notification.permission === 'default') {
-      void Notification.requestPermission()
-    }
-    if (Notification.permission === 'granted') {
-      try {
-        const n = new Notification(notice.title, { body: notice.body })
-        n.onclick = () => {
-          window.focus()
-          if (notice.target) {
-            notificationListeners.forEach((l) => l(notice.target))
-          }
+  if (notificationPermission() === 'granted') {
+    try {
+      const n = new Notification(notice.title, { body: notice.body })
+      n.onclick = () => {
+        window.focus()
+        if (notice.target) {
+          notificationListeners.forEach((l) => l(notice.target))
         }
-      } catch {}
-    }
+      }
+    } catch {}
   }
 }
 

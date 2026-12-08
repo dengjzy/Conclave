@@ -6,8 +6,11 @@ export function toolLabel(tool: EnvironmentTool): string {
   return isAgentKind(tool) ? agentLabel(tool) : 'Git'
 }
 
-// The platform picks the package manager.
-export const GIT_INSTALL_HINT = () => window.conclave?.platform === 'darwin' ? 'xcode-select --install' : t('environmentText.installGitWithYourSystemPackageManager')
+export function gitInstallHint(): { text: string; command: boolean } {
+  return window.conclave?.platform === 'darwin'
+    ? { text: 'xcode-select --install', command: true }
+    : { text: t('environmentText.installGitWithYourSystemPackageManager'), command: false }
+}
 
 // Every agent Conclave runs, as a sentence names them: "A、B 或 C".
 export function agentNames(): string {

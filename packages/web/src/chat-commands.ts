@@ -2,6 +2,8 @@ import { t } from './i18n'
 import { CHAT_COMMAND_ARGUMENTS, type ChatCommand, type SavedChatCommand } from '@conclave/protocol'
 import { isInside } from './terminal-commands'
 
+export const SCHEDULE_COMMAND_NAME = 'schedule'
+
 // A command the composer offers: the user's own, which it expands into the input, or the agent's,
 // which goes to the agent as typed.
 export type CommandEntry =
@@ -10,6 +12,7 @@ export type CommandEntry =
 
 export function conclaveEntries(commands: readonly SavedChatCommand[], projectPaths: readonly string[]): CommandEntry[] {
   return commands
+    .filter((command) => command.name.toLowerCase() !== SCHEDULE_COMMAND_NAME)
     .filter((command) => command.projectPath === null || projectPaths.some((project) => isInside(project, command.projectPath ?? '')))
     .map((command) => ({
       source: 'conclave',

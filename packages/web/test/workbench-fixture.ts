@@ -19,7 +19,7 @@ vi.mock('zustand', async importOriginal => {
   const zustand = await importOriginal<typeof import('zustand')>()
   return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
     const store = zustand.create(initializer)
-    return Object.assign((select: (state: T) => unknown) => select(store.getState()), store)
+    return Object.assign((select: (state: T) => unknown = state => state) => select(store.getState()), store)
   } }
 })
 

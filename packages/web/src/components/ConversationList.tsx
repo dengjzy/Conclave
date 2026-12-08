@@ -1,7 +1,7 @@
 import { localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { spaceProjects, type Conversation } from '@conclave/protocol'
-import { markAllConversationsRead, openConnectNode, openConversationDraft, removeSpaceProject, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore } from '../core-store'
+import { markAllConversationsRead, openConnectNode, openConversationDraft, removeSpaceProject, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore, useProjectConfigEditSupported } from '../core-store'
 import { filterConversationsForSpace } from '../workbench-filter'
 import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineAwaitsInput, lineNodeLabel, shownHistoryRows, sortHistory, statusBucket, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
 import { conversationState, timeAgo } from '../conversation-state'
@@ -21,6 +21,7 @@ import { spaceNodes, useNodeLabel } from '../workspace-nodes'
 import './line-controls.css'
 import { ConversationCreateMenu } from './ConversationCreateMenu'
 import { CreateProjectDialog } from './CreateProjectDialog'
+import { ProjectConfigDialog } from './ProjectConfigDialog'
 import { LineStatusMark } from './LineStatusMark'
 
 type GroupBy = Preferences['conversationGroup']
@@ -252,6 +253,12 @@ export function ConversationList() {
   const archivedAll = sortHistory(nodeEntries.filter((entry) => entry.value.archivedAt != null), sortBy)
   const showArchived = usePreferences((p) => p.showArchivedConversations)
   const [archivedOpen, setArchivedOpen] = useState(true)
+  const projectConfigSupported = useProjectConfigEditSupported()
+  const [configProject, setConfigProject] = useState<string | null>(null)
+  const configButton = (path: string, className: string) => projectConfigSupported && (
+    <button type="button" className={`icon-button ${className}`} aria-label={t('ProjectConfigDialog.projectConfiguration')}
+      data-tooltip={t('ProjectConfigDialog.projectConfiguration')} onClick={() => setConfigProject(path)}><SlidersIcon /></button>
+  )
   const [projectsOpen, setProjectsOpen] = useState(true)
   // Null while the search box is closed. Groups left empty by a search drop out.
   const [query, setQuery] = useState<string | null>(null)
@@ -427,6 +434,7 @@ export function ConversationList() {
                 <button type="button" className="icon-button conversation-group-new sidebar-add" aria-label={newLabel} data-tooltip={newLabel}
                   onClick={() => openConversationDraft([project], null, group.nodeId)}><PlusIcon /></button>
               )}
+              {project && (group.nodeId ?? 'local') === 'local' && configButton(project, 'conversation-group-project-action')}
               {registeredProject && <button type="button" className="icon-button conversation-group-remove" aria-label={t('ConversationList.removeProject')}
                 onClick={() => void removeSpaceProject(space.id, registeredProject)}><CloseIcon /></button>}
             </h3>
@@ -483,6 +491,7 @@ export function ConversationList() {
                 {project.nodeId !== 'local' && <span className="node-badge line-project-node-badge">{lineNodeLabel(project.nodeId, nodes)}</span>}
               </button>
               <div className="sidebar-project-actions">
+                {project.nodeId === 'local' && configButton(project.path, 'sidebar-project-action')}
                 <button type="button" className="icon-button sidebar-project-action" aria-label={newLabel} onClick={openDraft}><PlusIcon /></button>
                 <button type="button" className="icon-button sidebar-project-action" aria-label={t('ConversationList.removeProject')}
                   onClick={() => void removeSpaceProject(space.id, project)}><CloseIcon /></button>
@@ -493,6 +502,7 @@ export function ConversationList() {
       )}
       </div>
       {peek && peeked && <ConversationPeek conversation={peeked} row={peek.row} />}
+      {configProject && <ProjectConfigDialog projectPath={configProject} onClose={() => setConfigProject(null)} />}
       {projectMenuAt && <ContextMenu at={projectMenuAt} align="end" trigger={projectButton.current} label={t('CreateProject.createNewProject')} onClose={closeProjectMenu}>
         <MenuItem icon={<FolderPlusIcon />} label={t('CreateProject.newProject')} onSelect={() => { closeProjectMenu(); setCreateProjectOpen(true) }} />
         <MenuItem icon={<TerminalIcon />} label={t('CreateProject.sshHost')} onSelect={() => { closeProjectMenu(); openConnectNode() }} />

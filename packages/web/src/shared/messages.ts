@@ -215,8 +215,6 @@ export const MESSAGES = {
   'CreateProject.noRemoteNodes': { zh: '当前工作台还没有已接入的远程节点。', en: 'No remote nodes connected to this workbench yet.' },
   'CreateProject.connectRemoteNode': { zh: '接入远程节点…', en: 'Connect Remote Node...' },
   "Nodes.handoffSource": {"zh": "原会话 · {node}", "en": "Continued from {node}"},
-  "Nodes.sessionCleanup": {"zh": "外部会话清理", "en": "External session cleanup"},
-  "Nodes.sessionCleanupDescription": {"zh": "清理保存在本机磁盘上的外部会话文件。", "en": "Clean up external session files saved on this machine."},
   "Nodes.connectionTimedOut": {"zh": "等待节点响应超时。", "en": "The node took too long to respond."},
   "Nodes.connectionFailed": {"zh": "节点未能完成请求。", "en": "The node could not complete the request."},
   "Nodes.connectionUnavailable": {"zh": "当前 Core 无法连接其他 Core 节点。", "en": "This Core cannot connect to other Core nodes."},
@@ -225,6 +223,30 @@ export const MESSAGES = {
   "Nodes.attachmentsUnavailable": {"zh": "远端会话暂不支持图片附件。", "en": "Remote conversations do not support image attachments yet."},
   "Nodes.helpersUnavailable": {"zh": "远端会话暂不支持助手会话。", "en": "Remote conversations do not support helpers yet."},
   "SettingsPage.globalPreferences": {"zh": "全局设置", "en": "Global preferences"},
+  "SettingsPage.newLineShortcut": {"zh": "新建工作线草稿", "en": "Start a new Line draft"},
+  "SettingsPage.quickOpenShortcut": {"zh": "快速打开文件", "en": "Quick open files"},
+  "SettingsPage.liveGridShortcut": {"zh": "并发总览（工作线页）", "en": "Live grid"},
+  "SettingsPage.switchTabShortcut": {"zh": "切换当前空间已打开的第 1–9 个标签", "en": "Switch open tab"},
+  "SettingsPage.sidebarShortcut": {"zh": "折叠侧栏（工作线页）", "en": "Toggle sidebar (Lines)"},
+  "SettingsPage.filesShortcut": {"zh": "切换文件面板", "en": "Toggle files panel"},
+  "SettingsPage.terminalShortcut": {"zh": "切换终端面板", "en": "Toggle terminal drawer"},
+  "SettingsPage.closeSettingsShortcut": {"zh": "关闭设置", "en": "Close Settings"},
+  "SettingsPage.appVersion": {"zh": "应用版本", "en": "App version"},
+  "SettingsPage.aboutDescription": {"zh": "版本、项目地址与反馈。", "en": "Versions, project links, and feedback."},
+  "SettingsPage.notificationsBlocked": {"zh": "浏览器已阻止通知，请在此站点的权限设置中允许通知。", "en": "Notifications are blocked. Allow notifications for this site in your browser settings."},
+  "SettingsPage.notificationsNeedPermission": {"zh": "浏览器尚未授权通知。请允许通知，或关闭后再开启此开关以重新请求。", "en": "Browser permission is still needed. Allow notifications or turn this switch off and back on to ask again."},
+  "SettingsPage.keepAwakeUnavailable": {"zh": "主机不支持保持唤醒。", "en": "Keep awake is unavailable on this host."},
+  "SchedulesPanel.loadFailed": {"zh": "无法加载定时发送与续跑记录。请刷新页面后重试。", "en": "Could not load scheduled sends or auto-resumes. Reload the page to try again."},
+  "SchedulesPanel.legacyRecord": {"zh": "旧版记录（不再执行）", "en": "Legacy record (no longer runs)"},
+  "SchedulesPanel.clearHistoryConfirm": {"zh": "清空此 Core 上所有已结束的定时发送与续跑记录？等待中的预约不会取消。", "en": "Clear all settled schedule history on this Core? Pending schedules will not be cancelled."},
+  "ChatCommandSettings.reservedSchedule": {"zh": "/schedule 是内置命令，请换一个名称。", "en": "/schedule is a built-in command. Choose a different name."},
+  "ProjectSessions.deleteSourceTitle": {"zh": "删除外部会话源文件", "en": "Delete external session files"},
+  "ProjectSessions.deleteVisible": {"zh": "删除当前显示的 {count} 条", "en": "Delete {count} shown"},
+  "ProjectSessions.deleteVisibleConfirm": {"zh": "从磁盘永久删除目录「{folder}」中当前筛选显示的 {count} 条外部会话源文件？此操作不可恢复。列表受筛选和扫描上限限制。", "en": "Permanently delete the {count} external session files shown for “{folder}”? This cannot be undone. The list is limited by filters and the scan limit."},
+  "ProjectSessions.deletedNotice": {"zh": "已删除 {count} 条外部会话源文件。", "en": "Deleted {count} external session file(s)."},
+  "ProjectSessions.deleteFailedNotice": {"zh": "{count} 条未删除：源文件不存在、不支持删除或操作失败。这些条目仍保留在所选项中。", "en": "{count} not deleted: the source could not be found, deletion is unsupported, or the request failed. These entries remain selected."},
+  "ProjectConfigDialog.saveFailed": {"zh": "无法保存项目配置：{error}", "en": "Could not save project configuration: {error}"},
+  "Nodes.gitWorktreesRequirement": {"zh": "使用 Git worktree 时需要 Git", "en": "Needed when using Git worktrees"},
   "SettingsPage.sectionSchedules": {"zh": "定时发送与续跑", "en": "Scheduled queue"},
   "SettingsPage.sectionSchedulesDesc": {"zh": "管理聊天输入框旁时钟预约的单会话发送，以及额度重置后自动续跑的排队记录", "en": "Manage scheduled composer sends and automatic quota-reset resume runs"},
   "SettingsPage.sectionHistory": {"zh": "用量历史", "en": "Usage history"},
@@ -447,11 +469,10 @@ export const MESSAGES = {
   "AgentProfiles.viewTimeline": {"zh": "时间线", "en": "Timeline"},
   "AgentProfiles.topologyRoot": {"zh": "主会话发起", "en": "Initiated by main conversation"},
   "SupportSettings.title": {"zh": "支持与反馈", "en": "Support & feedback"},
-  "SupportSettings.description": {"zh": "支持 Conclave、分享给朋友、查看项目地址与反馈问题。", "en": "Support Conclave, share it with friends, visit the project, and send feedback."},
   "SupportSettings.share": {"zh": "分享 Conclave", "en": "Share Conclave"},
   "SupportSettings.shareDescription": {"zh": "觉得好用？推荐给朋友，让更多人认识 Conclave。", "en": "Enjoying Conclave? Recommend it to friends and help more people discover it."},
   "SupportSettings.copyShare": {"zh": "复制分享文案", "en": "Copy share text"},
-  "SupportSettings.shareText": {"zh": "Conclave（枢密院）是一个开源的 AI 编程工作台，统一管理 Claude Code、Codex 等 Agent 的任务、会话与协作。\n\n如果你也同时用几个 AI 编程工具，推荐试试，让 Agent 协作起来，少切窗口、少搬上下文。\n\n项目地址：{url}", "en": "Conclave is an open-source AI coding workbench that brings tasks, conversations, and collaboration across Claude Code, Codex, and other agents into one place.\n\nIf you use several AI coding tools, try Conclave to let your agents work together with less window switching and context copying.\n\nProject: {url}"},
+  "SupportSettings.shareText": {"zh": "Conclave（枢密院）是一个开源的 AI 编程工作台，统一管理 Claude Code、Codex 等 Agent 的工作线、项目与节点。\n\n如果你也同时用几个 AI 编程工具，推荐试试，让 Agent 协作起来，少切窗口、少搬上下文。\n\n项目地址：{url}", "en": "Conclave is an open-source AI coding workbench that brings Lines, projects, and nodes for Claude Code, Codex, and other Agents into one place.\n\nIf you use several AI coding tools, try Conclave to let your agents work together with less window switching and context copying.\n\nProject: {url}"},
   "SupportSettings.shareThanks": {"zh": "文案已复制，感谢你愿意分享 Conclave，让更多人发现它！", "en": "Text copied. Thank you for sharing Conclave and helping more people discover it!"},
   "SupportSettings.shareFailed": {"zh": "复制失败，请重试。", "en": "Could not copy. Please try again."},
   "SupportSettings.feedback": {"zh": "问题反馈", "en": "Feedback"},
@@ -5416,14 +5437,6 @@ export const MESSAGES = {
     "zh": "· 如安装依赖",
     "en": "· For example, install dependencies"
   },
-  "ProjectConfigDialog.checkRunBeforeSubmittingATaskForReview": {
-    "zh": "check · 任务提交验收前运行 {value1}",
-    "en": "check · Run before submitting a task for review {value1}"
-  },
-  "ProjectConfigDialog.onFailureKeepRunningAndSendOutputTo": {
-    "zh": "· 不通过就留在执行中，输出交给 Agent 修",
-    "en": "· On failure, keep running and send output to Agent to fix"
-  },
   "ProjectConfigDialog.commandsRunInYourLoginShellAtThe": {
     "zh": "命令由你的登录 shell 在 worktree 根目录运行，可用 $CONCLAVE_ROOT_PATH（项目）和 $CONCLAVE_WORKTREE_PATH。文件保存在项目里，建议提交到 Git，同项目的人用 Conclave 也会生效；都清空则删除这个文件。",
     "en": "Commands run in your login shell at the worktree root. $CONCLAVE_ROOT_PATH (project) and $CONCLAVE_WORKTREE_PATH are available. Configuration is saved in the project; commit it to share with teammates using Conclave. Clearing all fields deletes this file."
@@ -5580,14 +5593,8 @@ export const MESSAGES = {
     "zh": "改时间",
     "en": "Change time"
   },
-  "SchedulesPanel.moveEarlier": {
-    "zh": "提前",
-    "en": "Move earlier"
-  },
-  "SchedulesPanel.moveLater": {
-    "zh": "推后",
-    "en": "Move later"
-  },
+  "SchedulesPanel.moveEarlier": {"zh": "提高排队优先级", "en": "Raise queue priority"},
+  "SchedulesPanel.moveLater": {"zh": "降低排队优先级", "en": "Lower queue priority"},
   "SchedulesPanel.startNow": {
     "zh": "现在开始",
     "en": "Start now"
@@ -5604,10 +5611,7 @@ export const MESSAGES = {
     "zh": "「保持电脑唤醒」已关闭，电脑睡着时预约不会运行。{value1}",
     "en": "“Keep computer awake” is off. Schedules will not run while it sleeps.{value1}"
   },
-  "SchedulesPanel.keepAwakeWhenSchedulesArePending": {
-    "zh": "改为有预约时保持唤醒",
-    "en": "Keep awake when schedules are pending"
-  },
+  "SchedulesPanel.keepAwakeWhenSchedulesArePending": {"zh": "工作或有预约时保持唤醒", "en": "Keep awake while working or schedules are pending"},
   "SchedulesPanel.waiting": {
     "zh": "等待中",
     "en": "Waiting"
@@ -5628,10 +5632,7 @@ export const MESSAGES = {
     "zh": "最近 · {value1}{value2}",
     "en": "Recent · {value1}{value2}"
   },
-  "SchedulesPanel.clearHistory": {
-    "zh": "清除记录",
-    "en": "Clear history"
-  },
+  "SchedulesPanel.clearHistory": {"zh": "清空历史", "en": "Clear history"},
   "SelectionComment.commentOnThisPassage": {
     "zh": "评论这段…",
     "en": "Comment on this passage…"
@@ -5824,10 +5825,7 @@ export const MESSAGES = {
     "zh": "系统通知",
     "en": "System notifications"
   },
-  "SettingsPage.whenTheWindowIsInTheBackgroundNotify": {
-    "zh": "窗口不在前台时，Agent 等你确认、做完一轮、异常退出或定时任务完成时通知你，点击回到对应会话。",
-    "en": "When the window is in the background, notify you when Agent needs approval, finishes a turn, exits unexpectedly, or a routine finishes. Click to open the conversation."
-  },
+  "SettingsPage.whenTheWindowIsInTheBackgroundNotify": {"zh": "窗口不在前台时，在等待你确认或回答、回合结束、异常退出、预约发送或自动续跑启动失败，以及额度提醒时通知你。关闭通知不影响角标。", "en": "Notify when the window is in the background: when approval or an answer is needed, a turn ends, an Agent exits unexpectedly, a scheduled send or auto-resume fails to start, or quota needs attention. Turning notifications off does not affect badges."},
   "SettingsPage.automatic": {
     "zh": "自动（{cheapestLabel}）",
     "en": "Automatic ({cheapestLabel})"
@@ -5840,10 +5838,7 @@ export const MESSAGES = {
     "zh": "{picked}（已下线，改用自动：{cheapestLabel}）",
     "en": "{picked} (unavailable; using automatic: {cheapestLabel})"
   },
-  "SettingsPage.modelForQuickTasks": {
-    "zh": "{value1} 做轻量任务用的模型",
-    "en": "Model for {value1} quick tasks"
-  },
+  "SettingsPage.modelForQuickTasks": {"zh": "{value1} 的标题与提交说明模型", "en": "Model for titles and commit messages with {value1}"},
   "SettingsPage.automatic_1569": {
     "zh": "自动",
     "en": "Automatic"
@@ -5892,10 +5887,7 @@ export const MESSAGES = {
     "zh": "同时运行的 Agent 总数",
     "en": "Maximum concurrent Agents"
   },
-  "SettingsPage.atTheLimitNewConversationsMustWaitAnd": {
-    "zh": "到上限后新会话需稍后再试，预约任务排队。等你确认的也占名额；调低不会停掉运行中的会话。下面各 Agent 的上限同样受此约束。",
-    "en": "At the limit, new conversations must wait and schedules queue. Agents awaiting approval count too. Lowering the limit does not stop running conversations. Per-Agent limits below also follow this total limit."
-  },
+  "SettingsPage.atTheLimitNewConversationsMustWaitAnd": {"zh": "上限只适用于本机节点。达到上限后，新会话需稍后再试，预约发送与续跑会排队。等待确认的 Agent 也占名额；调低不会停止运行中的会话。", "en": "This limit applies only to the local node. At the limit, new conversations must wait and scheduled sends and resumes queue. Agents awaiting approval count too. Lowering the limit does not stop running conversations."},
   "SettingsPage.items": {
     "zh": "个",
     "en": "items"
@@ -5920,54 +5912,24 @@ export const MESSAGES = {
     "zh": "Agent 工作或有预约时",
     "en": "While Agents work or schedules are pending"
   },
-  "SettingsPage.scheduledRunPermissions": {
-    "zh": "预约运行的权限",
-    "en": "Scheduled run permissions"
-  },
-  "SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis": {
-    "zh": "预约的任务和会话到点后以此模式无人值守地开始。「自动接受编辑」遇到其他确认会停下；「全部放行」什么都不问、不受沙箱限制，只用于信任的任务。",
-    "en": "Scheduled tasks and conversations start unattended in this mode. “Accept edits automatically” pauses for other approvals. “Allow everything” asks nothing and bypasses the sandbox; use for trusted tasks only."
-  },
+  "SettingsPage.scheduledRunPermissions": {"zh": "预约发送的权限", "en": "Scheduled send permissions"},
+  "SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis": {"zh": "预约发送（含额度恢复后发送）以此模式无人值守地启动；仅在额度恢复后自动续跑的会话不受此设置影响。「自动接受编辑」遇到其他确认会停下；「全部放行」不会询问，也不受沙箱限制，只用于你信任的操作。", "en": "Scheduled sends, including sends triggered by quota reset, start unattended in this mode. Automatic quota resumes without a scheduled send are not affected. “Accept edits automatically” pauses for other approvals. “Allow everything” asks nothing and bypasses the sandbox; use it only for operations you trust."},
   "SettingsPage.suggestNextStepsAfterEachTurn": {
     "zh": "回合结束后建议下一步",
     "en": "Suggest next steps after each turn"
   },
-  "SettingsPage.predictYourNextMessageInGrayAfterEach": {
-    "zh": "每轮回复后用灰字预测你的下一句，按 Tab 或 → 填入。每轮多一次简短请求。仅 Claude Code 支持，下次启动起生效。",
-    "en": "Predict your next message in gray after each reply. Press Tab or → to insert it. Adds a short request per turn. Claude Code only; applies at next start."
-  },
-  "SettingsPage.modelForQuickTasks_1609": {
-    "zh": "轻量任务用的模型",
-    "en": "Model for quick tasks"
-  },
-  "SettingsPage.useThisAgentSModelForTranslationCommit": {
-    "zh": "提交信息、会话标题等小活用同一 Agent 的这个模型；默认用它最便宜的模型。",
-    "en": "Use this Agent's model for commit messages, conversation titles, and other small jobs. Defaults to its cheapest model."
-  },
+  "SettingsPage.predictYourNextMessageInGrayAfterEach": {"zh": "Claude Code 支持在回合结束后用灰字建议下一句（按 Tab 或 → 填入）。关闭后立即隐藏并暂停建议；重新开启时，启动时已启用的会话会恢复，其他会话在下次启动后生效。", "en": "Claude Code can suggest your next message in gray after a turn (press Tab or → to insert it). Turning this off hides and pauses suggestions immediately. Turning it back on resumes them for sessions started with suggestions enabled; others pick it up at next start."},
+  "SettingsPage.modelForQuickTasks_1609": {"zh": "标题与提交说明模型", "en": "Model for titles and commit messages"},
+  "SettingsPage.useThisAgentSModelForTranslationCommit": {"zh": "默认用该 Agent 最便宜的小模型生成会话标题与提交说明。使用模型服务商线路的会话改用该线路的小模型。", "en": "By default, the Agent’s cheapest small model generates conversation titles and commit messages. Conversations using a model provider route use that route’s small model instead."},
   "SettingsPage.access": {
     "zh": "访问",
     "en": "Access"
-  },
-  "SettingsPage.letClaudeCodeUseYourChrome": {
-    "zh": "让 Claude Code 操作你的 Chrome",
-    "en": "Let Claude Code use your Chrome"
   },
   "SettingsPage.letAgentsReadYourConclaveRecords": {
     "zh": "让 Agent 读你在 Conclave 里的记录",
     "en": "Let Agents read your Conclave records"
   },
-  "SettingsPage.agentsCanListAndReadYourConversationsTasks": {
-    "zh": "Agent 可只读地列出和读取你的会话、任务和群聊（含其他 Agent 的），比如让定时任务总结本周工作。关闭后立即生效，正在运行的 Agent 也读不到。",
-    "en": "Agents can list and read your conversations, tasks, and group chats, including those of other Agents. For example, a routine can summarize your week. Disabling immediately blocks access, including for running Agents."
-  },
-  "SettingsPage.noRecentProjectsProjectsAddedToTasksOr": {
-    "zh": "还没有用过的项目。给任务或会话添加项目后，会出现在这里。",
-    "en": "No recent projects. Projects added to tasks or conversations appear here."
-  },
-  "SettingsPage.projectConfigurationIsStoredInConclaveProjectJson": {
-    "zh": "「项目配置」写在项目里的 .conclave/project.json：新建 worktree 时复制哪些文件、运行什么准备命令，任务提交验收前跑什么检查。移除只是不在最近列表里显示，不影响已有任务和会话。",
-    "en": "“Project configuration” is stored in .conclave/project.json: files to copy and setup commands for new worktrees, plus checks before task review. Removing a recent entry does not affect existing tasks or conversations."
-  },
+  "SettingsPage.agentsCanListAndReadYourConversationsTasks": {"zh": "Agent 可以只读地列出和读取你在 Conclave 中的会话，包括其他 Agent 的会话。关闭立即生效，正在运行的 Agent 也不能读取。", "en": "Agents can list and read conversations in Conclave, including those with other Agents. Turning this off blocks access immediately, including for running Agents."},
   "SettingsPage.invalidFormat": {
     "zh": "格式有误",
     "en": "Invalid format"
@@ -6008,10 +5970,6 @@ export const MESSAGES = {
     "zh": "等待 core 启动",
     "en": "Waiting for core to start"
   },
-  "SettingsPage.eachTaskRunsInItsOwnWorktreeWhich": {
-    "zh": "每个任务在自己的 worktree 里执行，没有 Git 就建不了。",
-    "en": "Each task runs in its own worktree, which requires Git."
-  },
   "SettingsPage.projectWebsite": {
     "zh": "项目地址",
     "en": "Project website"
@@ -6021,10 +5979,7 @@ export const MESSAGES = {
     "zh": "Web端版本",
     "en": "Web version"
   },
-  "SettingsPage.protocolVersion": {
-    "zh": "协议版本",
-    "en": "Protocol version"
-  },
+  "SettingsPage.protocolVersion": {"zh": "客户端协议版本", "en": "Client protocol version"},
   "SettingsPage.interface": {
     "zh": "界面",
     "en": "Interface"
@@ -6101,10 +6056,7 @@ export const MESSAGES = {
     "zh": "通知",
     "en": "Notifications"
   },
-  "SettingsPage.howToNotifyYouWhenAgentsNeedYou": {
-    "zh": "Agent 需要你时如何提醒。",
-    "en": "How to notify you when Agents need you."
-  },
+  "SettingsPage.howToNotifyYouWhenAgentsNeedYou": {"zh": "管理系统通知。", "en": "Manage system notifications."},
   "SettingsPage.alert": {
     "zh": "提醒",
     "en": "Alert"
@@ -6133,14 +6085,14 @@ export const MESSAGES = {
     "zh": "审批",
     "en": "Approval"
   },
-  "SettingsPage.runDescription": {"zh": "同时运行的 Agent 数量，以及 Agent 工作时是否保持电脑唤醒。", "en": "How many agents run at once, and whether the computer stays awake while they work."},
+  "SettingsPage.runDescription": {"zh": "本机节点的并发上限，以及工作或有预约时是否保持唤醒。", "en": "Concurrency limits on the local node and whether it stays awake while Agents work or schedules are pending."},
   "SettingsPage.perAgentLimits": {"zh": "各 Agent 的上限", "en": "Per-agent limits"},
   "SettingsPage.adjust": {"zh": "调整", "en": "Adjust"},
   "SettingsPage.permissions": {"zh": "权限", "en": "Permissions"},
-  "SettingsPage.permissionsDescription": {"zh": "无人值守时 Agent 能做什么，以及能用你的哪些东西。", "en": "What agents may do unattended, and what of yours they can use."},
+  "SettingsPage.permissionsDescription": {"zh": "新建会话的默认权限、预约发送的无人值守权限，以及 Agent 可读取的记录。", "en": "Default permissions for new conversations, unattended permissions for scheduled sends, and access to Conclave records."},
   "SettingsPage.defaultPermissionMode": {"zh": "各个 Agent 默认权限", "en": "Agent default permissions"},
   "SettingsPage.defaultPermission": {"zh": "默认权限", "en": "Default permission"},
-  "SettingsPage.defaultPermissionModeDescription": {"zh": "新建会话和任务时的初始权限模式。默认优先以自动模式运行（若 Agent 无独立 auto 则使用允许编辑），支持随时调整。", "en": "Initial permission mode for new chats and tasks. Defaults to automatic execution, adjustable at any time."},
+  "SettingsPage.defaultPermissionModeDescription": {"zh": "新建会话时的初始权限。若所选 Agent 或模型不支持，会使用该 Agent 的可用默认模式。", "en": "Initial permissions for new conversations. If the selected Agent or model does not support the mode, the Agent’s available default is used."},
   "SettingsPage.permissionAuto": {"zh": "自动", "en": "Auto"},
   "SettingsPage.permissionAcceptEdits": {"zh": "允许编辑", "en": "Accept edits"},
   "SettingsPage.permissionAsk": {"zh": "每次询问", "en": "Ask"},
@@ -6153,12 +6105,9 @@ export const MESSAGES = {
   "SettingsPage.permissionFollowGlobal": {"zh": "跟随全局（{mode}）", "en": "Default ({mode})"},
   "SettingsPage.permissionFollowGlobalHint": {"zh": "跟随上方全局默认权限自动切换", "en": "Follows the global default above"},
   "SettingsPage.permissionUnattendedGroup": {"zh": "无人值守与上下文", "en": "Unattended runs & context"},
-  "SettingsPage.conversationDescription": {"zh": "下一步建议、待办、标题、自动归档和轻量任务用的模型。", "en": "Next-step suggestions, to-dos, titles, auto-archive, and the model for quick tasks."},
+  "SettingsPage.conversationDescription": {"zh": "下一步建议，以及生成会话标题和提交说明用的轻量模型。", "en": "Next-step suggestions and the small model for conversation titles and commit messages."},
   "SettingsPage.extensions": {"zh": "扩展", "en": "Extensions"},
-  "SettingsPage.localAgents": {
-    "zh": "外部智能体",
-    "en": "External agents"
-  },
+  "SettingsPage.localAgents": {"zh": "本机 Agent", "en": "Local Agents"},
   "SettingsPage.installationSignInAndDefaultsForAgentExecution": {
     "zh": "管理 Claude Code、Codex、Cursor 等外部智能体的安装、登录和可用状态。",
     "en": "Manage installation, sign-in and availability for external agents such as Claude Code, Codex and Cursor."
@@ -6243,10 +6192,6 @@ export const MESSAGES = {
     "zh": "清理",
     "en": "Cleanup"
   },
-  "SettingsPage.recentProjectsFilesCopiedIntoNewWorktreesSetup": {
-    "zh": "最近使用的项目，以及每个项目新建 worktree 时复制的文件、准备和验收命令。",
-    "en": "Recent projects, files copied into new worktrees, setup commands, and review checks."
-  },
   "SettingsPage.repository": {
     "zh": "仓库",
     "en": "Repository"
@@ -6270,10 +6215,6 @@ export const MESSAGES = {
   "SettingsPage.review": {
     "zh": "验收",
     "en": "Review"
-  },
-  "SettingsPage.versionsConnectionAndGit": {
-    "zh": "版本、连接状态与 Git。",
-    "en": "Versions, connection status and Git."
   },
   "SettingsPage.protocol": {
     "zh": "协议",
@@ -6611,10 +6552,7 @@ export const MESSAGES = {
     "zh": "· {cleanable} 个可清理",
     "en": "· {cleanable} cleanable"
   },
-  "StatusBar.manageScheduledTasksAndConversations": {
-    "zh": "管理预约的任务和会话",
-    "en": "Manage scheduled tasks and conversations"
-  },
+  "StatusBar.manageScheduledTasksAndConversations": {"zh": "管理预约发送与自动续跑", "en": "Manage scheduled sends and auto-resumes"},
   "StatusBar.schedules": {
     "zh": "{waiting} 个预约",
     "en": "{waiting} {waiting, plural, one {schedule} other {schedules}}"
@@ -8823,77 +8761,17 @@ export const MESSAGES = {
     "zh": "统一管理在终端或其它工具中运行过的外部 Agent 会话，支持导入至 Conclave 协同或从磁盘彻底清理删除。",
     "en": "Manage external Agent sessions run in terminals or tools. Import into Conclave or permanently delete from disk."
   },
-  "SessionImportSettings.tabImport": {
-    "zh": "导入会话",
-    "en": "Import"
-  },
-  "SessionImportSettings.tabCleanup": {
-    "zh": "清理会话",
-    "en": "Clean up"
-  },
-  "SessionImportSettings.cleanupNote": {
-    "zh": "从磁盘中物理清理各 Agent 的外部历史会话文件。删除后原终端或工具中将不再保留对应记录，请谨慎操作。",
-    "en": "Permanently delete external session files from disk. Records will no longer appear in native agent CLIs."
-  },
-  "SessionImportSettings.delete": {
-    "zh": "删除",
-    "en": "Delete"
-  },
-  "SessionImportSettings.deleteFolder": {
-    "zh": "清空目录会话",
-    "en": "Delete folder sessions"
-  },
-  "SessionImportSettings.deleteConfirm": {
-    "zh": "确定从磁盘彻底删除会话「{title}」吗？操作不可恢复。",
-    "en": "Are you sure you want to permanently delete \"{title}\" from disk?"
-  },
-  "SessionImportSettings.deleteFolderConfirm": {
-    "zh": "确定彻底删除目录「{folder}」下的全部 {count} 个外部会话吗？将从磁盘物理删除，不可恢复。",
-    "en": "Are you sure you want to permanently delete all {count} sessions in folder \"{folder}\" from disk?"
-  },
-  "SessionImportSettings.deleteBatchConfirm": {
-    "zh": "确定彻底删除所选的 {count} 个外部会话吗？将从磁盘物理删除，不可恢复。",
-    "en": "Are you sure you want to permanently delete the {count} selected sessions from disk?"
-  },
-  "SessionImportSettings.deleteSelected": {
-    "zh": "彻底清理所选 ({count})",
-    "en": "Delete selected ({count})"
-  },
-  "SessionImportSettings.deleting": {
-    "zh": "正在清理…",
-    "en": "Deleting…"
-  },
-  "SessionImportSettings.note": {
-    "zh": "导入后保留之前的对话；之后发消息时，Agent 在原目录里恢复同一个会话接着聊。在终端里又聊过的会话会标为「有更新」，再导入一次只补上新的部分。",
-    "en": "Imported sessions keep their history. Your next message resumes the same session in its original folder. Sessions you continued in a terminal show as Updated; importing again adds only what is new."
-  },
-  "SessionImportSettings.agentFilter": {
-    "zh": "Agent",
-    "en": "Agent"
-  },
-  "SessionImportSettings.allAgents": {
-    "zh": "全部",
-    "en": "All"
-  },
+  "SessionImportSettings.delete": {"zh": "删除源文件", "en": "Delete source"},
+  "SessionImportSettings.deleteConfirm": {"zh": "从磁盘永久删除「{title}」的外部会话源文件？此操作不可恢复。", "en": "Permanently delete the external session file for “{title}” from disk? This cannot be undone."},
+  "SessionImportSettings.deleteBatchConfirm": {"zh": "从磁盘永久删除所选的 {count} 条外部会话源文件？此操作不可恢复。", "en": "Permanently delete the {count} selected external session files from disk? This cannot be undone."},
+  "SessionImportSettings.deleteSelected": {"zh": "删除所选源文件（{count}）", "en": "Delete selected sources ({count})"},
   "SessionImportSettings.search": {
     "zh": "搜索标题、内容或目录",
     "en": "Search titles, prompts or folders"
   },
-  "SessionImportSettings.hideImported": {
-    "zh": "隐藏已导入",
-    "en": "Hide imported"
-  },
   "SessionImportSettings.rescan": {
     "zh": "重新扫描",
     "en": "Scan again"
-  },
-  "SessionImportSettings.expandAll": {
-    "zh": "全部展开",
-    "en": "Expand all"
-  },
-  "SessionImportSettings.collapseAll": {
-    "zh": "全部折叠",
-    "en": "Collapse all"
   },
   "SessionImportSettings.summary": {
     "zh": "{folders} 个目录 · {count} 个会话",
@@ -8903,17 +8781,9 @@ export const MESSAGES = {
     "zh": "{count} 个会话",
     "en": "{count} {count, plural, one {session} other {sessions}}"
   },
-  "SessionImportSettings.selectedCount": {
-    "zh": "已选 {count}",
-    "en": "{count} selected"
-  },
   "SessionImportSettings.hiddenSelected": {
     "zh": "其中 {count} 个不在当前筛选中",
     "en": "{count} outside current filters"
-  },
-  "SessionImportSettings.clearSelection": {
-    "zh": "清空选择",
-    "en": "Clear selection"
   },
   "SessionImportSettings.scanning": {
     "zh": "正在读取会话…",
@@ -8926,10 +8796,6 @@ export const MESSAGES = {
   "SessionImportSettings.noneMatch": {
     "zh": "没有符合条件的会话",
     "en": "No sessions match"
-  },
-  "SessionImportSettings.selectFolder": {
-    "zh": "选择 {value1} 里的全部会话",
-    "en": "Select every session in {value1}"
   },
   "SessionImportSettings.select": {
     "zh": "选择 {value1}",
@@ -8950,18 +8816,6 @@ export const MESSAGES = {
   "SessionImportSettings.open": {
     "zh": "打开",
     "en": "Open"
-  },
-  "SessionImportSettings.importing": {
-    "zh": "正在导入…",
-    "en": "Importing…"
-  },
-  "SessionImportSettings.importSelected": {
-    "zh": "导入所选（{count}）",
-    "en": "Import selected ({count})"
-  },
-  "SessionImportSettings.imported": {
-    "zh": "已导入 {count} 个会话",
-    "en": "Imported {count} {count, plural, one {session} other {sessions}}"
   },
   "labels.notPushed": {
     "zh": "没有推送",

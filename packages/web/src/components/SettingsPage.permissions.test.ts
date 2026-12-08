@@ -5,6 +5,7 @@ import { render } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { setLocale, t } from '../i18n'
 import { agentLabel } from '../labels'
+import { defaultStartMode, startModes } from '../start-permissions'
 import { usePreferences } from '../preferences'
 import { ChatPicker } from './ChatPicker'
 import { AgentIcon } from './icons'
@@ -103,9 +104,9 @@ it('resolves inherited modes against agent capabilities and marks bypass', () =>
   }
 
   permissionsPage()
-  expectInherited('claude', 'auto')
+  for (const agent of agents) expectInherited(agent, defaultStartMode(agent, startModes(agent, undefined)))
+  expectInherited('claude', 'ask')
   expectInherited('codex', 'acceptEdits')
-  expectInherited('cursor', agentDescriptor('cursor').defaultStartMode)
   expect(picker('cursor').options.map(({ value }) => value)).not.toContain('bypass')
 
   usePreferences.setState({ globalDefaultPermission: 'bypass' })

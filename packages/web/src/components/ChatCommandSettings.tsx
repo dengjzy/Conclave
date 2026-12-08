@@ -1,8 +1,9 @@
 import { t, tr } from '../i18n'
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { CHAT_COMMAND_ARGUMENTS, ChatCommandFields, type SavedChatCommand } from '@conclave/protocol'
-import { deleteChatCommand, perform, saveChatCommand, useCore } from '../core-store'
+import { CHAT_COMMAND_ARGUMENTS, ChatCommandFields, spaceProjects, type SavedChatCommand } from '@conclave/protocol'
+import { deleteChatCommand, perform, saveChatCommand, useActiveSpace, useCore } from '../core-store'
 import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
+import { SCHEDULE_COMMAND_NAME } from '../chat-commands'
 import { projectName } from './ProjectPicker'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { SettingsGroup } from './SettingsControls'
@@ -24,7 +25,8 @@ function CommandForm({ draft, projects, onDone }: { draft: Draft; projects: read
   const [saving, setSaving] = useState(false)
   const promptHintId = useId()
   const fields = { name: name.trim().replace(/^\//, ''), description: description.trim(), prompt: prompt.trim(), projectPath }
-  const valid = ChatCommandFields.safeParse(fields).success
+  const reserved = fields.name.toLowerCase() === SCHEDULE_COMMAND_NAME
+  const valid = !reserved && ChatCommandFields.safeParse(fields).success
   const badName = fields.name.length > 0 && !ChatCommandFields.shape.name.safeParse(fields.name).success
   // The folder being edited stays a choice even when it has dropped out of the recent list.
   const choices = projectPath && !projects.includes(projectPath) ? [projectPath, ...projects] : projects
@@ -52,10 +54,10 @@ function CommandForm({ draft, projects, onDone }: { draft: Draft; projects: read
             maxLength={41}
             spellCheck={false}
             autoFocus
-            aria-invalid={badName}
+            aria-invalid={badName || reserved}
           />
         </span>
-        {badName && <span className="chat-command-hint">{t('ChatCommandSettings.useLettersNumbersStartingWithALetterOr')}</span>}
+        {(reserved || badName) && <span className="chat-command-hint">{t(reserved ? 'ChatCommandSettings.reservedSchedule' : 'ChatCommandSettings.useLettersNumbersStartingWithALetterOr')}</span>}
       </label>
       <label className="chat-command-field">
         <span>{t('ChatCommandSettings.description')}</span>
@@ -127,12 +129,14 @@ export function ChatCommandSettings() {
   const connected = useCore((s) => s.connection === 'connected')
   const commands = useCore((s) => s.chatCommands)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [projects, setProjects] = useState<string[]>([])
+  const { space } = useActiveSpace()
+  const [recent, setRecent] = useState<string[]>([])
+  const projects = [...new Set([...spaceProjects(space).filter((project) => project.nodeId === 'local').map((project) => project.path), ...recent])]
   const [query, setQuery] = useState('')
   const visible = commands.filter((command) => [command.name, command.description, command.prompt, command.projectPath].some((value) => value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
 
   useEffect(() => {
-    if (connected) void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setProjects(recent ?? []))
+    if (connected) void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setRecent(recent ?? []))
   }, [connected])
 
   if (!connected) return <p className="settings-empty">{t('ChatCommandSettings.connectToConclaveCoreToView')}</p>

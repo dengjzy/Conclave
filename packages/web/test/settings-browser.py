@@ -1,0 +1,183 @@
+"""Verify Settings entry points and local project actions against a sandbox Core."""
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import uuid
+
+from playwright.sync_api import expect, sync_playwright
+
+SANDBOX = Path(__file__).resolve().parents[3] / ".agents/skills/verify-conclave/scripts/sandbox.mjs"
+
+
+def sandbox(*args):
+    return subprocess.check_output(["node", str(SANDBOX), *map(str, args)], text=True)
+
+
+def rpc(page, info, method, params=None):
+    return page.evaluate("""([url, method, params]) => new Promise((resolve, reject) => {
+      const socket = new WebSocket(url)
+      socket.onerror = () => reject(new Error(`${method} failed to connect`))
+      socket.onopen = () => socket.send(JSON.stringify({jsonrpc: '2.0', id: 1, method, params}))
+      socket.onmessage = ({data}) => {
+        const {id, error, result} = JSON.parse(data)
+        if (id !== 1) return
+        socket.close()
+        if (error) reject(new Error(`${method}: ${error.message}`))
+        else resolve(result)
+      }
+    })""", [info["wsUrl"], method, params or {}])
+
+
+def seed_sources(info, repo):
+    folder = Path(info["home"], "profile/.pi/agent/sessions/settings-test")
+    folder.mkdir(parents=True)
+    now = datetime.now(timezone.utc).isoformat()
+    files = {}
+    for name in ["Delete fixture", "Keep fixture"]:
+        source = folder / f"{uuid.uuid4()}.jsonl"
+        source.write_text("".join(json.dumps(line) + "\n" for line in [
+            {"type": "session", "version": 3, "id": source.stem, "cwd": str(repo), "timestamp": now},
+            {"type": "message", "id": "user", "timestamp": now,
+             "message": {"role": "user", "content": [{"type": "text", "text": name}]}},
+            {"type": "message", "id": "assistant", "timestamp": now,
+             "message": {"role": "assistant", "content": [{"type": "text", "text": "Sandbox reply"}]}}
+        ]))
+        files[name] = source
+    return files
+
+
+def drive(page, info, out, repo):
+    sources = seed_sources(info, repo)
+    config = Path(repo, ".conclave/project.json")
+    original = json.loads(config.read_text())
+    original["check"] = "pnpm test"
+    config.write_text(json.dumps(original))
+    page.goto(info["url"] + "#settings/support")
+    settings = page.get_by_test_id("global-settings")
+    expect(settings.get_by_role("heading", name="About")).to_be_visible()
+    assert page.url.endswith("#settings/about")
+    expect(settings.get_by_text("App version", exact=True)).to_be_visible()
+    expect(settings.get_by_text("Client protocol version", exact=True)).to_be_visible()
+    expect(settings.locator("a[href$='/issues/new']")).to_be_visible()
+    expect(settings.locator("[data-testid^=settings-option-]")).to_have_text(["Shortcuts", "Notifications", "About"])
+    page.screenshot(path=out / "general-about.png")
+    settings.get_by_test_id("settings-agents").click()
+    expect(settings.locator("[data-testid^=settings-option-]")).to_have_text(["Local Agents", "Run", "Permissions", "Conversations", "Chat commands"])
+    search = settings.get_by_role("searchbox")
+    search.fill("scheduled queue")
+    settings.get_by_test_id("settings-schedules").click()
+    expect(settings.locator("[data-section=schedules]")).to_be_visible()
+    expect(settings.get_by_test_id("settings-schedules")).to_have_count(0)
+    page.reload()
+    expect(settings.locator("[data-section=schedules]")).to_be_visible()
+    page.screenshot(path=out / "schedule-search.png")
+    page.keyboard.press("Escape")
+    expect(settings).to_have_count(0)
+
+    page.goto(info["url"] + "#settings/session-import")
+    project_sessions = page.get_by_test_id("project-sessions")
+    expect(project_sessions).to_be_visible()
+    expect(settings).to_have_count(0)
+    expect(project_sessions.get_by_text("Delete fixture", exact=True)).to_be_visible()
+    project_sessions.get_by_test_id("project-folder-pin").click()
+    expect(project_sessions.get_by_test_id("project-folder-pin")).to_have_attribute("aria-pressed", "true")
+    project_sessions.get_by_role("searchbox").fill("Delete fixture")
+    delete = project_sessions.get_by_test_id("project-folder-delete-visible")
+    expect(delete).to_have_text("Delete 1 shown")
+    delete.click()
+    dialog = page.get_by_role("dialog", name="Delete external session files")
+    expect(dialog).to_contain_text("limited by filters and the scan limit")
+    page.screenshot(path=out / "delete-visible-confirm.png")
+    dialog.get_by_role("button", name="Cancel").click()
+    assert sources["Delete fixture"].exists()
+    delete.click()
+    dialog.get_by_role("button", name="Delete", exact=True).click()
+    expect(project_sessions.get_by_role("status")).to_contain_text("Deleted 1 external session file")
+    assert not sources["Delete fixture"].exists() and sources["Keep fixture"].exists()
+    expect(project_sessions.get_by_text("Delete fixture", exact=True)).to_have_count(0)
+
+    page.get_by_role("navigation", name="Workbench navigation").get_by_role("button", name="Lines", exact=True).click()
+    row = page.get_by_test_id("sidebar-projects").locator(".sidebar-project-row").filter(has_text=repo.name)
+    row.hover()
+    row.get_by_role("button", name="Project configuration").click()
+    editor = page.get_by_role("dialog", name="Project configuration")
+    expect(editor.locator("textarea")).to_have_count(2)
+    editor.locator("textarea").first.fill(".env")
+    page.screenshot(path=out / "sidebar-project-config.png")
+    editor.get_by_role("button", name="Save", exact=True).click()
+    expect(editor).to_have_count(0)
+    saved = json.loads(config.read_text())
+    assert saved == {**original, "copy": [".env"]}, saved
+    page.reload()
+    row.hover()
+    row.get_by_role("button", name="Project configuration").click()
+    expect(editor.locator("textarea").first).to_have_value(".env")
+    page.keyboard.press("Escape")
+    expect(editor).to_have_count(0)
+
+    page.goto(info["url"] + "#settings/chat-commands")
+    settings.get_by_role("button", name="New command", exact=True).click()
+    name = settings.locator("input[placeholder=fix-test]")
+    name.fill("/schedule")
+    settings.get_by_label("Prompt", exact=True).fill("Summarize this checkout")
+    expect(settings.get_by_text("/schedule is a built-in command. Choose a different name.")).to_be_visible()
+    submit = settings.locator("button[type=submit]")
+    expect(submit).to_be_disabled()
+    name.fill("review-notes")
+    settings.locator("select").select_option(str(repo))
+    submit.click()
+    expect(settings.get_by_text("/review-notes", exact=True)).to_be_visible()
+    page.reload()
+    expect(settings.get_by_text("/review-notes", exact=True)).to_be_visible()
+    commands = rpc(page, info, "chatCommands.list")
+    assert [(cmd["name"], cmd["projectPath"]) for cmd in commands] == [("review-notes", str(repo))], commands
+    (out / "settings-readback.json").write_text(json.dumps({"config": saved, "commands": commands,
+        "deletedSourceAbsent": not sources["Delete fixture"].exists(), "otherSourcePresent": sources["Keep fixture"].exists()}, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    sandbox("start", "--out", out, "--fake-agents", "--fake-pi")
+    descriptor = out / "sandbox.json"
+    errors = []
+    try:
+        (out / "doctor.json").write_text(sandbox("doctor", "--sandbox", descriptor))
+        info = json.loads(descriptor.read_text())
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
+            page.add_init_script("""if (!localStorage.getItem('conclave.preferences')) {
+              localStorage.setItem('conclave.preferences', JSON.stringify({language: 'en'}))
+            }""")
+            page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("requestfailed", lambda req: errors.append([req.url, req.failure]))
+            page.on("response", lambda res: errors.append([res.url, res.status]) if res.status >= 400 else None)
+            try:
+                # Core omits external sessions whose project is under its scratch paths.
+                with TemporaryDirectory(prefix=".settings-project-", dir=Path(__file__).parent) as temp:
+                    repo = Path(temp)
+                    shutil.copytree(info["sampleRepo"], repo, dirs_exist_ok=True)
+                    drive(page, info, out, repo)
+                assert not errors, errors
+            except Exception:
+                page.screenshot(path=out / "failure.png")
+                raise
+            finally:
+                browser.close()
+    finally:
+        (out / "browser-errors.json").write_text(json.dumps(errors, indent=2))
+        sandbox("stop", "--sandbox", descriptor)
+    print(f"Settings verified: {out}")
+
+
+if __name__ == "__main__":
+    main()

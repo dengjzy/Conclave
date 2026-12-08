@@ -69,6 +69,7 @@ export type CoreState = {
   settingsOpen: boolean
   settingsSection: string | null
   schedules: ScheduledRun[]
+  schedulesError: boolean
   error: string | null
   usage: Partial<Record<AgentKind, AgentUsage>> | null
   accountUsage: AgentUsage[]
@@ -126,6 +127,7 @@ export const useCore = create<CoreState>()(() => ({
   settingsOpen: false,
   settingsSection: null,
   schedules: [],
+  schedulesError: false,
   error: null,
   usage: null,
   accountUsage: [],
@@ -949,7 +951,12 @@ export function setSettingsOpen(open: boolean, section: string | null = null): v
     setSection('nodes')
     return
   }
-  useCore.setState({ settingsOpen: open, settingsSection: section })
+  if (open && section === 'session-import') {
+    showProjectSessions('local')
+    useCore.setState({ settingsSection: null })
+    return
+  }
+  useCore.setState({ settingsOpen: open, settingsSection: section === 'support' ? 'about' : section })
   if (!open) restoreWorkspace()
 }
 export function setSchedulesOpen(open: boolean): void { setSettingsOpen(open, 'schedules') }
@@ -1357,7 +1364,7 @@ export function startCoreConnection(): void {
         rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
         rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
-          useCore.setState({ schedules: runs })
+          useCore.setState({ schedules: runs, schedulesError: false })
         })
         let spaceVersion = 0
         const reloadSpaces = async () => {
@@ -1380,7 +1387,7 @@ export function startCoreConnection(): void {
         const terminalCommands = rpc.features.includes('terminal-commands') ? await rpc.call('terminalCommands.list', {}).catch(() => []) : []
         if (rpc.features.includes('keep-awake')) void rpc.call('system.awakeStatus', {}).then((awake) => useCore.setState({ awake })).catch(() => {})
         if (rpc.features.includes('prompt-suggestions')) void rpc.call('system.chatSettings', {}).then((chatSettings) => useCore.setState({ chatSettings })).catch(() => {})
-        const schedules = rpc.features.includes('schedules') ? await rpc.call('schedules.list', {}).catch(() => []) : []
+        const schedules = rpc.features.includes('schedules') ? await rpc.call('schedules.list', {}).catch(() => null) : []
         if (rpc.features.includes('chat-commands')) void rpc.call('chatCommands.list', {}).then((chatCommands) => useCore.setState({ chatCommands })).catch(() => {})
         if (rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
@@ -1390,7 +1397,8 @@ export function startCoreConnection(): void {
         useCore.setState((s) => ({
           rpc,
           connection: 'connected',
-          conversations: catalog, openTabsBySpace: reconcileOpenTabs(s.openTabsBySpace, catalog), schedules: changedSchedules ?? schedules,
+          conversations: catalog, openTabsBySpace: reconcileOpenTabs(s.openTabsBySpace, catalog), schedules: changedSchedules ?? schedules ?? [],
+          schedulesError: (changedSchedules ?? schedules) === null,
           accounts, ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
           modelProviders, terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
         }))

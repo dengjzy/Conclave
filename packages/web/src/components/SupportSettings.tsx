@@ -4,7 +4,7 @@ import { t } from '../i18n'
 import { SettingsRow } from './SettingsControls'
 import { CheckIcon, CopyIcon } from './icons'
 
-export function SupportSettings() {
+export function AboutLinks() {
   const [result, setResult] = useState<'idle' | 'success' | 'error'>('idle')
   const [copiedAt, setCopiedAt] = useState<number | null>(null)
   const [copying, setCopying] = useState(false)

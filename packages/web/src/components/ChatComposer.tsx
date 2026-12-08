@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Key
 import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, peerCliActive, spaceIdOf, type ChatImage, type ChatItem, type ChatQueued, type Conversation } from '@conclave/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { localizeChatImages } from '../attachment-images'
-import { agentEntries, conclaveEntries, type CommandEntry } from '../chat-commands'
+import { agentEntries, conclaveEntries, SCHEDULE_COMMAND_NAME, type CommandEntry } from '../chat-commands'
 import { composeMessage, parseQuotes, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
 import { takeDraft } from '../chat-drafts'
 import { messageReferences, shiftMentions, readMentionedText, writeMentionedText } from '../chat-mentions'
@@ -261,10 +261,10 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const scheduleCommand = useMemo((): CommandEntry | null => canSchedule ? ({
     source: 'conclave',
-    name: 'schedule',
+    name: SCHEDULE_COMMAND_NAME,
     description: t('ChatComposer.scheduleMessage'),
     argumentHint: null,
-    command: { id: 'builtin:schedule', createdAt: 0, name: 'schedule', prompt: '', description: '', projectPath: null }
+    command: { id: 'builtin:schedule', createdAt: 0, name: SCHEDULE_COMMAND_NAME, prompt: '', description: '', projectPath: null }
   }) : null, [canSchedule, getLocale()])
   const canPeer = !handingOff && !conversation.helperOf && !conversation.routineId && peerCliActive(conversation)
   const localAgents = useInstalledAgents()
@@ -289,7 +289,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     agentLabel: agentLabel(conversation.agent),
     setText,
     sendCommand: (command) => {
-      if (command === '/schedule') {
+      if (command === `/${SCHEDULE_COMMAND_NAME}`) {
         setText('')
         setScheduleOpen(true)
         return
@@ -321,7 +321,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   // steer: into the running turn now; otherwise a message while the agent works waits its turn.
   // The user's own command expands into the input to be read over, rather than going.
   const send = async (steer = false, message = written) => {
-    if (message.trim() === '/schedule') {
+    if (message.trim() === `/${SCHEDULE_COMMAND_NAME}`) {
       setText('')
       setScheduleOpen(true)
       return

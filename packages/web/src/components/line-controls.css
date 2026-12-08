@@ -45,31 +45,31 @@
 .sidebar-project-main:is(button, a) { cursor: pointer; }
 .sidebar-project-main:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sidebar-project-actions { display: flex; flex: none; gap: var(--space-1); padding-inline-end: var(--space-1); }
-.sidebar-project-action, .conversation-group-remove {
+.sidebar-project-action, :is(.conversation-group-remove, .conversation-group-project-action) {
   display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0;
   border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer;
 }
-.sidebar-project-action:hover, .conversation-group-remove:hover { background: var(--fill-2); color: var(--text); }
-.sidebar-project-action:focus-visible, .conversation-group-remove:focus-visible { outline: 2px solid var(--focus); }
-.sidebar-project-action > svg, .conversation-group-remove > svg { width: 12px; height: 12px; }
+.sidebar-project-action:hover, :is(.conversation-group-remove, .conversation-group-project-action):hover { background: var(--fill-2); color: var(--text); }
+.sidebar-project-action:focus-visible, :is(.conversation-group-remove, .conversation-group-project-action):focus-visible { outline: 2px solid var(--focus); }
+.sidebar-project-action > svg, :is(.conversation-group-remove, .conversation-group-project-action) > svg { width: 12px; height: 12px; }
 .sidebar-project-empty { margin: 0; padding: var(--space-1) var(--space-2); color: var(--text-muted); font-size: 12px; }
 .node-badge.line-project-node-badge {
   flex: 0 1 auto; min-width: 0; max-width: 40%; padding-inline: var(--space-1);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text-muted); font-size: 10px; font-weight: 500;
 }
-.conversation-group-remove {
+:is(.conversation-group-remove, .conversation-group-project-action) {
   opacity: 0; pointer-events: none; margin-inline-end: var(--space-1);
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
-.conversation-group-title:is(:hover, :focus-within) .conversation-group-remove,
-.conversation-group-remove:focus-visible { opacity: 1; pointer-events: auto; }
+.conversation-group-title:is(:hover, :focus-within) :is(.conversation-group-remove, .conversation-group-project-action),
+:is(.conversation-group-remove, .conversation-group-project-action):focus-visible { opacity: 1; pointer-events: auto; }
 @media (hover: none) {
-  .conversation-group-remove { opacity: 1; pointer-events: auto; }
+  :is(.conversation-group-remove, .conversation-group-project-action) { opacity: 1; pointer-events: auto; }
   .sidebar-project-row .sidebar-project-action { visibility: visible; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .conversation-group-remove { transition: none; }
+  :is(.conversation-group-remove, .conversation-group-project-action) { transition: none; }
 }
 
 .line-active-filter {

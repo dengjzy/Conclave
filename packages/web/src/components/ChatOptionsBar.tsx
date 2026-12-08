@@ -1,7 +1,7 @@
 import { getLocale, localized, t } from '../i18n'
-import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, type AgentKind, type ChatContextUse, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@conclave/protocol'
+import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, type AgentKind, type ChatContextUse, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@conclave/protocol'
 import { perform } from '../core-store'
-import { usePreferences } from '../preferences'
+import { defaultStartMode, startModes } from '../start-permissions'
 import { useAgentCatalog } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { ChatModelPicker, ChatPicker, type PickerOption } from './ChatPicker'
@@ -26,23 +26,6 @@ export function modeOptions(agent: AgentKind, modes: readonly string[], offered:
 // Only the modes worth a second look stand out: planning, and running with nothing asked.
 export function modeTone(mode: string | null): string | undefined {
   return mode === 'plan' || mode === 'bypass' ? mode : undefined
-}
-
-export function defaultStartMode(agent: AgentKind, offered: readonly ChatPermissionMode[]): ChatPermissionMode {
-  const prefs = usePreferences.getState?.()
-  const custom = prefs?.agentDefaultPermissions?.[agent]
-  if (custom && offered.includes(custom as ChatPermissionMode)) return custom as ChatPermissionMode
-  const globalMode = prefs?.globalDefaultPermission
-  if (globalMode && offered.includes(globalMode as ChatPermissionMode)) return globalMode as ChatPermissionMode
-  const { defaultStartMode: preferred, startModes } = agentDescriptor(agent)
-  return offered.includes(preferred) ? preferred : startModes[0]!
-}
-
-// What a new conversation can start in, with auto where the model takes it (as the agent's catalog
-// says) and bypass where the agent has it, in the order a running chat lists them.
-export function startModes(agent: AgentKind, model: ChatModel | undefined): ChatPermissionMode[] {
-  const { startModes, capabilities } = agentDescriptor(agent)
-  return [...startModes, ...(model?.autoMode && capabilities.autoMode ? ['auto' as const] : []), ...(capabilities.bypass ? ['bypass' as const] : [])]
 }
 
 const EFFORT_LABEL: Record<string, string> = localized(() => ({
@@ -146,7 +129,7 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
 
   const permissionMode = (running && activeState)
     ? activeState.permissionMode
-    : (next?.permissionMode ?? activeState?.permissionMode ?? defaultStartMode(agent, offered as readonly ChatPermissionMode[]))
+    : (next?.permissionMode ?? activeState?.permissionMode ?? defaultStartMode(agent, offered))
 
   const modes = withCurrent(offered, permissionMode)
   const models = availableModels
