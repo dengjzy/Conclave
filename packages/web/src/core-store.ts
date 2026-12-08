@@ -8,7 +8,7 @@ import {
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
   type ModelProvider, type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
-  type Environment, type ScheduledRun, type Conversation, type Node
+  type Environment, type ScheduledRun, type Conversation, type Node, type PeerCliTarget
 } from '@conclave/protocol'
 import { useMemo } from 'react'
 import { create } from 'zustand'
@@ -211,12 +211,21 @@ export async function loadConversation(id: string): Promise<void> {
   if (conversation) useCore.setState((s) => ({ conversations: { ...s.conversations, [conversation.id]: conversation } }))
 }
 
-export async function setConversationPeerCli(id: string, enabled: boolean): Promise<void> {
-  const updated = await perform(rpc => rpc.call('conversations.setPeerCli', { id, enabled }))
-  if (updated) useCore.setState(s => {
+export async function setConversationPeerCli(id: string, enabled: boolean, targets?: readonly PeerCliTarget[] | null): Promise<boolean> {
+  const params = { id, enabled, ...(targets !== undefined ? { targets: targets ? [...targets] : null } : {}) }
+  const updated = await perform(rpc => rpc.call('conversations.setPeerCli', params))
+  if (!updated) return false
+  const peerCliTargets = updated.peerCliTargets !== undefined ? updated.peerCliTargets : params.targets
+  useCore.setState(s => {
     const current = s.conversations[id]
-    return current ? { conversations: { ...s.conversations, [id]: { ...current, peerCliEnabled: updated.peerCliEnabled ?? enabled } } } : s
+    if (!current) return s
+    const conversation = {
+      ...current, peerCliEnabled: updated.peerCliEnabled ?? enabled,
+      ...(peerCliTargets !== undefined ? { peerCliTargets } : {})
+    }
+    return { conversations: { ...s.conversations, [id]: conversation } }
   })
+  return true
 }
 
 export function setConversationInspectorOpen(open: boolean): void {

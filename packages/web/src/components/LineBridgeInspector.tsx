@@ -1,27 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Conversation, LineExitAction, LineExitOutcome, LineIndexSnapshot, LineOrigin, RpcConnection } from '@conclave/protocol'
 import { t } from '../i18n'
-import { useCore } from '../core-store'
+import { selectConversation, useCore } from '../core-store'
 import { CopyButton } from './CopyButton'
+import { ExternalUrl } from './LineOriginBadge'
 import './line-controls.css'
 
 export function approximateLineTokens(text: string): number {
   const wide = text.match(/[^\u0000-\u007f]/gu)?.length ?? 0
   return Math.ceil(wide + (Array.from(text).length - wide) / 4)
-}
-
-function safeWebUrl(value: string): string | null {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
-  } catch {
-    return null
-  }
-}
-
-function ExternalUrl({ value }: { value: string }) {
-  const href = safeWebUrl(value)
-  return href ? <a href={href} target="_blank" rel="noreferrer">{value}</a> : <span>{value}</span>
 }
 
 export function LineIndexPreview({ index }: { index: LineIndexSnapshot }) {
@@ -36,11 +23,16 @@ export function LineIndexPreview({ index }: { index: LineIndexSnapshot }) {
 }
 
 export function LineEntryDetails({ origin }: { origin: LineOrigin | null | undefined }) {
+  const externalId = origin?.externalId
   return <section>
     <h3>{t('LineBridge.entry')}</h3>
     {origin ? <dl className="line-bridge-entry">
       <dt>{t('LineBridge.source')}</dt><dd>{origin.source}</dd>
-      {origin.externalId && <><dt>{t('LineBridge.externalId')}</dt><dd>{origin.externalId}</dd></>}
+      {origin.label && <><dt>{t('LineBridge.originLabel')}</dt><dd>{origin.label}</dd></>}
+      {origin.nodeId && <><dt>{t('LineBridge.originNode')}</dt><dd>{origin.nodeId}</dd></>}
+      {externalId && <><dt>{t('LineBridge.externalId')}</dt><dd>{origin.source === 'conclave://line'
+        ? <button type="button" className="link-button" onClick={() => selectConversation(externalId)}>{externalId}</button>
+        : externalId}</dd></>}
       {origin.url && <><dt>URL</dt><dd><ExternalUrl value={origin.url} /></dd></>}
     </dl> : <p className="muted">{t('LineBridge.noOrigin')}</p>}
   </section>

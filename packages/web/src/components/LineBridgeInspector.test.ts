@@ -63,3 +63,39 @@ it('saves peer CLI via RPC but stages Review locally without sending', async () 
   expect(sent).toHaveLength(1)
   saveComposerDraft(chat.id, EMPTY_DRAFT)
 })
+
+it('saves a readonly peer target list, preserves it on disable, and resets it with null', async () => {
+  seedSpace()
+  const { sent, respond } = wire()
+  const targets = [{ nodeId: 'local', agent: 'claude' }, { nodeId: 'remote-core', agent: 'codex' }] as const
+  const configuring = setConversationPeerCli(chat.id, true, targets)
+  expect(sent.at(-1)).toMatchObject({ method: 'conversations.setPeerCli', params: { id: chat.id, enabled: true, targets } })
+  respond('conversations.setPeerCli', { ...chat, peerCliEnabled: true })
+  expect(await configuring).toBe(true)
+  expect(useCore.getState().conversations[chat.id]).toMatchObject({ peerCliEnabled: true, peerCliTargets: targets })
+
+  const disabling = setConversationPeerCli(chat.id, false)
+  expect(sent.at(-1)?.params).toEqual({ id: chat.id, enabled: false })
+  respond('conversations.setPeerCli', { ...chat, peerCliEnabled: false })
+  expect(await disabling).toBe(true)
+  expect(useCore.getState().conversations[chat.id]).toMatchObject({ peerCliEnabled: false, peerCliTargets: targets })
+
+  const resetting = setConversationPeerCli(chat.id, true, null)
+  expect(sent.at(-1)?.params).toEqual({ id: chat.id, enabled: true, targets: null })
+  respond('conversations.setPeerCli', { ...chat, peerCliEnabled: true, peerCliTargets: null })
+  expect(await resetting).toBe(true)
+  expect(useCore.getState().conversations[chat.id]).toMatchObject({ peerCliEnabled: true, peerCliTargets: null })
+
+  const refreshing = setConversationPeerCli(chat.id, true)
+  respond('conversations.setPeerCli', { ...chat, peerCliEnabled: true, peerCliTargets: [targets[1]] })
+  expect(await refreshing).toBe(true)
+  expect(useCore.getState().conversations[chat.id]).toMatchObject({ peerCliTargets: [targets[1]] })
+})
+
+it('shows caller label and node and renders the caller Line ID as a button', () => {
+  const origin = { source: 'conclave://line', externalId: chat.id, label: 'Launch review', nodeId: 'remote-core' }
+  const html = render(LineEntryDetails, { origin })
+  expect(html).toContain('<dt>Origin label</dt><dd>Launch review</dd>')
+  expect(html).toContain('<dt>Origin node</dt><dd>remote-core</dd>')
+  expect(html).toContain(`<button type="button" class="link-button">${chat.id}</button>`)
+})

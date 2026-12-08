@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ModelProvider, Node, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
 import { saveWorkbench, useActiveSpace, useCore } from './core-store'
 import { t } from './i18n'
@@ -41,9 +41,10 @@ export function useFederationSupported() {
 
 export function useCoreNodes(online = true) {
   const nodes = useCore(s => s.nodes)
-  return useFederationSupported()
+  const supported = useFederationSupported()
+  return useMemo(() => supported
     ? nodes.filter(node => node.transport.kind === 'core' && (!online || node.status === 'online'))
-    : []
+    : [], [nodes, online, supported])
 }
 
 export function useNodeLabel(nodeId?: string) {

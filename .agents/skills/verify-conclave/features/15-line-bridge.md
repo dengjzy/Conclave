@@ -14,6 +14,6 @@ node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs /tmp/con
 
 The focused tests run with isolated database and workspace folders. They also check CLI discovery, allowed and rejected asks and handoffs, and automatic caller provenance. The smoke command exercises the live Core and daemon over loopback. Use the sandbox's Core log and SQLite snapshot when driving the browser with the existing composer.
 
-Use the [Line workbench journey](16-line-workbench.md) to verify the Web controls: toggle Agent peer CLI and reload, open Review without sending, view `line.md`, and explicitly run a configured exit. The [federation journey](10-core-node-federation.md) reads the remote index and runs an action configured only on the remote Core.
+Use the [Line workbench journey](16-line-workbench.md) to verify the Web controls: enable Agent peer CLI for a bridged Line, uncheck a local target, reload, and use Apply now to release an idle Agent. Open a peer-spawned Line’s caller from the header and from Entry/Exit. Open Review without sending, view `line.md`, and explicitly run a configured exit. The [federation journey](10-core-node-federation.md) reads the remote index and runs an action configured only on the remote Core.
 
 The live Bridge journey starts both processes on loopback and records the actual exit receipt in `bridge-result.json`. Run `pnpm build` first.

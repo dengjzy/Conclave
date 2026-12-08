@@ -3,7 +3,7 @@ import { t, tr } from '../i18n'
 import { RouteBadge } from './RouteBadge'
 import { useCallback, useState, type DragEvent } from 'react'
 import { useChat, usePlans } from '../chat-state'
-import { openBeside, selectConversation, setConversationInspectorOpen, setConversationPeerCli, useCore, useWireLogShown } from '../core-store'
+import { openBeside, selectConversation, setConversationInspectorOpen, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { primaryProjectName } from './ProjectPicker'
@@ -21,6 +21,8 @@ import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-dra
 import { canReuseConversation, type AgentKind, type Conversation } from '@conclave/protocol'
 import { useHandoffReceipts } from '../chat-handoff'
 import { useNodeLabel } from '../workspace-nodes'
+import { LinePeerMenu } from './LinePeerMenu'
+import { LineOriginBadge } from './LineOriginBadge'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -135,14 +137,12 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}
         {handoffOrigin && <HandoffOrigin id={handoffOrigin} />}
+        {conversation.origin && <LineOriginBadge origin={conversation.origin} />}
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
       </div>
       <div className="toolbar">
         {bridge && free && <>
-          <button type="button" className="button line-header-action" role="switch" aria-checked={Boolean(conversation.peerCliEnabled)}
-            disabled={busy || !editable} title={t('LineBridge.peerHint')} onClick={() => void action(() => setConversationPeerCli(id, !conversation.peerCliEnabled))}>
-            <span className="line-peer-indicator" aria-hidden="true" />{t('LineBridge.peer')}
-          </button>
+          <LinePeerMenu key={id} conversation={conversation} disabled={busy || !editable} />
           <button type="button" className="button ghost line-header-action" disabled={busy || !editable}
             title={t('LineBridge.reviewHint')} onClick={() => beginHandoff(conversation, undefined, t('LineBridge.reviewNote'))}>Review</button>
         </>}

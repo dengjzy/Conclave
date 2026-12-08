@@ -48,7 +48,9 @@ def drive(page, info, out):
     origin = {"source": "bridge://fixture/issues/42", "externalId": "fixture:42", "url": "https://example.com/issues/42"}
     main_line = rpc(page, info, "lines.create", {"dir": repo, "title": "Imported Main", "origin": origin,
         "agent": "claude", "autoStart": True, "prompt": "Summarize the sample."})["conversation"]
-    topic = rpc(page, info, "lines.create", {"dir": str(feature), "title": "Topic Line", "agent": "claude", "prompt": "Unsent topic note"})["conversation"]
+    caller = {"source": "conclave://line", "externalId": main_line["id"], "label": "Original caller title", "nodeId": "local"}
+    topic = rpc(page, info, "lines.create", {"dir": str(feature), "title": "Topic Line", "agent": "claude",
+        "origin": caller, "prompt": "Unsent topic note"})["conversation"]
     off_main = rpc(page, info, "conversations.create", {"agent": "claude", "projectPaths": [], "deferStart": True})
     rpc(page, info, "conversations.rename", {"id": off_main["id"], "title": "Research Line"})
     group = page.get_by_role("group", name="Filter by Line status")
@@ -62,7 +64,7 @@ def drive(page, info, out):
     expect(sidebar.locator(".conversation-row")).to_have_count(3)
     sidebar.get_by_role("radio", name="By node").click()
     expect(sidebar.get_by_role("region", name="Local", exact=True)).to_be_visible()
-    expect(sidebar.get_by_text("Bridge", exact=True)).to_be_visible()
+    expect(sidebar.get_by_role("button", name=re.compile("Imported Main")).get_by_text("Bridge", exact=True)).to_be_visible()
     page.get_by_test_id("nav-map").click()
     feature_group = page.get_by_role("region", name="review/topic", exact=True)
     expect(feature_group.get_by_text("Topic Line")).to_be_visible()
@@ -84,12 +86,34 @@ def drive(page, info, out):
     page.get_by_role("region", name="main", exact=True).get_by_role("button", name="Open", exact=True).click()
     expect(page.get_by_text("Fake Claude sandbox response.", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Fork", exact=True)).to_be_enabled()
-    peer = page.get_by_role("switch", name="Agent peer CLI")
+    trigger = page.locator(".line-header-action[data-peer-active]")
+    expect(trigger).to_have_attribute("data-peer-active", "false")
+    expect(page.locator(".header-meta").get_by_role("link", name=origin["externalId"])).to_have_attribute("href", origin["url"])
+    trigger.click()
+    menu = page.get_by_role("dialog", name="Agent peer CLI")
+    peer = menu.get_by_role("switch", name="Agent peer CLI")
     peer.click()
     expect(peer).to_have_attribute("aria-checked", "true")
+    expect(menu.get_by_text("Changes take effect on the next Agent launch.")).to_be_visible()
+    local = menu.get_by_role("group", name="Local", exact=True)
+    claude = local.get_by_role("checkbox", name="Claude Code", exact=True)
+    expect(claude).to_be_checked()
+    claude.click()
+    expect(menu.get_by_role("button", name="Selected only")).to_have_attribute("aria-pressed", "true")
+    page.screenshot(path=out / "line-peer-menu.png")
     page.reload()
+    expect(trigger).to_have_attribute("data-peer-active", "true")
+    saved = rpc(page, info, "conversations.get", {"id": main_line["id"]})
+    assert saved["peerCliEnabled"] is True
+    assert {"nodeId": "local", "agent": "claude"} not in saved["peerCliTargets"]
+    expect(trigger.locator(".line-peer-count")).to_have_text(str(len(saved["peerCliTargets"])))
+    trigger.click()
     expect(peer).to_have_attribute("aria-checked", "true")
-    assert rpc(page, info, "conversations.get", {"id": main_line["id"]})["peerCliEnabled"] is True
+    expect(claude).not_to_be_checked()
+    menu.get_by_role("button", name="Apply now").click()
+    expect(menu.get_by_text("Changes take effect on the next Agent launch.")).to_have_count(0)
+    assert rpc(page, info, "conversations.get", {"id": main_line["id"]})["sessionId"] is None
+    page.keyboard.press("Escape")
     page.get_by_role("button", name="Inspector", exact=True).click()
     page.get_by_role("tab", name="line.md").click()
     expect(page.locator(".line-bridge-source")).to_contain_text("Summarize the sample.")
@@ -140,6 +164,25 @@ def drive(page, info, out):
     expect(page.get_by_test_id("node-inspection")).to_be_visible()
     expect(page.get_by_test_id("node-new")).to_be_visible()
     assert page.locator(".topbar").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.get_by_test_id("nav-map").click()
+    feature_group.get_by_role("button", name="Open", exact=True).click()
+    caller_link = page.get_by_role("button", name="← From Imported Main", exact=True)
+    expect(caller_link).to_be_visible()
+    page.screenshot(path=out / "line-caller.png")
+    caller_link.click()
+    expect(page.locator(".conversation-title").filter(has_text="Imported Main")).to_be_visible()
+    page.get_by_test_id("nav-map").click()
+    feature_group.get_by_role("button", name="Open", exact=True).click()
+    inspector = page.get_by_role("button", name="Inspector", exact=True)
+    if not page.get_by_role("tab", name="Entry/Exit").is_visible():
+        inspector.click()
+    page.get_by_role("tab", name="Entry/Exit").click()
+    entry = page.locator(".line-bridge-entry")
+    expect(entry).to_contain_text(caller["label"])
+    expect(entry).to_contain_text(caller["nodeId"])
+    entry.get_by_role("button", name=main_line["id"], exact=True).click()
+    expect(page.locator(".conversation-title").filter(has_text="Imported Main")).to_be_visible()
     return {"lineId": main_line["id"], "topicId": topic["id"], "branch": current}
 
 
@@ -180,6 +223,10 @@ def main():
     snapshot = json.loads((out / "db-and-git-snapshot.json").read_text())
     conversations = snapshot["database"]["tables"]["conversations"]["rows"]
     assert {result["lineId"], result["topicId"]} <= {row["id"] for row in conversations}
+    main = next(row for row in conversations if row["id"] == result["lineId"])
+    metadata = json.loads(main["line_metadata"])
+    assert metadata["peerCliEnabled"] is True
+    assert {"nodeId": "local", "agent": "claude"} not in metadata["peerCliTargets"]
     assert f'refs/heads/{result["branch"]}' in snapshot["gitWorktrees"]["porcelain"]
     assert any(row["io"] == "pty" and not row["exited"] for row in snapshot["daemonSessions"]["sessions"])
     (out / "result.json").write_text(json.dumps(result, indent=2))

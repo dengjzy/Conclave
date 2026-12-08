@@ -55,6 +55,8 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
     const imported = conversations.find(({ id }) => id === session.conversationId)
     const draft = conversations.find((conversation) => conversation.modelProvider === provider.id)
     assert.ok(imported?.remoteId && draft?.remoteId)
+    assert.ok(draft.peerCliTargets?.some(({ nodeId, agent }) => nodeId === 'local' && agent === 'pi'))
+    assert.ok(!draft.peerCliTargets.some(({ nodeId, agent }) => nodeId === paired.id && agent === 'pi'))
     const transcript = await primary.call('conversations.watchChat', { id: draft.id })
     for (const text of [prompt, followup]) {
       assert.ok(transcript.items.some((item) => item.kind === 'assistant' && item.text === 'Remote Pi: ' + text))
