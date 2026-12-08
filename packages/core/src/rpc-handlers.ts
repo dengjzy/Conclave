@@ -463,8 +463,8 @@ export function createRpcHandlers(
       })
     },
     'sessionImports.delete': async ({ agent, sessionId }) => {
-      await imports().deleteSessionSource(agent, sessionId)
-      return OK
+      const status = await imports().deleteSessionSource(agent, sessionId)
+      return { ok: true, status }
     },
     'sessionImports.sync': async ({ conversationId, nodeId, spaceId }, connection) => {
       const route = convRoute(conversationId, connection)

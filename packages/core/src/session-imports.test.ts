@@ -36,6 +36,7 @@ describe('SessionImports', () => {
   let service: ConversationService
   let summaries: TranscriptSummary[]
   let transcripts: Map<string, Transcript>
+  let deleted: string[]
   let imports: SessionImports
 
   const summary = (sessionId: string, extra: Partial<TranscriptSummary> = {}): TranscriptSummary =>
@@ -59,7 +60,8 @@ describe('SessionImports', () => {
     }
     summaries = [summary(SESSION)]
     transcripts = new Map([[SESSION, turn('u1', 100, 'Fix the build', 'Fixed.')]])
-    const origin = { agent: 'claude' as const, transcripts: { scan: async () => summaries, read: async (file: string) => transcripts.get(file)! } }
+    deleted = []
+    const origin = { agent: 'claude' as const, transcripts: { scan: async () => summaries, read: async (file: string) => transcripts.get(file)!, delete: async (file: string) => { deleted.push(file) } } }
     imports = new SessionImports(store, service, path.join(root, 'home'), [origin], [])
   })
 
@@ -152,5 +154,31 @@ describe('SessionImports', () => {
     expect(imported).toBeDefined()
     expect(imported!.agent).toBe('dsh')
     expect(service.stages(imported!.id)[0]!.providerSessionId).toBe(dshSessionId)
+  })
+
+  it('deletes the external session and forgets the import', async () => {
+    await imports.import([{ agent: 'claude', sessionId: SESSION }])
+    expect(store.sessionImports().map((record) => record.sessionId)).toEqual([SESSION])
+    expect(await imports.deleteSessionSource('claude', SESSION)).toBe('deleted')
+    expect(deleted).toEqual([SESSION])
+    expect(store.sessionImports()).toEqual([])
+  })
+
+  it('says not found for a session it does not list, clearing any stale import', async () => {
+    const [imported] = await imports.import([{ agent: 'claude', sessionId: SESSION }])
+    const stale = '1e0c0b45-2a0b-4c8e-8a39-6c2a0d4f9d10'
+    store.recordSessionImport({ agent: 'claude', sessionId: stale, conversationId: imported!.id, importedThrough: 1, sourceModifiedAt: 1 })
+    expect(await imports.deleteSessionSource('claude', stale)).toBe('not-found')
+    expect(deleted).toEqual([])
+    expect(store.sessionImports().map((record) => record.sessionId)).toEqual([SESSION])
+  })
+
+  it('says unsupported and touches nothing when the agent offers no delete', async () => {
+    const noDelete = { agent: 'claude' as const, transcripts: { scan: async () => summaries, read: async (file: string) => transcripts.get(file)! } }
+    const readOnlyImports = new SessionImports(store, service, path.join(root, 'home'), [noDelete], [])
+    await readOnlyImports.import([{ agent: 'claude', sessionId: SESSION }])
+    expect(await readOnlyImports.deleteSessionSource('claude', SESSION)).toBe('unsupported')
+    expect(deleted).toEqual([])
+    expect(store.sessionImports().map((record) => record.sessionId)).toEqual([SESSION])
   })
 })

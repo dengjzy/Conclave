@@ -130,15 +130,19 @@ export class SessionImports {
   }
 
   // Deletes an external session physically from the agent's underlying local storage,
-  // making it disappear from both Conclave and the native agent CLI.
-  async deleteSessionSource(agent: AgentKind, sessionId: string): Promise<void> {
+  // making it disappear from both Conclave and the native agent CLI. It says what it could do.
+  async deleteSessionSource(agent: AgentKind, sessionId: string): Promise<'deleted' | 'not-found' | 'unsupported'> {
     const found = await this.scan()
     const summary = found.find((each) => each.agent === agent && each.sessionId === sessionId)
-    const origin = this.origins.find((each) => each.agent === agent)
-    if (summary && origin?.transcripts.delete) {
-      await origin.transcripts.delete(summary.file)
+    if (!summary) {
+      this.store.removeSessionImport(agent, sessionId)
+      return 'not-found'
     }
+    const origin = this.origins.find((each) => each.agent === agent)
+    if (!origin?.transcripts.delete) return 'unsupported'
+    await origin.transcripts.delete(summary.file)
     this.store.removeSessionImport(agent, sessionId)
+    return 'deleted'
   }
 
   // When a conversation is deleted in Conclave, if it originated from an imported

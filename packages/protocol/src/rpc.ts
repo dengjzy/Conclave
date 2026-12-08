@@ -167,7 +167,7 @@ export const rpcMethods = {
   // what it added since.
   'sessionImports.list': { params: NodeScope, result: z.object({ sessions: z.array(ExternalSession) }) },
   'sessionImports.import': { params: NodeScope.extend({ sessions: z.array(ExternalSessionRef).min(1).max(100) }), result: z.object({ conversations: z.array(Conversation) }) },
-  'sessionImports.delete': { params: z.object({ agent: AgentKind, sessionId: z.string() }), result: Ok },
+  'sessionImports.delete': { params: z.object({ agent: AgentKind, sessionId: z.string() }), result: Ok.extend({ status: z.enum(['deleted', 'not-found', 'unsupported']).optional() }) },
   'sessionImports.sync': { params: NodeScope.extend({ conversationId: z.string() }), result: z.object({ synced: z.boolean() }) },
   'modelProviders.list': { params: NodeScope, result: z.array(ModelProvider) },
   // Adds a provider (id null) or replaces one, from the next start of each agent on it.
