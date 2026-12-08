@@ -69,6 +69,7 @@ it('monitors active-space Lines in status order, shows requests, stops without o
   expect(html).toContain('Inspecting parser')
   expect(html).toContain('Bench')
   expect(html).toContain('Needs input')
+  expect(html).not.toContain('New conversation')
   expect(html).not.toMatch(/Hidden archived|Private Line/)
   let stopped = false
   dispatch(control('button', 'children', 'Active'), 'onClick')
@@ -118,8 +119,12 @@ it('keeps tab order through a draft, switching, closing by button or middle clic
     expect(tabs()).toEqual([idle.id, running.id, waiting.id])
     expect(loadOpenTabs()).toEqual({ [space.id]: tabs() })
     const bar = () => { beginRender(); return render(LineTabBar, { tabs: tabs() }) }
-    expect(bar()).toContain('data-status="awaiting"')
-    dispatch(control('button', 'className', 'icon-button line-tab-new'), 'onClick')
+    const html = bar()
+    expect(html).toContain('data-status="awaiting"')
+    expect(html).not.toContain('line-tab-new')
+    beginRender()
+    render(ConversationList, {})
+    dispatch(control('button', 'data-testid', 'sidebar-new-conversation'), 'onClick')
     expect(useCore.getState().conversationDraft).toBe(true)
     expect(selectTabIndex(1)).toBe(true)
     expect(useCore.getState().selectedConversationId).toBe(running.id)

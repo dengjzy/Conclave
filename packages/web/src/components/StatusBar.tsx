@@ -44,10 +44,11 @@ function SettingsButton() {
     <button
       type="button"
       className="tool-button statusbar-settings"
+      data-testid="open-settings"
       aria-label={t('StatusBar.settings')}
       aria-pressed={open}
       data-tooltip={t('StatusBar.settings_1935', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })}
-      data-tooltip-side="top-end"
+      data-tooltip-side="top-start"
       onClick={() => setSettingsOpen(!open)}
     >
       <GearIcon />
@@ -60,15 +61,14 @@ function FilesButton() {
   return (
     <button
       type="button"
-      className="tool-button statusbar-files"
+      className="tool-button topbar-utility statusbar-files"
       aria-label={t('FilesPanel.files')}
       aria-pressed={open}
       data-tooltip={`${open ? t('FilesPanel.hideFiles') : t('FilesPanel.files')} ${PRIMARY_KEY_LABEL}⇧E`}
-      data-tooltip-side="top-end"
+      data-tooltip-side="bottom-end"
       onClick={toggleFilesPanel}
     >
       <FolderIcon />
-      <span className="statusbar-label">{t('FilesPanel.files')}</span>
     </button>
   )
 }
@@ -79,16 +79,15 @@ function TerminalButton() {
   return (
     <button
       type="button"
-      className="tool-button statusbar-terminal"
+      className="tool-button topbar-utility statusbar-terminal"
       aria-label={t('SettingsPage.terminal')}
       aria-pressed={open}
       data-tooltip={open ? t('StatusBar.hideTerminalCtrl') : t('StatusBar.terminalCtrl')}
-      data-tooltip-side="top-end"
+      data-tooltip-side="bottom-end"
       onClick={() => void toggleTerminalPanel()}
     >
       <TerminalIcon />
-      <span className="statusbar-label">{t('Shell.summon')}</span>
-      <span className="statusbar-count">({count})</span>
+      {count > 0 && <span className="statusbar-count">{count}</span>}
     </button>
   )
 }
@@ -101,16 +100,15 @@ function PortsButton() {
   return (
     <button
       type="button"
-      className="tool-button statusbar-ports"
+      className="tool-button topbar-utility statusbar-ports"
       aria-label={t('PortsPanel.ports')}
       aria-pressed={open}
       data-tooltip={open ? t('PortsPanel.hidePorts') : t('StatusBar.manageDevelopmentServicePorts')}
-      data-tooltip-side="top-end"
+      data-tooltip-side="bottom-end"
       onClick={togglePortsPanel}
     >
       <PortsIcon />
-      <span className="statusbar-label">{t('PortsPanel.ports')}</span>
-      {count > 0 && <span className="statusbar-count">({count})</span>}
+      {count > 0 && <span className="statusbar-count">{count}</span>}
     </button>
   )
 }
@@ -137,7 +135,7 @@ function AwakeButton() {
         aria-expanded={open}
         data-active={status.active}
         data-tooltip={detail}
-        data-tooltip-side="top-end"
+        data-tooltip-side="top-start"
         onClick={() => setOpen((value) => !value)}
       >
         <CoffeeIcon />
@@ -177,7 +175,7 @@ function ScheduleButton() {
       aria-label={[t('StatusBar.schedules', { waiting }), failed > 0 && t('StatusBar.failedToStart', { failed })].filter(Boolean).join(' ')}
       aria-pressed={open}
       data-tooltip={t('StatusBar.manageScheduledTasksAndConversations')}
-      data-tooltip-side="top-end"
+      data-tooltip-side="top-start"
       onClick={() => setSchedulesOpen(!open)}
     >
       <ClockIcon />
@@ -188,18 +186,25 @@ function ScheduleButton() {
   )
 }
 
-export function CallDock() {
+export function UtilityToolbar() {
   const dockOpen = useCore(s => s.terminalPanelOpen || s.filesPanelOpen || s.portsPanelOpen)
   return (
-    <footer className="statusbar" aria-label={t('Shell.dock')} data-testid="call-dock" data-dock-open={dockOpen || undefined}>
-      <ConnectionStatus />
+    <div className="topbar-utilities" data-testid="utility-toolbar" data-dock-open={dockOpen || undefined}>
       <TerminalButton />
       <FilesButton />
       <PortsButton />
-      <ScheduleButton />
-      <AwakeButton />
-      <UsageBar />
+    </div>
+  )
+}
+
+export function StatusFooter({ variant = 'sidebar' }: { variant?: 'sidebar' | 'corner' }) {
+  return (
+    <footer className="statusbar" data-variant={variant} aria-label={t('Shell.dock')} data-testid="call-dock">
       <SettingsButton />
+      <ConnectionStatus />
+      <AwakeButton />
+      <ScheduleButton />
+      <UsageBar />
     </footer>
   )
 }

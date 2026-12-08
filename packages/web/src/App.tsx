@@ -1,6 +1,6 @@
 import type { UtilityPanelKind } from './utility-panel-order'
 import { conversationDraftVisible, openConversationDraft, selectTabIndex, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleLiveGrid, toggleTerminalPanel, useCore, useOpenTabs } from './core-store'
-import { t, useLocale } from './i18n'
+import { useLocale } from './i18n'
 import { useEffect, useState } from 'react'
 import { SettingsPage } from './components/SettingsPage'
 import { ProjectTrustDialog } from './components/ProjectTrustDialog'
@@ -11,7 +11,7 @@ import { ConversationView } from './components/ConversationView'
 import { LineMonitorGrid } from './components/LineMonitorGrid'
 import { LineTabBar } from './components/LineTabBar'
 import { ConversationDrafts } from './components/ConversationDrafts'
-import { CallDock } from './components/StatusBar'
+import { StatusFooter } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { FileQuickOpen } from './components/FileQuickOpen'
@@ -22,6 +22,8 @@ import { ErrorToast } from './components/ErrorToast'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
 
+const MOBILE_VIEWPORT = '(max-width: 900px)'
+
 function inTerminal(event: KeyboardEvent): boolean {
   return event.target instanceof Element && event.target.closest('.xterm') !== null
 }
@@ -30,11 +32,17 @@ export function App() {
   useLocale((state) => state.locale)
   usePortPolling()
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia?.(MOBILE_VIEWPORT).matches ?? false)
   useEffect(() => {
-    const mobile = window.matchMedia('(max-width: 900px)')
-    const close = () => setMobileDrawerOpen(false)
-    mobile.addEventListener('change', close)
-    return () => mobile.removeEventListener('change', close)
+    const mobile = window.matchMedia?.(MOBILE_VIEWPORT)
+    if (!mobile) return
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsMobile(event.matches)
+      setMobileDrawerOpen(false)
+    }
+    mobile.addEventListener('change', onChange)
+    setIsMobile(mobile.matches)
+    return () => mobile.removeEventListener('change', onChange)
   }, [])
   const activeSpaceId = usePreferences(s => s.activeSpaceId)
   const section = useCore(s => s.section)
@@ -54,7 +62,8 @@ export function App() {
   const utilityPanelOrder = useCore((s) => s.utilityPanelOrder)
   const sidebarHidden = usePreferences((s) => s.sidebarHidden)
   const showingLines = section === 'conversations' && !settingsOpen
-  const drawerVisible = showingLines && mobileDrawerOpen
+  const drawerVisible = showingLines && isMobile && mobileDrawerOpen
+  const inlineFooter = showingLines && !sidebarHidden && (!isMobile || drawerVisible)
   useEffect(() => { if (!showingLines) setMobileDrawerOpen(false) }, [showingLines])
   const maximizedUtility: UtilityPanelKind | undefined = terminalPanelOpen && terminalMaximized
     ? 'terminal'
@@ -154,11 +163,7 @@ export function App() {
     : showingDraft ? <ConversationDrafts />
     : selectedConversationId ? (
       <ConversationView key={selectedConversationId} id={selectedConversationId} />
-    ) : (
-      <div className="detail-empty">
-        <button className="button" type="button" onClick={() => openConversationDraft()}>{t('ConversationDraft.newConversation')}</button>
-      </div>
-    )
+    ) : null
 
   return (
     <div className="app">
@@ -170,6 +175,7 @@ export function App() {
         {showingLines && (
           <Sidebar hidden={sidebarHidden} drawer={drawerVisible} onDrawerClose={() => setMobileDrawerOpen(false)}>
             <ConversationList key={activeSpaceId} />
+            {inlineFooter && <StatusFooter variant="sidebar" />}
           </Sidebar>
         )}
         {showingLines ? <div className="line-workspace">
@@ -184,7 +190,7 @@ export function App() {
           />
         )}
       </main>
-      <CallDock />
+      {!inlineFooter && <StatusFooter variant="corner" />}
       {fileQuickOpen && <FileQuickOpen />}
       <ProjectTrustDialog />
       <ConfirmDialog />

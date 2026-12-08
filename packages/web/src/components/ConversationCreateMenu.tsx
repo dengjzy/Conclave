@@ -5,7 +5,7 @@ import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { PlusIcon } from './icons'
 import './conversation-create.css'
 
-export function ConversationCreateMenu({ projects, className = 'icon-button task-list-add sidebar-add', label = t('ConversationDraft.newConversation') }: { projects?: readonly string[]; className?: string; label?: string }) {
+export function ConversationCreateMenu({ projects, className = 'icon-button task-list-add sidebar-add', label = t('ConversationDraft.newConversation'), testId }: { projects?: readonly string[]; className?: string; label?: string; testId?: string }) {
   const sessionImportSupported = useSessionImportSupported()
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<MenuPoint | null>(null)
@@ -15,6 +15,7 @@ export function ConversationCreateMenu({ projects, className = 'icon-button task
       ref={button}
       type="button"
       className={className}
+      data-testid={testId}
       aria-label={label}
       data-tooltip={label}
       aria-haspopup="menu"

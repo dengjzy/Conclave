@@ -1,13 +1,25 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { beginRender, control, dispatch } from '../../test/workbench-events'
-import { chat, node, render, seedSpace } from '../../test/workbench-fixture'
-import { selectConversation, setSection, useCore } from '../core-store'
+import { chat, id, node, render, seedSpace, wire } from '../../test/workbench-fixture'
+import { App } from '../App'
+import { selectConversation, setSection, setSettingsOpen, useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { TopBar } from './TopBar'
 
 function header(drawerOpen = false, onToggleDrawer = () => {}) {
   beginRender()
   return render(TopBar, { drawerOpen, onToggleDrawer })
+}
+
+function app() {
+  beginRender()
+  return render(App, {})
+}
+
+function expectFooter(html: string, variant: 'sidebar' | 'corner') {
+  expect(html.match(/data-testid="call-dock"/g)).toHaveLength(1)
+  expect(html.match(/data-testid="open-settings"/g)).toHaveLength(1)
+  expect(html).toContain(`data-variant="${variant}"`)
 }
 
 it('shows only admitted nodes and keeps legacy destinations out of the shell', () => {
@@ -22,15 +34,37 @@ it('shows only admitted nodes and keeps legacy destinations out of the shell', (
   expect(menu).not.toContain('data-node-id="private"')
 })
 
-it('opens quick search, a free draft and settings directly', () => {
+it('opens quick search and leaves conversation creation and Settings outside the TopBar', () => {
   seedSpace()
-  header()
+  const html = header()
+  expect(html).not.toMatch(/topbar-new-conversation|open-settings/)
   dispatch(control('button', 'aria-label', 'Workspace commands'), 'onClick')
   expect(useCore.getState()).toMatchObject({ fileQuickOpen: true, workspaceCommand: true })
-  dispatch(control('button', 'data-testid', 'topbar-new-conversation'), 'onClick')
-  expect(useCore.getState()).toMatchObject({ conversationDraft: true, selectedConversationId: null })
-  dispatch(control('button', 'data-testid', 'open-settings'), 'onClick')
-  expect(useCore.getState()).toMatchObject({ settingsOpen: true })
+})
+
+it('toggles Terminal, Files and Ports from the utility toolbar', () => {
+  seedSpace()
+  wire(['ports'])
+  useCore.setState({ terminals: [{ id: id(11), sessionId: 'pty', cwd: '/repo', title: 'Local shell', createdAt: 1 }] })
+  const html = header()
+  expect(html).toMatch(/data-testid="utility-toolbar".*class="toolbar-separator" aria-hidden="true".*class="topbar-node".*data-testid="topbar-live-grid"/)
+
+  const panels = [
+    ['terminal', 'terminalPanelOpen'],
+    ['files', 'filesPanelOpen'],
+    ['ports', 'portsPanelOpen']
+  ] as const
+  for (const [name, state] of panels) {
+    const button = () => control('button', 'className', `tool-button topbar-utility statusbar-${name}`)
+    expect(button()['aria-pressed']).toBe(false)
+    dispatch(button(), 'onClick')
+    expect(useCore.getState()[state]).toBe(true)
+    header()
+    expect(button()['aria-pressed']).toBe(true)
+    dispatch(button(), 'onClick')
+    expect(useCore.getState()[state]).toBe(false)
+    header()
+  }
 })
 
 it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar open', () => {
@@ -52,10 +86,46 @@ it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar ope
   }
 })
 
+it('moves the only desktop Lines footer to the corner when the sidebar collapses', () => {
+  seedSpace()
+  const expanded = app()
+  expect(expanded).toMatch(/<div class="sidebar"[^>]*>.*<footer class="statusbar" data-variant="sidebar"/)
+  expectFooter(expanded, 'sidebar')
+  dispatch(control('button', 'className', 'icon-button topbar-sidebar-toggle'), 'onClick')
+  expectFooter(app(), 'corner')
+  dispatch(control('button', 'className', 'icon-button topbar-sidebar-toggle'), 'onClick')
+  expectFooter(app(), 'sidebar')
+})
+
+it.each(['map', 'nodes', 'settings'] as const)('renders one corner footer on %s', (view) => {
+  seedSpace()
+  if (view === 'settings') setSettingsOpen(true, 'shortcuts')
+  else setSection(view)
+  const html = app()
+  expect(html).not.toContain('data-testid="sidebar-new-conversation"')
+  expectFooter(html, 'corner')
+})
+
+it('places the footer inside the mobile Lines drawer when opened', () => {
+  seedSpace()
+  const mobile = Object.assign(window.matchMedia('(max-width: 900px)'), { matches: true })
+  const matchMedia = vi.spyOn(window, 'matchMedia').mockReturnValue(mobile)
+  try {
+    expectFooter(app(), 'corner')
+    dispatch(control('button', 'className', 'icon-button mobile-nav-bar'), 'onClick')
+    const html = app()
+    expect(html).toMatch(/data-drawer="open".*<footer class="statusbar" data-variant="sidebar"/)
+    expectFooter(html, 'sidebar')
+  } finally {
+    matchMedia.mockRestore()
+  }
+})
+
 it('toggles Live Grid even without an active Line and marks it pressed only on Lines', () => {
   seedSpace()
   header()
   const grid = () => control('button', 'data-testid', 'topbar-live-grid')
+  expect(grid().className).toBe('button topbar-live-grid')
   expect(grid().disabled).toBe(false)
   expect(grid()['aria-pressed']).toBe(false)
   dispatch(grid(), 'onClick')

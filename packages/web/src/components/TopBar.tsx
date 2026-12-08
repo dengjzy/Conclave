@@ -1,9 +1,10 @@
-import { openConversationDraft, setFileQuickOpen, setSection, setSettingsOpen, toggleLiveGrid, useCore } from '../core-store'
+import { setFileQuickOpen, setSection, toggleLiveGrid, useCore } from '../core-store'
 import { t } from '../i18n'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { LINE_PAGES, linePageLabel } from '../workspace-tabs'
-import { GearIcon, LiveGridIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons'
+import { LiveGridIcon, SearchIcon, SidebarIcon } from './icons'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
+import { UtilityToolbar } from './StatusBar'
 import { ConversationSidebarToggle } from './WindowBrand'
 
 export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; onToggleDrawer: () => void }) {
@@ -33,20 +34,14 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
         <SearchIcon /><span>{t('LineShell.search')}</span><kbd>{PRIMARY_KEY_LABEL}K</kbd>
       </button>
       <div className="topbar-actions">
+        <UtilityToolbar />
+        <span className="toolbar-separator" aria-hidden="true" />
         <div className="topbar-node"><NodeQuickSwitcher /></div>
-        <button type="button" className="button ghost topbar-live-grid" data-testid="topbar-live-grid" aria-label={t('LineShell.liveGrid')}
+        <button type="button" className="button topbar-live-grid" data-testid="topbar-live-grid" aria-label={t('LineShell.liveGrid')}
           title={`${t('LineShell.liveGrid')} (${PRIMARY_KEY_LABEL}\\)`} aria-pressed={liveGridOpen && showingLines}
           disabled={!showingLines} onClick={toggleLiveGrid}>
           <LiveGridIcon /><span>{t('LineShell.liveGrid')}</span>
         </button>
-        <button type="button" className="button primary topbar-new" data-testid="topbar-new-conversation"
-          aria-label={t('ConversationDraft.newConversation')} title={`${t('ConversationDraft.newConversation')} (${PRIMARY_KEY_LABEL}N)`}
-          onClick={() => openConversationDraft()}>
-          <PlusIcon /><span>{t('ConversationDraft.newConversation')}</span>
-        </button>
-        <button type="button" className="icon-button" data-testid="open-settings" aria-label={t('LineShell.settings')}
-          title={`${t('LineShell.settings')} (${PRIMARY_KEY_LABEL},)`} aria-pressed={settingsOpen}
-          onClick={() => setSettingsOpen(!settingsOpen)}><GearIcon /></button>
       </div>
     </header>
   )

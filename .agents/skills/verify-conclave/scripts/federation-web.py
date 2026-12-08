@@ -101,7 +101,7 @@ def verify_node_configuration(page, config, evidence, remote, node_id):
     remote.click()
     expect(remote).to_contain_text("当前默认")
     expect(connection).to_contain_text("隧道已保活")
-    page.get_by_test_id("topbar-new-conversation").click()
+    page.keyboard.press(f"{'Meta' if sys.platform == 'darwin' else 'Control'}+n")
     expect(page.get_by_test_id("draft-node")).to_have_value(node_id)
     field = page.get_by_role("textbox", name="第一条消息")
     field.fill("/peer")

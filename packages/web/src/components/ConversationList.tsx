@@ -324,7 +324,7 @@ export function ConversationList() {
         >
           <SlidersIcon />
         </button>
-        <ConversationCreateMenu />
+        <ConversationCreateMenu testId="sidebar-new-conversation" />
       </header>
       {!collapsed && <div className="line-list-controls">
         {statuses && <div className="line-filter-chips" role="group" aria-label={t('LineList.statusFilter')}>

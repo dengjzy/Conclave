@@ -2,12 +2,12 @@ import { useEffect, useId, useState } from 'react'
 import { type Conversation } from '@conclave/protocol'
 import { conversationHistory, lineDisplayStatus, lineNodeLabel, STATUS_BUCKETS, statusBucket } from '../conversation-history'
 import { conversationState, timeAgo } from '../conversation-state'
-import { openConversationDraft, selectConversation, useActiveSpace, useCore } from '../core-store'
+import { selectConversation, useActiveSpace, useCore } from '../core-store'
 import { t } from '../i18n'
 import { doingText } from '../work-activity'
 import { filterConversationsForSpace } from '../workbench-filter'
 import { stopConversation } from './ConversationActions'
-import { AgentIcon, PlusIcon, StopIcon } from './icons'
+import { AgentIcon, StopIcon } from './icons'
 import { LineStatusMark } from './LineStatusMark'
 import { primaryProjectName } from './ProjectPicker'
 import { Segmented } from './SettingsControls'
@@ -77,7 +77,6 @@ export function LineMonitorGrid() {
         <Segmented labelId={filterId} value={filter} onChange={setFilter} options={[
           { value: 'all', label: t('LineList.all') }, { value: 'active', label: t('LineMonitor.active') }
         ]} />
-        <button type="button" className="button" onClick={() => openConversationDraft()}><PlusIcon />{t('ConversationDraft.newConversation')}</button>
       </header>
       {cards.length ? <div className="line-monitor-grid">
         {cards.map(({ value }) => <MonitorCard key={value.id} conversation={value} unseen={Boolean(unseen[value.id])} now={now} />)}

@@ -80,6 +80,8 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
   const state = conversationState(conversation)
   const archived = conversation.archivedAt != null
   const free = canReuseConversation(conversation)
+  const showFork = forkSupported && free
+  const showReuse = reuseSupported && free
   const editable = !archived && !conversation.nodeOffline && !conversation.deletion
   const action = async (run: () => Promise<unknown>) => {
     if (busy) return
@@ -121,13 +123,14 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
       <div className="toolbar">
         {bridge && free && <>
           <LinePeerMenu key={id} conversation={conversation} disabled={busy || !editable} />
-          <button type="button" className="button ghost line-header-action" disabled={busy || !editable}
+          <button type="button" className="button line-header-action" disabled={busy || !editable}
             title={t('LineBridge.reviewHint')} onClick={() => beginHandoff(conversation, undefined, t('LineBridge.reviewNote'))}>Review</button>
         </>}
-        {forkSupported && free && <button type="button" className="tool-button" aria-label="Fork" title={t('LineBridge.forkHint')}
+        {(showFork || showReuse || hasPanel) && <span className="toolbar-separator" aria-hidden="true" />}
+        {showFork && <button type="button" className="tool-button" aria-label="Fork" title={t('LineBridge.forkHint')}
           disabled={busy || conversation.nodeOffline || Boolean(conversation.deletion) || !forkPoint}
           onClick={() => { if (forkPoint) void action(() => forkConversation(id, forkPoint)) }}><ForkIcon /></button>}
-        {reuseSupported && canReuseConversation(conversation) && <button type="button" className="tool-button" aria-label={t('ConversationActions.newWithSameConfiguration')} data-tooltip={t('ConversationView.startABlankConversationWithTheCurrentConfiguration')} disabled={busy} onClick={() => void action(() => newConversationFrom(conversation))}><CopyIcon /></button>}
+        {showReuse && <button type="button" className="tool-button" aria-label={t('ConversationActions.newWithSameConfiguration')} data-tooltip={t('ConversationView.startABlankConversationWithTheCurrentConfiguration')} disabled={busy} onClick={() => void action(() => newConversationFrom(conversation))}><CopyIcon /></button>}
         {hasPanel && (
           <button
             type="button"

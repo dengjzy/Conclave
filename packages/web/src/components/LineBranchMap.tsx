@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Conversation, ProjectHead, RpcConnection } from '@conclave/protocol'
-import { openConversationDraft, selectConversation, useActiveSpace, useCore } from '../core-store'
+import { selectConversation, useActiveSpace, useCore } from '../core-store'
 import { conversationHistory, lineNodeLabel, lineStatus, sortHistory } from '../conversation-history'
 import { conversationState } from '../conversation-state'
 import { mapBranches, openMergeDraft, type BranchReads } from '../line-branch-map'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
 import { filterConversationsForSpace } from '../workbench-filter'
-import { AgentIcon, PlusIcon } from './icons'
+import { AgentIcon } from './icons'
 import { useFocusCount } from './Inspector'
 import { projectName } from './ProjectPicker'
 import './line-branch-map.css'
@@ -79,7 +79,6 @@ export function LineBranchMap() {
     <div className="line-map-inner">
       <header className="line-map-header">
         <h1>{t('LineShell.map')}</h1>
-        <button type="button" className="button" onClick={() => openConversationDraft()}><PlusIcon />{t('LineMap.newLine')}</button>
       </header>
       {branches.length > 0 && <div className="line-map-trunk">
         <span className="line-map-main mono">main</span>

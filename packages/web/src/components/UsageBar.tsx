@@ -481,6 +481,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
         type="button"
         className="usage-segment"
         data-stale={usage.status === 'error' || undefined}
+        title={tightest ? `${agentLabel(usage.agent)} · ${windowLabel(tightest)} ${percentText(tightest, display)}` : undefined}
         aria-haspopup="dialog"
         aria-expanded={cardOpen}
         aria-controls={anchor ? cardId : undefined}
@@ -501,7 +502,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
         {tightest && (
           <>
             <span className="usage-window" data-level={usageLevel(tightest.usedPercent)}>
-              {windowLabel(tightest)} {percentText(tightest, display)}
+              <span className="usage-window-name">{windowLabel(tightest)} </span>{percentText(tightest, display)}
             </span>
             <span className="usage-meter" data-level={usageLevel(tightest.usedPercent)} aria-hidden="true">
               <span style={{ width: `${shownPercent(tightest, display)}%` }} />

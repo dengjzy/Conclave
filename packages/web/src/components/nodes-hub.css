@@ -147,7 +147,25 @@
 .node-live-row strong, .node-live-row small { display: block; overflow-wrap: anywhere; }
 .node-live-row > svg { width: 16px; height: 16px; color: var(--text-muted); }
 .node-picker { max-width: 12rem; min-width: 0; width: auto; }
-.composer-node-picker, .terminal-node-picker { max-width: 9rem; min-height: 28px; padding-block: 0; font-size: 12px; }
+.terminal-node-picker { max-width: 9rem; min-height: 28px; padding-block: 0; font-size: 12px; }
+.input.composer-node-picker {
+  width: auto;
+  max-width: 9rem;
+  height: 24px;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.input.composer-node-picker:is(:hover:not(:disabled), :focus) { background: var(--surface-muted); color: var(--text); }
+.input.composer-node-picker:focus:not(:focus-visible) { outline: 0; }
+.input.composer-node-picker:disabled { cursor: default; }
 .draft-provider-picker:empty { display: none; }
 .draft-remote-directory {
   display: flex;

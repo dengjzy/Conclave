@@ -73,7 +73,7 @@ def drive(out, info, errors, channel):
             check = next(entry for entry in rpc(page, url, "system.environment")["checks"] if entry["tool"] == "freehand")
             assert check["status"] == "ok" and check["version"] == "0.1.3" and check["signedIn"] is True, check
             assert rpc(page, url, "system.setChatSettings", {"wireLog": True})["wireLog"]
-            page.get_by_test_id("topbar-new-conversation").click()
+            page.get_by_test_id("sidebar-new-conversation").click()
             page.get_by_role("radio", name="Freehand").click()
             page.get_by_role("button", name="Permission mode：Default").click()
             expect(page.get_by_role("menuitemradio", name="Default Freehand as it comes: tools run with your user permissions, without sandboxing or approval prompts", exact=True)).to_be_visible()
