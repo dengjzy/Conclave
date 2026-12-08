@@ -2,50 +2,118 @@
 
 # Conclave
 
-**面向事项、工作流与自由会话的多 Agent 本机工作台**
+**面向工作线（Lines）、多节点与 Agent 自由协作的极简多 Agent 连接器**
 
-Claude Code · Codex · Antigravity · Pi · OpenCode · Cursor · DeepSeek Harness · ZCode · Kimi · Gemini · Grok · omp
+Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · DeepSeek Harness · ZCode · Kimi · Gemini · Grok · omp
 
-工作流与人工审批 · 执行节点与租约 · 独立 Worktree 隔离 · 额度监控与自动换号 · 自动化与定时调度
+入口 / 上下文 / 出口 · 工作线与薄索引 · 纯 Git 分支图 · 位置透明多节点 · Agent-to-Agent CLI · 外围 Bridge 解耦
 
-![Version](https://img.shields.io/badge/version-0.0.1--web-blue)
+![Version](https://img.shields.io/badge/version-0.2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-green)
-![Agents](https://img.shields.io/badge/agents-12%20supported-8A2BE2)
-![Architecture](https://img.shields.io/badge/architecture-Node%20Daemon%20%2B%20Core%20%2B%20Web-orange)
+![Agents](https://img.shields.io/badge/agents-13%20supported-8A2BE2)
+![Architecture](https://img.shields.io/badge/architecture-Rust%20Daemon%20%2B%20Core%20%2B%20Web-orange)
 
-[快速开始](#快速开始) · [核心能力](#核心能力) · [架构设计](#架构设计) · [支持的-agent](#支持的-agent) · [快捷键](#快捷键)
+[English](README.en.md) · [设计理念](#设计理念) · [核心能力](#核心能力) · [Agent-to-Agent CLI](#agent-to-agent-cli) · [外围-bridge](#外围解耦conclave-bridge) · [支持的-agent](#支持的-agent) · [快速开始](#快速开始)
 
 </div>
 
 ---
 
-## 为什么使用 Conclave
+## 设计理念
 
-Conclave 直接驱动你在本机装好、登录好的各 Agent CLI，配置与登录凭据完全沿用本机环境，无需重新配置 API Key。
+模型和原生 Coding Agent 越来越强，连接器/编排层不应该替模型写死提示词，也不应该用厚重的看板、字段和固定工作流束缚人的自由度。Conclave 遵循四条极简原则：
 
-在一个空间里管理事项、项目资源、工作流和自由会话。Agent 与终端进程由本机 daemon 持有，关闭网页后可以继续运行。
+1. **只提供上下文，定义入口和出口，把选择权交还给模型与人**（受 [FreeHand](https://github.com/microsoft/FreeHand) 启发）  
+   不向 Agent 注入隐藏系统提示词，不强制套用固定的状态机或审批流程。Conclave 只负责把目录/分支/历史上下文干净地交给 Agent，让外部事件通过统一入口进来、让结果通过显式出口出去。
+2. **用「工作线（Line）」与极薄索引替代重型项目管理**（受 [PenEcho](https://github.com/penecho/penecho) 启发）  
+   没有预定义项目类型或繁琐配置，一切直接从一条对话开始。每条工作线自动在工作区沉淀极薄的 `.conclave/lines/<slug>.md` 索引和按轮拆分的 Work 摘要，配合纯 Git 驱动的「分支图（Branch Map）」与「Off-main」非代码讨论区，清晰呈现多线并行与分支脉络。
+3. **位置透明的多节点执行**  
+   无论 Agent 跑在本机还是远端机器（通过联邦 Core 节点），选目录、建目录、文件编辑、`@` 搜索、图片附件、Git diff 和分支检查保持一致体验，可在双栏分屏里同时照看不同节点的工作线。
+4. **外围集成彻底抽离到 `conclave-bridge`**  
+   Webhook、GitHub Issues、RSS/Atom 采集、通知回写、归档与自动化规则不属于核心工作台，全部放到零依赖独立组件 [`conclave-bridge/`](conclave-bridge/README.md)，通过清晰稳定的契约（[`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)）与 Conclave 对接。
+
+---
 
 ## 核心能力
 
-- **空间与事项**。从通用、工程研发或自媒体创作预设创建工作台，配置阶段、自定义字段、节点与资源。在侧栏切换工作台，看板与列表按该工作台的阶段展示事项。
-- **工作流与审批**。从事项启动工作流，按默认节点或切换目标节点执行，沿时间线跟踪每个步骤、尝试与产物。在 Gate 审批固定版本的产物，支持人工暂停、核查、重试与取消。
-- **节点与资源**。为本机、SSH 或 HTTP 执行节点配置并发与独占租约。资源可以是 Git 仓库、目录或只读数据库。Agent 步骤可通过 MCP 读取授权资源，通过 Peer Bus 自主协商投递消息与产物。
-- **自由会话**。支持跨 Agent 移交、双栏分屏、固定、搜索与归档。文件编辑器、Git 检查器、终端和端口面板直接在工作区打开。
-- **额度与定时**。状态栏展示账号额度、重置窗口与社区公告，设置页提供用量历史与预测。额度重置后可自动续跑，支持单会话定时发送与工作流定时/目录触发器。
+- **工作线（Lines）与分支图**：侧栏按状态（全部 / 运行 / 等你 / 待审）与分组（按项目 / 按节点）组织会话；主视图提供「工作线」「分支图」「节点」三种极简视角，一键生成 Review 移交或 Merge 检查草稿，所有发给 Agent 的操作都先落入输入框，由人确认再发送。
+- **跨 Agent 无缝移交与分叉**：任意工作线中一键切换另一个已安装 Agent（甚至切换到另一个节点），完整上下文与工作区直接延续；支持从任意已结束回合分叉（Fork）探索平行方案，以及双栏分屏对比。
+- **薄索引与入口/出口检视**：会话右侧 Inspector 内置 `line.md` 预览（含 Work 计数与 Token 估算）以及 `入口/出口` 面板，查看外部来源（`origin`）并按需触发 `~/.conclave/exits.json` 中配置的出口动作。
+- **位置透明多节点**：连接远端 Core 节点后，直接浏览或创建远端目录、上传图片附件、查看远端分支与 Git 变更、在远端节点启动或移交 Agent。
+- **Daemon 守护与本机零配置复用**：直接驱动你本机已安装并登录的 Agent CLI，沿用原有登录态与配置；Agent 与终端进程由独立 Rust daemon（提供 TypeScript 回退）托管，刷新或关闭浏览器页面不会中断正在运行的 Agent。
+- **内置终端、代码编辑、额度与定时**：按需唤起终端、文件编辑器、Git 检查器与端口面板；状态栏展示账号额度、重置窗口与定时发送状态。
+
+---
+
+## Agent-to-Agent CLI
+
+Conclave 既是面向人的 Web 工作台，也是一个面向 Agent 或脚本的统一 CLI（`./bin/conclave.mjs`）：
+
+```bash
+# 查看已检测到的 Agent 与运行中的工作线
+node ./bin/conclave.mjs agents
+node ./bin/conclave.mjs ls
+
+# 启动一条新工作线并等待本轮结果（--progress 向 stderr 输出心跳；可加 --node 指定远端节点）
+node ./bin/conclave.mjs ask --agent codex --dir /path/to/repo --progress -- "检查鉴权回归并给出修复建议"
+
+# 异步拉起后等待、续发、跨 Agent 移交、读取历史或停止
+node ./bin/conclave.mjs ask --agent freehand --dir /path/to/repo --no-wait -- "先梳理变更范围"
+node ./bin/conclave.mjs wait <conversationId> --progress
+node ./bin/conclave.mjs send <conversationId> -- "继续补齐单测"
+node ./bin/conclave.mjs handoff <conversationId> --to codex -- "Review 上一轮改动"
+node ./bin/conclave.mjs read <conversationId> --limit 10
+node ./bin/conclave.mjs stop <conversationId>
+```
+
+### Agent 自由互通（按工作线显式开启）
+
+默认情况下，Conclave 会清理 Agent 子进程中的 `CONCLAVE_HOME` 与 `CONCLAVE_CONVERSATION_ID`，避免误触发递归调用。在会话顶栏开启 **「Agent 自由互通」** 后，从该会话下一次启动 Agent 起会注入这两个环境变量，让 Agent 可以直接通过 `conclave` CLI 查看同空间工作线、拉起其他 Agent 或将工作移交给更合适的模型，所有协作过程都在 Web 工作台里实时可见、随时可人工介入。
+
+---
+
+## 外围解耦：`conclave-bridge`
+
+外围信息输入与产物交付由独立的 [`conclave-bridge/`](conclave-bridge/README.md) 承担（零外部依赖，纯 Node.js ≥ 22.13 + 内置 SQLite）：
+
+- **Entry（入口）**：将 Webhook、GitHub Issues、RSS/Atom 或本地 CLI 输入写入目标工作区的 `.conclave/inbox/<slug>-<digest>.md`，并调用 Core 的 `POST /api/lines` 创建带 `origin` 元数据的工作线（默认只生成草稿，人工审核后再启动）。
+- **Exit（出口）**：在 `~/.conclave/exits.json` 注册自定义命令或 Webhook，或将完成事件转发至 `conclave-bridge` 进行幂等投递、外部通知与产物归档。
+
+完整契约见 [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)，运行与配置示例见 [`conclave-bridge/README.md`](conclave-bridge/README.md)。
+
+---
 
 ## 架构设计
 
-Web 通过 WebSocket RPC 访问 core。core 持久化空间、事项、会话、工作流快照和租约，daemon 管理 Agent 进程及 PTY。协议 19 的 Web 和 core 一起升级，daemon 使用协议 3。数据库升级到 SQLite schema 73 时会对账并归档旧表。迁移与恢复细节见[技术架构](docs/ARCHITECTURE.md#从协议-18-升级)。
+```
+Web 客户端 (React + Vite + xterm.js + CodeMirror)
+       │  JSON-RPC 2.0 over WebSocket（Token 鉴权）
+       ▼
+Core 引擎 (packages/core) ◄───► 联邦远端 Core 节点 / Agent CLI / conclave-bridge
+       │  NDJSON over Unix Socket / Named Pipe（daemon 协议 3）
+       ▼
+Daemon 守护进程 (crates/conclave-daemon Rust 优先 · packages/daemon TS 回退)
+       │  stdio 管道 / 系统 PTY
+       ▼
+本机已安装的 13 种 Agent CLI
+```
+
+- **单协议真相源**：`packages/protocol` 定义全部 Zod schema（Core 协议 19，Daemon 协议 3）。
+- **严格进程边界**：`daemon` 独占 Agent 进程与 PTY；`core` 管理工作线、索引、联邦节点、Git 与 SQLite 持久化；`web` 为纯浏览器客户端，不含 Electron 依赖。
+- 详细架构与迁移说明见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+
+---
 
 ## 支持的 Agent
 
-Conclave 深度适配主流的本机编程 Agent CLI：
+Conclave 深度适配 13 款主流本机编程 Agent CLI（新增 [Freehand](docs/FREEHAND.md) 支持）：
 
-| Agent | 接入机制 | 权限与运行模式 | 任务协同 | 会话移交 |
+| Agent | 接入机制 | 权限与运行模式 | 工作线 & CLI | 跨 Agent 移交 |
 |---|---|---|:---:|:---:|
 | **Claude Code** | `claude -p`（stream-json） | 逐项确认 · 自动接受编辑 · 规划模式 | ✓ | ✓ |
 | **Codex** | `codex app-server` | 逐项确认 · 自动 · 规划 · 只读 | ✓ | ✓ |
-| **Antigravity** | 本机 Antigravity CLI / ACP 驱动 | 默认 · 自动编辑 · 免授权模式（Bypass） | ✓ | ✓ |
+| **Freehand** | `freehand -p - --json` | 默认 · 全部放行（遵循 Freehand 原生权限模型） | ✓ | ✓ |
+| **Antigravity** | 本机 Antigravity CLI / ACP | 默认 · 自动编辑 · 免授权模式（Bypass） | ✓ | ✓ |
 | **Pi** | `pi --mode rpc` | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ |
 | **OpenCode** | `opencode acp` | Build · 自动 · Plan · 只读 | ✓ | ✓ |
 | **Cursor** | `cursor-agent acp` | Agent · Plan · Ask | ✓ | ✓ |
@@ -62,34 +130,33 @@ Conclave 深度适配主流的本机编程 Agent CLI：
 
 ### 运行环境
 - Node.js ≥ 22.13
-- pnpm ≥ 10.0
+- pnpm ≥ 10.0（以及可选 Rust / Cargo 工具链用于编译原生 Rust daemon）
 - 本机已安装并登录至少一个上述支持的 Agent CLI
 
 ### 一键启动
 
-克隆后安装依赖，执行一行 `pnpm start` 即可自动完成前端按需编译、后台守护进程拉起与服务启动：
-
 ```bash
 git clone https://github.com/dengjzy/Conclave.git
-cd conclave
+cd Conclave
 pnpm install
 pnpm start
 ```
 
-服务就绪后，终端会直接输出带鉴权 Token 的可访问链接：
+服务就绪后，终端会输出带鉴权 Token 的访问地址：
 - **本机访问**：`http://127.0.0.1:43551/conclave?token=...`
-- **局域网访问**：`http://<LAN_IP>:43551/conclave?token=...`（启动时加 `--host` 参数）
+- **局域网访问**：`http://<LAN_IP>:43551/conclave?token=...`（启动时加 `--host`）
 
-> **说明**：`pnpm start` 内部已集成一体化启动逻辑，会自动检测并按需编译前端、自动在后台拉起 Daemon 守护进程并启动 Core 服务，**无需手动执行 `pnpm build`**。
+> 试用时可用隔离目录运行，避免影响日常数据：`CONCLAVE_HOME=~/.conclave-demo pnpm start -- --open`
 
-#### 常用命令与选项
+#### 常用命令
 
-- **局域网 / 手机访问**：`pnpm start -- --host`（允许通过局域网 IP 跨设备访问）
-- **启动后自动打开浏览器**：`pnpm start -- --open`
-- **查看运行状态**：`pnpm status`（实时查看 Daemon、Core 进程状态及连接入口）
-- **停止服务**：`pnpm stop`
-- **Agent 健康自检**：`pnpm doctor`（检查各 Agent CLI 连通性）
-- **源码开发模式**（仅限修改 Conclave 自身代码时使用）：`pnpm dev`（提供 Vite 热重载前端开发服务器与内核实时编译）
+- `pnpm start -- --open`：启动服务并自动打开浏览器
+- `pnpm start -- --host`：监听局域网地址供跨设备访问
+- `pnpm status`：查看 Daemon、Core 运行状态与访问地址
+- `pnpm stop`：停止 Core 服务（后台 Daemon 默认保留以维持运行中的 Agent）
+- `pnpm doctor`：检测本机各 Agent CLI 连通性
+- `pnpm build`：编译原生 Rust 二进制、插件与 Web 前端
+- `pnpm dev`：源码热重载开发模式
 
 ---
 
@@ -97,14 +164,12 @@ pnpm start
 
 | 快捷键 | 功能说明 |
 |---|---|
-| <kbd>Alt</kbd> <kbd>N</kbd> | 在当前空间新建事项 |
-| <kbd>Alt</kbd> <kbd>1–9</kbd> | 切换工作台空间 |
-| <kbd>Ctrl</kbd> <kbd>`</kbd> | 打开 / 关闭内置终端面板 |
-| <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>E</kbd> | 打开 / 关闭文件管理面板 |
-| <kbd>Ctrl</kbd> <kbd>P</kbd> | 快速文件定位与切换 |
-| <kbd>Ctrl</kbd> <kbd>,</kbd> | 打开偏好设置 |
-| <kbd>Ctrl</kbd> <kbd>F</kbd> | 在当前会话中搜索 |
-| <kbd>Enter</kbd> | 发送输入内容（Agent 繁忙时自动排队） |
+| <kbd>⌘</kbd> <kbd>N</kbd> / <kbd>Alt</kbd> <kbd>N</kbd> | 新建工作线草稿 |
+| <kbd>⌘</kbd> <kbd>K</kbd> / <kbd>Ctrl</kbd> <kbd>K</kbd> | 打开命令面板 |
+| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | 切换双栏分屏 |
+| <kbd>Ctrl</kbd> <kbd>`</kbd> | 打开 / 关闭内置终端抽屉 |
+| <kbd>⌘</kbd> <kbd>,</kbd> / <kbd>Ctrl</kbd> <kbd>,</kbd> | 打开设置 |
+| <kbd>Enter</kbd> | 发送消息（Agent 繁忙时自动排队） |
 | <kbd>Shift</kbd> + <kbd>Enter</kbd> | 输入框换行 |
 | <kbd>Esc</kbd> | 中断当前回合 / 关闭弹层 |
 
@@ -112,10 +177,10 @@ pnpm start
 
 ## 本地优先与数据安全
 
-- **完全本地化**：会话、事项记录与 worktree 均保存在本地目录 `~/.conclave/`，无任何云端上报。
-- **服务监听与鉴权**：核心服务支持本地及局域网访问（`pnpm start` 默认监听 `127.0.0.1`，可通过 `CONCLAVE_HOST` 或 `--host` 指定），所有 WebSocket 及静态资源访问均由会话 Token 严格鉴权保护。
-- **参数隔离**：Agent 命令行通过参数数组形式直接 Spawn 启动，避免 Shell 注入风险。
-- **改动可追溯**：Git worktree 清理前严格校验未提交改动与独有提交，确保工作成果安全无损。
+- **完全本地化**：会话记录、Work 摘要、配置与 worktree 均保存在本地 `~/.conclave/`（可通过 `CONCLAVE_HOME` 隔离），无云端上报。
+- **鉴权与监听边界**：`pnpm start` 默认绑定 `127.0.0.1`，所有 WebSocket、HTTP API 与静态资源均要求 `core.json` 中的会话 Token 鉴权。
+- **参数隔离**：Agent CLI 与 Exit 命令均通过 argv 数组直接 Spawn，不经由 Shell，杜绝命令注入。
+- **安全清理**：Git worktree 永不自动静默删除；清理前严格校验未提交改动与独有提交。
 
 ---
 

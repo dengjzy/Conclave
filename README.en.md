@@ -2,165 +2,127 @@
 
 # Conclave
 
-**Autonomous Task Execution & Recursive Self-Improvement Multi-Agent Workbench**
+**Minimalist Multi-Agent Connector for Lines, Federated Nodes, and Agent-to-Agent Collaboration**
 
-Claude Code · Codex · Antigravity · Pi · OpenCode · Cursor · DeepSeek Harness · ZCode · Kimi · Gemini · Grok · omp
+Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · DeepSeek Harness · ZCode · Kimi · Gemini · Grok · omp
 
-Contract-Driven Flows · Recursive Self-Improvement · Isolated Worktrees · Quota Telemetry & Auto-Rotation · Automations & Schedules
+Entry / Context / Exit · Lines & Thin Index · Git Branch Map · Location-Transparent Nodes · Agent-to-Agent CLI · Decoupled Bridge
 
-![Version](https://img.shields.io/badge/version-0.0.1--web-blue)
+![Version](https://img.shields.io/badge/version-0.2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-green)
-![Agents](https://img.shields.io/badge/agents-12%20supported-8A2BE2)
-![Architecture](https://img.shields.io/badge/architecture-Node%20Daemon%20%2B%20Core%20%2B%20Web-orange)
+![Agents](https://img.shields.io/badge/agents-13%20supported-8A2BE2)
+![Architecture](https://img.shields.io/badge/architecture-Rust%20Daemon%20%2B%20Core%20%2B%20Web-orange)
 
-[Quick Start](#quick-start) · [Core Capabilities](#core-capabilities) · [Architecture](#architecture) · [Supported Agents](#supported-agents) · [Shortcuts](#shortcuts)
+[简体中文](README.md) · [Philosophy](#design-philosophy) · [Capabilities](#core-capabilities) · [Agent-to-Agent CLI](#agent-to-agent-cli) · [Bridge](#decoupled-bridge-conclave-bridge) · [Supported Agents](#supported-agents) · [Quick Start](#quick-start)
 
 </div>
 
 ---
 
-## Why Conclave
+## Design Philosophy
 
-Conclave directly drives your locally installed and authenticated Agent CLIs. Configuration and credentials remain seamlessly intact without re-authenticating API keys.
+As models and native coding agents keep getting stronger, a connector/orchestrator should not stuff hidden prompts into agents or trap users inside rigid boards and hardcoded workflows. Conclave follows four minimalist principles:
 
-* **Contract-Driven Autonomy**: Execute tasks end-to-end against explicit Acceptance Contracts with planning, blind red-first tests, replanning, and structured environment pauses.
-* **Recursive Self-Improvement (RSI)**: Native `EvolutionService` claims reproducible improvement items and evolves Conclave inside isolated shadow worktrees behind 5 hard verification gates.
-* **Seamless Agent Handoff**: Switch execution agents mid-conversation or mid-task with full visible history and workspace continuity—no manual copy-pasting.
-* **Isolated Git Worktrees**: Every task operates within its own Git worktree, preventing parallel runs from causing branch conflicts.
-* **Real-time Quota Telemetry**: The status bar visualizes agent token usage, reset windows, pace warnings, and multi-account rotation.
-* **Automations & Scheduled Tasks**: Schedule recurring routines (Cron syntax) or one-off reservations with automated queuing and telemetry.
-* **Pure Web & Cross-Platform**: Stripped of heavy Electron desktop wrappers, Conclave runs efficiently via a lightweight Node daemon and pure Web UI on Linux, macOS, and Windows.
+1. **Supply Context, Define Entry & Exit, Leave Decisions to the Model and Human** (inspired by [FreeHand](https://github.com/microsoft/FreeHand))  
+   Zero hidden prompt scaffolding and zero mandatory state-machine bureaucracy. Conclave hands clean workspace, branch, and conversation context to each native CLI, accepts structured external work at the Entry boundary, and dispatches finished results through explicit Exits.
+2. **Lines & Thin Index Instead of Heavy Project Management** (inspired by [PenEcho](https://github.com/penecho/penecho))  
+   No project templates or mandatory ticket types—every task starts directly as a **Line**. Each Line automatically maintains a lightweight `.conclave/lines/<slug>.md` index with per-turn Work summaries, paired with a pure-Git **Branch Map** and an **Off-main** area for non-code research and discussion.
+3. **Location-Transparent Multi-Node Execution**  
+   Whether an agent runs locally or on a federated remote Core node, browsing and creating directories, editing files, `@` mentions, image uploads, Git diffs, and branch checks work consistently—and Lines across different nodes can be watched side by side in Split View.
+4. **External Integrations Live Outside Core in `conclave-bridge`**  
+   Webhooks, GitHub Issues, RSS/Atom intake, outbound notifications, and artifact archiving are decoupled into the standalone, zero-dependency [`conclave-bridge/`](conclave-bridge/README.md) package speaking a tiny contract ([`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)).
 
 ---
 
 ## Core Capabilities
 
-### 1. Contract-Driven Autonomous Flows & HITL Environment Bus
-- **Acceptance Contracts**: Explicit definition of "done" with command checks, trusted script hashing, and historical baseline filtering.
-- **TDD Red-First & Hidden Tests**: Read-only test authors author blind test suites and verify failing red tests on start commits before implementation.
-- **Dynamic Environment Demand & Supply**: Suspends with structured demands when blocked by missing tools, env vars, or MCP plugins, resuming immediately upon human supply.
+- **Lines & Branch Map**: Filter Lines by live status (All / Running / Waiting / To review) and group by project or node. Switch across three focused top-level views (**Lines**, **Branch Map**, **Nodes**), and stage one-click **Review** handoffs or **Merge drafts** into the composer without firing anything behind your back.
+- **Seamless Cross-Agent Handoff & Fork**: Switch any active Line to another installed agent—or another node—preserving history and workspace continuity. Fork from any completed turn to explore parallel approaches, or monitor two Lines side by side in Split View.
+- **Thin Index & Entry/Exit Inspector**: Inspect `.conclave/lines/<slug>.md` (with Work count and token estimate) alongside the **Entry/Exit** tab showing external `origin` metadata and one-click triggers for `~/.conclave/exits.json`.
+- **Location-Transparent Remote Nodes**: Connect federated Core nodes to browse/create remote directories, attach images, inspect remote Git branches/diffs, and start or hand off agents remotely.
+- **Persistent Daemon & Native CLI Reuse**: Runs your locally installed and authenticated Agent CLIs directly with their existing credentials. Agent processes and PTYs are hosted by the independent Rust daemon (with TypeScript fallback), so closing or reloading a browser tab never stops a running agent.
+- **Built-in Terminal, Editor, Quota & Schedules**: Toggle terminal drawers, file/diff editors, and port forwarding on demand; track account quotas, reset windows, and scheduled sends from the status bar.
 
-### 2. Recursive Self-Improvement (RSI)
-- **Conclave fixing Conclave**: Built-in native `EvolutionService` claiming reproducible improvement items and mutating Conclave code in shadow worktrees.
-- **5-Gate Hard Gating**: Verified against typecheck, full unit test suite, production build, headless isolated core boot (`self:smoke`), and anti-cheat test policy (`self:tests`), fast-forwarding to `self/evolve`.
+---
 
-### 3. Isolated Git Worktrees & External Issue Sources
-- Each task gets an isolated branch and worktree under `~/.conclave/worktrees/`, with optional inbox sync from GitHub, Jira, Linear, and ZenTao plugins.
+## Agent-to-Agent CLI
 
-### 4. Contextual Conversation Handoff
-- Switch between execution agents within any ongoing conversation or task; full context and message history transfer smoothly without copy-pasting.
+Conclave works both as a human Web workbench and as a unified CLI (`./bin/conclave.mjs`) for agents and scripts:
 
-### 5. Quota Telemetry & Multi-Account Continuity
-- Real-time status bar monitoring token usage and reset windows for all agent CLIs, with automatic account switching when rate limits hit.
+```bash
+# Discover detected agents and active Lines
+node ./bin/conclave.mjs agents
+node ./bin/conclave.mjs ls
 
-### 6. Automations & Scheduled Runs
-- **Recurring & One-Off Schedules**: Set up recurring routines (hourly/daily/custom Cron expressions) or one-shot reservations to trigger agents for routine inspections or maintenance tasks.
-- **Queue & History Telemetry**: Track real-time execution queues, historical statuses, and execution logs with full traceability.
+# Start a Line and wait for its turn (--progress emits stderr heartbeats; add --node for remote nodes)
+node ./bin/conclave.mjs ask --agent codex --dir /path/to/repo --progress -- "Audit auth regressions and suggest a fix"
+
+# Asynchronous launch, wait, follow-up, cross-agent handoff, read history, or stop
+node ./bin/conclave.mjs ask --agent freehand --dir /path/to/repo --no-wait -- "Map out the changed modules"
+node ./bin/conclave.mjs wait <conversationId> --progress
+node ./bin/conclave.mjs send <conversationId> -- "Add unit tests for the edge cases"
+node ./bin/conclave.mjs handoff <conversationId> --to codex -- "Review the latest changes"
+node ./bin/conclave.mjs read <conversationId> --limit 10
+node ./bin/conclave.mjs stop <conversationId>
+```
+
+### Opt-In Agent Peer CLI
+
+By default, Conclave strips `CONCLAVE_HOME` and `CONCLAVE_CONVERSATION_ID` from child agent processes to prevent accidental recursion. Toggling **Agent peer CLI** (`Agent 自由互通`) in a Line header passes both variables on that Line's next agent launch, letting an agent call `conclave` CLI to inspect sibling Lines, delegate sub-tasks, or hand off work to another agent—while every turn stays live and human-steerable in the Web UI.
+
+---
+
+## Decoupled Bridge: `conclave-bridge`
+
+External intake and delivery live in [`conclave-bridge/`](conclave-bridge/README.md) (zero external dependencies, Node.js ≥ 22.13 with built-in SQLite):
+
+- **Entry**: Writes incoming webhooks, GitHub Issues, RSS/Atom items, or local CLI intake into `.conclave/inbox/<slug>-<digest>.md` and calls `POST /api/lines` on Core to create a Line with `origin` metadata (draft-first by default so humans review untrusted input before starting an agent).
+- **Exit**: Registers command or webhook exits in `~/.conclave/exits.json`, or forwards `line.completed` events to `conclave-bridge` for idempotent outbound webhooks, scripts, and local artifact archiving.
+
+See [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md) for the contract and [`conclave-bridge/README.md`](conclave-bridge/README.md) for setup.
 
 ---
 
 ## Architecture
 
-Conclave adopts a modern decoupled multi-process architecture:
-
 ```
-┌────────────────────────────────────────────────────────┐
-│             Web UI (packages/web)                      │
-│      React 19 + Vite + xterm.js + CodeMirror 6         │
-│     (Accessible via any modern browser on any OS)      │
-└───────────────────────────┬────────────────────────────┘
-                            │ WebSocket (JSON-RPC 2.0)
-                            ▼
-┌────────────────────────────────────────────────────────┐
-│            Core Engine (packages/core)                 │
-│   SQLite · Git Worktrees · Task Dispatcher · Static HTTP │
-└───────────────────────────┬────────────────────────────┘
-                            │ IPC Socket (Node Socket)
-                            ▼
-┌────────────────────────────────────────────────────────┐
-│           Process Host (packages/daemon)               │
-│     node-pty Terminal Host · Agent stdio Management    │
-└───────────────────────────┬────────────────────────────┘
-                            │ CLI / ACP / stdio
-                            ▼
-  [Claude Code] [Codex] [Antigravity] [Pi] [OpenCode] [Cursor] [Grok] [omp] ...
+Web Client (React + Vite + xterm.js + CodeMirror)
+       │  JSON-RPC 2.0 over WebSocket (Token auth)
+       ▼
+Core Engine (packages/core) ◄───► Federated Core Nodes / Agent CLI / conclave-bridge
+       │  NDJSON over Unix Socket / Named Pipe (daemon protocol v3)
+       ▼
+Daemon Host (crates/conclave-daemon Rust preferred · packages/daemon TS fallback)
+       │  stdio pipes / OS PTY
+       ▼
+13 Locally Installed Agent CLIs
 ```
 
-* **`packages/protocol`**: Shared protocol definitions, Zod schemas, and TypeScript interfaces (Tasks, Conversations, JSON-RPC, Quota pacing).
-* **`packages/daemon`**: Robust Node.js process supervisor managing agent stdio pipes and node-pty terminal sessions across restarts.
-* **`packages/core`**: SQLite storage, Git worktree orchestration, task pipelines, static asset delivery, and WebSocket JSON-RPC endpoints.
-* **`packages/web`**: Responsive browser application with rich terminal, diff views, task contracts, and flow trajectory inspection.
-
-### Autonomous Flow & RSI Engine Architecture
-
-Following the **"Thin Harness"** philosophy, Conclave focuses on isolated sandboxes, deterministic exit-code gates, and environment buses:
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                   Router Layer (Event Triage & Friction Modeling)       │
-│      - Tasks / Friction ──▶ Synthesize Dynamic Harness Checks          │
-│      - Sign Acceptance Contract (checks / baseline / risk)             │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Spawn Isolated Worker
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│               Worker Layer (Autonomous Loop in Isolated Worktree)      │
-│                                                                        │
-│   ┌────────────────────────────────────────────────────────────────┐   │
-│   │                      The Autonomous Loop                       │   │
-│   │                                                                │   │
-│   │   [Plan/Hypothesis] ──▶ [Implement] ──▶ [Verify Contract]      │   │
-│   │          ▲                                     │               │   │
-│   │          │ (Replanner Diagnosis)               │               │   │
-│   │          └────── [Logical Fail / Next Agent] ◀─┤               │   │
-│   │                                                │               │   │
-│   └────────────────────────────────────────────────┼───────────────┘   │
-└───────────────────────┬────────────────────────────┼───────────────────┘
-                        │                            │
-             [Missing Tool/MCP Block]                │ [All 5 Gates Green]
-                        ▼                            ▼
-┌─────────────────────────────────┐        ┌─────────────────────────────┐
-│  HITL Environment Bus           │        │   RSI Survival of Fittest   │
-│   - State: waiting_environment  │        │   - Commit Verified Tree    │
-│   - Emit: EnvironmentDemand     │        │   - Fast-Forward self/evolve│
-│   - User: Inject MCP / Env / Pay│        │   - Archive Friction & Trace│
-│   - RPC: flows.supplyEnvironment│        └─────────────────────────────┘
-└─────────────────────────────────┘
-```
+- **Single protocol source of truth**: `packages/protocol` defines all Zod schemas (Core protocol v19, Daemon protocol v3).
+- **Strict process boundaries**: `daemon` owns every agent process and PTY; `core` owns Lines, thin indexes, federated routing, Git, and SQLite persistence; `web` is a pure browser client with no Electron dependency.
+- See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for architecture details and migration notes.
 
 ---
 
-## References & Design Philosophy
-
-1. **[DeepSeek Harness (dsh-superagent-prototype)](https://github.com/deepseek-ai/dsh-superagent-prototype)**:
-   - *Human Attention Bottleneck*: Humans can track at most 3-5 concurrent sessions; background work runs asynchronously and silently.
-   - *Router-Worker Separation*: Long-lived Router listens and delegates; disposable Workers run in clean workspaces with fresh contexts.
-   - *Thin Harness*: Stronger models require thinner scaffolding.
-2. **[Andrej Karpathy - autoresearch](https://github.com/karpathy/autoresearch)**:
-   - *Tight Scoping*: Constrain mutation surface to target areas.
-   - *Deterministic Objective Evaluation*: Scalar and exit-code verified benchmarks over subjective claims.
-   - *Continuous Survival of the Fittest*: Commit on improvements, prune on failures.
-3. **SWE-bench & TDD Red-First**:
-   - *Blind Verification*: Author tests independently and confirm failure on base commits before implementation.
-
 ## Supported Agents
 
-Conclave deeply adapts to popular local coding agent CLIs:
+Conclave adapts 13 local coding agent CLIs, including [Freehand](docs/FREEHAND.md):
 
-| Agent | Connection | Permissions & Modes | Tasks & Flows | Handoff |
+| Agent | Transport | Permission Modes | Lines & CLI | Handoff |
 |---|---|---|:---:|:---:|
-| **Claude Code** | `claude -p` (stream-json) | Accept Edits · Plan Mode · Ask Before Edit | ✓ | ✓ |
-| **Codex** | `codex app-server` | Auto · Plan · Read Only | ✓ | ✓ |
-| **Antigravity** | Antigravity CLI / ACP Server | Default · Auto Edit · Bypass Mode | ✓ | ✓ |
+| **Claude Code** | `claude -p` (stream-json) | Ask · Accept Edits · Plan | ✓ | ✓ |
+| **Codex** | `codex app-server` | Ask · Auto · Plan · Read Only | ✓ | ✓ |
+| **Freehand** | `freehand -p - --json` | Default · Allow everything (native Freehand permissions) | ✓ | ✓ |
+| **Antigravity** | Local Antigravity CLI / ACP | Default · Auto Edit · Bypass | ✓ | ✓ |
 | **Pi** | `pi --mode rpc` | Default · Auto · Plan · Read Only | ✓ | ✓ |
 | **OpenCode** | `opencode acp` | Build · Auto · Plan · Read Only | ✓ | ✓ |
 | **Cursor** | `cursor-agent acp` | Agent · Plan · Ask | ✓ | ✓ |
 | **DeepSeek Harness** | `dsh --profile conclave` | Default · Auto · Plan · Read Only | ✓ | ✓ |
-| **ZCode** | `zcode app-server` | Ask Before Edit · Autonomous · Plan | ✓ | ✓ |
+| **ZCode** | `zcode app-server` | Ask · Autonomous · Plan · Read Only | ✓ | ✓ |
 | **Kimi Code** | `kimi acp` | Default · Plan · Auto | ✓ | ✓ |
 | **Gemini CLI** | `gemini --acp` | Default · Auto Edit · Plan | ✓ | ✓ |
 | **Grok** | `grok agent stdio` | Default · Plan · Auto · YOLO (Bypass) | ✓ | ✓ |
-| **omp** | `omp acp` | Default (edits directly, asks before commands) | ✓ | ✓ |
+| **omp** | `omp acp` | Default (direct edits, asks before commands) | ✓ | ✓ |
 
 ---
 
@@ -168,59 +130,57 @@ Conclave deeply adapts to popular local coding agent CLIs:
 
 ### Prerequisites
 - Node.js ≥ 22.13
-- pnpm ≥ 10.0
-- At least one supported agent CLI installed and authenticated
+- pnpm ≥ 10.0 (optional Rust / Cargo toolchain to build the native Rust daemon)
+- At least one supported agent CLI installed and authenticated locally
 
 ### One-Command Launch
 
-Clone and install dependencies, then launch everything with a single `pnpm start` command:
-
 ```bash
 git clone https://github.com/dengjzy/Conclave.git
-cd conclave
+cd Conclave
 pnpm install
 pnpm start
 ```
 
-Once ready, the console outputs direct links with session tokens:
-- **Local Access**: `http://127.0.0.1:43551/conclave?token=...`
-- **LAN Access**: `http://<LAN_IP>:43551/conclave?token=...` (when launched with `--host`)
+Once ready, the terminal prints your authenticated URL:
+- **Local**: `http://127.0.0.1:43551/conclave?token=...`
+- **LAN**: `http://<LAN_IP>:43551/conclave?token=...` (when started with `--host`)
 
-> **Note**: `pnpm start` automatically handles on-demand web frontend compilation, background daemon supervision, and core engine orchestration. **No manual `pnpm build` required**.
+> To try Conclave in an isolated home without touching your real data: `CONCLAVE_HOME=~/.conclave-demo pnpm start -- --open`
 
-#### Useful Commands & Options
+#### Common Commands
 
-- **LAN / Mobile Access**: `pnpm start -- --host` (allows remote access across devices on your local network)
-- **Auto-Open Browser**: `pnpm start -- --open`
-- **Check Status**: `pnpm status` (inspects running Daemon/Core processes and active URLs)
-- **Stop Service**: `pnpm stop`
-- **Agent Health Doctor**: `pnpm doctor` (validates local CLI agent connectivity)
-- **Source Development Mode** (for modifying Conclave itself): `pnpm dev` (launches Vite HMR frontend server and live core reloading)
+- `pnpm start -- --open`: Start Core + Daemon and open the Web UI
+- `pnpm start -- --host`: Bind LAN interface for remote / mobile access
+- `pnpm status`: Inspect Daemon and Core status and URLs
+- `pnpm stop`: Stop Core (Daemon stays alive by default to keep running agents intact)
+- `pnpm doctor`: Check local Agent CLI connectivity
+- `pnpm build`: Build native Rust binaries, plugins, and Web bundle
+- `pnpm dev`: Source watch mode with Vite HMR
 
 ---
 
 ## Shortcuts
 
-| Shortcut | Description |
+| Shortcut | Action |
 |---|---|
-| <kbd>Alt</kbd> <kbd>N</kbd> | New task dialog |
-| <kbd>Ctrl</kbd> <kbd>`</kbd> | Toggle terminal panel |
-| <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>E</kbd> | Toggle file explorer |
-| <kbd>Ctrl</kbd> <kbd>P</kbd> | Quick file switch |
-| <kbd>Ctrl</kbd> <kbd>,</kbd> | Open settings |
-| <kbd>Ctrl</kbd> <kbd>F</kbd> | Search within chat |
-| <kbd>Enter</kbd> | Send message (queues if agent is busy) |
-| <kbd>Shift</kbd> + <kbd>Enter</kbd> | Newline |
-| <kbd>Esc</kbd> | Interrupt current turn / dismiss dialogs |
+| <kbd>⌘</kbd> <kbd>N</kbd> / <kbd>Alt</kbd> <kbd>N</kbd> | New Line draft |
+| <kbd>⌘</kbd> <kbd>K</kbd> / <kbd>Ctrl</kbd> <kbd>K</kbd> | Command palette |
+| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | Toggle split view |
+| <kbd>Ctrl</kbd> <kbd>`</kbd> | Toggle terminal drawer |
+| <kbd>⌘</kbd> <kbd>,</kbd> / <kbd>Ctrl</kbd> <kbd>,</kbd> | Open settings |
+| <kbd>Enter</kbd> | Send message (queues while busy) |
+| <kbd>Shift</kbd> + <kbd>Enter</kbd> | Insert newline |
+| <kbd>Esc</kbd> | Interrupt turn / dismiss overlay |
 
 ---
 
-## Local-First & Data Security
+## Local-First & Security
 
-- **Fully Localized**: All conversations, task histories, and worktrees are stored locally under `~/.conclave/`, with zero telemetry or cloud sync.
-- **Service Binding & Authentication**: Core service supports local and LAN access (listens on `0.0.0.0` by default, configurable via `CONCLAVE_HOST` or `--host`), with all WebSocket and static asset requests protected by session token authentication.
-- **Argument Isolation**: Agent CLI commands are spawned directly using parameter arrays, eliminating shell injection vulnerabilities.
-- **Traceable Code Safety**: Git worktrees verify uncommitted changes and unique commits prior to cleanup, ensuring work is never lost.
+- **100% Local**: Conversations, Work summaries, config, and worktrees live under `~/.conclave/` (overridable via `CONCLAVE_HOME`) with zero cloud telemetry.
+- **Explicit Binding & Auth**: `pnpm start` defaults to `127.0.0.1`; every WebSocket, HTTP API, and static request requires the session token in `core.json`.
+- **Argv-Only Spawns**: Agent CLIs and Exit commands spawn as argv arrays with `--` before prompts—never through a shell.
+- **Safe Worktrees**: Worktrees are never deleted automatically; cleanup always checks for uncommitted edits and unreferenced commits.
 
 ---
 
