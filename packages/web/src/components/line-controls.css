@@ -1,3 +1,28 @@
+.sidebar-project-add {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard), background var(--duration-fast), color var(--duration-fast);
+}
+
+.task-list-header:hover .sidebar-project-add,
+.task-list-header:focus-within .sidebar-project-add,
+.sidebar-project-add[aria-expanded='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar-project-add:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
+@media (hover: none) {
+  .sidebar-project-add { opacity: 1; pointer-events: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-project-add { transition: none; }
+}
+
 .line-active-filter {
   display: flex;
   align-items: center;

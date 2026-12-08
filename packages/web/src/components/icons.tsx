@@ -327,6 +327,15 @@ export function TerminalIcon() {
   )
 }
 
+export function MonitorIcon() {
+  return (
+    <svg {...stroked}>
+      <rect x="2.5" y="3" width="15" height="10.5" rx="2" />
+      <path d="M10 13.5V17M6.5 17h7" />
+    </svg>
+  )
+}
+
 export function PortsIcon() {
   return <svg {...stroked}><rect x="6.5" y="3" width="7" height="5" rx="1" /><path d="M10 8v4M4 12h12M4 12v4M10 12v4M16 12v4" /></svg>
 }
@@ -572,6 +581,15 @@ export function FolderIcon() {
   return (
     <svg {...stroked}>
       <path d="M2.8 5.6A1.6 1.6 0 0 1 4.4 4h3l1.7 1.9h6.5a1.6 1.6 0 0 1 1.6 1.6v6.9a1.6 1.6 0 0 1-1.6 1.6H4.4a1.6 1.6 0 0 1-1.6-1.6z" />
+    </svg>
+  )
+}
+
+export function FolderPlusIcon() {
+  return (
+    <svg {...stroked} viewBox="0 0 24 24" strokeWidth={1.9}>
+      <path d="M12 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v3" />
+      <path d="M18 14v7m-3.5-3.5h7" />
     </svg>
   )
 }

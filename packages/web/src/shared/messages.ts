@@ -201,6 +201,19 @@ export const MESSAGES = {
   "FolderBrowser.nativePicker": {"zh": "系统原生窗口", "en": "System folder picker"},
   "FolderBrowser.cancel": {"zh": "取消", "en": "Cancel"},
   "FolderBrowser.selectCurrent": {"zh": "选择当前目录", "en": "Select current directory"},
+  'CreateProject.createNewProject': { zh: '新建项目', en: 'Create New Project' },
+  'CreateProject.newProject': { zh: '新建项目', en: 'New Project' },
+  'CreateProject.sshHost': { zh: 'SSH 主机…', en: 'SSH Host...' },
+  'CreateProject.title': { zh: '新建项目', en: 'Create Project' },
+  'CreateProject.thisComputer': { zh: '本机', en: 'This Computer' },
+  'CreateProject.remote': { zh: '远程', en: 'Remote' },
+  'CreateProject.selectFolders': { zh: '选择文件夹', en: 'Select Folder(s)' },
+  'CreateProject.addFolder': { zh: '添加文件夹', en: 'Add Folder' },
+  'CreateProject.skip': { zh: '跳过', en: 'Skip' },
+  'CreateProject.create': { zh: '创建', en: 'Create' },
+  'CreateProject.chooseNode': { zh: '选择远程节点', en: 'Choose remote node' },
+  'CreateProject.noRemoteNodes': { zh: '当前工作台还没有已接入的远程节点。', en: 'No remote nodes connected to this workbench yet.' },
+  'CreateProject.connectRemoteNode': { zh: '接入远程节点…', en: 'Connect Remote Node...' },
   "Nodes.handoffSource": {"zh": "原会话 · {node}", "en": "Continued from {node}"},
   "Nodes.sessionCleanup": {"zh": "外部会话清理", "en": "External session cleanup"},
   "Nodes.sessionCleanupDescription": {"zh": "清理保存在本机磁盘上的外部会话文件。", "en": "Clean up external session files saved on this machine."},
@@ -3257,10 +3270,6 @@ export const MESSAGES = {
   "ConversationDraft.usingTheConfigurationOfWithAFreshConversation": {
     "zh": "已沿用「{value1}」的配置，聊天上下文从空白开始。",
     "en": "Using the configuration of “{value1}” with a fresh conversation context."
-  },
-  "ConversationDraft.sendingTheFirstMessageCreatesTheConversationAnd": {
-    "zh": "发出第一条消息时创建会话并启动 Agent。",
-    "en": "Sending the first message creates the conversation and starts Agent."
   },
   "ConversationDraft.newWorktree": {
     "zh": "{value1}新 worktree",

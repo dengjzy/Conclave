@@ -329,9 +329,9 @@ export function ConversationDraft() {
                   )
                 })}
               </div>
-              <p className="chat-draft-hint muted">
-                {from ? t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title }) : t('ConversationDraft.sendingTheFirstMessageCreatesTheConversationAnd')}
-              </p>
+              {from && <p className="chat-draft-hint muted">
+                {t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title })}
+              </p>}
               <OtherProjectsHint agent={agent} projectCount={projectPaths.length} />
               {<ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
               {sessionImportSupported && (

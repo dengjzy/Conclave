@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { canReuseConversation, DEFAULT_SPACE_ID, type Node, type NodeInspection } from '@conclave/protocol'
 import {
-  activeSpaceSnapshot, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, showTerminal,
+  activeSpaceSnapshot, clearConnectNodePrompt, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, showTerminal,
   showNodeDetails, showProjectSessions, useActiveSpace, useCore, useModelProvidersSupported, useSessionImportSupported
 } from '../core-store'
 import { t } from '../i18n'
@@ -212,11 +212,18 @@ export function NodesHubView() {
   const { space } = useActiveSpace()
   const nodes = spaceNodes(useCore(s => s.nodes), space.id)
   const selectedNodeId = useCore(s => s.selectedNodeId)
+  const connectNodePrompt = useCore(s => s.connectNodePrompt)
   const project = useCore(s => s.projectSessionNodeId !== null)
   const selected = nodes.find(node => node.id === selectedNodeId) ?? nodes.find(node => node.id === space.defaultNodeId) ?? nodes[0]
   const select = (id: string) => project ? showProjectSessions(id) : showNodeDetails(id)
   const [editor, setEditor] = useState<{ node?: Node }>()
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (connectNodePrompt) {
+      setEditor({})
+      clearConnectNodePrompt()
+    }
+  }, [connectNodePrompt])
   const closeEditor = () => setEditor(undefined)
   const erase = async (node: Node) => {
     if (!await askConfirm({ message: t('Nodes.deleteNamed', { name: node.label }), danger: true })) return

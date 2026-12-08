@@ -4,9 +4,10 @@ import { isValidElement } from 'react'
 import { beginRender, control, controls, dispatch } from '../../test/workbench-events'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { arrangeHistory, conversationHistory, statusBucket } from '../conversation-history'
-import { markAllConversationsRead, openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
+import { markAllConversationsRead, openConversationDraft, openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
 import { loadOpenTabs, loadUnseen } from '../line-workspace-storage'
 import { usePreferences } from '../preferences'
+import { ConversationDraft } from './ConversationDraft'
 import { ConversationList } from './ConversationList'
 import { LineChildBar } from './LineChildBar'
 import { LineMonitorGrid } from './LineMonitorGrid'
@@ -168,6 +169,54 @@ it('replaces inline controls with Customize Sidebar for grouping and archived vi
     expect(showArchived()['aria-checked']).toBe(true)
     expect(customize()['data-active']).toBe(true)
   } finally { vi.unstubAllGlobals() }
+})
+
+it('opens New Project and SSH Host from the sidebar project menu', () => {
+  seedSpace()
+  vi.stubGlobal('document', { activeElement: null, body: {} })
+  try {
+    const projectButton = () => control('button', 'data-testid', 'sidebar-create-project')
+    const openProjectMenu = () => {
+      dispatch(projectButton(), 'onClick', { currentTarget: { getBoundingClientRect: () => ({ right: 294, bottom: 32 }) } })
+      return sidebar()
+    }
+    sidebar()
+    expect(projectButton()).toMatchObject({ 'aria-label': 'Create New Project', 'aria-haspopup': 'menu', 'aria-expanded': false })
+    const menu = openProjectMenu()
+    expect(menu).toContain('role="menu" aria-label="Create New Project"')
+    expect(menu).toContain('>New Project</span>')
+    expect(menu).toContain('>SSH Host...</span>')
+    expect(projectButton()['aria-expanded']).toBe(true)
+    dispatch(menuButton('New Project'), 'onClick')
+    const withDialog = sidebar()
+    expect(withDialog).toContain('class="modal create-project-modal"')
+    expect(withDialog).toContain('>Create Project</h2>')
+    expect(projectButton()['aria-expanded']).toBe(false)
+    dispatch(control('button', 'aria-label', 'Close'), 'onClick')
+    expect(sidebar()).not.toContain('class="modal create-project-modal"')
+    openProjectMenu()
+    useCore.setState({ settingsOpen: true })
+    dispatch(menuButton('SSH Host...'), 'onClick')
+    expect(useCore.getState()).toMatchObject({ section: 'nodes', settingsOpen: false, connectNodePrompt: true })
+    expect(sidebar()).not.toContain('role="menu" aria-label="Create New Project"')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('shows no draft hint when starting a fresh Line', () => {
+  seedSpace()
+  openConversationDraft([])
+  const draft = render(ConversationDraft, {})
+  expect(draft).not.toContain('chat-draft-hint')
+  expect(draft).not.toMatch(/Sending the first message creates the conversation and starts (the )?Agent\./i)
+})
+
+it('shows the hint when reusing another Line configuration', () => {
+  seedSpace()
+  openConversationDraft(['/repo'], {
+    key: 'reuse-line', title: idle.title,
+    configuration: { agent: 'claude', projectPaths: ['/repo'], permissionMode: null, model: null, effort: null }
+  })
+  expect(render(ConversationDraft, {})).toContain('<p class="chat-draft-hint muted">Using the configuration of “Idle Line” with a fresh conversation context.</p>')
 })
 
 it('filters the status-grouped sidebar from Advanced and clears unread markers only in the active space', () => {

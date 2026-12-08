@@ -1,7 +1,7 @@
 import { localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Conversation } from '@conclave/protocol'
-import { markAllConversationsRead, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore } from '../core-store'
+import { markAllConversationsRead, openConnectNode, selectConversation, useActiveSpace, useConversationArchiveSupported, useCore } from '../core-store'
 import { filterConversationsForSpace } from '../workbench-filter'
 import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineAwaitsInput, shownHistoryRows, sortHistory, statusBucket, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
 import { conversationState, timeAgo } from '../conversation-state'
@@ -12,7 +12,7 @@ import { ConversationStatus } from './ConversationStatus'
 import { ConversationPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity } from '../work-activity'
 import { ContextMenu, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, MenuSwitchItem, type MenuPoint } from './ContextMenu'
-import { AgentIcon, ArchiveIcon, ChatIcon, ChevronDownIcon, CloseIcon, MoreIcon, SlidersIcon } from './icons'
+import { AgentIcon, ArchiveIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderPlusIcon, MoreIcon, SlidersIcon, TerminalIcon } from './icons'
 import { projectName, projectNames } from './ProjectPicker'
 import { SidebarCollapseButton } from './SidebarCollapseButton'
 import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
@@ -20,6 +20,7 @@ import { TitleEditor } from './TitleEditor'
 import { useNodeLabel } from '../workspace-nodes'
 import './line-controls.css'
 import { ConversationCreateMenu } from './ConversationCreateMenu'
+import { CreateProjectDialog } from './CreateProjectDialog'
 import { LineStatusMark } from './LineStatusMark'
 
 type GroupBy = Preferences['conversationGroup']
@@ -261,6 +262,10 @@ export function ConversationList() {
   const showLess = (key: string) => setLimits(({ [foldKey(key)]: _gone, ...rest }) => rest)
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
+  const [projectMenuAt, setProjectMenuAt] = useState<MenuPoint | null>(null)
+  const closeProjectMenu = useCallback(() => setProjectMenuAt(null), [])
+  const projectButton = useRef<HTMLButtonElement>(null)
+  const [createProjectOpen, setCreateProjectOpen] = useState(false)
   const [viewAt, setViewAt] = useState<MenuPoint | null>(null)
   const closeView = useCallback(() => setViewAt(null), [])
   const viewButton = useRef<HTMLButtonElement>(null)
@@ -331,6 +336,22 @@ export function ConversationList() {
             setCollapsed(false)
           }}
         />
+        <button
+          ref={projectButton}
+          type="button"
+          className="icon-button sidebar-tool sidebar-project-add"
+          data-testid="sidebar-create-project"
+          aria-label={t('CreateProject.createNewProject')}
+          aria-haspopup="menu"
+          aria-expanded={projectMenuAt !== null}
+          data-tooltip={t('CreateProject.createNewProject')}
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect()
+            setProjectMenuAt((current) => (current ? null : { x: box.right, y: box.bottom + 4 }))
+          }}
+        >
+          <FolderPlusIcon />
+        </button>
         <button
           ref={viewButton}
           type="button"
@@ -409,6 +430,11 @@ export function ConversationList() {
       )}
       </div>
       {peek && peeked && <ConversationPeek conversation={peeked} row={peek.row} />}
+      {projectMenuAt && <ContextMenu at={projectMenuAt} align="end" trigger={projectButton.current} label={t('CreateProject.createNewProject')} onClose={closeProjectMenu}>
+        <MenuItem icon={<FolderPlusIcon />} label={t('CreateProject.newProject')} onSelect={() => { closeProjectMenu(); setCreateProjectOpen(true) }} />
+        <MenuItem icon={<TerminalIcon />} label={t('CreateProject.sshHost')} onSelect={() => { closeProjectMenu(); openConnectNode() }} />
+      </ContextMenu>}
+      {createProjectOpen && <CreateProjectDialog onClose={() => setCreateProjectOpen(false)} />}
       {viewAt && <CustomizeSidebarMenu at={viewAt} trigger={viewButton.current} archived={archivedAll.length}
         filter={filter} statuses={statuses} unreadIds={Object.keys(conversations).filter(id => unseen[id])} onFilterChange={setFilter} onClose={closeView} />}
       {menu && menuConversation && (

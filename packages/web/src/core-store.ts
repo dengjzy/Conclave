@@ -53,6 +53,7 @@ export type CoreState = {
   conversationDraftTarget: { nodeId: string; agent?: AgentKind; provider?: string } | null
   projectSessionNodeId: string | null
   selectedNodeId: string | null
+  connectNodePrompt: boolean
   terminalWorkTabId: string | null
   conversationInspectorOpen: boolean
   conversationInspectorTab: InspectorTab
@@ -107,6 +108,7 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftTarget: null,
   projectSessionNodeId: null,
   selectedNodeId: null,
+  connectNodePrompt: false,
   terminalWorkTabId: null,
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
@@ -807,6 +809,14 @@ export function showProjectSessions(nodeId = 'local'): void {
 export function showNodeDetails(nodeId: string): void {
   setSection('nodes')
   useCore.setState({ projectSessionNodeId: null, selectedNodeId: nodeId })
+}
+
+export function openConnectNode(): void {
+  useCore.setState({ section: 'nodes', settingsOpen: false, connectNodePrompt: true })
+}
+
+export function clearConnectNodePrompt(): void {
+  useCore.setState({ connectNodePrompt: false })
 }
 
 export function conversationDraftVisible(state: Pick<CoreState, 'section' | 'conversationDraft' | 'selectedConversationId' | 'settingsOpen'>): boolean {
