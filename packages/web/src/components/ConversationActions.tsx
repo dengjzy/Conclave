@@ -4,7 +4,7 @@ import {
   type ChatItem, type Conversation
 } from '@conclave/protocol'
 import { completeConversationDraft, openBeside, openConversationDraft, perform, selectConversation, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
-import { proposeHandoff } from '../chat-handoff'
+import { proposeHandoff, useHandoffs } from '../chat-handoff'
 import { agentLabel } from '../labels'
 import { offerDraft } from '../chat-drafts'
 import { confirmQuota } from './AgentQuota'
@@ -21,13 +21,14 @@ import { localizeChatImages } from '../attachment-images'
 // default the other one here), to be sent from it with whatever the user adds.
 export function beginHandoff(conversation: Conversation, agent?: AgentKind, note?: string): void {
   const from = conversation.agent
-  const target = agent ?? otherInstalledAgent(from, currentInstalledAgents())
+  const existing = useHandoffs.getState()[conversation.id]
+  const target = agent ?? existing?.agent ?? otherInstalledAgent(from, currentInstalledAgents())
   if (!target) {
     useCore.setState({ error: t('ConversationActions.onlyWasFoundOnThisComputerInstallAnother', { value1: agentLabel(from) }) })
     return
   }
   if (note) appendDraft(conversation.id, note, conversation.draftText)
-  proposeHandoff(conversation.id, target)
+  if (!existing || agent) proposeHandoff(conversation.id, target)
   selectConversation(conversation.id)
 }
 

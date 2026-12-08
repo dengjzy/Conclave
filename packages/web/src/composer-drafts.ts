@@ -57,6 +57,12 @@ export function saveComposerDraft(conversationId: string | null, value: Composer
   persist()
 }
 
+export function appendDraftText(current: string, text: string): string {
+  const addition = text.trim()
+  if (!addition || current.includes(addition)) return current
+  return current + (current ? '\n\n' : '') + text
+}
+
 // Append without replacing the user's current input, whether its composer is mounted or not.
 const appenders = new Map<string, Set<(text: string) => void>>()
 export function subscribeDraftAppend(id: string, append: (text: string) => void): () => void {
@@ -69,5 +75,6 @@ export function appendDraft(id: string, text: string, seed?: string): void {
   const listeners = appenders.get(id)
   if (listeners?.size) { listeners.forEach((listener) => listener(text)); return }
   const current = composerDraft(id, seed)
-  saveComposerDraft(id, { ...current, text: current.text + (current.text ? '\n\n' : '') + text })
+  const next = appendDraftText(current.text, text)
+  if (next !== current.text) saveComposerDraft(id, { ...current, text: next })
 }

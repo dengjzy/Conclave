@@ -24,7 +24,7 @@ import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, HandoffNodeP
 import { ChevronDownIcon, ClockIcon, CloseIcon, EnterIcon, PencilIcon, StopIcon } from './icons'
 import { ScheduleSendButton } from './ScheduleSendButton'
 import { ChatMessageRelay } from './chat-message-relay'
-import { composerDraft, EMPTY_DRAFT, saveComposerDraft, subscribeDraftAppend } from '../composer-drafts'
+import { appendDraftText, composerDraft, EMPTY_DRAFT, saveComposerDraft, subscribeDraftAppend } from '../composer-drafts'
 import { sendWayKeys, sendWays, type SendWay } from '../chat-send-ways'
 import { sendToNewConversation, useReuseConversationSupported } from './ConversationActions'
 import { keepInitialMessage, sendInitialMessage, useInitialMessage } from '../initial-messages'
@@ -213,7 +213,6 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const attached = useComposerImages(draft.images)
   const bridgeDraft = conversation.draftText !== undefined
   useEffect(() => saveComposerDraft(id, { ...value, images: attached.images }, bridgeDraft), [id, value, attached.images, bridgeDraft])
-  useEffect(() => subscribeDraftAppend(id, (text) => setValue((current) => ({ ...current, text: current.text + (current.text ? '\n\n' : '') + text }))), [id, setValue])
   // A message left here for the user, as a fork leaves the message it stopped before.
   useEffect(() => {
     const draft = takeDraft(id)
@@ -298,6 +297,13 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     agent: conversation.agent,
     onSchedule: canSchedule ? () => setScheduleOpen(true) : undefined
   })
+  useEffect(() => subscribeDraftAppend(id, (text) => {
+    setValue((current) => {
+      const next = appendDraftText(current.text, text)
+      return next === current.text ? current : { ...current, text: next }
+    })
+    mentionMenu.inputProps.input.current?.focus()
+  }), [id, setValue, mentionMenu.inputProps.input])
   // The input as the agent reads it, each mention written out.
   const writtenMessage = writeMentionedText(value, handingOff ?? conversation.agent)
   const written = writtenMessage.text

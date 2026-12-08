@@ -57,6 +57,7 @@ it('saves peer CLI via RPC but stages Review locally without sending', async () 
   await updating
   expect(useCore.getState().conversations[chat.id]?.peerCliEnabled).toBe(true)
   beginHandoff(chat, 'codex', 'Review the latest Work')
+  beginHandoff(chat, undefined, 'Review the latest Work')
   expect(useHandoffs.getState()[chat.id]?.agent).toBe('codex')
   expect(composerDraft(chat.id).text).toBe('Review the latest Work')
   expect(sent).toHaveLength(1)

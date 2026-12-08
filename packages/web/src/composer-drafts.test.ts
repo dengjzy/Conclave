@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from './composer-drafts'
+import { appendDraft, appendDraftText, composerDraft, EMPTY_DRAFT, saveComposerDraft, subscribeDraftAppend } from './composer-drafts'
 
 const mention = {
   start: 2,
@@ -40,6 +40,27 @@ describe('composer drafts', () => {
 
     expect(composerDraft('one').images).toEqual([image])
     expect(composerDraft('two')).toEqual({ text: '', mentions: [], images: [image] })
+  })
+
+  it('appends prompt notes at most once for repeated Review or Merge clicks', () => {
+    const note = 'Review the latest Work for correctness.'
+    expect(appendDraftText('', note)).toBe(note)
+    expect(appendDraftText(note, note)).toBe(note)
+    expect(appendDraftText(`Context\n\n${note}\n\nExtra`, note)).toBe(`Context\n\n${note}\n\nExtra`)
+
+    appendDraft('one', note)
+    appendDraft('one', note)
+    expect(composerDraft('one').text).toBe(note)
+
+    let live = ''
+    const unsubscribe = subscribeDraftAppend('two', (text) => { live = appendDraftText(live, text) })
+    try {
+      appendDraft('two', note)
+      appendDraft('two', note)
+      expect(live).toBe(note)
+    } finally {
+      unsubscribe()
+    }
   })
 
   it('restores a draft after the module reloads', async () => {
