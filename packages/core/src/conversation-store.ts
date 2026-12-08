@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { NativeArtifact, NativeSession, NativeSessionTarget, mergeNativeArtifacts, mergeNativeSessions, nativeSessionArtifacts } from './native-session'
 import { ConversationDeletionJob } from './conversation-deletion'
-import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@conclave/protocol'
+import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
@@ -38,8 +38,8 @@ const ChatOptions = z.object({
 }).and(z.partialRecord(AgentKind, AgentChoice)).catch({})
 export type ChatOptions = z.infer<typeof ChatOptions>
 
-const LineMetadata = Conversation.pick({ lineEntry: true, origin: true, draftText: true, peerCliEnabled: true })
-export type LineCreation = Pick<z.infer<typeof LineMetadata>, 'lineEntry' | 'origin' | 'draftText'> & { title?: string }
+const LineMetadata = Conversation.pick({ lineEntry: true, origin: true, draftText: true, peerCliEnabled: true, peerCliTargets: true })
+export type LineCreation = z.infer<typeof LineMetadata> & { title?: string }
 
 // A session an agent ran outside Conclave, as it was imported: through its record of this time, from
 // its file as it stood at the other.
@@ -115,28 +115,13 @@ export class ConversationStore {
     projectPaths: readonly string[],
     id: string = randomUUID(),
     projectStarts: Record<string, string> = {},
-    helperOf: string | null = null
-  ): Conversation {
-    return this.insert(agent, workspacePath, projectPaths, id, projectStarts, helperOf, {})
-  }
-
-  createLine(agent: AgentKind, workspacePath: string, projectPaths: readonly string[], id: string, projectStarts: Record<string, string>, line: LineCreation): Conversation {
-    return this.insert(agent, workspacePath, projectPaths, id, projectStarts, null, line)
-  }
-
-  private insert(
-    agent: AgentKind,
-    workspacePath: string,
-    projectPaths: readonly string[],
-    id: string,
-    projectStarts: Record<string, string>,
-    helperOf: string | null,
-    line: LineCreation
+    helperOf: string | null = null,
+    line: LineCreation = {}
   ): Conversation {
     const now = this.now()
-    const { title, lineEntry, origin, draftText } = line
-    const metadata = lineEntry !== undefined || origin !== undefined || draftText !== undefined
-      ? JSON.stringify({ lineEntry, origin, draftText }) : null
+    const { title, lineEntry, origin, draftText, peerCliEnabled, peerCliTargets } = line
+    const metadata = lineEntry !== undefined || origin !== undefined || draftText !== undefined || peerCliEnabled !== undefined || peerCliTargets !== undefined
+      ? JSON.stringify({ lineEntry, origin, draftText, peerCliEnabled, peerCliTargets }) : null
     this.db.prepare(`INSERT INTO conversations
       (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, helper_of, line_metadata, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
@@ -182,10 +167,12 @@ export class ConversationStore {
     return this.get(id)!
   }
 
-  setPeerCli(id: string, enabled: boolean): Conversation {
+  setPeerCli(id: string, enabled: boolean, targets?: readonly PeerCliTarget[] | null): Conversation {
+    const targetUpdate = targets === undefined ? '' : ", '$.peerCliTargets', json(?)"
     this.db.prepare(`UPDATE conversations SET line_metadata = json_set(
       CASE WHEN json_type(CASE WHEN json_valid(line_metadata) THEN line_metadata END) = 'object' THEN line_metadata ELSE '{}' END,
-      '$.peerCliEnabled', json(?)) WHERE id = ?`).run(JSON.stringify(enabled), id)
+      '$.peerCliEnabled', json(?)${targetUpdate}) WHERE id = ?`)
+      .run(JSON.stringify(enabled), ...(targets === undefined ? [] : [JSON.stringify(targets)]), id)
     return this.get(id)!
   }
 

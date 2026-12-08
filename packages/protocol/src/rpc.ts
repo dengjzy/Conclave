@@ -41,6 +41,7 @@ import { workspaceRpcMethods } from './workspace-rpc'
 import { toolkitRpcMethods, toolkitNotifications, ToolkitContext, ToolSelection } from './workspace-toolkits'
 import { savedWorkbenchNotifications, savedWorkbenchRpcMethods } from './saved-workbench-rpc'
 import { LineEntryRequest, LineEntryResult, LineExitAction, LineExitOutcome, LineIndexSnapshot } from './lines'
+import { LineOrigin } from './line-origin'
 
 // Bump only for breaking changes; additive optional fields keep the version.
 export const PROTOCOL_VERSION = 19
@@ -254,6 +255,9 @@ export const rpcMethods = {
       permissionMode: ChatPermissionMode.optional(),
       deferStart: z.boolean().optional(),
       lineEntry: z.boolean().optional(),
+      origin: LineOrigin.optional(),
+      peerCliEnabled: Conversation.shape.peerCliEnabled,
+      peerCliTargets: Conversation.shape.peerCliTargets,
       helperOf: z.string().uuid().optional(),
       toolkit: ToolkitContext.pick({ tabId: true, recipeId: true }).optional(),
       toolSelection: ToolSelection.optional(),
@@ -284,7 +288,10 @@ export const rpcMethods = {
   'conversations.rename': { params: ConversationRef.extend({ title: z.string().trim().min(1).max(200) }), result: Conversation },
   // Keeps it at the top of the conversation list, without counting as activity.
   'conversations.setPinned': { params: ConversationRef.extend({ pinned: z.boolean() }), result: Conversation },
-  'conversations.setPeerCli': { params: ConversationRef.extend({ enabled: z.boolean() }), result: Conversation },
+  'conversations.setPeerCli': {
+    params: ConversationRef.extend({ enabled: z.boolean(), targets: Conversation.shape.peerCliTargets }),
+    result: Conversation
+  },
   // Puts a free conversation away, read-only, or takes it out again. Its agent must be idle, and is
   // let go. Needs conversation-archive.
   'conversations.setArchived': { params: ConversationRef.extend({ archived: z.boolean() }), result: Conversation },

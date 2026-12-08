@@ -649,7 +649,7 @@ export function createRpcHandlers(
     'conversations.rename': (input, connection) => updateRemote('conversations.rename', input, connection, async () => conversations.rename(input.id, input.title)),
     'conversations.setPinned': (input, connection) => updateRemote('conversations.setPinned', input, connection, async () => conversations.setPinned(input.id, input.pinned)),
     'conversations.setArchived': (input, connection) => updateRemote('conversations.setArchived', input, connection, async () => conversations.setArchived(input.id, input.archived)),
-    'conversations.setPeerCli': (input, connection) => updateRemote('conversations.setPeerCli', input, connection, async () => conversations.setPeerCli(input.id, input.enabled)),
+    'conversations.setPeerCli': (input, connection) => updateRemote('conversations.setPeerCli', input, connection, async () => conversations.setPeerCli(input.id, input.enabled, input.targets)),
     'conversations.continue': (input, connection) => updateRemote('conversations.continue', input, connection, () => userActed(input.id, () => conversations.continue(input.id, input.allowBypass))),
     'conversations.handoff': async (input, connection) => {
       const { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, nodeId, modelProvider, projectPaths } = input

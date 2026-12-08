@@ -4,7 +4,7 @@ import { connectLocalCore, readLocalCore } from './local-core-rpc.mjs'
 const WAIT_FLAGS = ['stream', 'progress', 'timeout']
 const LAUNCH_FLAGS = ['node', 'dir', 'mode', 'model', 'effort', 'provider']
 const COMMAND_FLAGS = new Map([
-  ['agents', ['node', 'refresh']],
+  ['agents', ['node', 'refresh', 'all-nodes']],
   ['ls', ['node', 'all']],
   ['ask', ['agent', ...LAUNCH_FLAGS, 'no-wait', ...WAIT_FLAGS]],
   ['send', ['no-wait', ...WAIT_FLAGS]],
@@ -13,10 +13,12 @@ const COMMAND_FLAGS = new Map([
   ['wait', WAIT_FLAGS],
   ['stop', []]
 ])
-const SWITCHES = new Set(['json', 'refresh', 'all', 'no-wait', 'stream', 'progress', 'stop'])
+const SWITCHES = new Set(['json', 'refresh', 'all', 'all-nodes', 'no-wait', 'stream', 'progress', 'stop'])
 const MODES = new Set(['readOnly', 'plan', 'ask', 'autoEdit', 'bypass'])
 const TERMINAL_TURNS = new Set(['completed', 'failed', 'interrupted'])
 const PENDING_INITIAL_PHASES = new Set(['accepted', 'starting', 'sending'])
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const AGENT_COLUMNS = 'AGENT\tINSTALLED\tREADY\tVERSION'
 const DEFAULT_TIMEOUT = 180
 const MAX_TIMER = 2 ** 31 - 1
 
@@ -220,15 +222,68 @@ function printConversation(io, args, conversation, status, { messages = [], repl
   }
 }
 
-function agentTable(environment) {
-  const rows = environment.checks.filter(check => check.tool !== 'git').map(check => {
+function readPeerTargets(value) {
+  if (!value) return null
+  const message = 'CONCLAVE_PEER_TARGETS must be a JSON array of targets with string nodeId and agent fields.'
+  let targets
+  try {
+    targets = JSON.parse(value)
+  } catch (cause) {
+    throw new Error(message, { cause })
+  }
+  if (!Array.isArray(targets) || !targets.every(target => typeof target?.nodeId === 'string' && typeof target?.agent === 'string')) {
+    throw new Error(message)
+  }
+  return targets
+}
+
+function peerTargetAllowed(allowlist, nodeId, agent) {
+  return allowlist === null || allowlist.some(target => target.nodeId === nodeId && target.agent === agent)
+}
+
+function assertTargetAllowed(allowlist, nodeId, agent) {
+  if (peerTargetAllowed(allowlist, nodeId, agent)) return
+  const allowed = allowlist.map(target => `${target.nodeId}:${target.agent}`).join(', ') || '(none)'
+  throw new Error(`Peer CLI target ${nodeId}:${agent} is not allowed. Allowed targets: ${allowed}.`)
+}
+
+function filterAgentEnvironment(environment, nodeId, allowlist) {
+  if (allowlist === null) return environment
+  return { ...environment, checks: environment.checks.filter(check => peerTargetAllowed(allowlist, nodeId, check.tool)) }
+}
+
+function agentRows(environment, nodeId) {
+  return environment.checks.filter(check => check.tool !== 'git').map(check => {
     const installed = check.status !== 'missing'
     let ready = check.problem ?? 'unknown'
     if (!installed || check.status === 'ok' && check.signedIn === false) ready = check.problem ?? 'no'
     if (check.status === 'ok' && check.signedIn === true) ready = check.problem ?? 'yes'
-    return [check.tool, installed ? 'yes' : 'no', ready, check.version ?? ''].join('\t')
+    const columns = [check.tool, installed ? 'yes' : 'no', ready, check.version ?? '']
+    if (nodeId) columns.unshift(nodeId)
+    return columns.join('\t')
   })
-  return ['AGENT\tINSTALLED\tREADY\tVERSION', ...rows].join('\n')
+}
+
+async function allAgentEnvironments(request, local, allowlist) {
+  const [environment, nodes] = await Promise.all([local, request('nodes.list', {})])
+  const localLabel = nodes.find(node => node.id === 'local')?.label ?? 'Local'
+  const remote = await Promise.all(nodes.filter(node => node.status === 'online' && node.transport?.kind === 'core').map(async node => {
+    const inspection = await request('nodes.inspect', { id: node.id }, 60_000).catch(() => null)
+    const environment = inspection?.core?.environment
+    if (environment) return { nodeId: node.id, label: node.label, environment: filterAgentEnvironment(environment, node.id, allowlist) }
+  }))
+  return [{ nodeId: 'local', label: localLabel, environment: filterAgentEnvironment(environment, 'local', allowlist) }, ...remote.filter(Boolean)]
+}
+
+async function peerOrigin(callerId, request) {
+  if (!CONVERSATION_ID.test(callerId ?? '')) return
+  const caller = await request('conversations.get', { id: callerId }).catch(() => null)
+  return {
+    source: 'conclave://line',
+    externalId: callerId,
+    ...(caller?.title ? { label: caller.title.slice(0, 300) } : {}),
+    ...(caller?.nodeId && caller.nodeId.length <= 120 ? { nodeId: caller.nodeId } : {})
+  }
 }
 
 async function connectConfiguredCore(home, notify) {
@@ -237,8 +292,10 @@ async function connectConfiguredCore(home, notify) {
 
 export async function runAgentCli(home, command, input, io = {}) {
   const args = Array.isArray(input) ? parseAgentCliArgs([command, ...input]).args : input
-  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, connect = connectConfiguredCore } = io
+  const { stdin = process.stdin, stdout = process.stdout, stderr = process.stderr, env = process.env, connect = connectConfiguredCore } = io
   const [id, ...rest] = args.positionals
+  const allowlist = ['agents', 'ask', 'handoff'].includes(command) ? readPeerTargets(env.CONCLAVE_PEER_TARGETS) : null
+  if (command === 'ask') assertTargetAllowed(allowlist, args.node ?? 'local', args.agent)
   const timed = ['ask', 'send', 'handoff', 'wait'].includes(command)
   const text = command === 'ask' ? await promptText(args.positionals, stdin) : command === 'send' ? await promptText(rest, stdin) : undefined
   const output = (value, display) => stdout.write(`${args.json ? JSON.stringify(value) : display}\n`)
@@ -261,12 +318,20 @@ export async function runAgentCli(home, command, input, io = {}) {
   try {
     switch (command) {
       case 'agents': {
-        const remote = args.node && args.node !== 'local'
-        const environment = remote
-          ? (await request('nodes.inspect', { id: args.node }, 60_000)).core?.environment
-          : await request('system.environment', { refresh: Boolean(args.refresh) }, 60_000)
+        const { 'all-nodes': allNodes } = args
+        const localEnvironment = () => request('system.environment', { refresh: Boolean(args.refresh) }, 60_000)
+        if (allNodes) {
+          const nodes = await allAgentEnvironments(request, localEnvironment(), allowlist)
+          output({ nodes }, args.json ? '' : [`NODE\t${AGENT_COLUMNS}`, ...nodes.flatMap(node => agentRows(node.environment, node.nodeId))].join('\n'))
+          break
+        }
+        const nodeId = args.node ?? 'local'
+        const environment = nodeId === 'local'
+          ? await localEnvironment()
+          : (await request('nodes.inspect', { id: nodeId }, 60_000)).core?.environment
         if (!environment) throw new Error(`Agent environment is unavailable on node ${args.node}.`)
-        output(environment, args.json ? '' : agentTable(environment))
+        const filtered = filterAgentEnvironment(environment, nodeId, allowlist)
+        output(filtered, args.json ? '' : [AGENT_COLUMNS, ...agentRows(filtered)].join('\n'))
         break
       }
       case 'ls': {
@@ -281,7 +346,8 @@ export async function runAgentCli(home, command, input, io = {}) {
       case 'ask': {
         const options = launchOptions(args)
         const projectPaths = options.projectPaths ?? (!args.node || args.node === 'local' ? [process.cwd()] : [])
-        const conversation = await request('conversations.create', { ...options, agent: args.agent, projectPaths, deferStart: true })
+        const origin = await peerOrigin(env.CONCLAVE_CONVERSATION_ID, request)
+        const conversation = await request('conversations.create', { ...options, agent: args.agent, projectPaths, deferStart: true, ...(origin ? { origin } : {}) })
         const target = { id: conversation.id }
         const page = await request('conversations.watchChat', target)
         const ref = randomUUID()
@@ -349,6 +415,10 @@ export async function runAgentCli(home, command, input, io = {}) {
       }
       case 'handoff': {
         const target = { id }
+        if (allowlist !== null) {
+          const nodeId = args.node ?? (await request('conversations.get', target)).nodeId ?? 'local'
+          assertTargetAllowed(allowlist, nodeId, args.to)
+        }
         const params = { ...target, ...launchOptions(args), agent: args.to, stopRunning: Boolean(args.stop), note: rest.join(' ') }
         const page = args.noWait ? undefined : await request('conversations.watchChat', target)
         const previous = args.noWait ? [] : await request('conversations.messages', target)

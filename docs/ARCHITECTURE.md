@@ -244,7 +244,7 @@ dsh 启动环境保留已有 `NODE_OPTIONS` 并追加 `--report-exclude-network`
 
 Web 默认打开「工作线」，保留跨节点双栏、终端抽屉和检视器。「分支图」通过 `conversations.branches` 读取所在节点的 Git 分支；可选的 `includeRepository` 返回主工作树路径，用于把同一仓库的 linked worktree 归组。没有 Git 的会话列入 Off-main。「Merge 草稿」只在选中工作线填入可编辑的检查说明，不发送消息、切分支或合并。快速搜索可切换已有空间；空间各自保留打开的工作线、草稿和双栏记录。总览、事项、交付、拼贴窗格和装配台不再从 Web 入口显示，Core 服务与数据保持兼容。
 
-声明 `line-bridge` 的 Core 在会话检视器提供 `line.md` 和「入口/出口」。读取、复制和手动执行出口都是人的操作，不给 Agent 增加工具或提示。用户可显式开启 Agent 自由互通，或打开预填审查备注的移交草稿。
+声明 `line-bridge` 的 Core 在会话检视器提供 `line.md` 和「入口/出口」。读取、复制和手动执行出口都是人的操作，不给 Agent 增加工具或提示。用户可调整 Agent 互通设置，或打开预填审查备注的移交草稿。
 
 ### Line 进出桥接
 
@@ -254,11 +254,15 @@ Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer �
 
 `lines.index` 在工作区写入 `.conclave/lines/<slug>.md` 和独立的 `.conclave/works/<slug>/work-N.md`。索引保留提问、工作摘要与链接，工作记录保留完整回复和能取得的 Git 信息。Line 移交将索引路径交给接手的 Agent。跨节点时接手的 Agent 需要能读取该路径。
 
-`lines.exits` 读取 `exits.json`；传入会话 `id` 时由会话所在 Core 读取。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。`conversations.setPeerCli` 将选择保存在会话中并在下次 Agent 启动时生效，启用后提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。
+`lines.exits` 读取 `exits.json`；传入会话 `id` 时由会话所在 Core 读取。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。
 
 ### Agent 间调用 CLI
 
 `bin/conclave.mjs` 的 `agents`、`ls`、`ask`、`send`、`wait`、`read`、`handoff` 和 `stop ID` 命令由 `scripts/agent-cli.mjs` 实现。CLI 用 `scripts/local-core-rpc.mjs` 读取 `CONCLAVE_HOME`（默认 `~/.conclave`）下的 `core.json`，通过 WebSocket 调用已启动的 Core。指定 `--node ID` 时，主 Core 按现有联邦路由访问对应节点。后续命令使用 Core 返回的会话 ID。跨节点移交、指定 `--dir` 或指定 `--provider` 都会返回新 ID。单独运行 `conclave stop` 停止本地 Core。
+
+普通会话默认启用 Agent CLI 互通。Line 入口和 `origin.source` 为 `conclave://line` 的会话需要显式启用。`conversations.setPeerCli` 持久化此设置，在下次启动 Agent 时生效。启用后 Core 提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`，找到 CLI 入口时还会提供 `CONCLAVE_BIN` 并把专用启动器目录追加到 `PATH`。启动参数和用户消息保持原样。
+
+`conversations.create` 的 `peerCliTargets` 和 `conversations.setPeerCli` 的 `targets` 支持 `{ nodeId, agent }` 列表。限制通过 `CONCLAVE_PEER_TARGETS` 传给 Agent CLI，作用于 `agents`、`ask` 和 `handoff`。传入 `null` 允许所有目标，空数组拒绝所有目标，更新时省略 `targets` 保留原设置。`agents --all-nodes` 枚举本机及在线 Core 节点。Agent 调用 `ask` 时，新会话的 `origin` 保存调用者的会话 ID，以及可读取的标题和节点 ID。
 
 `ask` 在本机默认使用调用方的当前目录，在远程节点默认使用该节点上的托管工作区。可以重复传入 `--dir` 指定目标节点上的项目路径。`ask` 和 `send` 支持从标准输入读正文。等待回复时，CLI 订阅聊天变更并在回合结束后读取持久消息。`--no-wait` 用于提交后立即取得会话 ID，`--stream` 用于增量输出，`--json` 用于脚本读取结构化结果。
 

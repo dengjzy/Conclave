@@ -19,6 +19,7 @@ interface CliIo {
   stdin: Readable
   stdout: { write(text: string): void }
   stderr: { write(text: string): void }
+  env: NodeJS.ProcessEnv
   connect(home: string, notify: (method: string, params: unknown) => void): Promise<RpcClient>
 }
 
@@ -77,7 +78,7 @@ type RpcContext = {
 type RpcHandler = (params: unknown, context: RpcContext) => unknown
 
 type CliServer = {
-  run(command: string, args: string[], input?: string): Promise<{ stdout: string; stderr: string }>
+  run(command: string, args: string[], input?: string, env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }>
   requests: WireRequest[]
 }
 
@@ -118,13 +119,14 @@ async function withCliServer(handlers: Partial<Record<RpcMethod, RpcHandler>>, e
     })
     await exercise({
       requests,
-      async run(command, args, input) {
+      async run(command, args, input, env = {}) {
         let stdout = ''
         let stderr = ''
         await runAgentCli('/unused-core-home', command, args, {
           stdin: Readable.from(input === undefined ? [] : [Buffer.from(input)]),
           stdout: { write(text) { stdout += text } },
           stderr: { write(text) { stderr += text } },
+          env,
           connect: (_home, notify) => connectLocalCore({ url, token: TOKEN }, notify, (address) => {
             // Run the real HTTP upgrade and WebSocket frames in a sandbox without TCP listeners.
             const [client, peer] = duplexPair()
@@ -234,6 +236,56 @@ describe('Agent CLI over Core WebSocket RPC', () => {
     })
   })
 
+  it('lists and filters agents across online Core nodes even if a peer cannot be inspected', async () => {
+    const peer = { id: 'peer', label: 'Peer', transport: { kind: 'core', url: 'http://127.0.0.1' }, status: 'online' }
+    const remote = {
+      ...peer, core: { daemon: true, pty: true, compatible: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION, environment: REMOTE_ENVIRONMENT, modelProviders: [] }
+    }
+    await withCliServer({
+      'system.environment': () => LOCAL_ENVIRONMENT,
+      'nodes.list': () => [
+        { id: 'local', label: 'This machine', transport: { kind: 'local' }, status: 'online' },
+        peer,
+        { ...peer, id: 'flaky' },
+        { ...peer, id: 'offline', status: 'offline' },
+        { id: 'ssh', label: 'SSH', transport: { kind: 'ssh', host: 'example.test' }, status: 'online' }
+      ],
+      'nodes.inspect': (params) => {
+        if (rpcSchemas['nodes.inspect'].params.parse(params).id === 'flaky') throw new Error('Connection failed')
+        return remote
+      }
+    }, async ({ run, requests }) => {
+      const listing = await run('agents', ['--all-nodes'])
+      expect(listing.stdout).toBe([
+        'NODE\tAGENT\tINSTALLED\tREADY\tVERSION',
+        'local\tcodex\tyes\tyes\t0.9.0',
+        'local\tclaude\tno\tno\t',
+        'peer\tpi\tyes\tno\t0.4.0', ''
+      ].join('\n'))
+      const env = { CONCLAVE_PEER_TARGETS: JSON.stringify([{ nodeId: 'local', agent: 'codex' }, { nodeId: 'peer', agent: 'pi' }]) }
+      const filtered = await run('agents', ['--all-nodes', '--json', '--refresh'], undefined, env)
+      expect(JSON.parse(filtered.stdout)).toEqual({ nodes: [
+        { nodeId: 'local', label: 'This machine', environment: { ...LOCAL_ENVIRONMENT, checks: [LOCAL_ENVIRONMENT.checks[1]] } },
+        { nodeId: 'peer', label: 'Peer', environment: REMOTE_ENVIRONMENT }
+      ] })
+      const single = await run('agents', ['--node', 'peer', '--json'], undefined, {
+        CONCLAVE_PEER_TARGETS: JSON.stringify([{ nodeId: 'local', agent: 'pi' }])
+      })
+      expect(JSON.parse(single.stdout)).toEqual({ ...REMOTE_ENVIRONMENT, checks: [] })
+      expect(requestSequence(requests)).toEqual([
+        { method: 'system.environment', params: { refresh: false } },
+        { method: 'nodes.list', params: {} },
+        { method: 'nodes.inspect', params: { id: 'peer' } },
+        { method: 'nodes.inspect', params: { id: 'flaky' } },
+        { method: 'system.environment', params: { refresh: true } },
+        { method: 'nodes.list', params: {} },
+        { method: 'nodes.inspect', params: { id: 'peer' } },
+        { method: 'nodes.inspect', params: { id: 'flaky' } },
+        { method: 'nodes.inspect', params: { id: 'peer' } }
+      ])
+    })
+  })
+
   it('hides archived conversations unless --all is given and scopes by node', async () => {
     const active = conversation({ chat: { turn: 'running' }, nodeId: 'peer' })
     const archived = conversation({ id: REMOTE_ID, title: 'Archived', archivedAt: 2, nodeId: 'peer' })
@@ -325,6 +377,61 @@ describe('Agent CLI over Core WebSocket RPC', () => {
         { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
         { method: 'conversations.submit', params: { id: REMOTE_ID, text: 'stdin prompt', ref: expect.stringMatching(/^[\da-f-]{36}$/) } }
       ])
+    })
+  })
+
+  it.each([
+    { title: 'Caller Line', expected: { label: 'Caller Line' }, destination: 'local' },
+    { title: 'x'.repeat(301), nodeId: 'caller-node', expected: { label: 'x'.repeat(300), nodeId: 'caller-node' }, destination: 'peer' },
+    { title: null, expected: {}, destination: 'local' }
+  ])('records caller provenance for a permitted ask to $destination', async ({ title, nodeId, expected, destination }) => {
+    const created = conversation({ id: REMOTE_ID, nodeId: destination })
+    await withCliServer({
+      'conversations.get': () => {
+        if (title === null) throw new Error('Caller not found')
+        return conversation({ title, nodeId })
+      },
+      'conversations.create': () => created,
+      'conversations.watchChat': () => emptyChat,
+      'conversations.submit': (params) => acceptedPrompt(params, created)
+    }, async ({ run, requests }) => {
+      const { stdout } = await run('ask', ['--agent', 'codex', '--node', destination, '--no-wait', '--json', 'Check this'], undefined, {
+        CONCLAVE_CONVERSATION_ID: ID,
+        CONCLAVE_PEER_TARGETS: JSON.stringify([{ nodeId: destination, agent: 'codex' }])
+      })
+      expect(JSON.parse(stdout)).toMatchObject({ conversationId: REMOTE_ID, nodeId: destination, status: 'submitted' })
+      expect(requestSequence(requests)).toEqual([
+        { method: 'conversations.get', params: { id: ID } },
+        { method: 'conversations.create', params: {
+          agent: 'codex', nodeId: destination, projectPaths: destination === 'local' ? [process.cwd()] : [], allowBypass: false, deferStart: true,
+          origin: { source: 'conclave://line', externalId: ID, ...expected }
+        } },
+        { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
+        { method: 'conversations.submit', params: { id: REMOTE_ID, text: 'Check this', ref: expect.stringMatching(/^[\da-f-]{36}$/) } }
+      ])
+    })
+  })
+
+  it('rejects disallowed ask and handoff targets before calling the mutation', async () => {
+    await withCliServer({ 'conversations.get': () => conversation({ nodeId: 'peer' }) }, async ({ run, requests }) => {
+      const env = { CONCLAVE_PEER_TARGETS: JSON.stringify([{ nodeId: 'local', agent: 'codex' }, { nodeId: 'peer', agent: 'claude' }]) }
+      await expect(run('ask', ['--agent', 'claude', 'Check this'], undefined, env)).rejects.toThrow(
+        'Peer CLI target local:claude is not allowed. Allowed targets: local:codex, peer:claude.'
+      )
+      await expect(run('ask', ['--agent', 'codex', '--node', 'peer', 'Check this'], undefined, env)).rejects.toThrow('peer:codex is not allowed')
+      await expect(run('handoff', [ID, '--to', 'codex', '--node', 'peer'], undefined, env)).rejects.toThrow('peer:codex is not allowed')
+      await expect(run('handoff', [ID, '--to', 'codex'], undefined, env)).rejects.toThrow('peer:codex is not allowed')
+      await expect(run('ask', ['--agent', 'codex', 'Check this'], undefined, { CONCLAVE_PEER_TARGETS: '[]' })).rejects.toThrow('Allowed targets: (none)')
+      expect(requestSequence(requests)).toEqual([{ method: 'conversations.get', params: { id: ID } }])
+    })
+  })
+
+  it.each(['{', 'null', '[{"nodeId":"local","agent":1}]'])('rejects a malformed peer target allowlist for ask and handoff (%s)', async (targets) => {
+    await withCliServer({}, async ({ run, requests }) => {
+      const env = { CONCLAVE_PEER_TARGETS: targets }
+      await expect(run('ask', ['--agent', 'codex', 'Check this'], undefined, env)).rejects.toThrow('CONCLAVE_PEER_TARGETS must be a JSON array')
+      await expect(run('handoff', [ID, '--to', 'codex'], undefined, env)).rejects.toThrow('CONCLAVE_PEER_TARGETS must be a JSON array')
+      expect(requests).toEqual([])
     })
   })
 
@@ -524,6 +631,28 @@ describe('Agent CLI over Core WebSocket RPC', () => {
         { method: 'conversations.handoff', params: { id: ID, agent: 'pi', nodeId: 'peer', projectPaths: ['/first', '/second'], permissionMode: 'bypass', model: 'other-model', effort: 'high', modelProvider: PROVIDER, stopRunning: true, allowBypass: true, note: '--keep going' } },
         { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
         { method: 'conversations.messages', params: { id: REMOTE_ID } }
+      ])
+    })
+  })
+
+  it.each([
+    { destination: 'local', args: [], currentNode: undefined },
+    { destination: 'peer', args: ['--node', 'peer'], currentNode: undefined },
+    { destination: 'peer', args: [], currentNode: 'peer' }
+  ])('hands off to a permitted target on $destination with node flags $args', async ({ destination, args, currentNode }) => {
+    await withCliServer({
+      'conversations.get': () => conversation({ nodeId: currentNode }),
+      'conversations.handoff': () => conversation({ nodeId: destination, agent: 'pi' })
+    }, async ({ run, requests }) => {
+      const { stdout } = await run('handoff', [ID, '--to', 'pi', '--no-wait', '--json', ...args], undefined, {
+        CONCLAVE_PEER_TARGETS: JSON.stringify([{ nodeId: destination, agent: 'pi' }])
+      })
+      expect(JSON.parse(stdout)).toMatchObject({ nodeId: destination, agent: 'pi', status: 'submitted' })
+      expect(requestSequence(requests)).toEqual([
+        ...(args.length ? [] : [{ method: 'conversations.get', params: { id: ID } }]),
+        { method: 'conversations.handoff', params: {
+          id: ID, agent: 'pi', allowBypass: false, stopRunning: false, note: '', ...(args.length ? { nodeId: destination } : {})
+        } }
       ])
     })
   })

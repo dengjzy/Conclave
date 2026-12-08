@@ -4,15 +4,15 @@ Create a Line through Bearer-authenticated `POST /api/lines`, using a file in th
 
 Open the Line in the workbench. Verify that the entry file path is editable in the existing composer, make an edit, and reload. Submit the first Ask and check that the draft clears. With `lines.index`, check the verbatim Ask, a short Work summary, the relative link to the full reply, and the workspace outputs directory. With a shared workspace, hand off to a second Agent and verify that its opening turn refers to the thin index.
 
-Enable `conversations.setPeerCli` and restart Core. Verify the preference, check both environment variables in the next Agent process, then disable the preference and relaunch. Verify a configured argv command receives the Git and artifact payload through stdin. Verify webhook POST, token header, and Idempotency-Key with a local receiver.
+Launch a regular conversation and check the peer CLI environment and home launcher. Verify that Line entries and conversations with `conclave://line` origins require explicit enablement. Save a target list with `conversations.setPeerCli`, restart Core, and check the list in the next Agent process. Clear it with `targets: null`, then disable peer CLI and verify that relaunch clears all peer CLI environment keys. Check that the Agent receives the original args and user text. Verify a configured argv command receives the Git and artifact payload through stdin, then verify webhook POST, token header, and Idempotency-Key with a local receiver.
 
 ```sh
-pnpm exec vitest run packages/core/src/line-bridge.test.ts
+pnpm exec vitest run packages/core/src/line-bridge.test.ts packages/core/src/agent-cli-command.test.ts
 pnpm self:smoke
 node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs /tmp/conclave-bridge-evidence
 ```
 
-The focused tests run with isolated database and workspace folders. The smoke command exercises the live Core and daemon over loopback. Use the sandbox's Core log and SQLite snapshot when driving the browser with the existing composer.
+The focused tests run with isolated database and workspace folders. They also check CLI discovery, allowed and rejected asks and handoffs, and automatic caller provenance. The smoke command exercises the live Core and daemon over loopback. Use the sandbox's Core log and SQLite snapshot when driving the browser with the existing composer.
 
 Use the [Line workbench journey](16-line-workbench.md) to verify the Web controls: toggle Agent peer CLI and reload, open Review without sending, view `line.md`, and explicitly run a configured exit. The [federation journey](10-core-node-federation.md) reads the remote index and runs an action configured only on the remote Core.
 

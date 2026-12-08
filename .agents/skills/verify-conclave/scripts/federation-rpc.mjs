@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { connectRpc } from '../../../../packages/protocol/src/client.ts'
 import { PROTOCOL_VERSION } from '../../../../packages/protocol/src/rpc.ts'
+import { runAgentCli } from '../../../../scripts/agent-cli.mjs'
 import { modelNames, providerKey, providerName } from './fixtures/federation-model.mjs'
 import {
   appendExternalTurn, externalSession, nodeInput, otherSpace, remoteNode, runWithFederation, saveOtherSpace, until, writeJson
@@ -97,6 +98,16 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.equal(inspected.core.pty, true)
     for (const tool of ['pi', 'claude', 'git']) assert.ok(inspected.core.environment.checks.some((check) => check.tool === tool && check.status === 'ok'), tool)
     assert.ok(inspected.core.environment.checks.some((check) => check.tool === 'codex'))
+    const peerTargets = [{ nodeId: 'local', agent: 'claude' }, { nodeId: remoteNode, agent: 'pi' }]
+    let inventoryOutput = ''
+    await runAgentCli(a.home, 'agents', ['--all-nodes', '--json'], {
+      env: { CONCLAVE_PEER_TARGETS: JSON.stringify(peerTargets) },
+      stdout: { write: (chunk) => { inventoryOutput += chunk } }
+    })
+    const peerInventory = JSON.parse(inventoryOutput).nodes.map(({ nodeId, environment }) => ({
+      nodeId, agents: environment.checks.map(({ tool }) => tool)
+    }))
+    assert.deepEqual(peerInventory, peerTargets.map(({ nodeId, agent }) => ({ nodeId, agents: [agent] })))
     assert.deepEqual(inspected.core.modelProviders.map(({ id }) => id), [provider.id])
     assert.deepEqual(await primary.call('modelProviders.list', {}), [])
     const probe = await primary.call('modelProviders.probe', { id: provider.id, ...byNode })
@@ -149,14 +160,23 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.ok((await secondary.call('terminals.list', {})).some(({ id }) => id === remoteOnly.id))
     await secondary.call('terminals.close', { id: remoteOnly.id })
 
+    const peerOrigin = { source: 'conclave://line', externalId: imported.id, label: imported.title, nodeId: remoteNode }
     const conversation = await primary.call('conversations.create', {
-      ...byNode, agent: 'pi', modelProvider: provider.id, deferStart: true, projectPaths: [b.sampleRepo]
+      ...byNode, agent: 'pi', modelProvider: provider.id, deferStart: true, projectPaths: [b.sampleRepo],
+      origin: peerOrigin, peerCliEnabled: false, peerCliTargets: peerTargets
     })
     assert.equal(conversation.nodeId, remoteNode)
     assert.equal(conversation.spaceId, 'default')
     assert.ok(conversation.remoteId !== conversation.id)
     assert.equal(conversation.workspacePath, await realpath(b.sampleRepo))
     const id = conversation.id
+    const peerSettings = (row) => ({ origin: row.origin, enabled: row.peerCliEnabled, targets: row.peerCliTargets })
+    assert.deepEqual(peerSettings(await secondary.call('conversations.get', { id: conversation.remoteId })), {
+      origin: peerOrigin, enabled: false, targets: peerTargets
+    })
+    const updatedTargets = [{ nodeId: 'local', agent: 'pi' }]
+    const updatedPeerSettings = { origin: peerOrigin, enabled: true, targets: updatedTargets }
+    assert.deepEqual(peerSettings(await primary.call('conversations.setPeerCli', { id, enabled: true, targets: updatedTargets })), updatedPeerSettings)
     const deltas = []
     const subscribers = []
     primary.on('conversations.chatDelta', (event) => { if (event.conversationId === id) deltas.push(event) })
@@ -204,6 +224,8 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     listenTerminal()
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.remoteId === terminal.remoteId))
     assert.ok((await primary.call('conversations.list', byNode)).some((item) => item.id === id && item.remoteId === conversation.remoteId))
+    assert.deepEqual(peerSettings(await secondary.call('conversations.get', { id: conversation.remoteId })), updatedPeerSettings)
+    assert.deepEqual(peerSettings(await primary.call('conversations.get', { id })), updatedPeerSettings)
     await until(async () => (await primary.call('sessions.attach', sessionRef)).buffer.includes('OFFLINE-42'), 'PTY replay across primary restart')
     await primary.call('sessions.write', { ...sessionRef, data: "printf 'REATTACHED-%s\\n' $((6*7))\r" })
     await until(() => output.join('').includes('REATTACHED-42'), 'live I/O after primary and secondary restart')
@@ -235,7 +257,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       terminal: { id: live.id, remoteId: live.remoteId, remoteSession: liveRemote.sessionId }, handoff: handedOff.id
     }
     await writeJson(path.join(evidence, 'rpc-result.json'), {
-      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence
+      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence, peerInventory, peerSettings: updatedPeerSettings
     })
   } finally {
     primary.close()
@@ -251,4 +273,4 @@ assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === 
 assert.ok(secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === evidenceIds.imported.remoteId))
 assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === evidenceIds.handoff))
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === evidenceIds.terminal.remoteSession && session.io === 'pty'))
-console.log('federation-rpc: passed · authenticated pairing · scoped providers and imports · live PTY · Pi streaming · restart both cores · handoff · SQLite and daemon · ' + evidence)
+console.log('federation-rpc: passed · authenticated pairing · scoped providers and imports · live PTY · Pi streaming · peer CLI inventory and settings · restart both cores · handoff · SQLite and daemon · ' + evidence)

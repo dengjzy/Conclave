@@ -1,15 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import {
-  LineEntryResult, LineExitPayload, PROCESS_OWNER_ENV, PROTOCOL_VERSION, processOwner,
+  LineEntryResult, LineExitPayload, PROCESS_OWNER_ENV, PROTOCOL_VERSION, peerCliActive, processOwner,
   type ConversationMessage, type LineEntryRequest
 } from '@conclave/protocol'
-import { CoreDatabase } from './core-database'
 import { loadExitActions, runLineExit, scanLineInbox } from './line-bridge'
 import { syncLineIndex } from './line-index'
 
@@ -23,6 +22,16 @@ describe('line bridge', () => {
 
   const entry = (options: Partial<LineEntryRequest> = {}): LineEntryRequest => ({ dir: workspace, agent: 'claude', ...options })
   const git = (...args: string[]) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8' }).trim()
+  const peerSpawn = (id: string) => core.daemon.spawns.findLast((spawn) =>
+    spawn.env?.[PROCESS_OWNER_ENV] === processOwner({ kind: 'conversation', id }))
+  const launch = async (id: string) => {
+    const text = 'Reply to this exact prompt.'
+    await core.rpc('conversations.submit', { id, ref: randomUUID(), text })
+    await expect.poll(() => core.conversations.messages(id).filter((message) => message.role === 'assistant').at(-1)?.text, { timeout: 5000 })
+      .toBe(`echo: ${text}`)
+    return peerSpawn(id)
+  }
+  const launchArgs = (args: string[] | undefined) => args?.filter((_, index) => args[index - 1] !== '--session-id')
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'conclave-line-bridge-')))
@@ -231,25 +240,78 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
     expect(LineExitPayload.parse(await posted?.json())).toMatchObject({ event: 'line.exit', lineId: conversation.id })
   })
 
-  it('persists the peer CLI setting and adds only the opt-in environment to launches', async () => {
+  it('defaults peer CLI on for ordinary conversations and off for Line entries and peer-created conversations', async () => {
+    const options = { agent: 'claude' as const, projectPaths: [workspace], deferStart: true }
+    const ordinary = await core.rpc('conversations.create', options)
+    expect(ordinary.peerCliEnabled).toBeUndefined()
+    expect(peerCliActive(ordinary)).toBe(true)
+    const origin = { source: 'conclave://line', externalId: ordinary.id, label: 'Caller', nodeId: 'local' }
+    const peer = await core.rpc('conversations.create', { ...options, origin })
+    expect(peer.origin).toEqual(origin)
+    expect(peer.lineEntry).toBeUndefined()
+    expect(peerCliActive(peer)).toBe(false)
+
+    const { conversation: line } = await core.rpc('lines.create', entry())
+    expect(line.lineEntry).toBe(true)
+    expect(peerCliActive(line)).toBe(false)
+
+    const enabled = await launch(ordinary.id)
+    const disabled = await launch(peer.id)
+    const shimDir = path.join(home, 'bin')
+    const shim = path.join(shimDir, process.platform === 'win32' ? 'conclave.cmd' : 'conclave')
+    const cliEntry = realpathSync(new URL('../../../bin/conclave.mjs', import.meta.url))
+    const parentPath = process.env.PATH
+    expect(enabled?.env).toMatchObject({
+      CONCLAVE_HOME: home, CONCLAVE_CONVERSATION_ID: ordinary.id, CONCLAVE_BIN: cliEntry,
+      PATH: parentPath ? `${parentPath}${path.delimiter}${shimDir}` : shimDir
+    })
+    expect(enabled?.unsetEnv).toEqual(['CONCLAVE_PEER_TARGETS'])
+    if (process.platform === 'win32') {
+      expect(readFileSync(shim, 'utf8')).toContain(`"${cliEntry}" %*`)
+    } else {
+      expect(statSync(shimDir).mode & 0o777).toBe(0o700)
+      expect(statSync(shim).mode & 0o777).toBe(0o755)
+      expect(execFileSync(shim, ['--help'], { encoding: 'utf8' })).toContain('agents')
+    }
+    expect(disabled?.env?.CONCLAVE_BIN).toBeUndefined()
+    expect(disabled?.unsetEnv).toEqual(['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID', 'CONCLAVE_BIN', 'CONCLAVE_PEER_TARGETS'])
+    expect(launchArgs(enabled?.args)).toEqual(launchArgs(disabled?.args))
+
+    expect(peerCliActive(await core.rpc('conversations.setPeerCli', { id: peer.id, enabled: true }))).toBe(true)
+    await core.rpc('conversations.stop', { id: peer.id })
+    await core.rpc('conversations.continue', { id: peer.id })
+    expect(peerSpawn(peer.id)?.env?.CONCLAVE_CONVERSATION_ID).toBe(peer.id)
+  })
+
+  it('persists peer CLI settings and targets across restarts and applies them on launch', async () => {
     expect(await core.rpc('system.hello', { protocolVersion: PROTOCOL_VERSION }))
       .toMatchObject({ protocolVersion: PROTOCOL_VERSION, features: expect.arrayContaining(['line-bridge']) })
     const { conversation } = await core.rpc('lines.create', entry({ title: 'Peer CLI' }))
     expect(conversation.peerCliEnabled).toBeFalsy()
     expect(await core.rpc('conversations.setPeerCli', { id: conversation.id, enabled: true })).toMatchObject({ peerCliEnabled: true })
+    const targets = [
+      { nodeId: 'local', agent: 'codex' as const },
+      { nodeId: 'gpu-1', agent: 'freehand' as const }
+    ]
+    expect(await core.rpc('conversations.setPeerCli', { id: conversation.id, enabled: true, targets }))
+      .toMatchObject({ peerCliTargets: targets })
+    expect(await core.rpc('conversations.setPeerCli', { id: conversation.id, enabled: true }))
+      .toMatchObject({ peerCliTargets: targets })
     await core.close()
     core = openCore(home)
-    expect(await core.rpc('conversations.get', { id: conversation.id })).toMatchObject({ peerCliEnabled: true })
-
-    const launch = async (id: string) => {
-      const text = 'Reply to this exact prompt.'
-      await core.rpc('conversations.submit', { id, ref: randomUUID(), text })
-      await expect.poll(() => core.conversations.messages(id).find((message) => message.role === 'assistant')?.text)
-        .toBe(`echo: ${text}`)
-      return core.daemon.spawns.find((spawn) => spawn.env?.[PROCESS_OWNER_ENV] === processOwner({ kind: 'conversation', id }))
-    }
+    expect(await core.rpc('conversations.get', { id: conversation.id })).toMatchObject({ peerCliEnabled: true, peerCliTargets: targets })
     const enabled = await launch(conversation.id)
-    expect(enabled?.env).toMatchObject({ CONCLAVE_HOME: home, CONCLAVE_CONVERSATION_ID: conversation.id })
+    expect(enabled?.env).toMatchObject({
+      CONCLAVE_HOME: home, CONCLAVE_CONVERSATION_ID: conversation.id, CONCLAVE_PEER_TARGETS: JSON.stringify(targets)
+    })
+    expect(enabled?.unsetEnv).toBeUndefined()
+    expect(await core.rpc('conversations.setPeerCli', { id: conversation.id, enabled: true, targets: null }))
+      .toMatchObject({ peerCliTargets: null })
+    await core.rpc('conversations.stop', { id: conversation.id })
+    await core.rpc('conversations.continue', { id: conversation.id })
+    const unrestricted = peerSpawn(conversation.id)
+    expect(unrestricted?.env?.CONCLAVE_PEER_TARGETS).toBeUndefined()
+    expect(unrestricted?.unsetEnv).toEqual(['CONCLAVE_PEER_TARGETS'])
 
     const { conversation: disabledLine } = await core.rpc('lines.create', entry())
     await core.rpc('conversations.setPeerCli', { id: disabledLine.id, enabled: true })
@@ -258,11 +320,11 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
     expect(disabled).toBeDefined()
     expect(disabled?.env?.CONCLAVE_CONVERSATION_ID).toBeFalsy()
     expect(disabled?.env?.CONCLAVE_HOME).toBeFalsy()
-    expect(disabled?.unsetEnv).toEqual(['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID'])
-    const launchArgs = (args: string[] | undefined) => args?.filter((_, index) => args[index - 1] !== '--session-id')
+    expect(disabled?.unsetEnv).toEqual(['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID', 'CONCLAVE_BIN', 'CONCLAVE_PEER_TARGETS'])
     expect(launchArgs(disabled?.args)).toEqual(launchArgs(enabled?.args))
     await core.close()
     core = openCore(home)
     expect(await core.rpc('conversations.get', { id: disabledLine.id })).toMatchObject({ peerCliEnabled: false })
+    expect(await core.rpc('conversations.get', { id: conversation.id })).toMatchObject({ peerCliEnabled: true, peerCliTargets: null })
   })
 })

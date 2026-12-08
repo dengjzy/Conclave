@@ -285,7 +285,7 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   conclave <命令> [选项]
 
 会话命令:
-  agents [--node ID] [--refresh] [--json]   查看 Agent 安装与就绪状态
+  agents [--node ID] [--all-nodes] [--refresh] [--json]   查看 Agent 安装与就绪状态
   ls [--node ID] [--all] [--json]           列出会话，默认隐藏已归档会话
   ask --agent AGENT [启动选项] [等待选项] [--] [PROMPT]
   send ID [等待选项] [--] [MESSAGE]

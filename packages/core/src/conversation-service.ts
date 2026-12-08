@@ -8,7 +8,7 @@ import { appendFile, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs
 import path from 'node:path'
 import { chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, modelPrice, providerEndpoint, type CostBaseline, checkEditAdditionalProjects, checkSwitchBranch, forkMessage, handoffMessage, isPlanApproval, parseForkMessage, parseHandoffMessage, MAX_CONVERSATION_PROJECTS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type UnattendedMode, isConclaveRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@conclave/protocol'
 import type { DaemonEvent, SessionInfo } from '@conclave/protocol/node'
-import { canReuseConversation, DEFAULT_ACCOUNT, type ConversationConfiguration, type ChatStageOptions } from '@conclave/protocol'
+import { canReuseConversation, DEFAULT_ACCOUNT, peerCliActive, type ConversationConfiguration, type ChatStageOptions, type PeerCliTarget } from '@conclave/protocol'
 import type { AttachmentStore } from './attachment-store'
 import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog } from './chat-catalog'
@@ -48,6 +48,7 @@ import type { ProviderLaunch } from './provider-launch'
 import type { QuickProvider } from './quick-request'
 import { conversationLineContext } from './line-bridge'
 import { persistLineIndex } from './line-index'
+import { appendPathDir, ensurePeerCliShim, PEER_CLI_ENV_KEYS, resolveConclaveCliEntry } from './peer-cli-shim'
 
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
@@ -649,7 +650,7 @@ export class ConversationService {
       if (this.store.deletionFor(parent.id)) throw new Rejection('invalid-params', '这个会话不能创建小助手')
       const currentParent = this.get(parent.id)
       if (this.retiring.has(parent.id) || !canHaveHelper(currentParent) || this.store.helper(parent.id)) throw new Rejection('invalid-params', '不能创建小助手或已有小助手')
-      this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), parent.id)
+      this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), parent.id, start)
       this.store.setSpace(id, currentParent.spaceId ?? 'default', this.resolveAccountFor(currentParent, agent) ?? null)
       this.store.setModelProvider(id, modelProvider)
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort } })
@@ -706,9 +707,7 @@ export class ConversationService {
       if (head) starts[project] = head
     }
     this.deletion.requireWritable(id)
-    const created = start.lineEntry || start.title !== undefined || start.origin !== undefined || start.draftText !== undefined
-      ? this.store.createLine(agent, workspace, projects, id, starts, start)
-      : this.store.create(agent, workspace, projects, id, starts)
+    const created = this.store.create(agent, workspace, projects, id, starts, null, start)
     if (spaceDefaults || start.spaceId) {
       this.store.setSpace(id, spaceDefaults?.spaceId ?? start.spaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
     }
@@ -808,9 +807,10 @@ export class ConversationService {
     return this.changed(this.store.setPinned(id, pinned))
   }
 
-  setPeerCli(id: string, enabled: boolean): Conversation {
+  setPeerCli(id: string, enabled: boolean, targets?: readonly PeerCliTarget[] | null): Conversation {
     const current = this.writable(id)
-    return current.peerCliEnabled === enabled ? current : this.changed(this.store.setPeerCli(id, enabled))
+    if (current.peerCliEnabled === enabled && (targets === undefined || isDeepStrictEqual(current.peerCliTargets, targets))) return current
+    return this.changed(this.store.setPeerCli(id, enabled, targets))
   }
 
   // Puts a free conversation away, or takes it out again. An archived one is read-only, so its
@@ -1224,16 +1224,30 @@ export class ConversationService {
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       const spawned = await agentCliAccess.use(agent, () => {
         if (account) this.accounts?.validateLaunch?.(agent, account.id)
-        const peerCli = this.store.get(id)?.peerCliEnabled
+        const currentConv = this.store.get(id)
+        const peerCli = currentConv ? peerCliActive(currentConv) : false
+        const targets = currentConv?.peerCliTargets ?? null
+        const unsetEnv = peerCli ? [] : [...PEER_CLI_ENV_KEYS]
+        if (peerCli) {
+          const home = path.dirname(this.sessionsRoot)
+          const cliEntry = resolveConclaveCliEntry()
+          env = { ...env, CONCLAVE_HOME: home, CONCLAVE_CONVERSATION_ID: id }
+          if (cliEntry) {
+            const shimDir = ensurePeerCliShim(home, cliEntry)
+            env.CONCLAVE_BIN = cliEntry
+            env.PATH = appendPathDir(env.PATH ?? process.env.PATH, shimDir)
+          }
+          if (targets === null) unsetEnv.push('CONCLAVE_PEER_TARGETS')
+          else env.CONCLAVE_PEER_TARGETS = JSON.stringify(targets)
+        }
         return this.daemon.request('spawnPipe', {
           agent, command: command.command, args: command.args, cwd: current.workspacePath,
           env: {
             ...env,
             [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id }),
-            [NATIVE_SESSION_LOG_ENV]: ownedSessionLog(this.sessionsRoot, id),
-            ...(peerCli ? { CONCLAVE_HOME: path.dirname(this.sessionsRoot), CONCLAVE_CONVERSATION_ID: id } : {})
+            [NATIVE_SESSION_LOG_ENV]: ownedSessionLog(this.sessionsRoot, id)
           },
-          ...(peerCli ? {} : { unsetEnv: ['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID'] })
+          ...(unsetEnv.length ? { unsetEnv } : {})
         })
       })
       sessionId = spawned.sessionId

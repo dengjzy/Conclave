@@ -1,6 +1,6 @@
 // Reproduces conversation rows written by pre-v19 clients for migration and recovery tests.
 import type { AgentKind, AgentProfile, TaskSource } from '@conclave/protocol'
-import { ConversationStore } from '../src/conversation-store'
+import { ConversationStore, type LineCreation } from '../src/conversation-store'
 
 type FormerOwner = { id: string; title: string }
 
@@ -12,17 +12,20 @@ export class HistoricalConversationStore extends ConversationStore {
     id?: string,
     starts?: Record<string, string>,
     task?: FormerOwner | string | null,
-    routine?: FormerOwner | null,
+    routineOrLine?: FormerOwner | LineCreation | null,
     discussion?: FormerOwner | null,
     helperOf?: string | null
   ) {
+    const isRoutine = routineOrLine != null && 'id' in routineOrLine
+    const routine = isRoutine ? routineOrLine : null
     const chat = super.create(
       agent,
       workspacePath,
       projectPaths,
       id,
       starts,
-      typeof task === 'string' ? task : helperOf
+      typeof task === 'string' ? task : helperOf,
+      isRoutine ? undefined : routineOrLine ?? undefined
     )
     const taskOwner = typeof task === 'string' ? null : task
     const owner = taskOwner ?? routine ?? discussion

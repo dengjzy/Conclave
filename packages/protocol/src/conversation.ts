@@ -39,6 +39,9 @@ export type ConversationInitialMessage = z.infer<typeof ConversationInitialMessa
 
 export const MAX_CONVERSATION_PROJECTS = 10
 
+export const PeerCliTarget = z.object({ nodeId: z.string().min(1).max(120), agent: AgentKind })
+export type PeerCliTarget = z.infer<typeof PeerCliTarget>
+
 export const Conversation = z.object({
   id: z.string().uuid(),
   title: z.string(),
@@ -63,6 +66,7 @@ export const Conversation = z.object({
   lineEntry: z.boolean().optional(),
   origin: LineOrigin.nullable().optional(),
   peerCliEnabled: z.boolean().optional(),
+  peerCliTargets: z.array(PeerCliTarget).max(200).nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   // How the agent last stopped: code is null when it was stopped rather than exiting on its own.
@@ -137,6 +141,13 @@ export const Conversation = z.object({
   preferredAccount: z.string().nullable().optional()
 })
 export type Conversation= z.infer<typeof Conversation>
+
+export function peerCliActive(conversation: Pick<Conversation, 'peerCliEnabled' | 'lineEntry' | 'origin'>): boolean {
+  if (conversation.peerCliEnabled !== undefined) return conversation.peerCliEnabled
+  if (conversation.lineEntry) return false
+  if (conversation.origin?.source === 'conclave://line') return false
+  return true
+}
 
 // A fresh conversation's settings, without any session, history or task ownership.
 export const ConversationConfiguration = Conversation.pick({ agent: true, projectPaths: true, modelProvider: true }).extend({
