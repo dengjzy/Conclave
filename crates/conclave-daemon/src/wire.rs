@@ -27,6 +27,7 @@ pub enum Agent {
     Gemini,
     Grok,
     Omp,
+    Freehand,
 }
 
 #[derive(Deserialize)]
@@ -133,4 +134,33 @@ pub fn valid_uuid(value: &str) -> bool {
             || uuid.is_nil()
             || uuid.is_max()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Agent;
+
+    #[test]
+    fn parses_all_supported_agent_variants_including_freehand() {
+        for name in [
+            "claude",
+            "codex",
+            "cursor",
+            "opencode",
+            "pi",
+            "dsh",
+            "antigravity",
+            "zcode",
+            "kimi",
+            "gemini",
+            "grok",
+            "omp",
+            "freehand",
+        ] {
+            let quoted = format!("\"{name}\"");
+            let parsed: Agent = serde_json::from_str(&quoted)
+                .unwrap_or_else(|err| panic!("failed to parse agent {name}: {err}"));
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), quoted);
+        }
+    }
 }

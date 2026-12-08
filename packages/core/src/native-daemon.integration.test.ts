@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
+import { AGENT_KINDS } from '@conclave/protocol'
 import { conclavePaths, type DaemonEvent } from '@conclave/protocol/node'
 import { connectDaemon, daemonBackends, launchDaemon, startDaemon } from './daemon-integration-host'
 
@@ -58,6 +59,21 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
       })
       await expect.poll(async () => (await daemon.client.request('attach', ref)).exited, poll).toBe(true)
       expect(await daemon.client.request('attach', ref)).toMatchObject({ exitCode: 0, buffer: '[null,null,"keep"]' })
+    } finally { await daemon.close() }
+  }, 20_000)
+
+  it('accepts every protocol agent kind on spawnPipe', async () => {
+    const daemon = await startDaemon(backend)
+    try {
+      const refs = await Promise.all(
+        AGENT_KINDS.map((agent) => daemon.client.request('spawnPipe', { ...launch(daemon.home, ''), agent }))
+      )
+      await expect.poll(async () => {
+        const { sessions } = await daemon.client.request('list', {})
+        return refs.every((ref) => sessions.some((session) => session.sessionId === ref.sessionId && session.exited))
+      }, poll).toBe(true)
+      const { sessions } = await daemon.client.request('list', {})
+      expect(sessions.map((session) => session.agent)).toEqual(expect.arrayContaining([...AGENT_KINDS]))
     } finally { await daemon.close() }
   }, 20_000)
 
