@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from 'node:fs'
 import { lstat, mkdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { HttpError } from './http.mjs'
@@ -16,6 +17,33 @@ export async function absoluteDirectory(path, label) {
   return directory
 }
 
+export function workspaceDirectory(path, roots) {
+  if (typeof path !== 'string' || !isAbsolute(path) || path.includes('\0') || !path.isWellFormed()) {
+    throw new HttpError(400, 'projectDir must be an absolute directory')
+  }
+  const outside = () => new HttpError(403, 'projectDir is outside the allowed workspace roots')
+  const segments = process.platform === 'win32' ? /[/\\]/ : '/'
+  if (path.split(segments).includes('..')) throw outside()
+  const allowed = roots.flatMap((root) => {
+    try {
+      const resolved = realpathSync(root)
+      return isWithin(root, path) || isWithin(resolved, path) ? [resolved] : []
+    } catch {
+      return []
+    }
+  })
+  if (!allowed.length) throw outside()
+  let directory
+  try {
+    directory = realpathSync(path)
+    if (!statSync(directory).isDirectory()) throw new Error('Not a directory')
+  } catch {
+    throw new HttpError(400, 'projectDir must be an accessible directory')
+  }
+  if (!allowed.some((root) => isWithin(root, directory))) throw outside()
+  return directory
+}
+
 export async function makeChildDirectory(parent, name) {
   const path = join(parent, name)
   try {
@@ -23,7 +51,7 @@ export async function makeChildDirectory(parent, name) {
   } catch (error) {
     if (error.code !== 'EEXIST') throw error
   }
-  if (!(await lstat(path)).isDirectory()) throw new Error(`Not a real directory: ${name}`)
+  if (!(await lstat(path)).isDirectory()) throw new HttpError(403, `Not a real directory: ${name}`)
   return path
 }
 

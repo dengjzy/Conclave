@@ -3,6 +3,8 @@ import { mkdir, open, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
+import { createBoard } from '../src/board.mjs'
+import { prepareConfig } from '../src/config.mjs'
 import { normalizeWebhookEvent, submitIntake } from '../src/entry.mjs'
 import { httpUrl, postJson, readJson } from '../src/http.mjs'
 import { createBridgeServer, DEFAULT_HOST, DEFAULT_PORT } from '../src/server.mjs'
@@ -13,6 +15,10 @@ const usage = `Usage:
   conclave-bridge intake --dir PATH --title TITLE [--source SOURCE] [--external-id ID]
                          [--body TEXT] [--conclave-url URL] [--state FILE]
   conclave-bridge receipts [--state FILE]
+  conclave-bridge tasks [--status STATUS] [--state FILE]
+  conclave-bridge new-task --title TITLE --dir PATH [--agent AGENT] [--node NODE]
+                          [--config FILE] [--state FILE]
+  conclave-bridge dispatch ID [--config FILE] [--state FILE]
   conclave-bridge exit [--bridge-url URL]   Relay an Exit payload from stdin
   conclave-bridge help`
 
@@ -20,6 +26,9 @@ const flags = new Map([
   ['start', ['port', 'host', 'config', 'state']],
   ['intake', ['dir', 'title', 'source', 'external-id', 'body', 'conclave-url', 'state']],
   ['receipts', ['state']],
+  ['tasks', ['status', 'state']],
+  ['new-task', ['title', 'dir', 'agent', 'node', 'config', 'state']],
+  ['dispatch', ['config', 'state']],
   ['exit', ['bridge-url']],
 ])
 
@@ -47,6 +56,7 @@ async function openState(path = process.env.CONCLAVE_BRIDGE_STATE ?? '.conclave-
 
 async function start(values) {
   const host = values.host ?? DEFAULT_HOST
+  if (host !== DEFAULT_HOST) throw new Error(`Bridge only listens on ${DEFAULT_HOST}`)
   const port = Number(values.port ?? DEFAULT_PORT)
   if ((values.port !== undefined && !/^\d+$/.test(values.port)) || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('port must be an integer from 0 to 65535')
@@ -69,8 +79,9 @@ async function start(values) {
   }
   const shutdown = () => server.close()
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown)
-  server.once('close', () => {
+  server.once('close', async () => {
     for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, shutdown)
+    await server.stopAutopilot()
     store.close()
   })
   const address = server.address()
@@ -95,13 +106,28 @@ async function main([command = 'help', ...args]) {
   if (['help', '--help', '-h'].includes(command) || args.includes('--help')) return console.log(usage)
   if (!flags.has(command)) throw new Error(`Unknown command: ${command}. Run conclave-bridge help.`)
   const options = Object.fromEntries(flags.get(command).map((flag) => [flag, { type: 'string' }]))
-  const { values } = parseArgs({ args, options })
+  const { values, positionals } = parseArgs({ args, options, allowPositionals: command === 'dispatch' })
   if (command === 'start') return start(values)
   if (command === 'exit') return relay(values)
   if (command === 'intake' && (!values.dir || !values.title)) throw new Error('intake requires --dir and --title')
+  if (command === 'new-task' && (!values.dir || !values.title)) throw new Error('new-task requires --dir and --title')
+  if (command === 'dispatch' && positionals.length !== 1) throw new Error('dispatch requires one task ID')
   const store = await openState(values.state)
   try {
     if (command === 'receipts') return console.log(JSON.stringify(store.listReceipts(), null, 2))
+    if (command === 'tasks') return console.log(JSON.stringify(store.listTasks(values.status), null, 2))
+    if (command === 'new-task' || command === 'dispatch') {
+      const config = prepareConfig(await loadConfig(values.config))
+      const board = createBoard({ ...config, store })
+      if (command === 'new-task') {
+        const { dir, title, agent, node } = values
+        const task = await board.createTask({ projectDir: dir, title, agent, nodeId: node })
+        return console.log(JSON.stringify({ task }, null, 2))
+      }
+      const task = store.getTask(positionals[0])
+      if (!task) throw new Error('Task not found')
+      return console.log(JSON.stringify(await board.dispatchTask(task), null, 2))
+    }
     const event = normalizeWebhookEvent({
       dir: resolve(values.dir), title: values.title, body: values.body,
       source: values.source ?? 'cli', externalId: values['external-id'],

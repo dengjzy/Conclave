@@ -1,12 +1,37 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { startAutopilot } from './autopilot.mjs'
+import { createBoard } from './board.mjs'
+import { discoverConclaveAgents, readConclaveUiUrl } from './conclave.mjs'
 import { prepareConfig } from './config.mjs'
-import { normalizeGitHubIssue, normalizeWebhookEvent, submitIntake } from './entry.mjs'
+import { normalizeGitHubIssue, normalizeWebhookEvent, parseFeedItems, submitIntake } from './entry.mjs'
 import { dispatchExit } from './exit.mjs'
 import { HttpError, isObject, MAX_JSON_BYTES, readJson } from './http.mjs'
+import { localArtifact, workspaceDirectory } from './paths.mjs'
+import { TASK_STATUSES } from './store.mjs'
 
 export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_PORT = 43600
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/board.mjs', ['board.mjs', 'text/javascript']],
+  ['/board.css', ['board.css', 'text/css']],
+])
+
+async function serveAsset(response, [name, type]) {
+  const body = await readFile(new URL(`../web/${name}`, import.meta.url))
+  response.writeHead(200, {
+    'Content-Type': `${type}; charset=utf-8`,
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-cache',
+  })
+  response.end(body)
+}
 
 function authenticate(request, token) {
   const header = request.headers.authorization
@@ -35,14 +60,87 @@ function requestJson(request) {
   return readJson(request.iterator({ destroyOnReturn: false }))
 }
 
-export function createBridgeServer({ store, config = {} }) {
+async function taskSummary(task, workspaceRoots) {
+  if (!task.summary_path) return { summary: null }
+  const dir = workspaceDirectory(task.project_dir, workspaceRoots)
+  let file
+  try {
+    const path = await localArtifact(dir, task.summary_path)
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    if (!(await file.stat()).isFile()) throw new Error('Expected a summary file')
+    const buffer = Buffer.alloc(64 * 1024 + 1)
+    const { bytesRead } = await file.read(buffer)
+    return { summary: buffer.subarray(0, Math.min(bytesRead, 64 * 1024)).toString('utf8') }
+  } catch {
+    return { summary: null }
+  } finally {
+    await file?.close()
+  }
+}
+
+async function intakeTask(event, status, board, store) {
+  const externalId = `intake:${event.source}:${event.externalId}`
+  const existing = store.getTaskByExternalId(externalId)
+  if (existing) return { duplicate: true, task: existing }
+  const task = await board.createTask({
+    title: event.title, description: event.body, projectDir: event.dir, nodeId: event.nodeId,
+    agent: event.agent, source: event.source, externalId, externalUrl: event.url, status,
+  })
+  return { duplicate: false, task }
+}
+
+export function createBridgeServer({ store, config = {}, runConclave, now, onError = console.error }) {
   if (!store) throw new Error('A Bridge store is required')
-  const { token, connectors, conclaveUrl, conclaveToken, exitTargets, workspaceRoots } = prepareConfig(config)
-  return createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
+  const settings = prepareConfig(config)
+  const { token, connectors, conclaveUrl, conclaveToken, exitTargets, workspaceRoots, autopilots } = settings
+  const board = createBoard({ ...settings, store, runConclave })
+  const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     try {
-      const path = request.url.split('?')[0]
+      const path = request.url.split('?', 1)[0]
       const method = request.method
       if (method === 'GET' && path === '/health') return send(response, 200, { ok: true })
+      if (method === 'GET' && assets.has(path)) return await serveAsset(response, assets.get(path))
+
+      if (path === '/api/tasks' && (method === 'GET' || method === 'POST')) {
+        authenticate(request, token)
+        if (method === 'GET') {
+          const status = new URLSearchParams(request.url.slice(path.length)).get('status') || undefined
+          if (status && !TASK_STATUSES.includes(status)) throw new HttpError(400, 'Unknown task status')
+          return send(response, 200, { tasks: store.listTasks(status) })
+        }
+        const input = await requestJson(request)
+        if (!isObject(input)) throw new HttpError(400, 'Task must be an object')
+        const { title, description, priority, projectDir, nodeId, agent, permissionMode, source, externalUrl } = input
+        const task = await board.createTask({ title, description, priority, projectDir, nodeId, agent, permissionMode, source, externalUrl })
+        return send(response, 201, { task })
+      }
+
+      const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|approve|archive|summary))?$/.exec(path)
+      if (taskRoute) {
+        const [, id, action] = taskRoute
+        if (method !== (action === 'summary' ? 'GET' : action ? 'POST' : 'PATCH')) {
+          throw new HttpError(404, 'Not found')
+        }
+        authenticate(request, token)
+        const task = store.getTask(id)
+        if (!task) throw new HttpError(404, 'Task not found')
+        if (action === 'dispatch') return send(response, 200, await board.dispatchTask(task))
+        if (action === 'approve') return send(response, 200, { task: await board.approveTask(task) })
+        if (action === 'archive') return send(response, 200, { task: await board.archiveTask(task) })
+        if (action === 'summary') return send(response, 200, await taskSummary(task, workspaceRoots))
+        const input = await requestJson(request)
+        if (!isObject(input)) throw new HttpError(400, 'Task update must be an object')
+        const updated = action === 'feedback' ? await board.requestChanges(task, input.note) : await board.patchTask(task, input)
+        return send(response, 200, { task: updated })
+      }
+
+      if (method === 'GET' && path === '/api/conclave/agents') {
+        authenticate(request, token)
+        const [environment, uiUrl] = await Promise.all([
+          discoverConclaveAgents(settings), readConclaveUiUrl(settings),
+        ])
+        return send(response, 200, { ...environment, workspaceRoots, conclaveUrl: uiUrl })
+      }
 
       const intakeRoute = /^\/hooks\/intake\/([a-zA-Z0-9._-]+)$/.exec(path)
       if (method === 'POST' && intakeRoute) {
@@ -51,10 +149,20 @@ export function createBridgeServer({ store, config = {} }) {
         authenticate(request, connector.token)
         const payload = await requestJson(request)
         if (!isObject(payload)) throw new HttpError(400, 'Intake payload must be an object')
-        const { kind, routing } = connector
+        const { kind, routing, taskStatus } = connector
+        if (kind === 'rss') {
+          if (typeof payload.xml !== 'string') throw new HttpError(400, 'RSS intake requires an xml string')
+          const tasks = []
+          for (const event of parseFeedItems(payload.xml, routing)) tasks.push(await intakeTask(event, taskStatus, board, store))
+          return send(response, tasks.some(({ duplicate }) => !duplicate) ? 201 : 200, { tasks })
+        }
         const { title, body, url, id, externalId } = payload
         const event = kind === 'github' ? normalizeGitHubIssue(payload, routing) :
           normalizeWebhookEvent({ title, body, url, id, externalId }, routing)
+        if (taskStatus) {
+          const result = await intakeTask(event, taskStatus, board, store)
+          return send(response, result.duplicate ? 200 : 201, result)
+        }
         const result = await submitIntake(event, { store, conclaveUrl, conclaveToken })
         const { status } = result.item
         return send(response, status === 'failed' ? 502 : status === 'pending' ? 202 : result.duplicate ? 200 : 201, result)
@@ -62,9 +170,13 @@ export function createBridgeServer({ store, config = {} }) {
 
       if (method === 'POST' && path === '/hooks/conclave/exit') {
         authenticate(request, token)
-        if (exitTargets.length === 0) throw new HttpError(503, 'No Exit targets configured')
         const payload = await requestJson(request)
         const deliveries = await dispatchExit(payload, { store, targets: exitTargets, workspaceRoots })
+        try {
+          await board.onExit(payload)
+        } catch (error) {
+          onError(`Could not update task after Exit for ${payload.lineId}: ${error.message}`)
+        }
         const statuses = deliveries.map(({ receipt }) => receipt.status)
         const status = statuses.includes('failed') ? 502 : statuses.includes('pending') ? 202 : 200
         return send(response, status, { deliveries })
@@ -82,4 +194,13 @@ export function createBridgeServer({ store, config = {} }) {
       send(response, 500, { error: 'Bridge could not complete the request' })
     }
   })
+  let autopilot
+  server.once('listening', () => {
+    autopilot = startAutopilot({
+      autopilots, board, store, now, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
+    })
+  })
+  server.stopAutopilot = () => autopilot?.close()
+  server.once('close', server.stopAutopilot)
+  return server
 }
