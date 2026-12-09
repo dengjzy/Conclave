@@ -1,5 +1,6 @@
 import { AGENT_COMPAT_BASELINE, agentReadiness, agentVersionDrift, Environment } from '@conclave/protocol'
 import { expect, it, vi } from 'vitest'
+import { beginRender, control, dispatch } from '../../test/workbench-events'
 import { render, wire } from '../../test/workbench-fixture'
 import { setSettingsOpen, useCore } from '../core-store'
 import { currentInstalledAgents } from '../installed-agents'
@@ -29,6 +30,27 @@ it('keeps supported global preferences reachable without offering assembly or en
   useCore.setState({ settingsSection: 'usage' })
   expect(options(render(SettingsPage, {}))).toEqual(['usage', 'history'])
   vi.stubGlobal('Notification', undefined)
+})
+
+it('keeps General sub-tabs labeled without repeating visible headings except in search', () => {
+  const notification = globalThis.Notification
+  vi.stubGlobal('Notification', { permission: 'default' })
+  try {
+    useCore.setState({ settingsSection: 'shortcuts' })
+    const view = () => { beginRender(); return render(SettingsPage, {}) }
+    for (const [id, title] of [['shortcuts', 'Shortcuts'], ['notifications', 'Notifications'], ['about', 'About']]) {
+      view()
+      dispatch(control('button', 'data-testid', `settings-option-${id}`), 'onClick')
+      const html = view()
+      expect(html).not.toContain('settings-section-header')
+      expect(html).toContain(`<section aria-labelledby="settings-${id}"><h2 id="settings-${id}" class="visually-hidden">${title}</h2>`)
+      expect(control('button', 'data-testid', `settings-option-${id}`)['aria-current']).toBe('page')
+    }
+    dispatch(control('input', 'type', 'search'), 'onChange', { target: { value: 'about' } })
+    const search = view()
+    expect(search).not.toContain('settings-related')
+    expect(search).toContain('<header class="settings-section-header"><h2 id="settings-about">About</h2>')
+  } finally { vi.stubGlobal('Notification', notification) }
 })
 
 it('opens schedules directly only with the schedules capability', () => {

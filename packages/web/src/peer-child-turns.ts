@@ -46,3 +46,8 @@ export function groupPeerChildrenByBlock(blocks: readonly ChatBlock[], children:
   }
   return { byBlockKey, trailing }
 }
+
+export function orderPeerChildrenLikeChat(blocks: readonly ChatBlock[], children: readonly Conversation[]): Conversation[] {
+  const { byBlockKey, trailing } = groupPeerChildrenByBlock(blocks, children)
+  return [...blocks.flatMap(block => byBlockKey.get(block.key) ?? []), ...trailing]
+}

@@ -164,9 +164,9 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
     </header>
     {conversation.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}
     <div className="terminal-body">
-      <ConversationChat conversation={conversation} autoShowPlan={!activeChild} onHandoff={conversation.workflowManaged || conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff} />
-      {activeChild && <LineChildPanel parent={conversation} children={children} activeChild={activeChild}
-        ratio={childRatio} onRatioChange={setChildRatio} />}
+      <ConversationChat conversation={conversation} autoShowPlan={!activeChild} onHandoff={conversation.workflowManaged || conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff}
+        renderSidePanel={activeChild ? blocks => <LineChildPanel parent={conversation} blocks={blocks} children={children} activeChild={activeChild}
+          ratio={childRatio} onRatioChange={setChildRatio} /> : undefined} />
       {!pane && hasPanel && inspectorOpen && <ConversationInspector conversation={conversation} widthRatio={panelRatio} onWidthRatioChange={setPanelRatio} wire={wire} />}
     </div>
   </section>

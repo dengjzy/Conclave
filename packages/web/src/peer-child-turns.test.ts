@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { Conversation } from '@conclave/protocol'
 import { chat, id } from '../test/workbench-fixture'
 import type { ChatBlock } from './chat-state'
-import { groupPeerChildrenByBlock } from './peer-child-turns'
+import { groupPeerChildrenByBlock, orderPeerChildrenLikeChat } from './peer-child-turns'
 
 function line(n: number, createdAt: number): Conversation {
   return Conversation.parse({ ...chat, id: id(n), title: `Child ${n}`, createdAt, updatedAt: createdAt })
@@ -87,4 +87,21 @@ it('never drops a child, whatever the page holds', () => {
     const placed = [...turns.byBlockKey.values()].flat()
     expect(placed.length + turns.trailing.length).toBe(children.length)
   }
+})
+
+it('orders the switcher by rendered turn, with earlier unloaded children last', () => {
+  const older = line(101, 5)
+  const first = line(102, 15)
+  const nextInTurn = line(103, 19)
+  const second = line(104, 35)
+  const blocks = [user('u1', 10), reply('a1', 20), user('u2', 30), reply('a2', 40)]
+  expect(orderPeerChildrenLikeChat(blocks, [second, older, nextInTurn, first])).toEqual([first, nextInTurn, second, older])
+})
+
+it('orders by creation time and then id when the chat is empty without mutating the children', () => {
+  const later = line(111, 20)
+  const first = line(112, 10)
+  const next = line(113, 10)
+  const children = Object.freeze([later, next, first])
+  expect(orderPeerChildrenLikeChat([], children)).toEqual([first, next, later])
 })

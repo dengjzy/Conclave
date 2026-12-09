@@ -1,11 +1,14 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Conversation } from '@conclave/protocol'
 import { revealChatEdit, setSelectedChild, useCore } from '../core-store'
+import type { ChatBlock } from '../chat-state'
 import { conversationState } from '../conversation-state'
 import { t } from '../i18n'
 import { locateInspectorFile, type ChatEdit, type InspectorFile } from '../inspector-file'
 import { agentLabel } from '../labels'
 import { lineDisplayStatus } from '../line-status'
+import { orderPeerChildrenLikeChat } from '../peer-child-turns'
 import { useNodeLabel } from '../workspace-nodes'
 import { stopConversation } from './ConversationActions'
 import { ConversationChat } from './ConversationChat'
@@ -23,18 +26,68 @@ function ChildNode({ nodeId }: { nodeId?: string }) {
   return nodeId && nodeId !== 'local' ? <span className="node-badge line-truncate" title={label}>{label}</span> : null
 }
 
-function ChildRailItem({ parentId, child, active }: { parentId: string; child: Conversation; active: boolean }) {
+type RailAnchor = { childId: string; center: number; top: number }
+
+function ChildRailItem({ parentId, child, active, anchor, tooltipId, onPreview, onDismiss }: {
+  parentId: string
+  child: Conversation
+  active: boolean
+  anchor: RailAnchor | null
+  tooltipId: string
+  onPreview: (anchor: RailAnchor) => void
+  onDismiss: () => void
+}) {
   const unseen = useCore(s => Boolean(s.unseen[child.id]))
   const nodeLabel = useNodeLabel(child.nodeId)
-  const nodeBadge = child.nodeId && child.nodeId !== 'local' ? ` · ${nodeLabel}` : ''
   const status = lineDisplayStatus(child, unseen)
-  const label = `${agentLabel(child.agent)} · ${child.title}`
-  return <button type="button" className="line-child-rail-item" data-child-line={child.id}
-    aria-current={active ? 'true' : undefined} aria-label={label} title={`${label}${nodeBadge} · ${t(`LineStatus.${status}`)}`}
-    onClick={() => setSelectedChild(parentId, child.id)}>
-    <AgentIcon agent={child.agent} />
-    {status !== 'idle' && <span className="line-child-rail-dot" data-status={status} aria-hidden="true" />}
-  </button>
+  const preview = (event: { currentTarget: HTMLButtonElement }) => {
+    const { left, width, bottom } = event.currentTarget.getBoundingClientRect()
+    onPreview({ childId: child.id, center: left + width / 2, top: bottom + 6 })
+  }
+  const nodeBadge = child.nodeId && child.nodeId !== 'local' ? ` · ${nodeLabel}` : ''
+  const projectBadge = child.projectPaths.length ? ` · ${primaryProjectName(child.projectPaths)}` : ''
+  const tooltip = anchor && typeof document !== 'undefined' ? createPortal(
+    <div id={tooltipId} className="line-child-rail-tooltip" role="tooltip" data-testid="line-child-rail-tooltip"
+      style={{ top: anchor.top, transform: `translateX(clamp(var(--space-2), calc(${anchor.center}px - 50%), calc(100vw - var(--space-2) - 100%)))` }}>
+      <strong>{child.title}</strong>
+      <span>{`${agentLabel(child.agent)}${nodeBadge}${projectBadge} · ${t(`LineStatus.${status}`)}`}</span>
+    </div>, document.body
+  ) : null
+  return <>
+    <button type="button" className="line-child-rail-item" data-child-line={child.id}
+      aria-current={active ? 'true' : undefined} aria-label={`${agentLabel(child.agent)} · ${child.title}`}
+      aria-describedby={tooltip ? tooltipId : undefined}
+      onMouseEnter={preview} onMouseLeave={onDismiss} onFocus={preview} onBlur={onDismiss}
+      onClick={() => { onDismiss(); setSelectedChild(parentId, child.id) }}>
+      <AgentIcon agent={child.agent} />
+      {status !== 'idle' && <span className="line-child-rail-dot" data-status={status} aria-hidden="true" />}
+    </button>
+    {tooltip}
+  </>
+}
+
+function ChildRail({ parentId, blocks, children, activeId }: {
+  parentId: string; blocks: readonly ChatBlock[]; children: readonly Conversation[]; activeId: string
+}) {
+  const ordered = useMemo(() => orderPeerChildrenLikeChat(blocks, children), [blocks, children])
+  const [anchor, setAnchor] = useState<RailAnchor | null>(null)
+  const tooltipId = useId()
+  const dismiss = useCallback(() => setAnchor(null), [])
+  const open = anchor !== null
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss() }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [open, dismiss])
+  return <nav className="line-child-rail" data-testid="line-child-rail" aria-label={t('LineChildren.switch')} onScroll={dismiss}>
+    {ordered.map(child => <ChildRailItem key={child.id} parentId={parentId} child={child} active={child.id === activeId}
+      anchor={anchor?.childId === child.id ? anchor : null} tooltipId={tooltipId} onPreview={setAnchor} onDismiss={dismiss} />)}
+  </nav>
 }
 
 function ChildTranscript({ child, onClose }: { child: Conversation; onClose: () => void }) {
@@ -86,8 +139,9 @@ function ChildTranscript({ child, onClose }: { child: Conversation; onClose: () 
   </>
 }
 
-export function LineChildPanel({ parent, children, activeChild, ratio, onRatioChange }: {
+export function LineChildPanel({ parent, blocks, children, activeChild, ratio, onRatioChange }: {
   parent: Conversation
+  blocks: readonly ChatBlock[]
   children: readonly Conversation[]
   activeChild: Conversation
   ratio: number
@@ -97,9 +151,7 @@ export function LineChildPanel({ parent, children, activeChild, ratio, onRatioCh
     <PanelSeparator panelName={t('LineChildren.title')} ratio={ratio} onRatioChange={onRatioChange} />
     <aside className="line-child-panel" data-child-panel={activeChild.id} aria-label={t('LineChildren.title')}
       style={{ flexBasis: `calc((100% - var(--side-panel-separator-size)) * ${ratio})` }}>
-      {children.length > 1 && <nav className="line-child-rail" data-testid="line-child-rail" aria-label={t('LineChildren.switch')}>
-        {children.map(child => <ChildRailItem key={child.id} parentId={parent.id} child={child} active={child.id === activeChild.id} />)}
-      </nav>}
+      {children.length > 1 && <ChildRail parentId={parent.id} blocks={blocks} children={children} activeId={activeChild.id} />}
       <div className="line-child-main">
         <ChildTranscript key={activeChild.id} child={activeChild} onClose={() => setSelectedChild(parent.id, null)} />
       </div>

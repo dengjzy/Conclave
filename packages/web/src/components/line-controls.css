@@ -264,30 +264,30 @@
   min-width: 0;
   min-height: 0;
 }
-.line-child-panel { flex: none; flex-direction: row; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.line-child-panel { flex: none; border-inline-start: 1px solid var(--border); background: var(--surface); }
 .line-child-main, .line-child-transcript, .line-child-inspector { flex: 1; }
 .line-child-transcript[hidden] { display: none; }
 .line-child-rail {
   flex: none;
-  width: 36px;
-  overflow: hidden auto;
-  border-inline-end: 1px solid var(--border);
+  height: 36px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--border);
   background: var(--fill);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) 0;
-  padding-block-end: max(var(--space-1), var(--corner-statusbar-clearance, 0px));
-  scroll-padding-block-end: var(--corner-statusbar-clearance, 0px);
+  padding: var(--space-1) var(--space-2);
 }
 .line-child-rail-item {
   position: relative;
   flex: none;
   display: grid;
   place-items: center;
-  width: min(100%, var(--space-8));
-  height: var(--space-8);
+  width: var(--space-8);
+  height: 100%;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -300,9 +300,9 @@
 .line-child-rail-item[aria-current='true']::before {
   content: '';
   position: absolute;
-  inset-block: var(--space-1);
-  inset-inline-start: 0;
-  width: 2px;
+  inset-block-end: 0;
+  inset-inline: 5px;
+  height: 2px;
   background: var(--accent);
 }
 .line-child-rail-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -317,6 +317,22 @@
 .line-child-rail-dot[data-status='running'] { background: var(--status-running); }
 .line-child-rail-dot[data-status='unread'] { background: var(--accent); }
 .line-child-rail-dot[data-status='awaiting'] { background: var(--warning); }
+.line-child-rail-tooltip {
+  position: fixed;
+  left: 0;
+  z-index: 40;
+  max-width: calc(100vw - 2 * var(--space-2));
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.line-child-rail-tooltip strong { display: block; font-weight: 600; }
+.line-child-rail-tooltip span { display: block; color: var(--text-muted); font-size: 12px; }
 .line-child-header {
   display: flex;
   align-items: center;

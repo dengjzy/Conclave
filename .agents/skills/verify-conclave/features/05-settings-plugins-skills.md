@@ -1,6 +1,6 @@
 # 05 · Settings, usage and automation
 
-Open **Settings** from the gear or ⌘, / Ctrl+,; press **Esc** to return without losing the current Line. **General** contains **Shortcuts**, **Notifications** (when available), and **About** (versions, share, repository and feedback). **Local Agents** contains **Local Agents**, **Run**, **Permissions**, **Conversations** and **Chat commands**, gated where required. **Usage quota** links to **History**. Accounts, MCP, Skills, Plugins, Appearance and Debug retain their own entries.
+Open **Settings** from the gear or ⌘, / Ctrl+,; press **Esc** to return without losing the current Line. **General** contains **Shortcuts**, **Notifications** (when available), and **About** (versions, share, repository and feedback). Check that the selected General sub-tab labels the section without a repeated visible heading or description; search for **About** and confirm the heading is visible in the result. **Local Agents** contains **Local Agents**, **Run**, **Permissions**, **Conversations** and **Chat commands**, gated where required. **Usage quota** links to **History**. Accounts, MCP, Skills, Plugins, Appearance and Debug retain their own entries.
 
 **Scheduled sends and auto-resumes** has no permanent navigation tab. Open it via the footer clock, a chat queue, an automatic-resume quota card, or Settings search on a Core with `schedules`. A load failure must be distinguishable from an empty queue. Missing target Lines cannot be opened. Old task and routine records are history only. Confirm before clearing settled history; waiting runs are not cancelled. The Run and schedule views show host keep-awake problems. Permissions displays the new draft's usable default for the agent's default model, and scheduled-send permissions do not change a plain quota resume.
 
@@ -15,6 +15,6 @@ pnpm build
 /path/to/playwright-python packages/web/test/settings-browser.py --out /tmp/conclave-settings-evidence
 ```
 
-Check `general-about.png`, `schedule-search.png`, `delete-visible-confirm.png`, `sidebar-project-config.png`, `settings-readback.json`, `browser-errors.json`, and `db-and-git-snapshot.json`. Use the [Line workbench journey](16-line-workbench.md) for keyboard navigation, preserving Line selection and switching spaces, and the [two-node journey](10-core-node-federation.md) for remote import and sync.
+Check `general-about.png`, `general-search.png`, `schedule-search.png`, `delete-visible-confirm.png`, `sidebar-project-config.png`, `settings-readback.json`, `browser-errors.json`, and `db-and-git-snapshot.json`. Use the [Line workbench journey](16-line-workbench.md) for keyboard navigation, preserving Line selection and switching spaces, and the [two-node journey](10-core-node-federation.md) for remote import and sync.
 
 Usage history discovery can use `conclave-io`. Run the `native-io`, `usage-scan`, and `usage-analytics` Vitest suites with `CONCLAVE_IO_BINARY` pointing at the built executable, then repeat with `CONCLAVE_IO_BACKEND=typescript`. Both paths read the same transcript records and checkpoints.

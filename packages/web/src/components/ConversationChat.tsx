@@ -1,5 +1,5 @@
 import { getLocale, t, tr } from '../i18n'
-import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   CODEX_IMAGE_GENERATION, cursorProviderError, isPlanApproval, isPreviewTool, chatReferencesIn, spaceIdOf,
   parseForkMessage, parseHandoffMessage, toolImagePath, type AgentKind, type Conversation, type ChatItem,
@@ -608,7 +608,14 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
 // A conversation whose latest stage runs in chat mode: every stage in order, then the composer.
 // What it does beyond itself comes from the surface it is shown on: a free conversation's own
 // unless another is given, as a task's chat does.
-export function ConversationChat({ conversation, surface, onHandoff, variant = 'full', autoShowPlan = true }: { conversation: Conversation; surface?: ChatSurface; onHandoff?: (agent?: AgentKind) => void; variant?: 'full' | 'compact'; autoShowPlan?: boolean }) {
+export function ConversationChat({ conversation, surface, onHandoff, variant = 'full', autoShowPlan = true, renderSidePanel }: {
+  conversation: Conversation
+  surface?: ChatSurface
+  onHandoff?: (agent?: AgentKind) => void
+  variant?: 'full' | 'compact'
+  autoShowPlan?: boolean
+  renderSidePanel?: (blocks: readonly ChatBlock[]) => ReactNode
+}) {
   const { id } = conversation
   const initialMessage = useInitialMessage(conversation)
   const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
@@ -937,7 +944,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const fileScope = useMemo(() => conversation.nodeId ? null : ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, conversation.nodeId, getLocale()])
   const contextMenu = useChatContextMenu(list, fileScope)
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id])
-  return (
+  return <>
     <ChatVariant.Provider value={variant}>
     <FoldedTurns.Provider value={foldedTurns}>
     <TranscriptAttachmentScope.Provider value={attachmentScope}>
@@ -1055,5 +1062,6 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </TranscriptAttachmentScope.Provider>
     </FoldedTurns.Provider>
     </ChatVariant.Provider>
-  )
+    {renderSidePanel?.(blocks)}
+  </>
 }

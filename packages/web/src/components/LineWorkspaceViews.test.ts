@@ -125,22 +125,52 @@ it('writes the newest 200 unread ids, hydrates them, and clears opened Lines fro
 it('labels child rail items and shows dots only for running, waiting and unread children', () => {
   seedSpace()
   const activeChild = { ...idle, id: id(14), origin, title: 'Idle child' }
-  const children = [running, waiting, unseen].map(child => ({ ...child, origin })).concat(activeChild)
+  const worker = { ...running, projectPaths: ['/work/full-project'] }
+  const children = [worker, waiting, unseen].map(child => ({ ...child, origin })).concat(activeChild)
   useCore.setState({ conversations: list(idle, ...children), unseen: { [unseen.id]: true } })
   setSelectedChild(idle.id, activeChild.id)
-  const html = render(LineChildPanel, { parent: idle, children, activeChild, ratio: 0.5, onRatioChange: () => {} })
+  const view = () => {
+    beginRender()
+    return render(LineChildPanel, { parent: idle, blocks: [], children, activeChild, ratio: 0.5, onRatioChange: () => {} })
+  }
+  const html = view()
   expect(html).toContain('<nav class="line-child-rail" data-testid="line-child-rail" aria-label="Switch child line">')
   const item = (child: Conversation) => control('button', 'data-child-line', child.id)
-  expect(item(running)).toMatchObject({
-    type: 'button', 'aria-label': 'Claude Code · Working Line', title: 'Claude Code · Working Line · Bench · Running'
-  })
-  expect(item(waiting).title).toBe('Claude Code · Waiting Line · Waiting')
-  expect(item(unseen).title).toBe('Claude Code · Finished Line · Unread')
-  expect(item(activeChild)).toMatchObject({ 'aria-current': 'true', title: 'Claude Code · Idle child · Idle' })
-  expect(item(running)['aria-current']).toBeUndefined()
+  expect(item(worker)).toMatchObject({ type: 'button', 'aria-label': 'Claude Code · Working Line' })
+  for (const child of children) expect(item(child).title).toBeUndefined()
+  expect(item(activeChild)['aria-current']).toBe('true')
+  expect(item(worker)['aria-current']).toBeUndefined()
   const dots = controls().filter(({ props }) => props.className === 'line-child-rail-dot')
   expect(dots.map(({ props }) => props['data-status'])).toEqual(['running', 'awaiting', 'unread'])
   expect(dots.every(({ props }) => props['aria-hidden'] === 'true')).toBe(true)
+})
+
+it('shows the full child preview on hover and focus and dismisses it on leave, blur, scroll or selection', () => {
+  seedSpace()
+  vi.stubGlobal('document', { body: {} })
+  try {
+    const worker = { ...running, title: 'Inspecting the full parser and reporting back', projectPaths: ['/work/full-project'] }
+    const view = () => {
+      beginRender()
+      return render(LineChildPanel, { parent: idle, blocks: [], children: [worker, waiting], activeChild: waiting, ratio: 0.5, onRatioChange: () => {} })
+    }
+    const item = () => control('button', 'data-child-line', worker.id)
+    const anchor = { currentTarget: { getBoundingClientRect: () => ({ left: 32, bottom: 68, width: 32 }) } }
+    const tooltip = () => control('div', 'data-testid', 'line-child-rail-tooltip')
+    expect(view()).not.toContain('line-child-rail-tooltip')
+    const events = [['onMouseEnter', 'onMouseLeave'], ['onFocus', 'onBlur'], ['onMouseEnter', 'onScroll'], ['onFocus', 'onClick']] as const
+    for (const [show, hide] of events) {
+      dispatch(item(), show, anchor)
+      const shown = view()
+      expect(shown).toContain(worker.title)
+      expect(shown).toContain('Claude Code · Bench · full-project · Running')
+      expect(tooltip()).toMatchObject({ role: 'tooltip', style: { top: 74 } })
+      expect(item()['aria-describedby']).toBe(tooltip().id)
+      dispatch(hide === 'onScroll' ? control('nav', 'data-testid', 'line-child-rail') : item(), hide)
+      expect(view()).not.toContain('line-child-rail-tooltip')
+      expect(item()['aria-describedby']).toBeUndefined()
+    }
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('lists only the parent, rolls up child status and finds the parent by child title or project', () => {
@@ -194,7 +224,7 @@ it('omits the rail for a single child and stops it without leaving the parent ch
   useCore.setState({ conversations: list(idle, child) })
   selectConversation(idle.id)
   setSelectedChild(idle.id, child.id)
-  const html = render(LineChildPanel, { parent: idle, children: [child], activeChild: child, ratio: 0.5, onRatioChange: () => {} })
+  const html = render(LineChildPanel, { parent: idle, blocks: [], children: [child], activeChild: child, ratio: 0.5, onRatioChange: () => {} })
   expect(html).toContain(`data-child-panel="${child.id}"`)
   expect(html).toContain('class="line-child-main"')
   expect(html).not.toContain('line-child-rail')
@@ -206,10 +236,11 @@ it('omits the rail for a single child and stops it without leaving the parent ch
 
 it('opens the chat inside the parent, switches children in one click, and keeps the parent inspector separate', () => {
   seedSpace()
-  const child = { ...running, origin, projectPaths: ['/child-project'] }
-  const second = { ...waiting, origin }
+  const child = { ...running, origin, createdAt: 25, projectPaths: ['/child-project'] }
+  const second = { ...waiting, origin, createdAt: 5 }
   useCore.setState({ conversations: list(idle, child, second), unseen: { [second.id]: true } })
   selectConversation(idle.id)
+  setChatPage(idle.id, { before: 'earlier', items: [{ kind: 'user', id: 'later', stageId: 'stage', revision: 1, text: 'Delegate the current turn', images: [], at: 20 }] })
   setChatPage(child.id, { before: null, items: [{ kind: 'assistant', id: 'reply', stageId: 'stage', revision: 1, text: 'A reply from the child', streaming: true, at: 20 }] })
   const view = () => { beginRender({ fresh: true }); return render(ConversationView, { id: idle.id }) }
   const toggle = () => control('button', 'data-testid', 'line-children-toggle')
@@ -228,7 +259,19 @@ it('opens the chat inside the parent, switches children in one click, and keeps 
     dispatch(control('button', 'aria-label', 'Inspector'), 'onClick')
     expect(view()).toContain('aria-label="Conversation inspector"')
     dispatch(toggle(), 'onClick')
-    expect(view()).toContain(`data-child-panel="${second.id}"`)
+    const opened = view()
+    expect(opened).toContain(`data-child-panel="${second.id}"`)
+    expect(opened.indexOf('data-testid="line-child-rail"')).toBeLessThan(opened.indexOf('class="line-child-header"'))
+    const order = (markup: string, attribute: string) => [...markup.matchAll(new RegExp(`${attribute}="([^"]+)"`, 'g'))].map(match => match[1])
+    expect(order(opened, 'data-inline-child')).toEqual([child.id, second.id])
+    expect(order(opened, 'data-child-line')).toEqual(order(opened, 'data-inline-child'))
+    setChatPage(idle.id, { before: null, items: [
+      { kind: 'user', id: 'earlier', stageId: 'stage', revision: 1, text: 'Delegate the first turn', images: [], at: 1 },
+      { kind: 'user', id: 'later', stageId: 'stage', revision: 1, text: 'Delegate the current turn', images: [], at: 20 }
+    ] })
+    const expanded = view()
+    expect(order(expanded, 'data-inline-child')).toEqual([second.id, child.id])
+    expect(order(expanded, 'data-child-line')).toEqual(order(expanded, 'data-inline-child'))
     expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: false, unseen: {}, selectedChildByParent: { [idle.id]: second.id } })
     expect(toggle()['aria-pressed']).toBe(true)
     const railItem = (id: string) => control('button', 'data-child-line', id)
