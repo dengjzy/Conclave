@@ -29,6 +29,7 @@ import { ProjectRegistry } from '../src/project-registry'
 import { createRpcHandlers } from '../src/rpc-handlers'
 import { createRpcServer, type Connection } from '../src/rpc-server'
 import { ScheduleService } from '../src/schedule-service'
+import { SessionImports } from '../src/session-imports'
 import { TerminalCommandStore } from '../src/terminal-commands'
 import { TerminalService } from '../src/terminal-service'
 import { UsageLimitResumes } from '../src/usage-limit-resume'
@@ -118,7 +119,13 @@ async function callRpc<M extends RpcMethod>(server: Server, method: M, params: R
   return rpcSchemas[method].result.parse(frame.result)
 }
 
-export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false } = {}) {
+export type CoreFixtureServices = { store: ConversationStore; conversations: ConversationService; home: string }
+
+export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false, imports }: {
+  usage?: UsageService
+  federate?: boolean
+  imports?: (services: CoreFixtureServices) => SessionImports
+} = {}) {
   const file = path.join(home, 'conclave.db')
   const sessions = path.join(home, 'sessions')
   const daemon = fakeChatDaemon()
@@ -139,6 +146,7 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
     else if (event.event === 'exit') conversations.handleExit(event.sessionId, event.exitCode)
     else conversations.handleStderr(event.sessionId, event.data)
   }
+  const sessionImports = imports?.({ store, conversations, home })
 
   const gitFavorites = new GitFavoriteStore(file)
   const terminals = new TerminalService(file, daemon, () => {})
@@ -171,7 +179,7 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
   const handlers = createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
     store: attachments, uploads: new AttachmentUploads(attachments)
   }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire,
-  undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+  undefined, undefined, undefined, undefined, undefined, undefined, sessionImports, undefined, undefined, undefined,
   undefined, undefined, topology, federation, home)
   const { httpServer, wss, connections: clients } = createRpcServer({ port: 0, token: coreFixtureToken, handlers })
   connections = clients

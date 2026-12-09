@@ -458,9 +458,13 @@ export function createRpcHandlers(
         return { conversations: result.conversations.map(conversation => federation.saveConversation(node.id, spaceId, conversation)) }
       })
     },
-    'sessionImports.delete': async ({ agent, sessionId }) => {
-      const status = await imports().deleteSessionSource(agent, sessionId)
-      return { ok: true, status }
+    'sessionImports.delete': async ({ nodeId, spaceId, agent, sessionId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) {
+        const status = await imports().deleteSessionSource(agent, sessionId)
+        return { ok: true, status }
+      }
+      return federation.onNode(node, 'sessionImports.delete', { agent, sessionId })
     },
     'sessionImports.sync': async ({ conversationId, nodeId, spaceId }, connection) => {
       const route = convRoute(conversationId, connection)

@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SPACE_ID, type Conversation, type UsageWindow } from '@conclave/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ClientOptions } from 'ws'
-import { coreFixtureToken, memoryConnection, openCore } from '../test/core-rpc-fixture'
+import { coreFixtureToken, memoryConnection, openCore, type CoreFixtureServices } from '../test/core-rpc-fixture'
 import { isCoreNode } from './core-node-endpoints'
+import { claudeTranscripts } from './agents/claude/claude-transcripts'
+import { SessionImports } from './session-imports'
 import { UsageService } from './usage-service'
 
 const transports = vi.hoisted(() => new Map<string, () => Socket>())
@@ -35,6 +37,8 @@ type TestCore = ReturnType<typeof openCore>
 let root: string
 let hubHome: string
 let peerHome: string
+let hubProject: string
+let peerProject: string
 let hub: TestCore
 let peer: TestCore
 
@@ -42,10 +46,14 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'conclave-federation-')))
   hubHome = join(root, 'hub')
   peerHome = join(root, 'peer')
-  await Promise.all([mkdir(hubHome), mkdir(peerHome)])
-  hub = openCore(hubHome, { federate: true })
+  hubProject = join(root, 'hub-project')
+  peerProject = join(root, 'peer-project')
+  await Promise.all([mkdir(hubHome), mkdir(peerHome), mkdir(hubProject), mkdir(peerProject)])
   const usage = new UsageService({ claude: async () => ({ signedIn: true, windows: [monthly], plan: null }) }, () => {})
-  peer = openCore(peerHome, { usage })
+  const imports = (projects: string) => ({ store, conversations, home }: CoreFixtureServices) =>
+    new SessionImports(store, conversations, home, [{ agent: 'claude', transcripts: claudeTranscripts(() => projects) }], [])
+  hub = openCore(hubHome, { federate: true, imports: imports(join(root, 'hub-claude')) })
+  peer = openCore(peerHome, { usage, imports: imports(join(root, 'peer-claude')) })
   transports.set('ws://peer.test/', () => memoryConnection(peer.http))
 })
 
@@ -91,6 +99,41 @@ async function addHubSpace(id: string) {
   if (!initial) throw new Error('Expected the default workbench')
   await hub.rpc('workbenchesV2.save', { ...initial, id, name: id })
 }
+
+// A Claude Code session as the CLI writes one, in a folder the scan reads.
+async function writeSession(projects: string, cwd: string, sessionId: string) {
+  const folder = join(projects, '-work-app')
+  await mkdir(folder, { recursive: true })
+  const file = join(folder, `${sessionId}.jsonl`)
+  const lines = [
+    { type: 'user', uuid: 'u1', parentUuid: null, isSidechain: false, timestamp: '2026-10-01T10:00:01.000Z', cwd, sessionId, message: { role: 'user', content: 'Fix the build' } },
+    { type: 'assistant', uuid: 'a1', parentUuid: 'u1', isSidechain: false, timestamp: '2026-10-01T10:00:02.000Z', cwd, sessionId, message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'Fixed.' }] } }
+  ]
+  await writeFile(file, `${lines.map(line => JSON.stringify(line)).join('\n')}\n`)
+  return file
+}
+
+it('forwards deleting an external session to the core that holds it', async () => {
+  const remoteSession = randomUUID()
+  const localSession = randomUUID()
+  const remoteFile = await writeSession(join(root, 'peer-claude'), peerProject, remoteSession)
+  const localFile = await writeSession(join(root, 'hub-claude'), hubProject, localSession)
+  await pair(null)
+  const scope = { nodeId, spaceId: DEFAULT_SPACE_ID }
+
+  expect((await hub.rpc('sessionImports.list', scope)).sessions.map(session => session.sessionId)).toEqual([remoteSession])
+  await expect(hub.rpc('sessionImports.delete', { ...scope, agent: 'claude', sessionId: remoteSession }))
+    .resolves.toEqual({ ok: true, status: 'deleted' })
+  await expect(stat(remoteFile)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await stat(localFile)).isFile()).toBe(true)
+  expect((await hub.rpc('sessionImports.list', {})).sessions.map(session => session.sessionId)).toEqual([localSession])
+
+  await expect(hub.rpc('sessionImports.delete', { ...scope, agent: 'claude', sessionId: remoteSession }))
+    .resolves.toEqual({ ok: true, status: 'not-found' })
+  await expect(hub.rpc('sessionImports.delete', { agent: 'claude', sessionId: localSession }))
+    .resolves.toEqual({ ok: true, status: 'deleted' })
+  await expect(stat(localFile)).rejects.toMatchObject({ code: 'ENOENT' })
+})
 
 it('refreshes and lists scoped usage on the paired Core over RPC', async () => {
   await addHubSpace(otherSpace)
