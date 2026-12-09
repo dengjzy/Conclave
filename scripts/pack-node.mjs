@@ -63,7 +63,8 @@ async function compile(staging) {
       'packages/core/dist/mcp-main': 'packages/core/src/mcp-main.ts',
       'packages/core/dist/usage-scan-worker': 'packages/core/src/usage-scan-worker.ts',
       'packages/core/dist/freehand-stdio-bridge': 'packages/core/src/agents/freehand/freehand-stdio-bridge.mjs',
-      'scripts/run-doctor': 'scripts/run-doctor.mjs'
+      'scripts/run-doctor': 'scripts/run-doctor.mjs',
+      'scripts/node-autostart': 'scripts/node-autostart.mjs'
     },
     outdir: staging,
     outExtension: { '.js': '.mjs' },

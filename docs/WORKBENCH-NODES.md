@@ -36,6 +36,26 @@ CONCLAVE_SSH_TARGET='<user>@<remote-host>'
 
 `runtime/conclave-daemon` 与已安装版本相同时只重启 `conclave-node-core.service`，正在运行的 Agent 和 PTY 不受影响。daemon 变化时，脚本先用 `conclave ls --json` 统计活跃会话；有会话会打印数量并以非零状态退出，确认可以中断后再加 `--force`。任一步失败都会保留 `.previous` 并打印回滚命令。安装的服务由 systemd 监管，Core 在空闲时检测到新构建会自行退出，再由 `Restart=always` 拉起。
 
+## 节点开机自启
+
+`conclave node autostart` 只管理当前 `CONCLAVE_HOME` 的入口，必须显式执行；`conclave start` 不会顺手注册。每个数据目录按路径哈希得到独立的 label、unit 或注册表值名，默认实例和 `~/.conclave-demo` 之类的演示实例互不覆盖。
+
+```bash
+node ./bin/conclave.mjs node autostart status [--json]
+node ./bin/conclave.mjs node autostart enable [--dry-run] [--json]
+node ./bin/conclave.mjs node autostart disable [--json]
+```
+
+- macOS：`~/Library/LaunchAgents/com.conclave.node.<hash>.plist`。`enable` 写入文件并尝试用 `launchctl bootstrap` 注册到当前登录会话；注册失败只提示，下次登录仍会启动。
+- Linux：有 `systemctl --user` 时写 `~/.config/systemd/user/conclave-node-<hash>.service` 并执行不带 `--now` 的 `systemctl --user enable`；没有 systemd 时回退到 `~/.config/autostart/conclave-node-<hash>.desktop`。
+- Windows：当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `ConclaveNode<hash>` 值。命令通过 `--env-file` 读取同一数据目录下带归属标记的 `autostart.env`（`CONCLAVE_HOME` 与增强后的 `PATH`），不经过 shell。因为 Node 的 `--env-file` 不会覆盖从登录环境继承的 `PATH`，捕获的路径写在 `CONCLAVE_AUTOSTART_PATH`，由 `bin/conclave.mjs` 在启动 Core 和 Daemon 前应用。
+
+生成的 plist、unit、desktop 和 env 文件都带固定标记 `com.conclave.node.managed`。目标已存在但没有该标记时，`enable` 与 `disable` 都会打印冲突路径并以非零状态退出，绝不覆盖或删除用户手写的文件；`status` 只读，始终以 0 退出并报告 `managed: false`。
+
+`disable` 只取消下次开机启动：Linux 执行不带 `--now` 的 `systemctl --user disable` 后删除自己写的 unit，macOS 只删除 plist、不执行 `launchctl bootout`，Windows 删除 Run 值。正在运行的 Core、Daemon、Agent 和 PTY 不受影响。需要在登录前就启动 Linux 用户服务时，自行执行 `loginctl enable-linger <user>`；命令只打印提示，不会调用 sudo。
+
+写入的 `PATH` 经过 `packages/core/src/runtime-path.ts` 增强，包含 nvm、fnm、Homebrew、pnpm 等目录，避免自启后的 Core 再启动 Agent 时出现 `spawn npm ENOENT`。
+
 配对前保持主 Core 运行。若尚未启动，在单独终端运行 `pnpm start`。若主 Core 使用另一个数据目录，启动和后续 CLI 命令需指定同一个 `CONCLAVE_HOME`。
 
 副 Core 在 Ubuntu 上监听 `127.0.0.1:43551`。在主 Core 所在机器上复用上述 SSH 变量，建立本地转发，并将副 Core 的 Token 直接通过管道送入配对命令。将 `<node-id>` 替换为唯一的节点 ID，`Build node` 可改为所需的显示名称。已有可用隧道时，直接执行配对管道即可。重连可复用同一个 `127.0.0.1:43552` 隧道地址。

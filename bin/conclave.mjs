@@ -15,6 +15,9 @@ const ROOT = path.resolve(__dirname, '..')
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const bundled = existsSync(path.join(ROOT, 'runtime/node'))
 
+// Node's --env-file never overrides an inherited PATH; autostart carries the captured one separately.
+if (process.env.CONCLAVE_AUTOSTART_PATH) process.env.PATH = process.env.CONCLAVE_AUTOSTART_PATH
+
 const coreEntry = bundled ? ['packages/core/dist/main.mjs'] : ['--import', 'tsx', 'packages/core/src/main.ts']
 
 function conclaveHome() {
@@ -308,6 +311,8 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   status    检查 Conclave 守护进程、内核状态与访问地址
   doctor    运行本地 Agent 连通性与健康体检 (Smoke Test)
   node-pack [--out FILE]                   打包 Linux x86-64 节点 (源码工作树)
+  node autostart enable|disable|status [--json] [--dry-run]
+                                           管理当前 CONCLAVE_HOME 的开机自启，不打断运行中的服务
   zero-gcc [ARCHIVE]                       隔离检查归档的 Core、Daemon 和 PTY
   node-pair ID LABEL URL                   从标准输入读取 Token 并配对 Core 节点
   help      显示此帮助信息
@@ -356,6 +361,15 @@ async function main() {
     case 'test':
       await runDoctor()
       break
+    case 'node': {
+      const script = 'scripts/node-autostart.mjs'
+      try {
+        execFileSync(process.execPath, [...(bundled ? [] : ['--import', 'tsx']), script, ...args.slice(2)], { cwd: ROOT, stdio: 'inherit' })
+      } catch (error) {
+        process.exitCode = typeof error.status === 'number' ? error.status : 1
+      }
+      break
+    }
     case 'node-pack': {
       if (bundled) throw new Error('请从源码工作树打包节点。')
       const { packNode } = await import('../scripts/pack-node.mjs')

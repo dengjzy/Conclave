@@ -498,6 +498,8 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解压自检、用户服务和配对命令见 [工作台与节点](WORKBENCH-NODES.md)。
 
+`conclave node autostart enable|disable|status` 按 `CONCLAVE_HOME` 哈希在 macOS LaunchAgent、Linux systemd --user（无 systemd 时 XDG autostart）或 Windows 当前用户 Run 注册表中管理独立入口。生成的 plist、unit、desktop 与 `autostart.env` 带 `com.conclave.node.managed` 归属标记，目标已存在但无标记时拒绝覆盖或删除；`disable` 只取消下次开机启动，不停止正在运行的 Core、Daemon 或 Agent。`PATH` 取自 `runtime-path.ts`，`systemctl`、`launchctl`、`reg` 全部以 argv 调用，不经 shell。
+
 浏览器、Bridge 进出、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。
 
 

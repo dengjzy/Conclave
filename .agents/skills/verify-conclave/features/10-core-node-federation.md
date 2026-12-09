@@ -32,6 +32,22 @@ The idle self-reload check compares the running commit with `build-info.json` ev
 
 The Linux x86-64 archive self-check uses its bundled Node runtime and a real PTY in a compiler-free PATH. See [Workbenches and nodes](../../../../docs/WORKBENCH-NODES.md).
 
+### Node autostart
+
+`conclave node autostart enable|disable|status [--json]` writes one entry per `CONCLAVE_HOME`, with the home hash in the LaunchAgent label, systemd unit or Windows Run value name. Exercise it only against a temporary HOME, because a real `enable` would register a login item. Put a fake `launchctl` (macOS) or `systemctl` (Linux) first in PATH so the run never touches the user session:
+
+```sh
+H=$(mktemp -d) C=$(mktemp -d) B=$(mktemp -d)
+printf '#!/bin/sh\nexit 0\n' > "$B/systemctl" && chmod +x "$B/systemctl"
+run() { HOME="$H" CONCLAVE_HOME="$C" XDG_CONFIG_HOME="$H/.config" PATH="$B:$PATH" node bin/conclave.mjs node autostart "$@"; }
+run status --json
+run enable --json
+run status --json
+run disable --json
+```
+
+`status --json` reports `enabled`, `kind`, `path`, `managed`, `command` and an optional `note`. Read the generated plist, unit or desktop file back: it must contain `com.conclave.node.managed`, `CONCLAVE_HOME`, and the augmented `PATH` with the node manager directories. A repeated `enable` leaves the content unchanged. Write a file without the marker at the reported path and confirm `enable` and `disable` exit non-zero and name that path while `status` still exits 0 with `managed: false`. After `disable`, the file is gone and the fake `systemctl`/`launchctl` was never asked to stop, kill or boot out a running service (`--now` must not appear). Two different `CONCLAVE_HOME` values must produce different names. `packages/core/src/node-autostart.test.ts` also drives this chain through the real CLI against a temporary HOME, plus the Windows `reg` argv and env-file path with an injected runner; the real Windows registry is not exercised.
+
 Use `CONCLAVE_REQUIRE_RUST=1` for the native journey and `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` for the source fallback. Check `doctor.json` on both nodes. The native archive's `zero-gcc` check requires `rust-daemon` in the wire response and exercises a real PTY with `test -t 0`.
 
 The node build identity and idle handover are also exercised on one node by `packages/web/test/node-build-info-browser.py` (wired into PR checks). It reads the source checkout's short SHA from `system.hello`, `system.nodeHealth` and `nodes.inspect`, checks the card shows `Core 0.2.0 (<sha>) · 协议 19`, then simulates a newer `build-info.json` while a user terminal holds the Core open: `pendingRestart` and the **Restart pending** badge appear and the process stays alive, and it exits once the terminal closes.
