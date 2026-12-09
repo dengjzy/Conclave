@@ -72,7 +72,7 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 ## 2. Line、空间与节点
 
-Web 默认进入 **Lines**；Branch Map 显示主线和 Off-main，Nodes 用于配对、检查和浏览项目会话。Quick Search 可切换空间。侧栏、未发送草稿和已选 Line 随空间隔离，刷新后恢复当前工作线或草稿；终端仍由 daemon 持有，刷新不结束进程。
+Web 默认进入 **Lines**；Branch Map 显示主线和 Off-main，Nodes 用于配对、检查和浏览项目会话。删除项目会话的源文件时，Core 将请求发往对应节点，已导入的 Conclave 会话不受影响。Quick Search 可切换空间。侧栏、未发送草稿和已选 Line 随空间隔离，刷新后恢复当前工作线或草稿；终端仍由 daemon 持有，刷新不结束进程。
 
 `workbenchesV2.*` 保留为轻量空间配置接口。`SpaceStore` 读取已有 `workbench_spaces_v2`，保留默认节点、目录、Agent、账号及 MCP 偏好，但不构建工作流或初始化视图。`NodeRegistry` 与 `CoreNodeFederation` 独立提供节点注册、`nodes.testConnection` 和远程路由。`nodes.inspect` 同时检查 Core、daemon、PTY 和 Agent CLI。
 
@@ -248,7 +248,7 @@ dsh 启动环境保留已有 `NODE_OPTIONS` 并追加 `--report-exclude-network`
 
 Web 默认打开「工作线」，保留跨节点双栏、终端抽屉和检视器。「分支图」通过 `conversations.branches` 读取所在节点的 Git 分支；可选的 `includeRepository` 返回主工作树路径，用于把同一仓库的 linked worktree 归组。没有 Git 的会话列入 Off-main。「Merge 草稿」只在选中工作线填入可编辑的检查说明，不发送消息、切分支或合并。快速搜索可切换已有空间；空间各自保留打开的工作线、草稿和双栏记录。总览、事项、交付、拼贴窗格和装配台不再从 Web 入口显示，Core 服务与数据保持兼容。
 
-声明 `line-bridge` 的 Core 在会话检视器提供 `line.md` 和「入口/出口」。读取、复制和手动执行出口都是人的操作，不给 Agent 增加工具或提示。会话标题栏的 Agent 互通菜单可启停互通、选择全部或指定本机与在线联邦节点的 Agent。已启动的 Agent 在重启时应用设置；空闲时可在菜单中立即释放进程，由下一轮重新启动。标题栏和「入口/出口」都可跳转到调用方工作线，外部来源仅为 HTTP(S) 地址提供链接。用户也可打开预填审查备注的移交草稿。
+声明 `line-bridge` 的 Core 在会话检视器提供 `line.md` 和「入口/出口」。读取、复制和手动执行出口都是人的操作，不给 Agent 增加工具或提示。会话标题栏的 Agent 互通菜单可启停互通、选择全部或指定本机与在线联邦节点的 Agent。已启动的 Agent 在重启时应用设置；空闲时可在菜单中立即释放进程，由下一轮重新启动。标题栏和「入口/出口」都可跳转到调用方工作线，外部来源仅为 HTTP(S) 地址提供链接。
 
 ### Line 进出桥接
 

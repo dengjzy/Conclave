@@ -7,7 +7,7 @@ import { useExternalSessions } from '../external-sessions'
 import { agentLabel, messageTime } from '../labels'
 import { CopyButton } from './CopyButton'
 import { SpaceFormDialog } from './SpaceFormDialog'
-import { AgentIcon, FolderIcon, RefreshIcon, SearchIcon } from './icons'
+import { AgentIcon, FolderIcon, RefreshIcon, SearchIcon, TrashIcon } from './icons'
 
 const sessionStatus = {
   new: 'Nodes.sessionAvailable',
@@ -68,8 +68,7 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
   const [scan, setScan] = useState(0)
   const busy = operation !== null
   const local = nodeId === 'local'
-  const selectable = (session: ExternalSession) => local || isImportable(session)
-  const scope = { spaceId: space.id, ...(nodeId === 'local' ? {} : { nodeId }) }
+  const scope = { spaceId: space.id, ...(local ? {} : { nodeId }) }
   useEffect(() => {
     if (!rpc) return
     let live = true
@@ -78,8 +77,8 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
       if (!live) return
       const found = sessions.filter(session => !deletedKeys.current.has(sessionKey(session)))
       setSessions(found)
-      const selectableKeys = new Set(found.filter(selectable).map(sessionKey))
-      setSelectedKeys(keys => new Set([...keys].filter(key => selectableKeys.has(key))))
+      const foundKeys = new Set(found.map(sessionKey))
+      setSelectedKeys(keys => new Set([...keys].filter(key => foundKeys.has(key))))
     }, () => { if (live) setFailed(true) })
     return () => { live = false }
   }, [rpc, nodeId, space.id, scan])
@@ -139,7 +138,7 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
   }
 
   const deleteSources = async (entries: readonly ExternalSession[], message: string) => {
-    if (!local || !rpc || busy || !entries.length) return
+    if (!rpc || busy || !entries.length) return
     setOperation('delete')
     try {
       const confirmed = await askConfirm({
@@ -154,17 +153,16 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
       for (const { agent, sessionId } of entries) {
         const key = sessionKey({ agent, sessionId })
         const result = useCore.getState().rpc === rpc
-          ? await perform(client => client.call('sessionImports.delete', { agent, sessionId }))
+          ? await perform(client => client.call('sessionImports.delete', { ...scope, agent, sessionId }))
           : null
-        const status = result && 'status' in result ? result.status : undefined
-        if (result?.ok && (status === undefined || status === 'deleted')) removed.add(key)
+        if (result?.ok && (result.status === undefined || result.status === 'deleted')) removed.add(key)
         else failed.add(key)
       }
       for (const key of removed) deletedKeys.current.add(key)
       const remaining = (current: ExternalSession[] | null) => current?.filter(session => !removed.has(sessionKey(session))) ?? null
       setSessions(remaining)
       setPreview(current => current && removed.has(sessionKey(current)) ? undefined : current)
-      useExternalSessions.setState(({ sessions }) => ({ sessions: remaining(sessions) }))
+      if (local) useExternalSessions.setState(({ sessions }) => ({ sessions: remaining(sessions) }))
       setSelectedKeys(keys => new Set([...keys, ...failed].filter(key => !removed.has(key))))
       setDeletion({ deleted: removed.size, failed: failed.size })
     } finally { setOperation(null) }
@@ -202,10 +200,10 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
     return [{ cwd, visible, recent: first.updatedAt, importable: entries.filter(isImportable), allMissing: isMissingFolder(entries) }]
   }).sort((a, b) => (sort === 'recent' ? b.recent - a.recent : sort === 'count' ? b.visible.length - a.visible.length : 0)
     || a.cwd.localeCompare(b.cwd, 'en') || (a.cwd < b.cwd ? -1 : Number(a.cwd > b.cwd)))
-  const visibleSelectable = folders.flatMap(folder => folder.visible.filter(selectable))
-  const selected = (sessions ?? []).filter(session => selectable(session) && selectedKeys.has(sessionKey(session)))
+  const visibleSessions = folders.flatMap(folder => folder.visible)
+  const selected = (sessions ?? []).filter(session => selectedKeys.has(sessionKey(session)))
   const selectedImportable = selected.filter(isImportable)
-  const visibleKeys = new Set(visibleSelectable.map(sessionKey))
+  const visibleKeys = new Set(visibleSessions.map(sessionKey))
   const hiddenSelected = selected.filter(session => !visibleKeys.has(sessionKey(session))).length
   const hiddenNotice = hiddenSelected ? t('SessionImportSettings.hiddenSelected', { count: hiddenSelected }) : ''
   const projects = spaceProjects(space)
@@ -234,22 +232,22 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
         <label className="project-session-hide"><input type="checkbox" aria-label={t('ProjectSessions.hideInvalid')} checked={hideInvalid} onChange={event => setHideInvalid(event.target.checked)} />{t('ProjectSessions.hideInvalid')}</label>
         <button type="button" className="button" disabled={busy} onClick={() => { deletedKeys.current.clear(); setDeletion(null); setSessions(null); setScan(current => current + 1) }}><RefreshIcon />{t('SessionImportSettings.rescan')}</button>
       </div>
-      {(visibleSelectable.length > 0 || selected.length > 0) && <div className="project-session-batch-bar">
+      {(visibleSessions.length > 0 || selected.length > 0) && <div className="project-session-batch-bar">
         <button type="button" className="button" data-testid="project-sessions-select-all"
-          disabled={busy || visibleSelectable.every(session => selectedKeys.has(sessionKey(session)))}
-          onClick={() => setSelectedKeys(keys => new Set([...keys, ...visibleSelectable.map(sessionKey)]))}>
-          {t('ProjectSessions.selectAll', { count: visibleSelectable.length })}
+          disabled={busy || visibleSessions.every(session => selectedKeys.has(sessionKey(session)))}
+          onClick={() => setSelectedKeys(keys => new Set([...keys, ...visibleSessions.map(sessionKey)]))}>
+          {t('ProjectSessions.selectAll', { count: visibleSessions.length })}
         </button>
         {selected.length > 0 && <>
           <button type="button" className="button ghost" disabled={busy} onClick={() => setSelectedKeys(new Set())}>{t('ProjectSessions.clearSelection')}</button>
-          <span>{t('ProjectSessions.selectedCount', { count: selected.length })}{local && hiddenNotice && ` · ${hiddenNotice}`}</span>
+          <span>{t('ProjectSessions.selectedCount', { count: selected.length })}{hiddenNotice && ` · ${hiddenNotice}`}</span>
           {selectedImportable.length > 0 && <button type="button" className="button primary" data-testid="project-sessions-import-selected" disabled={busy} onClick={() => void importBatch(selectedImportable)}>
             {t('ProjectSessions.importSelected', { count: selectedImportable.length })}
           </button>}
-          {local && <button type="button" className="button danger ghost" data-testid="project-sessions-delete-selected" disabled={busy}
+          <button type="button" className="button danger ghost" data-testid="project-sessions-delete-selected" disabled={busy}
             onClick={() => void deleteSources(selected, [t('SessionImportSettings.deleteBatchConfirm', { count: selected.length }), hiddenNotice].filter(Boolean).join('\n'))}>
-            {t('SessionImportSettings.deleteSelected', { count: selected.length })}
-          </button>}
+            <TrashIcon />{t('SessionImportSettings.deleteSelected', { count: selected.length })}
+          </button>
         </>}
       </div>}
       <div className="project-session-notice" role="status">
@@ -264,6 +262,7 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
             : !folders.length && <p className="muted">{t(sessions.length ? 'SessionImportSettings.noneMatch' : 'SessionImportSettings.none')}</p>}
         {folders.map(({ cwd, visible, importable, allMissing }, index) => {
           const pinned = projects.some(project => project.nodeId === nodeId && project.path === cwd)
+          const deleteVisibleLabel = t('ProjectSessions.deleteVisible', { count: visible.length })
           return (
             <details key={cwd} className="project-session-folder" data-testid="project-session-folder" open={index === 0 || Boolean(needle)}>
               <summary>
@@ -278,16 +277,17 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
                     <button type="button" className="button ghost" data-testid="project-folder-new-line"
                       onClick={event => folderAction(event, () => openConversationDraft([cwd], null, nodeId))}>{t('ProjectSessions.newLineInFolder')}</button>
                   </>}
-                  {local && <button type="button" className="button danger ghost" data-testid="project-folder-delete-visible" disabled={busy}
+                  <button type="button" className="button danger ghost project-session-icon-action" data-testid="project-folder-delete-visible" disabled={busy}
+                    aria-label={deleteVisibleLabel} title={deleteVisibleLabel}
                     onClick={event => folderAction(event, () => void deleteSources(visible, t('ProjectSessions.deleteVisibleConfirm', { count: visible.length, folder: cwd })))}>
-                    {t('ProjectSessions.deleteVisible', { count: visible.length })}
-                  </button>}
+                    <TrashIcon />
+                  </button>
                   <small>{t('SessionImportSettings.sessionCount', { count: visible.length })}</small>
                 </span>
               </summary>
               {visible.map(session => (
                 <div key={sessionKey(session)} className="project-session-row" data-status={session.status}>
-                  {selectable(session) ? <input type="checkbox" className="project-session-check" disabled={busy}
+                  <input type="checkbox" className="project-session-check" disabled={busy}
                     aria-label={t('SessionImportSettings.select', { value1: session.title || session.sessionId })} checked={selectedKeys.has(sessionKey(session))}
                     onChange={event => {
                       const checked = event.target.checked
@@ -297,7 +297,7 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
                         else next.delete(sessionKey(session))
                         return next
                       })
-                    }} /> : <span aria-hidden="true" />}
+                    }} />
                   <span className="project-session-agent" title={agentLabel(session.agent)}><AgentIcon agent={session.agent} /><span>{agentLabel(session.agent)}</span></span>
                   <strong className="project-session-title">{session.title || session.sessionId}</strong>
                   <time dateTime={new Date(session.updatedAt).toISOString()} title={t('Nodes.lastWritten')}>{messageTime(session.updatedAt)}</time>
@@ -307,10 +307,11 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
                     {(!session.problem || session.conversationId) && <button type="button" className="button" data-testid="project-session-open" disabled={busy} onClick={() => void open(session)}>
                       {t(!session.conversationId ? 'Nodes.importAndOpen' : session.status === 'updated' && !session.problem ? 'Nodes.syncAndOpen' : 'SessionImportSettings.open')}
                     </button>}
-                    {local && <button type="button" className="button danger ghost" data-testid="project-session-delete" disabled={busy}
+                    <button type="button" className="button danger ghost project-session-icon-action" data-testid="project-session-delete" disabled={busy}
+                      aria-label={t('SessionImportSettings.delete')} title={t('SessionImportSettings.delete')}
                       onClick={() => void deleteSources([session], t('SessionImportSettings.deleteConfirm', { title: session.title || session.sessionId }))}>
-                      {t('SessionImportSettings.delete')}
-                    </button>}
+                      <TrashIcon />
+                    </button>
                   </div>
                 </div>
               ))}

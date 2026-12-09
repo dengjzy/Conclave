@@ -220,7 +220,8 @@
 .project-session-agent { display: flex; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: 12px; }
 .project-session-agent > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-session-title { overflow-wrap: anywhere; }
-.project-session-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.project-session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.button.project-session-icon-action { width: 28px; height: 28px; padding: 0; }
 .project-session-row .node-badge { justify-self: start; }
 .project-session-row .node-badge[data-state='missing'] { color: var(--warning); }
 .project-session-content > footer { color: var(--text-muted); font-size: 12px; text-align: end; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border); }

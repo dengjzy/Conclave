@@ -5,6 +5,7 @@ import { captureWorkbenchEffects } from '../../test/workbench-effects'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { useConfirmDialog } from '../confirm-dialog'
+import { useExternalSessions } from '../external-sessions'
 
 const local = Node.parse({ ...node, id: 'local' })
 const peer = Node.parse({ ...node, transport: { kind: 'core', url: 'http://127.0.0.1:4444' } })
@@ -20,7 +21,10 @@ function imported(n: number) {
 const withEffects = await captureWorkbenchEffects()
 const { isTempOrMissingFolder, ProjectSessions } = await import('./ProjectSessions')
 
-beforeEach(seedSpace)
+beforeEach(() => {
+  seedSpace()
+  useExternalSessions.setState(useExternalSessions.getInitialState(), true)
+})
 
 function view(target = peer) {
   return withEffects(() => render(ProjectSessions, { node: target }))
@@ -117,7 +121,7 @@ it('selects visible unimported sessions, preserves hidden picks, and imports acr
   expect(view()).toContain('Imported 2 session(s)')
   change(control('input', 'type', 'search'), { value: '' })
   view()
-  expect(control('button', 'data-testid', 'project-sessions-select-all').children).toBe('Select all (2)')
+  expect(control('button', 'data-testid', 'project-sessions-select-all').children).toBe('Select all (6)')
 })
 
 it('chunks a large selection at the protocol limit', async () => {
@@ -219,22 +223,56 @@ it('keeps temp folders visible by default, filters invalid folders, and sorts wi
   expect(displayedFolders()).toEqual([birch])
 })
 
-it('never exposes source cleanup or selection of imported and missing sessions on a remote node', async () => {
-  await scanned([session('ready'), session('done', '/projects/atlas', { status: 'imported', conversationId: chat.id }), session('gone', '/projects/atlas', { problem: 'missing-cwd' })])
-  const html = view()
-  expect(html).not.toContain('Delete source')
-  expect(html).not.toContain('project-folder-delete-visible')
-  expect(html).not.toContain('Select Session done')
-  expect(html).not.toContain('Select Session gone')
-  expect(control('button', 'data-testid', 'project-sessions-select-all').children).toBe('Select all (1)')
+it('deletes selected remote sources, including imported and missing sessions, without touching Lines or the local cache', async () => {
+  const remoteChat = { ...chat, nodeId: peer.id, remoteId: id(30) }
+  const importedSource = session('done', '/projects/atlas', { status: 'imported', conversationId: remoteChat.id })
+  const missingSource = session('gone', '/projects/gone', { agent: 'codex', problem: 'missing-cwd' })
+  const localSessions = [session('done'), session('gone', '/projects/local', { agent: 'codex' })]
+  useCore.setState({ conversations: { [remoteChat.id]: remoteChat } })
+  useExternalSessions.setState({ sessions: localSessions })
+  const client = await scanned([session('ready'), importedSource, missingSource])
+  expect(view()).not.toContain('project-sessions-delete-selected')
+  expect(controls().filter(({ props }) => props['data-testid'] === 'project-folder-delete-visible')).toHaveLength(2)
+  expect(controls().filter(({ props }) => props['data-testid'] === 'project-session-delete')).toHaveLength(3)
+  expect(control('button', 'data-testid', 'project-sessions-select-all').children).toBe('Select all (3)')
+  for (const title of [importedSource.title, missingSource.title]) {
+    change(control('input', 'aria-label', `Select ${title}`), { checked: true })
+  }
+  change(control('input', 'type', 'search'), { value: 'Session done' })
+  const filtered = view()
+  expect(filtered).toContain('Delete selected sources (2)')
+  expect(filtered).toContain('1 outside current filters')
+  expect(filtered).not.toContain('project-sessions-import-selected')
+  click('project-sessions-delete-selected')
+  expect(useConfirmDialog.getState().current).toMatchObject({ danger: true, message: expect.stringContaining('1 outside current filters') })
+  useConfirmDialog.getState().current?.answer(true)
+  const calls = () => client.sent.filter(frame => frame.method === 'sessionImports.delete').map(frame => frame.params)
+  for (const [index, { agent, sessionId }] of [importedSource, missingSource].entries()) {
+    await vi.waitFor(() => expect(calls()).toHaveLength(index + 1))
+    expect(calls()[index]).toEqual({ nodeId: peer.id, spaceId: space.id, agent, sessionId })
+    client.respond('sessionImports.delete', { ok: true, status: 'deleted' })
+  }
+  await vi.waitFor(() => expect(view()).toContain('Deleted 2 external session file(s).'))
+  change(control('input', 'type', 'search'), { value: '' })
+  const remaining = view()
+  expect(remaining).toContain('Session ready')
+  expect(remaining).not.toContain(importedSource.title)
+  expect(remaining).not.toContain(missingSource.title)
+  expect(remaining).not.toContain('project-sessions-delete-selected')
+  expect(useExternalSessions.getState().sessions).toBe(localSessions)
+  expect(useCore.getState().conversations).toEqual({ [remoteChat.id]: remoteChat })
 })
 
 it('deletes only displayed folder entries, and only after confirmation', async () => {
   const client = await scanned([session('visible'), session('hidden')], local)
   change(control('input', 'type', 'search'), { value: 'visible' })
   view(local)
-  expect(control('button', 'data-testid', 'project-folder-delete-visible').children).toBe('Delete 1 shown')
-  click('project-folder-delete-visible')
+  expect(control('button', 'data-testid', 'project-folder-delete-visible')).toMatchObject({
+    'aria-label': 'Delete 1 shown', title: 'Delete 1 shown', className: 'button danger ghost project-session-icon-action'
+  })
+  const event = click('project-folder-delete-visible')
+  expect(event.preventDefault).toHaveBeenCalledOnce()
+  expect(event.stopPropagation).toHaveBeenCalledOnce()
   expect(useConfirmDialog.getState().current?.message).toContain('scan limit')
   useConfirmDialog.getState().current?.answer(false)
   await vi.waitFor(() => { view(local); expect(control('button', 'data-testid', 'project-folder-delete-visible').disabled).toBe(false) })
@@ -243,7 +281,7 @@ it('deletes only displayed folder entries, and only after confirmation', async (
   useConfirmDialog.getState().current?.answer(true)
   const calls = () => client.sent.filter(frame => frame.method === 'sessionImports.delete')
   await vi.waitFor(() => expect(calls()).toHaveLength(1))
-  expect(calls()[0]?.params).toEqual({ agent: 'claude', sessionId: 'visible' })
+  expect(calls()[0]?.params).toEqual({ spaceId: space.id, agent: 'claude', sessionId: 'visible' })
   client.respond('sessionImports.delete', { ok: true })
   await vi.waitFor(() => expect(view(local)).toContain('Deleted 1 external session file'))
   change(control('input', 'type', 'search'), { value: '' })
@@ -261,20 +299,13 @@ it('counts hidden selections and retains failed, unsupported, and missing source
   expect(view(local)).toContain('Import selected (2)')
   change(control('input', 'type', 'search'), { value: 'Session done' })
   expect(view(local)).toContain('3 outside current filters')
-  // The old protocol codec strips extra fields; inject them at the typed client boundary.
-  const original = client.rpc.call
-  vi.spyOn(client.rpc, 'call').mockImplementation(async (method, params) => {
-    const result = await original(method, params)
-    if (method !== 'sessionImports.delete' || !('sessionId' in params)) return result
-    return Object.assign({}, result, { status: params.sessionId === 'gone' ? 'not-found' : params.sessionId === 'unsupported' ? 'unsupported' : 'deleted' })
-  })
   click('project-sessions-delete-selected')
   expect(useConfirmDialog.getState().current).toMatchObject({ danger: true, message: expect.stringContaining('3 outside current filters') })
   useConfirmDialog.getState().current?.answer(true)
   const calls = () => client.sent.filter(frame => frame.method === 'sessionImports.delete')
-  for (let i = 1; i <= 3; i++) {
-    await vi.waitFor(() => expect(calls()).toHaveLength(i))
-    client.respond('sessionImports.delete', { ok: true })
+  for (const [index, status] of ['deleted', 'not-found', 'unsupported'].entries()) {
+    await vi.waitFor(() => expect(calls()).toHaveLength(index + 1))
+    client.respond('sessionImports.delete', { ok: true, status })
   }
   await vi.waitFor(() => expect(calls()).toHaveLength(4))
   client.rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: calls().at(-1)?.id, error: { code: -32603, message: 'Cannot delete' } }))
@@ -287,17 +318,23 @@ it('counts hidden selections and retains failed, unsupported, and missing source
 })
 
 it('deletes a single missing-folder source without touching other selections', async () => {
-  const client = await scanned([session('missing', '/projects/atlas', { problem: 'missing-cwd' }), session('keep')], local)
+  const entries = [session('missing', '/projects/atlas', { problem: 'missing-cwd' }), session('keep')]
+  useExternalSessions.setState({ sessions: entries })
+  const client = await scanned(entries, local)
   change(control('input', 'aria-label', 'Select Session keep'), { checked: true })
   view(local)
+  expect(control('button', 'data-testid', 'project-session-delete')).toMatchObject({
+    'aria-label': 'Delete source', title: 'Delete source', className: 'button danger ghost project-session-icon-action'
+  })
   click('project-session-delete')
-  expect(useConfirmDialog.getState().current?.message).toContain('Session missing')
+  expect(useConfirmDialog.getState().current).toMatchObject({ danger: true, message: expect.stringContaining('Session missing') })
   useConfirmDialog.getState().current?.answer(true)
   await vi.waitFor(() => expect(client.sent).toContainEqual(expect.objectContaining({
-    method: 'sessionImports.delete', params: { agent: 'claude', sessionId: 'missing' }
+    method: 'sessionImports.delete', params: { spaceId: space.id, agent: 'claude', sessionId: 'missing' }
   })))
   client.respond('sessionImports.delete', { ok: true })
   await vi.waitFor(() => expect(view(local)).toContain('Deleted 1 external session file'))
   expect(view(local)).not.toContain('Session missing')
+  expect(useExternalSessions.getState().sessions).toEqual([entries[1]])
   expect(control('input', 'aria-label', 'Select Session keep').checked).toBe(true)
 })

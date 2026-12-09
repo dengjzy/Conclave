@@ -2034,6 +2034,20 @@ button.task-tag:hover {
   border-color: transparent;
 }
 
+.button.danger.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.button.danger.ghost:hover:not(:disabled),
+.button.danger.ghost:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: transparent;
+  color: var(--danger);
+}
+
 .button kbd {
   font-family: var(--mono);
   font-size: 11px;

@@ -55,9 +55,13 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
     assert.ok(!(await primary.call('nodes.list', { spaceId: otherSpace.id })).some((node) => node.id === paired.id))
     const scope = { nodeId: paired.id, spaceId: 'default' }
     const conversations = await primary.call('conversations.list', scope)
-    const session = (await primary.call('sessionImports.list', scope)).sessions.find((item) => item.sessionId === externalSession.id)
-    assert.equal(session.status, 'imported')
-    const imported = conversations.find(({ id }) => id === session.conversationId)
+    const { importedId } = await json(path.join(evidence, 'browser-result.json'))
+    const imported = conversations.find(({ id }) => id === importedId)
+    const { sessions } = await primary.call('sessionImports.list', scope)
+    assert.ok(!sessions.some(({ sessionId }) => sessionId === externalSession.id || sessionId === externalSession.missingId))
+    for (const fixture of ['fixture', 'missing']) {
+      await assert.rejects(readFile(externalFile(b, fixture)), { code: 'ENOENT' })
+    }
     const draft = conversations.find((conversation) => conversation.agent === 'pi' && conversation.id !== imported?.id)
     assert.ok(imported?.remoteId && draft?.remoteId)
     assert.ok(draft.peerCliTargets?.some(({ nodeId, agent }) => nodeId === 'local' && agent === 'pi'))
@@ -93,8 +97,9 @@ const secondary = await json(path.join(evidence, 'secondary', 'db-and-git-snapsh
 assert.ok(primary.database.tables.federated_routes.rows.some((row) => JSON.stringify(row).includes(ids.chatId)))
 assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === ids.handoffId))
 assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === ids.chatId))
-assert.ok(secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === ids.importedId))
+assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === ids.importedId))
+assert.ok(!secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === ids.importedId))
 assert.ok(secondary.database.tables.terminals.rows.some((row) => row.id === ids.terminalId))
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === ids.terminalSession && session.io === 'pty' && !session.exited))
 await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...ids })
-console.log('federation-web: passed · two live cores · pairing · directory import and sync · xterm · native Pi and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)
+console.log('federation-web: passed · two live cores · pairing · directory import, sync and source deletion · xterm · native Pi and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)

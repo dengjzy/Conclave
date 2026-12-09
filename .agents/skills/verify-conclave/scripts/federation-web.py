@@ -195,7 +195,30 @@ def drive(page, config, evidence, terminal_output):
     search.clear()
     expect(missing).to_be_visible()
     expand_session_folder(missing)
+    for button, label in [(missing.get_by_test_id("project-folder-delete-visible"), "删除当前显示的 1 条"),
+                          (missing.get_by_test_id("project-session-delete"), "删除源文件")]:
+        expect(button).to_have_accessible_name(label)
+        expect(button).to_have_attribute("title", label)
+        expect(button).to_have_css("width", "28px")
+        expect(button).to_have_css("height", "28px")
+        expect(button.locator("svg")).to_have_css("width", "14px")
+        expect(button).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        expect(button).to_have_css("font-weight", "400")
+    delete_source = missing.get_by_test_id("project-session-delete")
+    muted = delete_source.evaluate("button => getComputedStyle(button).color")
+    delete_source.hover()
+    expect(delete_source).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(delete_source).not_to_have_css("color", muted)
+    page.mouse.move(0, 0)
+    expect(delete_source).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     page.screenshot(path=evidence / "directory-groups.png")
+    page.keyboard.press("Tab")
+    delete_source.focus()
+    expect(delete_source).to_be_focused()
+    expect(delete_source.and_(page.locator(":focus-visible"))).to_have_count(1)
+    expect(delete_source).to_have_css("outline-width", "2px")
+    expect(delete_source).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(delete_source).not_to_have_css("color", muted)
     missing.get_by_test_id("project-session-preview").click()
     expect(page.get_by_role("dialog", name="External project without a directory")).to_be_visible()
     page.keyboard.press("Escape")
@@ -218,6 +241,41 @@ def drive(page, config, evidence, terminal_output):
     import_button.click()
     expect(page.locator(".chat-view").get_by_text(config["externalSession"]["update"], exact=True)).to_be_visible()
     page.screenshot(path=evidence / "synced-conversation.png")
+    imported_id = page.locator(".chat-view").get_attribute("data-conversation-id")
+    assert imported_id
+
+    nav_nodes.click()
+    remote.click()
+    if not projects.is_visible():
+        page.get_by_test_id("project-sessions-tab").click()
+    expect(folder.locator(".project-session-row")).to_have_attribute("data-status", "imported")
+    delete_selected = projects.get_by_test_id("project-sessions-delete-selected")
+    expect(delete_selected).to_have_count(0)
+    projects.get_by_test_id("project-sessions-select-all").click()
+    search.fill(config["externalSession"]["title"])
+    expect(projects).to_contain_text("其中 1 个不在当前筛选中")
+    expect(projects.get_by_test_id("project-sessions-import-selected")).to_have_count(0)
+    expect(delete_selected).to_have_text("删除所选源文件（2）")
+    page.screenshot(path=evidence / "remote-session-delete-selection.png")
+    delete_selected.click()
+    confirm = page.get_by_role("dialog", name="删除外部会话源文件")
+    expect(confirm).to_contain_text("其中 1 个不在当前筛选中")
+    confirm.get_by_role("button", name="删除", exact=True).click()
+    expect(projects.get_by_role("status")).to_have_text("已删除 2 条外部会话源文件。")
+    search.clear()
+    expect(projects.get_by_test_id("project-session-folder")).to_have_count(0)
+    expect(delete_selected).to_have_count(0)
+
+    page.reload(wait_until="networkidle")
+    nav_nodes.click()
+    remote.click()
+    page.get_by_test_id("project-sessions-tab").click()
+    expect(projects).to_contain_text("没有找到在 Conclave 之外跑过的会话")
+    page.screenshot(path=evidence / "remote-session-sources-deleted.png")
+    page.get_by_test_id("nav-conversations").click()
+    page.locator(f'.conversation-row[data-conversation-id="{imported_id}"]').click()
+    expect(page.locator(".chat-view").get_by_text(config["externalSession"]["update"], exact=True)).to_be_visible()
+    expect(page.get_by_test_id("conversation-node")).to_contain_text(node_label)
 
     nav_nodes.click()
     remote.click()
@@ -323,7 +381,7 @@ def drive(page, config, evidence, terminal_output):
     expect(page.locator(".chat-view")).to_contain_text(config["handoff"])
     expect(page.locator(".chat-view")).to_contain_text(config["followup"])
     page.screenshot(path=evidence / "handoff-reply.png")
-    return node_id
+    return node_id, imported_id
 
 
 def main():
@@ -363,9 +421,9 @@ def main():
         page.on("websocket", socket_open)
         try:
             page.goto(config["url"], wait_until="networkidle")
-            node_id = drive(page, config, evidence, terminal_output)
+            node_id, imported_id = drive(page, config, evidence, terminal_output)
             assert socket_ports and not leaked_secrets and not any(errors.values()), (errors, leaked_secrets)
-            (evidence / "browser-result.json").write_text(json.dumps({"ok": True, "nodeId": node_id, "sockets": socket_ports}, indent=2))
+            (evidence / "browser-result.json").write_text(json.dumps({"ok": True, "nodeId": node_id, "importedId": imported_id, "sockets": socket_ports}, indent=2))
         except BaseException:
             page.screenshot(path=evidence / "failure.png")
             (evidence / "failure.txt").write_text(page.locator("body").inner_text())
