@@ -133,6 +133,9 @@ def verify_node_configuration(page, config, evidence, remote, node_id):
 
 def drive(page, config, evidence, terminal_output):
     node_label = config["remoteNode"]
+    nav_sessions = page.get_by_test_id("nav-conversations")
+    expect(nav_sessions).to_have_text("会话")
+    expect(page.get_by_test_id("nav-map")).to_have_text("Git Graph")
     nav_nodes = page.get_by_test_id("nav-nodes")
     hub = page.get_by_test_id("nodes-hub")
     directory = hub.get_by_test_id("node-list")
@@ -272,7 +275,7 @@ def drive(page, config, evidence, terminal_output):
     page.get_by_test_id("project-sessions-tab").click()
     expect(projects).to_contain_text("没有找到在 Conclave 之外跑过的会话")
     page.screenshot(path=evidence / "remote-session-sources-deleted.png")
-    page.get_by_test_id("nav-conversations").click()
+    nav_sessions.click()
     page.locator(f'.conversation-row[data-conversation-id="{imported_id}"]').click()
     expect(page.locator(".chat-view").get_by_text(config["externalSession"]["update"], exact=True)).to_be_visible()
     expect(page.get_by_test_id("conversation-node")).to_contain_text(node_label)

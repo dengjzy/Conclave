@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { beginRender, control, dispatch } from '../../test/workbench-events'
-import { chat, id, node, render, seedSpace, wire } from '../../test/workbench-fixture'
+import { id, node, render, seedSpace, wire } from '../../test/workbench-fixture'
 import { App } from '../App'
-import { selectConversation, setSection, setSettingsOpen, useCore } from '../core-store'
+import { setSection, setSettingsOpen, useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { TopBar } from './TopBar'
@@ -49,7 +49,7 @@ it('toggles Terminal, Files and Ports from the utility toolbar', () => {
   wire(['ports'])
   useCore.setState({ terminals: [{ id: id(11), sessionId: 'pty', cwd: '/repo', title: 'Local shell', createdAt: 1 }] })
   const html = header()
-  expect(html).toMatch(/data-testid="utility-toolbar".*class="toolbar-separator" aria-hidden="true".*class="topbar-node".*data-testid="topbar-live-grid"/)
+  expect(html).toMatch(/data-testid="utility-toolbar".*class="toolbar-separator" aria-hidden="true".*class="topbar-node"/)
 
   const panels = [
     ['terminal', 'terminalPanelOpen'],
@@ -69,16 +69,17 @@ it('toggles Terminal, Files and Ports from the utility toolbar', () => {
   }
 })
 
-it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar open', () => {
+it('localizes Sessions, Git Graph and Nodes, including with the mobile sidebar open', () => {
   seedSpace()
   setLocale('zh-CN')
   let toggled = false
   const html = header(true, () => { toggled = true })
-  expect(html).toContain('工作线')
-  expect(html).toContain('分支图')
+  expect(html).toContain('>会话</button>')
+  expect(html).toContain('搜索会话、文件或命令')
+  expect(html).toContain('>Git Graph</button>')
   expect(html).toContain('>节点</button>')
   expect(control('button', 'data-testid', 'nav-conversations')['aria-current']).toBe('page')
-  dispatch(control('button', 'aria-label', '工作线侧栏'), 'onClick')
+  dispatch(control('button', 'aria-label', '会话侧栏'), 'onClick')
   expect(toggled).toBe(true)
   for (const page of ['map', 'nodes', 'conversations']) {
     dispatch(control('button', 'data-testid', `nav-${page}`), 'onClick')
@@ -133,21 +134,12 @@ it('places the footer inside the mobile Lines drawer when opened', () => {
   }
 })
 
-it('toggles Live Grid even without an active Line and marks it pressed only on Lines', () => {
+it('omits the retired live grid button on all workbench pages', () => {
   seedSpace()
-  header()
-  const grid = () => control('button', 'data-testid', 'topbar-live-grid')
-  expect(grid().className).toBe('button topbar-live-grid')
-  expect(grid().disabled).toBe(false)
-  expect(grid()['aria-pressed']).toBe(false)
-  dispatch(grid(), 'onClick')
-  expect(useCore.getState()).toMatchObject({ liveGridOpen: true, selectedConversationId: null })
-  header()
-  expect(grid()['aria-pressed']).toBe(true)
-  setSection('nodes')
-  header()
-  expect(grid().disabled).toBe(true)
-  expect(grid()['aria-pressed']).toBe(false)
-  selectConversation(chat.id)
-  expect(useCore.getState().liveGridOpen).toBe(false)
+  for (const page of ['conversations', 'map', 'nodes'] as const) {
+    setSection(page)
+    const html = header()
+    expect(html).toContain(`data-testid="nav-${page}" aria-current="page"`)
+    expect(html).not.toContain('data-testid="topbar-live-grid"')
+  }
 })

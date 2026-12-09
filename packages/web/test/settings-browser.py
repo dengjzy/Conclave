@@ -92,7 +92,7 @@ def drive(page, info, out, repo):
     expect(project_sessions.get_by_test_id("project-folder-pin")).to_have_attribute("aria-pressed", "true")
     project_sessions.get_by_role("searchbox").fill("Delete fixture")
     delete = project_sessions.get_by_test_id("project-folder-delete-visible")
-    expect(delete).to_have_text("Delete 1 shown")
+    expect(delete).to_have_accessible_name("Delete 1 shown")
     delete.click()
     dialog = page.get_by_role("dialog", name="Delete external session files")
     expect(dialog).to_contain_text("limited by filters and the scan limit")
@@ -105,7 +105,7 @@ def drive(page, info, out, repo):
     assert not sources["Delete fixture"].exists() and sources["Keep fixture"].exists()
     expect(project_sessions.get_by_text("Delete fixture", exact=True)).to_have_count(0)
 
-    page.get_by_role("navigation", name="Workbench navigation").get_by_role("button", name="Lines", exact=True).click()
+    page.get_by_role("navigation", name="Workbench navigation").get_by_role("button", name="Sessions", exact=True).click()
     row = page.get_by_test_id("sidebar-projects").locator(".sidebar-project-row").filter(has_text=repo.name)
     row.hover()
     row.get_by_role("button", name="Project configuration").click()

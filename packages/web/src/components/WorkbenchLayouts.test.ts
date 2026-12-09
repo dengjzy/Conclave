@@ -6,7 +6,7 @@ const terminal = { kind: 'terminal', id: 'pty-1' } as const
 const draft: WorkTab = { kind: 'draft', id: 'draft-1', paths: ['/repo'], from: null, target: null }
 const parse = (tabs: unknown[], active: string | null = null, page = 'conversations') => WorkspaceTabs.parse({ page, tabs, active })
 
-it('keeps Branch Map on rehydration', () => {
+it('keeps Git Graph on rehydration', () => {
   expect(parse([line], null, 'map').page).toBe('map')
 })
 

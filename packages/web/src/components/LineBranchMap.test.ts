@@ -202,7 +202,8 @@ it('renders a per-repository SVG graph anchored to the selected remote Line, wit
   expect(html).toContain('class="git-ref" data-kind="local"')
   expect(html).toContain('class="git-ref" data-kind="remote"')
   expect(html).toContain('+1 child')
-  expect(html).toContain('Lines outside Git')
+  expect(html).toContain('Commits with sessions only')
+  expect(html).toContain('Sessions outside Git')
   expect(html).toContain('Discussion Line')
   expect(html).not.toMatch(/Embedded Line|Archived Line|Private Line|Merge draft|<canvas/)
   expect(sent.filter(frame => frame.method === 'git.status').map(frame => frame.params)).toEqual([
@@ -214,7 +215,7 @@ it('renders a per-repository SVG graph anchored to the selected remote Line, wit
   expect(sent.findLast(frame => frame.method === 'git.status')?.params).toMatchObject({ id: id(14), project: '/second' })
 })
 
-it('opens the Line pill without inspecting its row, and Lines only retains attached rows', async () => {
+it('opens the Line pill without inspecting its row, and filters to rows with sessions', async () => {
   const clean = testGraph()
   expect((await clean.update()).match(/data-testid="graph-commit-row"/g)).toHaveLength(3)
   interact('data-testid', 'graph-lines-only', 'onChange', { target: { checked: true } })
@@ -227,7 +228,7 @@ it('opens the Line pill without inspecting its row, and Lines only retains attac
   expect(useCore.getState()).toMatchObject({ section: 'conversations', selectedConversationId: chat.id })
   hooks.slots.clear()
   const dirty = testGraph({ state: { ...status, changes: 2 } })
-  expect(await dirty.update()).toContain('Uncommitted Changes (2)')
+  expect(await dirty.update()).toContain('Uncommitted changes (2)')
   interact('data-testid', 'graph-lines-only', 'onChange', { target: { checked: true } })
   const dirtyOnly = await dirty.update()
   expect(dirtyOnly).toContain('data-testid="graph-uncommitted-row" data-selected="true"')
@@ -249,11 +250,11 @@ it('resets a hidden remote selection, reads only distinct local tips, and omits 
 
 it('loads more from the same tips, attaches the newly visible Line, and opens its commit diff', async () => {
   const { update, sent } = testGraph({ paginate: true })
-  expect(await update()).toContain('Lines outside this view')
+  expect(await update()).toContain('Sessions outside this view')
   interact('children', 'Load more')
   const extended = await update()
   expect(sent.findLast(frame => frame.method === 'git.history')?.params).toMatchObject({ offset: 100, tips: [tip.sha, remoteTip.sha] })
-  expect(extended).not.toContain('Lines outside this view')
+  expect(extended).not.toContain('Sessions outside this view')
   expect(extended).toContain('Older branch tip')
   const rows = hooks.nodes.filter(node => node.props['data-testid'] === 'graph-commit-row')
   const selectCommit = rows.at(-1)?.props.onClick

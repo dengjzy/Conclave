@@ -1,9 +1,9 @@
-import { openConversationDraft, setFileQuickOpen, setSection, toggleLiveGrid, useCore } from '../core-store'
+import { openConversationDraft, setFileQuickOpen, setSection, useCore } from '../core-store'
 import { t } from '../i18n'
 import { usePreferences } from '../preferences'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { LINE_PAGES, linePageLabel } from '../workspace-tabs'
-import { LiveGridIcon, PlusIcon, SearchIcon, SidebarIcon } from './icons'
+import { PlusIcon, SearchIcon, SidebarIcon } from './icons'
 import { NodeQuickSwitcher } from './NodeQuickSwitcher'
 import { UtilityToolbar } from './StatusBar'
 import { ConversationSidebarToggle } from './WindowBrand'
@@ -13,7 +13,6 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
   const settingsOpen = useCore(s => s.settingsOpen)
   const sidebarHidden = usePreferences(s => s.sidebarHidden)
   const showingLines = section === 'conversations' && !settingsOpen
-  const liveGridOpen = useCore(s => s.liveGridOpen)
   return (
     <header className="topbar">
       <div className="topbar-space">
@@ -45,11 +44,6 @@ export function TopBar({ drawerOpen, onToggleDrawer }: { drawerOpen: boolean; on
         <UtilityToolbar />
         <span className="toolbar-separator" aria-hidden="true" />
         <div className="topbar-node"><NodeQuickSwitcher /></div>
-        <button type="button" className="button topbar-live-grid" data-testid="topbar-live-grid" aria-label={t('LineShell.liveGrid')}
-          title={`${t('LineShell.liveGrid')} (${PRIMARY_KEY_LABEL}\\)`} aria-pressed={liveGridOpen && showingLines}
-          disabled={!showingLines} onClick={toggleLiveGrid}>
-          <LiveGridIcon /><span>{t('LineShell.liveGrid')}</span>
-        </button>
       </div>
     </header>
   )

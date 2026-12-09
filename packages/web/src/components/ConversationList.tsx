@@ -242,7 +242,6 @@ export function ConversationList() {
     [allConversations, space.id]
   )
   const selected = useCore((s) => s.selectedConversationId)
-  const liveGridOpen = useCore(s => s.liveGridOpen)
   const section = useCore((s) => s.section)
   const groupBy = usePreferences((p) => p.conversationGroup)
   const sortBy = usePreferences((p) => p.conversationSort)
@@ -329,7 +328,7 @@ export function ConversationList() {
           className="task-row conversation-row"
           data-conversation-id={conversation.id}
           data-menu-open={menu?.id === conversation.id || undefined}
-          aria-current={section === 'conversations' && !liveGridOpen && selected === conversation.id}
+          aria-current={section === 'conversations' && selected === conversation.id}
           {...rowProps(conversation.id)}
           onClick={() => selectConversation(conversation.id)}
           onContextMenu={(event) => {

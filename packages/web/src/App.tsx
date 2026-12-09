@@ -1,5 +1,5 @@
 import type { UtilityPanelKind } from './utility-panel-order'
-import { conversationDraftVisible, openConversationDraft, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleLiveGrid, toggleTerminalPanel, useCore } from './core-store'
+import { conversationDraftVisible, openConversationDraft, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleTerminalPanel, useCore } from './core-store'
 import { useLocale } from './i18n'
 import { useEffect, useState } from 'react'
 import { SettingsPage } from './components/SettingsPage'
@@ -8,7 +8,6 @@ import { ConfirmDialog } from './components/ConfirmDialog'
 import { ConversationList } from './components/ConversationList'
 import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
-import { LineMonitorGrid } from './components/LineMonitorGrid'
 import { ConversationDrafts } from './components/ConversationDrafts'
 import { StatusFooter } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
@@ -46,7 +45,6 @@ export function App() {
   const activeSpaceId = usePreferences(s => s.activeSpaceId)
   const section = useCore(s => s.section)
   const selectedConversationId = useCore(s => s.selectedConversationId)
-  const liveGridOpen = useCore(s => s.liveGridOpen)
   const showingDraft = useCore(conversationDraftVisible)
   const error = useCore(s => s.error)
   const settingsOpen = useCore(s => s.settingsOpen)
@@ -94,8 +92,6 @@ export function App() {
         return
       }
 
-      const state = useCore.getState()
-      const inLines = state.section === 'conversations' && !state.settingsOpen
       if (plain && event.key.toLowerCase() === 'p' && !inTerminal(event)) {
         // ⌘P as in VS Code; Ctrl+P inside a shell is its own (previous command).
         event.preventDefault()
@@ -109,10 +105,6 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         setSettingsOpen(!useCore.getState().settingsOpen)
-      } else if (plain && event.key === '\\' && inLines) {
-        event.preventDefault()
-        event.stopPropagation()
-        toggleLiveGrid()
       } else if (event.key === 'Escape' && useCore.getState().settingsOpen) {
         setSettingsOpen(false)
       }
@@ -154,7 +146,6 @@ export function App() {
   const content = settingsOpen ? <SettingsPage />
     : section === 'map' ? <LineBranchMap key={activeSpaceId} />
     : section === 'nodes' ? <NodesHubView key={activeSpaceId} />
-    : showingLines && liveGridOpen ? <LineMonitorGrid />
     : showingDraft ? <ConversationDrafts />
     : selectedConversationId ? (
       <ConversationView key={selectedConversationId} id={selectedConversationId} />

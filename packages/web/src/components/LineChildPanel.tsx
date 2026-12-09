@@ -23,6 +23,20 @@ function ChildNode({ nodeId }: { nodeId?: string }) {
   return nodeId && nodeId !== 'local' ? <span className="node-badge line-truncate" title={label}>{label}</span> : null
 }
 
+function ChildRailItem({ parentId, child, active }: { parentId: string; child: Conversation; active: boolean }) {
+  const unseen = useCore(s => Boolean(s.unseen[child.id]))
+  const nodeLabel = useNodeLabel(child.nodeId)
+  const nodeBadge = child.nodeId && child.nodeId !== 'local' ? ` · ${nodeLabel}` : ''
+  const status = lineDisplayStatus(child, unseen)
+  const label = `${agentLabel(child.agent)} · ${child.title}`
+  return <button type="button" className="line-child-rail-item" data-child-line={child.id}
+    aria-current={active ? 'true' : undefined} aria-label={label} title={`${label}${nodeBadge} · ${t(`LineStatus.${status}`)}`}
+    onClick={() => setSelectedChild(parentId, child.id)}>
+    <AgentIcon agent={child.agent} />
+    {status !== 'idle' && <span className="line-child-rail-dot" data-status={status} aria-hidden="true" />}
+  </button>
+}
+
 function ChildTranscript({ child, onClose }: { child: Conversation; onClose: () => void }) {
   const unseen = useCore(s => Boolean(s.unseen[child.id]))
   const bridge = useCore(s => s.rpc?.features.includes('line-bridge'))
@@ -58,7 +72,7 @@ function ChildTranscript({ child, onClose }: { child: Conversation; onClose: () 
           {child.origin && <LineOriginBadge origin={child.origin} />}
         </div>
       </div>
-      {status === 'running' && <button type="button" className="button ghost" onClick={() => void stopConversation(child.id)}>{t('LineMonitor.stop')}</button>}
+      {status === 'running' && <button type="button" className="button ghost" onClick={() => void stopConversation(child.id)}>{t('LineChildren.stop')}</button>}
       {inspectable && !tab && <button type="button" className="tool-button" aria-label={t('ConversationView.inspector')} onClick={() => setTab('changes')}><InspectorIcon /></button>}
       <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
     </header>
@@ -83,17 +97,12 @@ export function LineChildPanel({ parent, children, activeChild, ratio, onRatioCh
     <PanelSeparator panelName={t('LineChildren.title')} ratio={ratio} onRatioChange={onRatioChange} />
     <aside className="line-child-panel" data-child-panel={activeChild.id} aria-label={t('LineChildren.title')}
       style={{ flexBasis: `calc((100% - var(--side-panel-separator-size)) * ${ratio})` }}>
-      {children.length > 1 && <div className="line-child-switcher">
-        <select className="input line-child-picker" data-testid="line-child-picker" aria-label={t('LineChildren.switch')}
-          value={activeChild.id} onChange={event => setSelectedChild(parent.id, event.target.value)}>
-          {children.map((child, index) => (
-            <option key={child.id} value={child.id}>
-              {`${index + 1}/${children.length} · ${agentLabel(child.agent)} · ${child.title}`}
-            </option>
-          ))}
-        </select>
-      </div>}
-      <ChildTranscript key={activeChild.id} child={activeChild} onClose={() => setSelectedChild(parent.id, null)} />
+      {children.length > 1 && <nav className="line-child-rail" data-testid="line-child-rail" aria-label={t('LineChildren.switch')}>
+        {children.map(child => <ChildRailItem key={child.id} parentId={parent.id} child={child} active={child.id === activeChild.id} />)}
+      </nav>}
+      <div className="line-child-main">
+        <ChildTranscript key={activeChild.id} child={activeChild} onClose={() => setSelectedChild(parent.id, null)} />
+      </div>
     </aside>
   </>
 }

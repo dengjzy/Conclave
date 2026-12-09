@@ -6,7 +6,7 @@ import { chat, id, node, render, seedSpace, space, wire } from '../../test/workb
 import { App } from '../App'
 import { saveCachedNodeAgents } from '../agent-detection-cache'
 import { arrangeHistory, conversationHistory, statusBucket } from '../conversation-history'
-import { loadNodeUsage, markAllConversationsRead, openConversationDraft, selectConversation, setLiveGridOpen, useCore } from '../core-store'
+import { loadNodeUsage, markAllConversationsRead, openConversationDraft, selectConversation, setSelectedChild, useCore } from '../core-store'
 import { loadUnseen } from '../line-workspace-storage'
 import { usePreferences } from '../preferences'
 import { ConversationDraft } from './ConversationDraft'
@@ -14,7 +14,7 @@ import { ConversationList } from './ConversationList'
 import { ConversationView } from './ConversationView'
 import { setLocale } from '../i18n'
 import { setChatPage, useChat } from '../chat-state'
-import { LineMonitorGrid } from './LineMonitorGrid'
+import { LineChildPanel } from './LineChildPanel'
 import { UsageBar } from './UsageBar'
 
 vi.mock('react-dom', async (importOriginal) => {
@@ -122,32 +122,25 @@ it('writes the newest 200 unread ids, hydrates them, and clears opened Lines fro
   } finally { vi.unstubAllGlobals() }
 })
 
-it('monitors active-space Lines in status order, shows requests, stops without opening, and opens a full-width Line', () => {
+it('labels child rail items and shows dots only for running, waiting and unread children', () => {
   seedSpace()
-  const { sent, respond } = wire()
-  useCore.setState({ conversations: list(idle, unseen, waiting, running, { ...running, id: id(50), title: 'Hidden archived', archivedAt: 1 },
-    { ...running, id: id(51), title: 'Private Line', spaceId: 'private' }), unseen: { [unseen.id]: true } })
-  setLiveGridOpen(true)
-  const html = render(LineMonitorGrid, {})
-  expect(controls().filter(node => node.type === 'article').map(node => node.props['data-status'])).toEqual(['running', 'awaiting', 'unread', 'idle'])
-  expect(html).toContain('Inspecting parser')
-  expect(html).toContain('Bench')
-  expect(html).toContain('Needs input')
-  expect(html).not.toContain('New conversation')
-  expect(html).not.toMatch(/Hidden archived|Private Line/)
-  let stopped = false
-  dispatch(control('button', 'children', 'Active'), 'onClick')
-  beginRender()
-  expect(render(LineMonitorGrid, {})).not.toContain('Idle Line')
-  const stop = controls().find(({ type, props }) => type === 'button' && Array.isArray(props.children) && props.children.includes('Stop'))
-  if (!stop) throw new Error('Missing Stop button')
-  dispatch(stop.props, 'onClick', { stopPropagation: () => { stopped = true } })
-  expect(stopped).toBe(true)
-  expect(sent.at(-1)).toMatchObject({ method: 'conversations.stop', params: { id: running.id } })
-  respond('conversations.stop', { ok: true })
-  expect(useCore.getState().liveGridOpen).toBe(true)
-  dispatch(control('article', 'data-line-card', unseen.id), 'onClick')
-  expect(useCore.getState()).toMatchObject({ liveGridOpen: false, selectedConversationId: unseen.id, unseen: {} })
+  const activeChild = { ...idle, id: id(14), origin, title: 'Idle child' }
+  const children = [running, waiting, unseen].map(child => ({ ...child, origin })).concat(activeChild)
+  useCore.setState({ conversations: list(idle, ...children), unseen: { [unseen.id]: true } })
+  setSelectedChild(idle.id, activeChild.id)
+  const html = render(LineChildPanel, { parent: idle, children, activeChild, ratio: 0.5, onRatioChange: () => {} })
+  expect(html).toContain('<nav class="line-child-rail" data-testid="line-child-rail" aria-label="Switch child line">')
+  const item = (child: Conversation) => control('button', 'data-child-line', child.id)
+  expect(item(running)).toMatchObject({
+    type: 'button', 'aria-label': 'Claude Code · Working Line', title: 'Claude Code · Working Line · Bench · Running'
+  })
+  expect(item(waiting).title).toBe('Claude Code · Waiting Line · Waiting')
+  expect(item(unseen).title).toBe('Claude Code · Finished Line · Unread')
+  expect(item(activeChild)).toMatchObject({ 'aria-current': 'true', title: 'Claude Code · Idle child · Idle' })
+  expect(item(running)['aria-current']).toBeUndefined()
+  const dots = controls().filter(({ props }) => props.className === 'line-child-rail-dot')
+  expect(dots.map(({ props }) => props['data-status'])).toEqual(['running', 'awaiting', 'unread'])
+  expect(dots.every(({ props }) => props['aria-hidden'] === 'true')).toBe(true)
 })
 
 it('lists only the parent, rolls up child status and finds the parent by child title or project', () => {
@@ -165,7 +158,7 @@ it('lists only the parent, rolls up child status and finds the parent by child t
   expect(main).toContain('aria-label="Running"')
   expect(main).toContain('line-row-status"><span class="line-running-dots"')
   expect(main).toContain('Idle Line')
-  expect(main).not.toMatch(/Working Line|Waiting Line|Filter by Line status/)
+  expect(main).not.toMatch(/Working Line|Waiting Line|Filter by session status/)
 
   const awaiting = { ...child, chat: waiting.chat }
   useCore.setState({ conversations: list(idle, awaiting, unseen) })
@@ -194,37 +187,24 @@ it('lists only the parent, rolls up child status and finds the parent by child t
   }
 })
 
-it('keeps a parent with a running child in Active, stops the child, and opens it inside the parent', () => {
+it('omits the rail for a single child and stops it without leaving the parent chat', () => {
   seedSpace()
   const { sent, respond } = wire()
   const child = { ...running, origin, projectPaths: ['/child-project'] }
-  useCore.setState({ conversations: list(idle, child, unseen), unseen: { [child.id]: true }, conversationInspectorOpen: true })
-  setLiveGridOpen(true)
-  const monitor = () => { beginRender(); return render(LineMonitorGrid, {}) }
-  expect(monitor()).toContain('line-monitor-children')
-  expect(controls().filter(({ type }) => type === 'article').map(({ props }) => props['data-line-card'])).toEqual([idle.id, unseen.id])
-  dispatch(control('button', 'children', 'Active'), 'onClick')
-  const active = monitor()
-  expect(active).toContain(`data-line-card="${idle.id}" data-status="running"`)
-  expect(active).toContain(`data-child-card="${child.id}" data-status="running"`)
-  expect(active).toContain('Inspecting parser')
-  expect(active).toContain('Bench')
-  expect(active).toContain('child-project')
-  expect(active).not.toContain('Finished Line')
-  const stopPropagation = vi.fn()
-  dispatch(control('button', 'children', 'Stop'), 'onClick', { stopPropagation })
-  expect(stopPropagation).toHaveBeenCalledTimes(1)
+  useCore.setState({ conversations: list(idle, child) })
+  selectConversation(idle.id)
+  setSelectedChild(idle.id, child.id)
+  const html = render(LineChildPanel, { parent: idle, children: [child], activeChild: child, ratio: 0.5, onRatioChange: () => {} })
+  expect(html).toContain(`data-child-panel="${child.id}"`)
+  expect(html).toContain('class="line-child-main"')
+  expect(html).not.toContain('line-child-rail')
+  dispatch(control('button', 'children', 'Stop'), 'onClick')
   expect(sent.at(-1)).toMatchObject({ method: 'conversations.stop', params: { id: child.id } })
   respond('conversations.stop', { ok: true })
-  expect(useCore.getState().liveGridOpen).toBe(true)
-  dispatch(control('li', 'data-child-card', child.id), 'onClick', { stopPropagation })
-  expect(stopPropagation).toHaveBeenCalledTimes(2)
-  expect(useCore.getState()).toMatchObject({ liveGridOpen: false, selectedConversationId: idle.id,
-    selectedChildByParent: { [idle.id]: child.id }, conversationInspectorOpen: false, unseen: {} })
-  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${idle.id}`)
+  expect(useCore.getState()).toMatchObject({ selectedConversationId: idle.id, selectedChildByParent: { [idle.id]: child.id } })
 })
 
-it('opens the chat inside the parent, switches children, and keeps the parent inspector separate', () => {
+it('opens the chat inside the parent, switches children in one click, and keeps the parent inspector separate', () => {
   seedSpace()
   const child = { ...running, origin, projectPaths: ['/child-project'] }
   const second = { ...waiting, origin }
@@ -251,15 +231,17 @@ it('opens the chat inside the parent, switches children, and keeps the parent in
     expect(view()).toContain(`data-child-panel="${second.id}"`)
     expect(useCore.getState()).toMatchObject({ conversationInspectorOpen: false, unseen: {}, selectedChildByParent: { [idle.id]: second.id } })
     expect(toggle()['aria-pressed']).toBe(true)
-    dispatch(control('select', 'data-testid', 'line-child-picker'), 'onChange', { target: { value: child.id } })
+    const railItem = (id: string) => control('button', 'data-child-line', id)
+    expect(railItem(second.id)['aria-current']).toBe('true')
+    dispatch(railItem(child.id), 'onClick')
     const switched = view()
     expect(switched).toContain(`data-child-panel="${child.id}"`)
     expect(switched).toContain('A reply from the child')
     expect(switched).toContain('child-project')
     expect(switched).toContain('Bench')
-    // One bar switches among the children, with the open one chosen.
-    expect(control('select', 'data-testid', 'line-child-picker').value).toBe(child.id)
-    expect(control('select', 'data-testid', 'line-child-picker').children).toHaveLength(2)
+    expect(railItem(child.id)['aria-current']).toBe('true')
+    expect(railItem(second.id)['aria-current']).toBeUndefined()
+    expect(controls().filter(({ props }) => props.className === 'line-child-rail-item')).toHaveLength(2)
     expect(useCore.getState().selectedChildByParent[idle.id]).toBe(child.id)
     expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${idle.id}`)
     dispatch(control('button', 'aria-label', 'Inspector'), 'onClick')
@@ -375,7 +357,7 @@ it('shows a registered remote project with zero Lines in project grouping and re
   const grouped = sidebar()
   expect(grouped).not.toContain('data-testid="sidebar-projects"')
   expect(grouped).toMatch(/aria-label="Remote repo".*class="node-badge line-project-node-badge">Dell<\/span><span class="count">0<\/span>/)
-  expect(grouped).toContain('<p class="sidebar-project-empty muted">No Lines yet</p>')
+  expect(grouped).toContain('<p class="sidebar-project-empty muted">No sessions yet</p>')
   dispatch(control('button', 'aria-label', 'New conversation in Remote repo'), 'onClick')
   expect(useCore.getState()).toMatchObject({ conversationDraftProjects: { paths: [remoteProject.path] }, conversationDraftTarget: { nodeId: dell.id } })
   const remove = control('button', 'aria-label', 'Remove project from sidebar')

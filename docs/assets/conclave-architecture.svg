@@ -36,7 +36,7 @@
     <rect class="edge" x="104" y="34" width="466" height="84" rx="14" fill="#eaf3ff" stroke="#84a7d4"/>
     <text class="kicker" x="125" y="57" fill="#395f96">WORKBENCH</text>
     <text class="heading" x="125" y="82">Conclave Web &amp; CLI</text>
-    <text class="sub" x="125" y="102">Lines · Live Grid · Branch Map · Nodes</text>
+    <text class="sub" x="125" y="102">Sessions · Git Graph · Nodes</text>
 
     <rect class="edge" x="104" y="180" width="466" height="82" rx="14" fill="#f2edfc" stroke="#a28bcb"/>
     <text class="kicker" x="125" y="202" fill="#684991">EXECUTION &amp; ROUTING</text>

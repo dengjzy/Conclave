@@ -6,7 +6,7 @@
 
 Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · DeepSeek Harness · ZCode · Kimi · Gemini · Grok · omp
 
-Entry / Context / Exit · Lines & Thin Index · Git Branch Map · Location-Transparent Nodes · Agent-to-Agent CLI · Decoupled Bridge
+Entry / Context / Exit · Lines & Thin Index · Git Graph · Location-Transparent Nodes · Agent-to-Agent CLI · Decoupled Bridge
 
 ![Version](https://img.shields.io/badge/version-0.2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-green)
@@ -26,9 +26,9 @@ As models and native coding agents keep getting stronger, a connector/orchestrat
 1. **Supply Context, Define Entry & Exit, Leave Decisions to the Model and Human** (inspired by [FreeHand](https://github.com/microsoft/FreeHand))  
    Zero hidden prompt scaffolding and zero mandatory state-machine bureaucracy. Conclave hands clean workspace, branch, and conversation context to each native CLI, accepts structured external work at the Entry boundary, and dispatches finished results through explicit Exits.
 2. **Lines & Thin Index Instead of Heavy Project Management** (inspired by [PenEcho](https://github.com/penecho/penecho))  
-   No project templates or mandatory ticket types—every task starts directly as a **Line**. Each Line automatically maintains a lightweight `.conclave/lines/<slug>.md` index with per-turn Work summaries, paired with a pure-Git **Branch Map** and an **Off-main** area for non-code research and discussion.
+   No project templates or mandatory ticket types—every task starts directly as a **Line**. Each Line automatically maintains a lightweight `.conclave/lines/<slug>.md` index with per-turn Work summaries, paired with **Git Graph** and a **Sessions outside Git** area for non-code research and discussion.
 3. **Location-Transparent Multi-Node Execution**  
-   Whether an agent runs locally or on a federated remote Core node, browsing and creating directories, editing files, `@` mentions, image uploads, Git diffs, and branch checks work consistently—and Live Grid shows what Lines on different nodes are doing.
+   Whether an agent runs locally or on a federated remote Core node, browsing and creating directories, editing files, `@` mentions, image uploads, Git diffs, and branch checks work consistently.
 4. **External Integrations Live Outside Core in `conclave-bridge`**  
    Webhooks, GitHub Issues, RSS/Atom intake, outbound notifications, and artifact archiving are decoupled into the standalone, zero-dependency [`conclave-bridge/`](conclave-bridge/README.md) package speaking a tiny contract ([`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)).
 
@@ -36,9 +36,9 @@ As models and native coding agents keep getting stronger, a connector/orchestrat
 
 ## Core Capabilities
 
-- **Lines & Branch Map**: Group Lines by status, project, or node. Project and Node groupings also offer All / Running / Waiting / To review filters. Switch across three focused top-level views (**Lines**, **Branch Map**, **Nodes**), and stage one-click **Review** handoffs or **Merge drafts** into the composer without firing anything behind your back.
+- **Sessions & Git Graph**: Group sessions by run status, project, or node, and filter by status. Switch between **Sessions**, **Git Graph**, and **Nodes** from the top bar. Git Graph shows repository commits and associated sessions, with an option to filter to commits with sessions.
 - **Seamless Cross-Agent Handoff & Fork**: Switch any active Line to another installed agent—or another node—preserving history and workspace continuity. Fork from any completed turn to explore parallel approaches.
-- **Line workbench**: The Running / Unread / Idle sidebar and Live Grid surface current work and approvals. Session Tabs keep one Line full-width; Child Line pills link to Lines spawned with the built-in `/peer` command.
+- **Child Lines**: The sidebar rolls up parent and child status. Open a child from the delegated tasks card in the parent chat. When there are multiple children, switch between them in one click from the icon rail.
 - **Thin Index & Entry/Exit Inspector**: Inspect `.conclave/lines/<slug>.md` (with Work count and token estimate) alongside the **Entry/Exit** tab showing external `origin` metadata and one-click triggers for `~/.conclave/exits.json`.
 - **Location-Transparent Remote Nodes**: Connect federated Core nodes to browse/create remote directories, attach images, inspect remote Git branches/diffs, and start or hand off agents remotely.
 - **Persistent Daemon & Native CLI Reuse**: Runs your locally installed and authenticated Agent CLIs directly with their existing credentials. Agent processes and PTYs are hosted by the independent Rust daemon (with TypeScript fallback), so closing or reloading a browser tab never stops a running agent.
@@ -160,7 +160,6 @@ Once ready, the terminal prints your authenticated URL:
 |---|---|
 | <kbd>⌘</kbd> <kbd>N</kbd> / <kbd>Alt</kbd> <kbd>N</kbd> | New Line draft |
 | <kbd>⌘</kbd> <kbd>K</kbd> / <kbd>Ctrl</kbd> <kbd>K</kbd> | Command palette |
-| <kbd>⌘</kbd> <kbd>\</kbd> / <kbd>Ctrl</kbd> <kbd>\</kbd> | Toggle Live Grid |
 | <kbd>⌘</kbd> <kbd>1–9</kbd> / <kbd>Ctrl</kbd> <kbd>1–9</kbd> | Switch open tabs |
 | <kbd>Ctrl</kbd> <kbd>`</kbd> | Toggle terminal drawer |
 | <kbd>⌘</kbd> <kbd>,</kbd> / <kbd>Ctrl</kbd> <kbd>,</kbd> | Open settings |

@@ -20,7 +20,7 @@ it('keeps supported global preferences reachable without offering assembly or en
   }
   const options = (markup: string) => Array.from(markup.matchAll(/data-testid="settings-option-([^"]+)"/g), match => match[1])
   expect(options(html)).toEqual(['shortcuts', 'notifications', 'about'])
-  expect(html).toContain('Start a new Line draft')
+  expect(html).toContain('Start a new session draft')
   expect(html).toContain('Ctrl+`')
   expect(html).toContain('<kbd>Esc</kbd>')
   for (const section of ['model-providers', 'nodes', 'resources', 'workflows', 'runtime', 'assembly', 'delivery', 'toolkits', 'tools', 'schedules', 'session-import', 'projects', 'support']) expect(html).not.toContain(`data-testid="settings-${section}"`)

@@ -166,7 +166,7 @@ it("follows the selected conversation projects in Files", () => {
   expect(filesScope(state())?.conversationId).toBe(chat.id)
 })
 
-it('does not invent a project scope while viewing the Branch Map', () => {
+it('does not invent a project scope while viewing the Git Graph', () => {
   seedSpace()
   selectConversation(chat.id)
   setSection('map')
@@ -370,7 +370,7 @@ it('routes a node deep link to Nodes without replacing the active Line', () => {
   expect(state().selectedConversationId).toBe(chat.id)
 })
 
-it('keeps an unsent draft when visiting Branch Map and Nodes', () => {
+it('keeps an unsent draft when visiting Git Graph and Nodes', () => {
   seedSpace()
   openConversationDraft(['/kept'])
   const key = state().conversationDraftKey

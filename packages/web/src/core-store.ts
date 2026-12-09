@@ -44,7 +44,6 @@ export type CoreState = {
   rpc: RpcConnection | null
   conversations: Record<string, Conversation>
   unseen: Readonly<Record<string, true>>
-  liveGridOpen: boolean
   section: Section
   selectedConversationId: string | null
   // The peer child shown inside its parent's Line.
@@ -102,7 +101,6 @@ export const useCore = create<CoreState>()(() => ({
   rpc: null,
   conversations: {},
   unseen: loadUnseen(),
-  liveGridOpen: false,
   section: 'conversations',
   selectedConversationId: null,
   selectedChildByParent: {},
@@ -190,7 +188,7 @@ function showGlobalPage(page: GlobalPage, patch: Partial<CoreState> = {}): void 
 export function setSection(section: Section): void {
   const state = useCore.getState()
   if (section === 'conversations') {
-    if (state.selectedConversationId || state.conversationDraft || state.liveGridOpen) {
+    if (state.selectedConversationId || state.conversationDraft) {
       useCore.setState({ section, settingsOpen: false })
       return
     }
@@ -502,21 +500,6 @@ export function showFilesPanel(scope?: FileScope | null): void {
   })
 }
 
-export function setLiveGridOpen(open: boolean): void {
-  useCore.setState(s => {
-    if (s.liveGridOpen === open) return s
-    if (!open && s.section === 'conversations' && !s.settingsOpen && s.selectedConversationId && s.unseen[s.selectedConversationId]) {
-      const { [s.selectedConversationId]: _seen, ...unseen } = s.unseen
-      return { liveGridOpen: open, unseen }
-    }
-    return { liveGridOpen: open }
-  })
-}
-
-export function toggleLiveGrid(): void {
-  setLiveGridOpen(!useCore.getState().liveGridOpen)
-}
-
 export function markAllConversationsRead(ids?: readonly string[]): void {
   useCore.setState(s => {
     if (!ids) return Object.keys(s.unseen).length > 0 ? { unseen: {} } : s
@@ -547,7 +530,7 @@ export function selectConversation(id: string | null, preserveSplit = false): vo
   useCore.setState((s) => {
     const { [id ?? '']: _seen, ...unseen } = s.unseen
     return {
-      ...clearSelection, selectedConversationId: id, section: 'conversations', liveGridOpen: false,
+      ...clearSelection, selectedConversationId: id, section: 'conversations',
       inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null,
       settingsOpen: false, unseen: _seen ? unseen : s.unseen
     }
@@ -576,7 +559,7 @@ export function openEmbeddedChild(parentId: string, childId: string | null): boo
     if (validChildId) delete unseen[validChildId]
     const cleared = Object.keys(unseen).length !== Object.keys(state.unseen).length
     return {
-      ...clearSelection, selectedConversationId: parentId, section: 'conversations', liveGridOpen: false, settingsOpen: false,
+      ...clearSelection, selectedConversationId: parentId, section: 'conversations', settingsOpen: false,
       inspectorFile: state.section === 'conversations' && state.selectedConversationId === parentId ? state.inspectorFile : null,
       conversationInspectorOpen: validChildId ? false : state.conversationInspectorOpen,
       selectedChildByParent: { ...state.selectedChildByParent, [parentId]: validChildId },
@@ -691,7 +674,7 @@ function finishedUnseen(s: CoreState, previous: Conversation | undefined, next: 
   if (!canReuseConversation(next) || next.archivedAt != null || next.deletion?.state === 'running' || next.delegation?.open) return false
   const working = previous?.chat?.turn === 'running' || previous?.chat?.turn === 'awaiting'
   const parentId = s.selectedConversationId
-  const looking = s.section === 'conversations' && !s.settingsOpen && !s.liveGridOpen && parentId &&
+  const looking = s.section === 'conversations' && !s.settingsOpen && parentId &&
     (parentId === next.id || (!s.conversationInspectorOpen && s.selectedChildByParent[parentId] === next.id))
   return working && next.chat?.turn !== 'running' && next.chat?.turn !== 'awaiting' && !looking
 }
@@ -743,7 +726,7 @@ export async function refreshSpace() {
 
 function resetSpace() {
   ++loadSequence
-  showGlobalPage('conversations', { liveGridOpen: false })
+  showGlobalPage('conversations')
   useCore.setState(s => {
     const terminals = visibleTerminals(s.terminals)
     return {
@@ -876,7 +859,7 @@ export function activateWorkTab(tab: WorkTab): void {
     case 'draft':
       rememberWorkTab(tab)
       useCore.setState({
-        ...clearSelection, section: 'conversations', settingsOpen: false, liveGridOpen: false, conversationDraft: true, conversationDraftKey: tab.id,
+        ...clearSelection, section: 'conversations', settingsOpen: false, conversationDraft: true, conversationDraftKey: tab.id,
         conversationDraftProjects: { paths: tab.paths }, conversationDraftFrom: tab.from, conversationDraftTarget: tab.target
       })
       break
@@ -941,7 +924,7 @@ function restoreWorkspace(): void {
   const layout = workspaceOf()
   const tab = layout.tabs.find(tab => workTabKey(tab) === layout.active)
   const state = useCore.getState()
-  if (!tab || !isLineTab(tab) || state.section !== 'conversations' || state.settingsOpen || state.liveGridOpen) return
+  if (!tab || !isLineTab(tab) || state.section !== 'conversations' || state.settingsOpen) return
   const current = {
     conversation: state.selectedConversationId,
     terminal: state.terminalWorkTabId, draft: state.conversationDraft ? state.conversationDraftKey : null
@@ -1408,7 +1391,7 @@ export function startCoreConnection(): void {
         focus.terminal = null
         restoreWorkspace()
         const state = useCore.getState()
-        if (state.section === 'conversations' && !state.settingsOpen && !state.selectedConversationId && !state.conversationDraft && !state.liveGridOpen) {
+        if (state.section === 'conversations' && !state.settingsOpen && !state.selectedConversationId && !state.conversationDraft) {
           const spaceId = activeSpaceSnapshot().space.id
           if (!Object.hasOwn(usePreferences.getState().workspaceTabs, spaceId)) setSection('conversations')
         }

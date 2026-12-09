@@ -47,7 +47,7 @@ function InlinePeerChildRow({ parent, child, active }: { parent: Conversation; c
         <span className="chat-peer-child-view">{t('LineChildren.view')}</span>
       </button>
       {status === 'running' && (
-        <button type="button" className="button ghost chat-peer-child-stop" onClick={() => void stopConversation(child.id)}>{t('LineMonitor.stop')}</button>
+        <button type="button" className="button ghost chat-peer-child-stop" onClick={() => void stopConversation(child.id)}>{t('LineChildren.stop')}</button>
       )}
     </div>
   )
