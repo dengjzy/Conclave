@@ -9,3 +9,9 @@ work/
 
 target/
 .conclave-pack-*/
+
+# Local workspace artifacts Conclave writes into a project being worked on
+.conclave/
+.vscode/
+packages/web/remote-dist/
+packages/mobile/.cache/
