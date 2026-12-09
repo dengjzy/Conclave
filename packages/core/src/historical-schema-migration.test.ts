@@ -1,3 +1,5 @@
+import { DatabaseSync } from 'node:sqlite'
+import { migrateCoreDatabase } from './core-database'
 import { expect, it } from 'vitest'
 import { upgradeFrom } from '../test/migration-fixture'
 
@@ -247,4 +249,24 @@ it('upgrades v61 with conversation_deletions.data', () => {
 
 it('upgrades v62 with conversations.initial_message', () => {
   expect(upgradeFrom(62, 'conversations')).toContain('initial_message')
+})
+
+
+it('upgrades v78 terminal rows and marks legacy CLI maintenance without changing other commands', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    migrateCoreDatabase(db, 78)
+    db.exec(`INSERT INTO terminals (id, session_id, cwd, title, created_at, command) VALUES
+      ('a', 'upgrade', '/', '升级 Pi CLI', 1, 'pi update --self'),
+      ('b', 'install', '/', '安装 Pi CLI', 2, 'npm install'),
+      ('c', 'interactive', '/', '升级 Pi CLI', 3, NULL)`)
+    migrateCoreDatabase(db)
+    migrateCoreDatabase(db)
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 79 })
+    expect(db.prepare('SELECT session_id, maintenance FROM terminals ORDER BY created_at').all()).toEqual([
+      { session_id: 'upgrade', maintenance: 1 }, { session_id: 'install', maintenance: 0 }, { session_id: 'interactive', maintenance: 0 }
+    ])
+    expect(db.prepare(`SELECT type, "notnull", dflt_value FROM pragma_table_info('terminals') WHERE name = 'maintenance'`).get())
+      .toEqual({ type: 'INTEGER', notnull: 1, dflt_value: '0' })
+  } finally { db.close() }
 })

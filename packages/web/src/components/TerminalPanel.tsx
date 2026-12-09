@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react'
 import { addQuote } from '../chat-quotes'
 import {
   closeTerminal, openTerminal, selectTerminal, setTerminalMaximized, toggleTerminalPanel, useActiveSpace, useCore,
-  useTerminalCommandsSupported, type CoreState
+  useTerminalCommandsSupported, useUserTerminals, type CoreState
 } from '../core-store'
 import { AgentIcon, CloseIcon, MaximizeIcon, PlusIcon, QuoteIcon, RestoreIcon } from './icons'
+import { isMaintenanceTerminal } from '../terminal-visibility'
 import { SessionTerminal } from './SessionTerminal'
 import { terminalSelection } from './terminal-surface'
 import { localNodeLabel, useCoreNodes, useNodeLabel } from '../workspace-nodes'
@@ -88,7 +89,7 @@ function TerminalBody({ terminal, autoFocus = true }: { terminal?: Terminal; aut
 }
 
 export function WorkspaceTerminal({ id, autoFocus = true }: { id: string; autoFocus?: boolean }) {
-  const terminal = useCore(s => s.terminals.find(each => each.id === id))
+  const terminal = useCore(s => s.terminals.find(each => each.id === id && !isMaintenanceTerminal(each, s.agentCli, s.agentCliByNode)))
   return (
     <section className="side-panel terminal-panel workspace-terminal" aria-label={t('SettingsPage.terminal')} data-testid="workspace-terminal">
       {terminal && <header className="terminal-panel-header">
@@ -105,7 +106,7 @@ export function WorkspaceTerminal({ id, autoFocus = true }: { id: string; autoFo
 // The dock puts them below the browser when both are open. Hiding the panel leaves them running in
 // the daemon; closing a tab ends what runs in it.
 export function TerminalPanel() {
-  const all = useCore((s) => s.terminals)
+  const all = useUserTerminals()
   const inWorkspace = useCore(s => s.settingsOpen ? null : s.terminalWorkTabId)
   const terminals = inWorkspace ? all.filter(terminal => terminal.id !== inWorkspace) : all
   const activeId = useCore((s) => s.activeTerminalId)

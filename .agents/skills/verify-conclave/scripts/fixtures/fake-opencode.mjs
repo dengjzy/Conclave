@@ -11,7 +11,7 @@ switch (process.argv[2]) {
     console.log('Commands: upgrade')
     break
   case 'upgrade':
-    console.log('Fixture upgrade started')
+    process.stdout.write('\x1b[36mFixture upgrade started\x1b[0m\nold progress\rchecking installation\n')
     await setTimeout(2500)
     await writeFile(versionFile, '2.0.30')
     console.log('Fixture upgrade complete')

@@ -1,9 +1,11 @@
 import { AGENT_COMPAT_BASELINE, agentReadiness, agentVersionDrift, Environment, initialAgentCliStatus, Node } from '@conclave/protocol'
 import { expect, it, vi } from 'vitest'
-import { beginRender, control, dispatch } from '../../test/workbench-events'
+import { beginRender, control, dispatch, mountEffect } from '../../test/workbench-events'
 import { id, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { setSettingsOpen, useCore } from '../core-store'
 import { currentInstalledAgents } from '../installed-agents'
+import { TerminalPanel } from './TerminalPanel'
+import { UtilityToolbar } from './StatusBar'
 import { SettingsPage } from './SettingsPage'
 
 it('keeps supported global preferences reachable without offering assembly or enterprise pages', () => {
@@ -186,12 +188,59 @@ it('switches Agent inventory and scopes refresh and upgrade to the selected node
   expect(remoteHtml).toContain('Upgrade all (1)')
   dispatch(control('button', 'children', 'Upgrade to v2.0.31'), 'onClick')
   expect(client.sent.at(-1)).toMatchObject({ method: 'system.upgradeAgentCli', params: { agent: 'opencode', ...scope } })
-  const terminal = { id: id(19), sessionId: 'upgrade', cwd: '/tmp', title: 'Upgrade OpenCode', createdAt: 0, ...scope }
+  const terminal = { id: id(19), sessionId: 'upgrade', cwd: '/tmp', title: 'Upgrade OpenCode', command: '/remote/opencode upgrade', createdAt: 0, ...scope }
   client.respond('system.upgradeAgentCli', { status: { ...status, phase: 'running', terminalId: terminal.id, revision: 1 }, terminal })
   await expect.poll(() => useCore.getState().terminals).toEqual([terminal])
   expect(useCore.getState().terminalPanelOpen).toBe(false)
   beginRender()
   expect(render(SettingsPage, {})).toContain('Upgrading 2.0.30 → 2.0.31…')
   dispatch(control('button', 'children', 'View log'), 'onClick')
-  expect(useCore.getState()).toMatchObject({ activeTerminalId: terminal.id, terminalPanelOpen: true })
+  expect(useCore.getState()).toMatchObject({ activeTerminalId: null, terminalPanelOpen: false })
+  beginRender()
+  expect(render(SettingsPage, {})).toContain('data-testid="agent-cli-log-output"')
+  expect(control('button', 'data-testid', 'agent-cli-log-toggle-opencode')['aria-expanded']).toBe(true)
+  const unmount = mountEffect(deps => deps.includes(terminal.sessionId))
+  expect(client.sent.at(-1)).toMatchObject({ method: 'sessions.attach', params: { sessionId: terminal.sessionId } })
+  const buffer = '\x1b[0;32mstart\x1b[0m\r\nstep 1\r'
+  const data = 'step 1\rstep 2\rcompleted\r\n'
+  client.rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'sessions.data', params: { sessionId: terminal.sessionId, offset: 5 + buffer.indexOf('step 1'), data } }))
+  client.respond('sessions.attach', { buffer, bufferStart: 5, endOffset: 5 + buffer.length, exited: false })
+  client.rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'sessions.exit', params: { sessionId: terminal.sessionId, exitCode: 0 } }))
+  await expect.poll(() => {
+    beginRender()
+    render(SettingsPage, {})
+    return control('pre', 'data-testid', 'agent-cli-log-output').children
+  }).toBe('start\ncompleted\n')
+  beginRender()
+  const withLog = render(SettingsPage, {})
+  expect(withLog).toContain('/remote/opencode upgrade')
+  expect(withLog).toContain('Succeeded (0)')
+  dispatch(control('button', 'children', 'Collapse'), 'onClick')
+  unmount?.()
+  expect(client.sent.at(-1)).toMatchObject({ method: 'sessions.detach', params: { sessionId: terminal.sessionId } })
+  beginRender()
+  expect(render(SettingsPage, {})).not.toContain('data-testid="agent-cli-log-output"')
+  expect(useCore.getState().terminalPanelOpen).toBe(false)
+  expect(render(TerminalPanel, {})).not.toContain('Upgrade OpenCode')
+  expect(render(UtilityToolbar, {})).not.toContain('statusbar-count')
+})
+
+
+it.each(['error', 'unchanged'] as const)('opens an inline log when an upgrade becomes %s and lets the user collapse it', (phase) => {
+  wire(['environment', 'agent-cli-maintenance'])
+  const terminal = { id: id(20), sessionId: 'upgrade', cwd: '/tmp', title: 'Upgrade OpenCode', command: '/local/opencode upgrade', createdAt: 0, maintenance: true }
+  const status = { ...initialAgentCliStatus('opencode'), terminalId: terminal.id, phase: 'running' as const }
+  useCore.setState({ settingsSection: 'agents', environment: localScan, terminals: [terminal], agentCli: { opencode: status } })
+  expect(render(SettingsPage, {})).not.toContain('data-testid="agent-cli-log-output"')
+  mountEffect(deps => deps[0] === 'running' && deps[1] === terminal.id)
+  beginRender()
+  useCore.setState({ agentCli: { opencode: { ...status, phase } } })
+  render(SettingsPage, {})
+  mountEffect(deps => deps[0] === phase && deps[1] === terminal.id)
+  beginRender()
+  expect(render(SettingsPage, {})).toContain('data-testid="agent-cli-log-output"')
+  dispatch(control('button', 'data-testid', 'agent-cli-log-toggle-opencode'), 'onClick')
+  beginRender()
+  expect(render(SettingsPage, {})).not.toContain('data-testid="agent-cli-log-output"')
+  expect(useCore.getState().terminalPanelOpen).toBe(false)
 })

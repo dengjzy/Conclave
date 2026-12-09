@@ -82,21 +82,45 @@ def verify_agent_upgrade(page, section, out, requests):
     row.get_by_text("Details", exact=True).click()
     row.get_by_role("button", name="Upgrade to v2.0.30").click()
     drawer = page.locator("aside.terminal-panel")
-    log = row.get_by_role("button", name="View log")
-    expect(log).to_be_visible(timeout=30_000)
+    terminal_button = page.locator(".statusbar-terminal")
+    badge = terminal_button.locator(".statusbar-count")
+    log = row.get_by_test_id("agent-cli-log-toggle-opencode")
+    viewer = row.get_by_test_id("agent-cli-log")
+    output = viewer.get_by_test_id("agent-cli-log-output")
+    expect(log).to_have_text("View log", timeout=30_000)
     expect(drawer).to_have_count(0)
+    expect(badge).to_have_count(0)
     expect(row).to_contain_text("Upgrading 2.0.29 → 2.0.30…")
+    log.click()
+    expect(log).to_have_text("Hide log")
+    expect(output).to_contain_text("Fixture upgrade started")
+    expect(output).not_to_contain_text("old progress")
+    expect(output).to_contain_text("checking installation")
+    expect(viewer.locator(".agent-cli-log-status")).to_have_text("Running")
     page.screenshot(path=out / "settings-agents-upgrading.png")
     expect(row).to_contain_text("Upgrade complete", timeout=30_000)
     expect(row).to_contain_text("2.0.30")
-    log.click()
-    expect(drawer.get_by_role("tab", selected=True)).to_contain_text("OpenCode")
-    page.screenshot(path=out / "settings-agent-upgrade-log.png")
-    drawer.get_by_role("button", name="Hide terminal", exact=True).click()
+    expect(output).to_contain_text("Fixture upgrade complete")
+    assert "\x1b" not in output.text_content()
+    expect(viewer.locator(".agent-cli-log-status")).to_have_text("Succeeded (0)")
+    expect(drawer).to_have_count(0)
+    expect(badge).to_have_count(0)
+    viewer.get_by_role("button", name="Collapse").click()
+    expect(viewer).to_have_count(0)
+    expect(log).to_have_text("View log")
     page.reload()
     expect(row).to_contain_text("2.0.30", timeout=30_000)
     expect(log).to_be_visible()
+    log.click()
+    expect(output).to_contain_text("Fixture upgrade complete")
     expect(drawer).to_have_count(0)
+    expect(badge).to_have_count(0)
+    page.screenshot(path=out / "settings-agent-upgrade-log.png")
+    terminal_button.click()
+    expect(drawer.get_by_role("tab")).to_have_count(1)
+    expect(drawer.get_by_role("tab", selected=True)).not_to_contain_text("升级")
+    expect(badge).to_have_text("1")
+    drawer.get_by_role("button", name="Hide terminal", exact=True).click()
 
 
 def drive(page, info, out, repo, requests):
@@ -245,7 +269,8 @@ def drive(page, info, out, repo, requests):
     assert [(cmd["name"], cmd["projectPath"]) for cmd in commands] == [("review-notes", str(repo))], commands
     [agent_cli] = rpc(page, info, "system.agentCliStatus", {"agent": "opencode"})
     assert agent_cli["currentVersion"] == "2.0.30" and agent_cli["phase"] == "succeeded", agent_cli
-    assert any(terminal["id"] == agent_cli["terminalId"] for terminal in rpc(page, info, "terminals.list")), agent_cli
+    assert any(terminal["id"] == agent_cli["terminalId"] and terminal["maintenance"]
+               for terminal in rpc(page, info, "terminals.list")), agent_cli
     (out / "settings-readback.json").write_text(json.dumps({"config": saved, "commands": commands, "agentCli": agent_cli,
         "deletedSourceAbsent": not sources["Delete fixture"].exists(), "otherSourcePresent": sources["Keep fixture"].exists()}, indent=2))
 

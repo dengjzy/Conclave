@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { canReuseConversation, spaceIdOf, type ProjectFileMatch } from '@conclave/protocol'
 import {
   activateWorkTab, openConversationDraft, openTerminal, selectConversation, setFileQuickOpen,
-  setSection, setSettingsOpen, showFilesPanel, showNodeDetails, showTerminal, switchSpace, useActiveSpace, useCore, useFilesScope
+  setSection, setSettingsOpen, showFilesPanel, showNodeDetails, showTerminal, switchSpace, useActiveSpace, useCore, useFilesScope, useUserTerminals
 } from '../core-store'
 import { showResolvedFile } from '../file-actions'
 import { fileScopeKey, revealedFolder, updateFileTabs } from '../file-tabs'
@@ -31,7 +31,7 @@ export function FileQuickOpen() {
   const command = useCore(s => s.workspaceCommand)
   const conversations = useCore(s => s.conversations)
   const spaces = useCore(s => s.spaces)
-  const terminals = useCore(s => s.terminals)
+  const terminals = useUserTerminals()
   const nodes = useCore(s => s.nodes)
   const tabs = usePreferences(s => s.workspaceTabs[space.id]?.tabs)
   const scope = contextScope ?? (command ? { conversationId: null, roots: space.projectPaths } : null)

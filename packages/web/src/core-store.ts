@@ -13,6 +13,8 @@ import {
 } from '@conclave/protocol'
 import { useMemo } from 'react'
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
+import { isMaintenanceTerminal, userTerminals } from './terminal-visibility'
 
 import {
   canSplit, closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes
@@ -310,6 +312,24 @@ function activeAmong(id: string | null, terminals: readonly Terminal[]): string 
   return terminals.some((terminal) => terminal.id === id) ? id : terminals.at(-1)?.id ?? null
 }
 
+export function useUserTerminals(): Terminal[] {
+  return useCore(useShallow(userTerminals))
+}
+
+function withTerminalCatalog(s: CoreState, terminals: Terminal[]) {
+  const tabs = userTerminals({ ...s, terminals })
+  return {
+    terminals, activeTerminalId: activeAmong(s.activeTerminalId, tabs),
+    ...(tabs.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
+  }
+}
+
+function pruneTerminalWorkTabs(existing: readonly Terminal[]) {
+  for (const tab of workspaceOf().tabs) {
+    if (tab.kind === 'terminal' && !existing.some(terminal => terminal.id === tab.id)) closeWorkTab(workTabKey(tab))
+  }
+}
+
 let terminalCatalogRevision = 0
 
 export async function openTerminal(cwd?: string, nodeId?: string, inDock = true): Promise<Terminal | null> {
@@ -342,7 +362,7 @@ export async function openTerminalTab(nodeId: string, cwd?: string): Promise<voi
 
 export function resumeTerminalTab(id: string): void {
   const s = useCore.getState()
-  if (!s.terminals.some(terminal => terminal.id === id)) return
+  if (!userTerminals(s).some(terminal => terminal.id === id)) return
   rememberWorkTab({ kind: 'terminal', id })
   useCore.setState({ ...clearSelection, terminalWorkTabId: id, section: 'terminal', settingsOpen: false, ...hiddenUtilityPanel(s, 'terminal') })
 }
@@ -363,10 +383,25 @@ function agentNodeScope(rpc: RpcConnection, nodeId: string) {
   return { nodeId, spaceId: activeSpaceSnapshot().space.id }
 }
 
-function withCliStatuses(s: CoreState, nodeId: string, statuses: readonly AgentCliStatus[]) {
-  const current = nodeId === 'local' ? s.agentCli : s.agentCliByNode[nodeId] ?? {}
-  const next = mergeCliStatuses(current, statuses)
-  return { agentCliByNode: { ...s.agentCliByNode, [nodeId]: next }, ...(nodeId === 'local' ? { agentCli: next } : {}) }
+function receiveCliStatuses(nodeId: string, statuses: readonly AgentCliStatus[], terminal?: Terminal | null) {
+  useCore.setState(s => {
+    const current = nodeId === 'local' ? s.agentCli : s.agentCliByNode[nodeId] ?? {}
+    const next = mergeCliStatuses(current, statuses)
+    const statusState = { agentCliByNode: { ...s.agentCliByNode, [nodeId]: next }, agentCli: nodeId === 'local' ? next : s.agentCli }
+    const terminals = terminal && !s.terminals.some(each => each.id === terminal.id) ? visibleTerminals([...s.terminals, terminal]) : s.terminals
+    const active = terminals.find(each => each.id === s.activeTerminalId)
+    return {
+      ...statusState, terminals,
+      ...(active && isMaintenanceTerminal(active, statusState.agentCli, statusState.agentCliByNode)
+        ? withTerminalCatalog({ ...s, ...statusState }, terminals) : {})
+    }
+  })
+  const s = useCore.getState()
+  for (const tab of workspaceOf().tabs) {
+    if (tab.kind !== 'terminal') continue
+    const row = s.terminals.find(each => each.id === tab.id)
+    if (row && isMaintenanceTerminal(row, s.agentCli, s.agentCliByNode)) closeWorkTab(workTabKey(tab))
+  }
 }
 
 function receiveEnvironment(environment: Environment, nodeId = 'local') {
@@ -382,17 +417,12 @@ function receiveEnvironment(environment: Environment, nodeId = 'local') {
 
 export async function refreshAgentCli(agent?: AgentKind, refresh = false, nodeId = 'local'): Promise<void> {
   const statuses = await perform((rpc) => rpc.call('system.agentCliStatus', { agent, refresh, ...agentNodeScope(rpc, nodeId) }))
-  if (statuses) useCore.setState(s => withCliStatuses(s, nodeId, statuses))
+  if (statuses) receiveCliStatuses(nodeId, statuses)
 }
 
 export async function upgradeAgentCli(agent: AgentKind, nodeId = 'local'): Promise<void> {
   const result = await perform((rpc) => rpc.call('system.upgradeAgentCli', { agent, ...agentNodeScope(rpc, nodeId) }))
-  if (!result) return
-  const terminal = result.terminal
-  useCore.setState(s => ({
-    ...withCliStatuses(s, nodeId, [result.status]),
-    ...(terminal && !s.terminals.some(each => each.id === terminal.id) ? { terminals: visibleTerminals([...s.terminals, terminal]) } : {})
-  }))
+  if (result) receiveCliStatuses(nodeId, [result.status], result.terminal)
 }
 
 export async function upgradeAllAgentClis(agents?: AgentKind[], nodeId = 'local'): Promise<void> {
@@ -401,7 +431,7 @@ export async function upgradeAllAgentClis(agents?: AgentKind[], nodeId = 'local'
 
 export async function cancelAgentCliUpgrade(agent: AgentKind, nodeId = 'local'): Promise<void> {
   const status = await perform((rpc) => rpc.call('system.cancelAgentCliUpgrade', { agent, ...agentNodeScope(rpc, nodeId) }))
-  if (status) useCore.setState(s => withCliStatuses(s, nodeId, [status]))
+  if (status) receiveCliStatuses(nodeId, [status])
 }
 
 export async function installAgentCli(agent: AgentKind, nodeId = 'local'): Promise<Terminal | null> {
@@ -422,17 +452,19 @@ export function closeTerminal(id: string): void {
 }
 
 export function selectTerminal(id: string): void {
-  useCore.setState({ activeTerminalId: id })
+  if (userTerminals(useCore.getState()).some(terminal => terminal.id === id)) useCore.setState({ activeTerminalId: id })
 }
 
 // Brings up the panel on one terminal, as an agent's tool card does for the command it started.
 export function showTerminal(id: string): void {
-  useCore.setState((s) => ({ activeTerminalId: id, ...shownUtilityPanel(s, 'terminal') }))
+  useCore.setState(s => userTerminals(s).some(terminal => terminal.id === id) ? { activeTerminalId: id, ...shownUtilityPanel(s, 'terminal') } : s)
 }
 
 // Opening the panel with nothing in it starts a shell right away.
 export async function toggleTerminalPanel(): Promise<void> {
-  const { terminalPanelOpen, terminals, section, settingsOpen, terminalWorkTabId, activeTerminalId } = useCore.getState()
+  const state = useCore.getState()
+  const { terminalPanelOpen, section, settingsOpen, terminalWorkTabId, activeTerminalId } = state
+  const terminals = userTerminals(state)
   const open = !terminalPanelOpen
   if (open && section === 'terminal' && !settingsOpen && terminalWorkTabId) {
     const other = activeAmong(activeTerminalId, terminals.filter(row => row.id !== terminalWorkTabId))
@@ -741,14 +773,9 @@ export async function refreshSpace() {
       nodes,
       // A restarted peer can publish fresh status revisions lower than those cached before disconnect.
       agentCliByNode: Object.fromEntries(Object.entries(s.agentCliByNode).filter(([id]) => id === 'local' || nodes.some(next => next.id === id && next.status === 'online'))),
-      ...(terminals ? { terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals) } : {})
+      ...(terminals ? withTerminalCatalog(s, terminals) : {})
     }))
-    const terminalIds = terminals && new Set(terminals.map(terminal => terminal.id))
-    for (const tab of workspaceOf().tabs) {
-      if (tab.kind === 'terminal' && terminalIds && !terminalIds.has(tab.id)) {
-        closeWorkTab(workTabKey(tab))
-      }
-    }
+    if (terminals) pruneTerminalWorkTabs(userTerminals(useCore.getState()))
     restoreWorkspace()
   } catch (error) {
     if (sequence === loadSequence && rpc === useCore.getState().rpc) showError(String(error))
@@ -762,8 +789,7 @@ function resetSpace() {
     const terminals = visibleTerminals(s.terminals)
     return {
       nodes: [], conversationDraftProjects: null, conversationDraftFrom: null, conversationDraftTarget: null, projectSessionNodeId: null, selectedNodeId: null, filesFolders: null,
-      terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals),
-      ...(terminals.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
+      ...withTerminalCatalog(s, terminals)
     }
   })
   void refreshSpace()
@@ -1338,7 +1364,7 @@ export function startCoreConnection(): void {
         rpc.on('conversations.chatReplay', ({ conversationId, items, before }) => setChatPage(conversationId, { items, before }))
         rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         rpc.on('system.chatSettingsChanged', ({ settings }) => useCore.setState({ chatSettings: settings }))
-        rpc.on('system.agentCliChanged', ({ status, nodeId = 'local' }) => useCore.setState(s => withCliStatuses(s, nodeId, [status])))
+        rpc.on('system.agentCliChanged', ({ status, nodeId = 'local' }) => receiveCliStatuses(nodeId, [status]))
         rpc.on('system.environmentChanged', ({ environment, nodeId }) => receiveEnvironment(environment, nodeId))
         rpc.on('usage.changed', ({ usage }) =>
           useCore.setState((s) => withUsage([...s.accountUsage.filter((entry) => entry.agent !== usage.agent || usageAccount(entry) !== usageAccount(usage)), usage], s.accounts))
@@ -1352,15 +1378,8 @@ export function startCoreConnection(): void {
         rpc.on('terminals.changed', ({ terminals: all }) => {
           ++terminalCatalogRevision
           const terminals = visibleTerminals(all)
-          const existing = new Set(terminals.map(terminal => terminal.id))
-          for (const tab of workspaceOf().tabs) {
-            if (tab.kind === 'terminal' && !existing.has(tab.id)) closeWorkTab(workTabKey(tab))
-          }
-          useCore.setState((s) => ({
-            terminals,
-            activeTerminalId: activeAmong(s.activeTerminalId, terminals),
-            ...(terminals.length === 0 && s.terminalPanelOpen ? hiddenUtilityPanel(s, 'terminal') : {})
-          }))
+          useCore.setState(s => withTerminalCatalog(s, terminals))
+          pruneTerminalWorkTabs(userTerminals(useCore.getState()))
         })
         rpc.on('terminalCommands.changed', ({ commands }) => useCore.setState({ terminalCommands: commands }))
         rpc.on('chatCommands.changed', ({ commands }) => useCore.setState({ chatCommands: commands }))
@@ -1403,7 +1422,7 @@ export function startCoreConnection(): void {
           conversations: catalog, schedules: changedSchedules ?? schedules ?? [],
           schedulesError: (changedSchedules ?? schedules) === null,
           accounts, ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
-          terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
+          ...withTerminalCatalog(s, terminals), terminalCommands
         }))
         if (focus.chat) {
           const state = useCore.getState()

@@ -165,11 +165,16 @@ def verify_remote_agents(page, node_label, node_id, evidence, terminal_output, r
     drawer = page.locator("aside.terminal-panel")
     expect(drawer).to_have_count(0)
     log.click()
-    expect(drawer.get_by_role("tab", selected=True)).to_contain_text(node_label)
+    expect(remote).to_have_attribute("aria-checked", "true")
+    expect(remote).to_have_text(node_label)
+    expect(drawer).to_have_count(0)
+    expect(page.locator(".statusbar-terminal .statusbar-count")).to_have_count(0)
     expect(row).to_contain_text("升级成功", timeout=30_000)
+    expect(row.get_by_test_id("agent-cli-log-output")).to_contain_text("Fixture upgrade complete")
     assert "Fixture upgrade complete" in "".join(terminal_output), terminal_output
     page.screenshot(path=evidence / "remote-agent-upgrade-log.png")
-    drawer.get_by_role("button", name="隐藏终端", exact=True).click()
+    row.get_by_role("button", name="收起", exact=True).click()
+    expect(row.get_by_test_id("agent-cli-log")).to_have_count(0)
     page.keyboard.press("Escape")
     expect(settings).to_have_count(0)
 

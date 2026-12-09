@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { agentCliInstallations } from './agent-cli-installation'
+import { pathEnvKey } from './runtime-path'
 import { adapterOf } from './agents'
 import { launchFile, nodeLaunchHost } from '@conclave/protocol/node'
 import { AGENT_KINDS, agentDescriptor, agentVersionDrift, ENVIRONMENT_TOOLS, isAgentKind, type DetectedAgent, type Environment, type EnvironmentCheck, type EnvironmentTool } from '@conclave/protocol'
@@ -41,8 +42,8 @@ function discoverable(): Discoverable[] {
 }
 
 type Options = {
-  // What the agents are started with: core's own PATH, which the daemon shares.
-  pathEnv: string
+  // Core's PATH augmented with user toolchain directories.
+  pathEnv: string | (() => Promise<string>)
   platform: NodeJS.Platform
   // Whether the tool has an account to run with; left out for one that has none to have.
   signedIn: Partial<Record<EnvironmentTool, () => Promise<boolean>>>
@@ -87,7 +88,7 @@ async function discoverOtherAgents(pathEnv: string, platform: NodeJS.Platform, a
     ]
     return locations.length > 0 ? {
       id, name, locations,
-      ...(commandPath && !(isAgentKind(id) && agentCliAccess.blocked(id)) ? { cliCheck: isAgentKind(id) ? await agentCliAccess.use(id, () => probeAgentCli(commandPath, platform)).catch(() => undefined) : await probeAgentCli(commandPath, platform) } : {})
+      ...(commandPath && !(isAgentKind(id) && agentCliAccess.blocked(id)) ? { cliCheck: isAgentKind(id) ? await agentCliAccess.use(id, () => probeAgentCli(commandPath, pathEnv, platform)).catch(() => undefined) : await probeAgentCli(commandPath, pathEnv, platform) } : {})
     } : null
   }))
   return discovered.filter((agent): agent is DetectedAgent => agent !== null)
@@ -95,17 +96,18 @@ async function discoverOtherAgents(pathEnv: string, platform: NodeJS.Platform, a
 
 // How to ask a found file its version without a shell, or null for a Windows shim that only a
 // shell could run.
-function versionLaunch(file: string, platform: NodeJS.Platform) {
+function versionLaunch(file: string, pathEnv: string, platform: NodeJS.Platform) {
   if (platform === 'win32' && /\.ps1$/i.test(file)) return null
   try {
-    return launchFile(file, ['--version'], process.env, { ...nodeLaunchHost, platform })
+    const env = { ...process.env, [pathEnvKey(process.env, platform)]: pathEnv }
+    return launchFile(file, ['--version'], env, { ...nodeLaunchHost, platform })
   } catch {
     return null
   }
 }
 
-async function probeAgentCli(file: string, platform: NodeJS.Platform): Promise<NonNullable<DetectedAgent['cliCheck']>> {
-  const launch = versionLaunch(file, platform)
+async function probeAgentCli(file: string, pathEnv: string, platform: NodeJS.Platform): Promise<NonNullable<DetectedAgent['cliCheck']>> {
+  const launch = versionLaunch(file, pathEnv, platform)
   if (!launch) return { status: 'unverified', version: null, reason: 'windows-shim' }
   try {
     const { stdout, stderr } = await execFileAsync(launch.file, launch.args, {
@@ -123,7 +125,7 @@ async function probeAgentCli(file: string, platform: NodeJS.Platform): Promise<N
 export async function detectOnPath(tool: EnvironmentTool, pathEnv: string, platform: NodeJS.Platform, signedIn?: () => Promise<boolean>): Promise<AgentDetection> {
   const path = await findOnPath(tool, pathEnv, platform)
   if (!path) return { status: 'missing', version: null, path: null, signedIn: null }
-  const { version } = await probeAgentCli(path, platform)
+  const { version } = await probeAgentCli(path, pathEnv, platform)
   return {
     status: version === null ? 'unknown' : 'ok',
     version,
@@ -173,7 +175,8 @@ export class EnvironmentService {
   }
 
   private async look(): Promise<Environment> {
-    const { pathEnv, platform } = this.options
+    const { pathEnv: configuredPath, platform } = this.options
+    const pathEnv = typeof configuredPath === 'string' ? configuredPath : await configuredPath()
     const applicationDirs = this.options.applicationDirs ?? (
       platform === 'darwin' ? ['/Applications', join(homedir(), 'Applications')] :
         platform === 'win32' ? [
@@ -182,7 +185,7 @@ export class EnvironmentService {
         ] : platform === 'linux' ? ['/usr/share', '/opt', '/usr/bin', '/usr/local/bin', join(homedir(), '.local/share'), join(homedir(), '.local/bin'), join(homedir(), 'Applications')] : []
     )
     const [checks, otherAgents] = await Promise.all([
-      Promise.all(ENVIRONMENT_TOOLS.map((tool) => this.checkTool(tool))),
+      Promise.all(ENVIRONMENT_TOOLS.map((tool) => this.checkTool(tool, pathEnv))),
       discoverOtherAgents(pathEnv, platform, applicationDirs)
     ])
     const detectedAgents: DetectedAgent[] = [
@@ -206,16 +209,16 @@ export class EnvironmentService {
     return this.last
   }
 
-  private async checkTool(tool: EnvironmentTool): Promise<EnvironmentCheck> {
+  private async checkTool(tool: EnvironmentTool, pathEnv: string): Promise<EnvironmentCheck> {
     if (isAgentKind(tool)) {
       if (agentCliAccess.blocked(tool)) return this.last?.checks.find((check) => check.tool === tool) ?? { tool, status: 'unknown', path: null, version: null, signedIn: null }
-      return agentCliAccess.use(tool, () => this.detectTool(tool))
+      return agentCliAccess.use(tool, () => this.detectTool(tool, pathEnv))
     }
-    return this.detectTool(tool)
+    return this.detectTool(tool, pathEnv)
   }
 
-  private async detectTool(tool: EnvironmentTool): Promise<EnvironmentCheck> {
-    const { pathEnv, platform, signedIn } = this.options
+  private async detectTool(tool: EnvironmentTool, pathEnv: string): Promise<EnvironmentCheck> {
+    const { platform, signedIn } = this.options
     if (!isAgentKind(tool)) return { tool, ...await detectOnPath(tool, pathEnv, platform, signedIn[tool]) }
     const check = await adapterOf(tool).detect(pathEnv, platform, signedIn[tool])
     return {

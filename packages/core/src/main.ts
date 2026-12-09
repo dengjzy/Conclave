@@ -12,6 +12,7 @@ import { AGENT_KINDS, DEFAULT_SPACE_ID, agentDescriptor, isAgentKind, PROTOCOL_V
 import packageJson from '../package.json' with { type: 'json' }
 import { readCoreEndpoint, removeCoreEndpoint, conclavePaths, writeCoreEndpoint } from '@conclave/protocol/node'
 import { adapterOf } from './agents'
+import { pathEnvKey, resolveAugmentedRuntimePath } from './runtime-path'
 import { EnvironmentService } from './environment-check'
 import { AgentRunStore } from './agent-run-store'
 import { ChatTurnStore } from './chat-turn-store'
@@ -245,9 +246,8 @@ conversations.setNativeDeletion({
   executor: new NativeSessionRunner(daemon, undefined, undefined, (agent, session) => conversations.cleanupNative(agent, session), (agent, session, processSessionId) => conversations.registerNative(agent, session, processSessionId)),
   home: (agent, account) => account ? accounts.home(agent, account) : undefined
 }, (id) => terminals.stopForConversation(id))
-// Looked for where the daemon looks: it was started with the same PATH as core.
 const environment = new EnvironmentService({
-  pathEnv: process.env.PATH ?? '',
+  pathEnv: async () => (await resolveAugmentedRuntimePath())[pathEnvKey(process.env)] ?? '',
   platform: process.platform,
   signedIn,
   changed: (environment) => server?.broadcast('system.environmentChanged', { environment })
@@ -349,7 +349,7 @@ daemon.onEvent((event) => {
     conversations.handleData(event)
     attached.forEach((c) => c.notify('sessions.data', { sessionId, data: event.data, offset: event.offset }))
   } else if (event.event === 'exit') {
-    const installation = terminals.list().some((terminal) => terminal.sessionId === sessionId && !terminal.conversationId && terminal.command)
+    const installation = terminals.list().some((terminal) => terminal.sessionId === sessionId && !terminal.conversationId && !terminal.maintenance && terminal.command)
     attached.forEach((c) => c.notify('sessions.exit', { sessionId, exitCode: event.exitCode }))
     conversations.handleExit(sessionId, event.exitCode)
     terminals.handleExit(sessionId, event.exitCode)
@@ -368,12 +368,12 @@ daemon.onConnect(() => {
   daemon
     .request('list', {})
     .then(async ({ sessions }) => {
+      terminals.reconcile(sessions)
       await cliMaintenance.reconcile(sessions)
       await conversations.reconcile(sessions, listedAt)
       await conversations.recoverDeletions()
       conversations.recoverInitialMessages()
       await smallModels.recoverHelpers({ stages: () => conversations.chatStageRefs(), items: (id, stageId) => conversations.stageChatItems(id, stageId) })
-      terminals.reconcile(sessions)
       void environment.check(true).catch((error: unknown) => console.error('[conclave-core] agent discovery failed', error))
       // What came due while core or the daemon was away goes now, not at the next tick.
       await schedules.tick()

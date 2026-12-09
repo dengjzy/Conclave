@@ -1,3 +1,4 @@
+import { userTerminals } from '../terminal-visibility'
 import { awakeProblem } from '../awake-status'
 import { localized, t } from '../i18n'
 import { useState } from 'react'
@@ -76,7 +77,7 @@ function FilesButton() {
 
 function TerminalButton() {
   const open = useCore((s) => s.terminalPanelOpen)
-  const count = useCore((s) => s.terminals.length)
+  const count = useCore((s) => userTerminals(s).length)
   return (
     <button
       type="button"

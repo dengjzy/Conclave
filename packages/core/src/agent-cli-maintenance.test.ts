@@ -20,7 +20,7 @@ function setup() {
   new CoreDatabase(file).close()
   const sessions: SessionInfo[] = []
   const terminals: Terminal[] = []
-  const environment: Environment = { checks: [{ tool: 'codex', status: 'ok', path: '/bin/codex', version: '1.0.0', signedIn: true }], searchPath: [], checkedAt: 1 }
+  const environment: Environment = { checks: [{ tool: 'codex', status: 'ok', path: '/bin/codex', version: '1.0.0', signedIn: true }], searchPath: ['/user/cli'], checkedAt: 1 }
   let target: CliTarget = { path: '/bin/codex', identity: 'original', version: '1.0.0', channel: 'npm', command: { command: 'npm', args: ['install', '-g', '@openai/codex@latest'] }, latestUrl: 'https://registry.npmjs.org/@openai/codex/latest' }
   let now = 1
   let supported = true
@@ -41,9 +41,13 @@ function setup() {
     resolve: vi.fn(async (_agent: AgentCliStatus['agent'], _environment: Environment): Promise<CliTarget | null> => target), latest: vi.fn(async () => '2.0.0'),
     terminals: {
       list: () => terminals,
+      removeFinishedMaintenance: vi.fn(async (id: string) => {
+        const index = terminals.findIndex(terminal => terminal.id === id && terminal.maintenance && terminal.exited)
+        if (index >= 0) terminals.splice(index, 1)
+      }),
       upgradeCli: vi.fn(async (agent: 'claude' | 'codex' | 'cursor' | 'opencode' | 'pi', id: string) => {
-        sessions.push({ sessionId: 'upgrade', exited: false, exitCode: null, io: 'pty', agent, upgradeId: id })
-        const terminal: Terminal = { id, sessionId: 'upgrade', cwd: dir, title: 'upgrade', createdAt: 1, command: 'npm install', exited: false }
+        sessions.push({ sessionId: id, exited: false, exitCode: null, io: 'pty', agent, upgradeId: id })
+        const terminal: Terminal = { id, sessionId: id, cwd: dir, title: 'upgrade', createdAt: 1, command: 'npm install', maintenance: true, exited: false }
         terminals.push(terminal)
         return terminal
       }),
@@ -115,6 +119,36 @@ describe('CLI maintenance lifecycle', () => {
     expect((await service.list('codex'))[0]).toMatchObject({ phase: 'succeeded', currentVersion: '2.0.0', availability: 'current' })
     expect(deps.invalidate).toHaveBeenCalledWith('codex')
     expect(agentCliAccess.blocked('codex')).toBe(false)
+  })
+
+  it('keeps the last log through restart and replaces it only once a new upgrade starts', async () => {
+    const { service, deps, sessions, terminals, restart } = setup()
+    const first = await service.upgrade('codex')
+    expect(deps.terminals.upgradeCli).toHaveBeenCalledWith('codex', first.terminal?.id, expect.any(Object), ['/user/cli'])
+    sessions[0]!.exited = true; sessions[0]!.exitCode = 1
+    terminals[0]!.exited = true
+    await service.reconcile()
+    const recovered = restart()
+    expect((await recovered.list('codex'))[0]).toMatchObject({ phase: 'error', terminalId: first.terminal?.id })
+    expect(deps.terminals.removeFinishedMaintenance).not.toHaveBeenCalled()
+    deps.latest.mockRejectedValueOnce(new Error('offline'))
+    expect((await recovered.upgrade('codex')).status.terminalId).toBe(first.terminal?.id)
+    expect(terminals).toEqual([first.terminal])
+    const second = await recovered.upgrade('codex')
+    expect(second.terminal?.id).not.toBe(first.terminal?.id)
+    expect(deps.terminals.removeFinishedMaintenance).toHaveBeenCalledExactlyOnceWith(first.terminal?.id)
+    expect(terminals).toEqual([second.terminal])
+  })
+
+  it('prunes only orphaned, exited maintenance logs during reconciliation without active operations', async () => {
+    const { terminals, deps, restart } = setup()
+    const orphan: Terminal = { id: 'old-upgrade', sessionId: 'old', cwd: '/', title: 'upgrade', createdAt: 1, command: 'npm', maintenance: true, exited: true }
+    const running = { ...orphan, id: 'running', exited: false }
+    const userCommand = { ...orphan, id: 'user-command', maintenance: false }
+    terminals.push(orphan, running, userCommand)
+    await restart().reconcile([])
+    expect(deps.terminals.removeFinishedMaintenance).toHaveBeenCalledExactlyOnceWith(orphan.id)
+    expect(terminals).toEqual([running, userCommand])
   })
 
   it.each([['1.0.0', 0, 'unchanged'], [null, 0, 'error'], ['2.0.0', 1, 'error'], ['1.5.0', 0, 'error'], ['0.9.0', 0, 'error']] as const)('does not call %s with exit %s a successful upgrade', async (after, exitCode, phase) => {

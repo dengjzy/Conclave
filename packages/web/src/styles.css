@@ -8393,6 +8393,35 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .agent-row .settings-row-control { padding-top: var(--space-1); }
 .agent-row-activity { color: var(--text-muted); font-size: var(--chat-font-small); }
 .agent-row-activity[data-busy] { color: var(--status-running); }
+.agent-cli-log {
+  margin-block: var(--space-2);
+  background: var(--fill);
+  border-radius: var(--radius);
+  font-size: var(--chat-font-small);
+}
+.agent-cli-log-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.agent-cli-log-head code { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; }
+.agent-cli-log-status { color: var(--text-muted); }
+.agent-cli-log-status[data-outcome="running"] { color: var(--status-running); }
+.agent-cli-log-status[data-outcome="failed"] { color: var(--danger); }
+.agent-cli-log-output {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  max-height: 18rem;
+  min-height: 3lh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.agent-cli-log > p { padding: 0 var(--space-3) var(--space-2); }
 .agent-cli-details { margin-top: 4px; color: var(--text-muted); font-size: 12px; }
 .agent-cli-details > summary { width: fit-content; cursor: pointer; }
 .agent-cli-details > summary:hover { color: var(--text); }

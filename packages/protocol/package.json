@@ -8,7 +8,8 @@
     "./node": "./src/node/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test": "vitest run --root ../.. packages/protocol"
   },
   "dependencies": {
     "zod": "catalog:"

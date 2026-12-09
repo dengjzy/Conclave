@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { canReuseConversation, DEFAULT_SPACE_ID, type Node, type NodeInspection } from '@conclave/protocol'
 import {
   activeSpaceSnapshot, clearConnectNodePrompt, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, setSettingsOpen, showTerminal,
-  showNodeDetails, showProjectSessions, useActiveSpace, useCore, useSessionImportSupported
+  showNodeDetails, showProjectSessions, useActiveSpace, useCore, useSessionImportSupported, useUserTerminals
 } from '../core-store'
 import { t } from '../i18n'
 import { agentLabel } from '../labels'
@@ -92,7 +92,7 @@ function NodeSessions({ node, project, projectAvailable }: {
     (conversation.spaceId ?? DEFAULT_SPACE_ID) === space.id && (conversation.nodeId ?? 'local') === node.id &&
     (conversation.sessionId || conversation.starting) && canReuseConversation(conversation) && conversation.archivedAt == null && !conversation.deletion
   ).sort((left, right) => right.updatedAt - left.updatedAt)
-  const terminals = useCore(s => s.terminals).filter(terminal =>
+  const terminals = useUserTerminals().filter(terminal =>
     (terminal.spaceId ?? DEFAULT_SPACE_ID) === space.id && (terminal.nodeId ?? 'local') === node.id && !terminal.exited
   )
   return (

@@ -23,7 +23,7 @@ type Operation = z.infer<typeof Operation>
 type Dependencies = {
   environment: Pick<EnvironmentService, 'check'>
   daemon: SessionHost
-  terminals: Pick<TerminalService, 'upgradeCli' | 'adoptUpgrade' | 'list'>
+  terminals: Pick<TerminalService, 'upgradeCli' | 'adoptUpgrade' | 'list' | 'removeFinishedMaintenance'>
   changed(status: AgentCliStatus): void
   invalidate(agent: AgentKind): void | Promise<void>
   resolve?: typeof resolveCliTarget
@@ -107,7 +107,7 @@ export class AgentCliMaintenance {
       try {
         const environment = await scan()
         const target = await agentCliAccess.use(agent, () => (this.deps.resolve ?? resolveCliTarget)(agent, environment))
-        if (!target) return this.update(agent, { ...initialAgentCliStatus(agent), availability: 'missing', checkedAt: this.now() })
+        if (!target) return this.update(agent, { ...initialAgentCliStatus(agent), terminalId: status.terminalId, availability: 'missing', checkedAt: this.now() })
         this.targets.set(agent, target)
         let latest: string | null = null
         let error: string | null = null
@@ -193,7 +193,7 @@ export class AgentCliMaintenance {
       }
       const operation: Operation = {
         id: randomUUID(), before: null, target: null, command: '', sessionId: null, environment,
-        status: { ...this.status(agent), phase: 'starting', terminalId: null, error: null, blockers: [] }
+        status: { ...this.status(agent), phase: 'starting', error: null, blockers: [] }
       }
       this.operations.set(agent, operation)
       this.releases.set(agent, release)
@@ -217,10 +217,10 @@ export class AgentCliMaintenance {
       operation.target = latest
       operation.command = [target.command.command, ...target.command.args].join(' ')
       this.update(agent, { currentVersion: target.version, latestVersion: latest, path: target.path, channel: target.channel })
-      const terminal = await this.deps.terminals.upgradeCli(agent, operation.id, target.command)
+      const terminal = await this.deps.terminals.upgradeCli(agent, operation.id, target.command, environment.searchPath)
       operation.sessionId = terminal.sessionId
       if (this.cancelled.has(agent)) await this.deps.daemon.request('kill', { sessionId: terminal.sessionId })
-      const status = this.update(agent, { phase: 'running', terminalId: terminal.id })
+      const status = await this.retainLog(agent, terminal.id)
       return { status, terminal }
     } catch (error) {
       release?.()
@@ -243,10 +243,12 @@ export class AgentCliMaintenance {
   }
 
   async reconcile(known?: readonly SessionInfo[]): Promise<void> {
+    if (this.pending) return
+    await this.pruneLogs()
     if (!this.operations.size || this.pending) return
     const sessions = known ?? (await this.deps.daemon.request('list', {})).sessions
     await Promise.all([...this.operations].map(async ([agent, operation]) => {
-      if (this.finishing.has(agent)) return
+      if (this.finishing.has(agent) || this.operations.get(agent) !== operation) return
       const session = sessions.find((each) => each.upgradeId === operation.id)
       if (!session) {
         this.update(agent, { phase: 'error', error: 'agent-cli-interrupted' })
@@ -256,11 +258,10 @@ export class AgentCliMaintenance {
       this.finishing.add(agent)
       try {
         operation.sessionId = session.sessionId
-        // Rebuild a tab if core died between daemon spawn and terminal persistence. A deliberately
-        // closed tab stays closed; the operation still follows the daemon until its actual exit.
-        if (!operation.status.terminalId) {
+        // Recover a lost spawn reply, but don't resurrect a dismissed log for this operation.
+        if (operation.status.terminalId !== operation.id) {
           await this.deps.terminals.adoptUpgrade(agent, operation.id, session.sessionId, operation.command)
-          this.update(agent, { terminalId: operation.id, phase: 'running', error: null })
+          await this.retainLog(agent, operation.id)
         }
         if (!session.exited) return
         // The pre-upgrade scan cannot verify the version of the upgraded binary.
@@ -282,6 +283,23 @@ export class AgentCliMaintenance {
         await this.deps.environment.check(true).catch(() => {})
       } finally { this.finishing.delete(agent) }
     }))
+  }
+
+  private async retainLog(agent: AgentKind, terminalId: string): Promise<AgentCliStatus> {
+    const previous = this.status(agent).terminalId
+    const status = this.update(agent, { phase: 'running', terminalId, error: null })
+    if (previous && previous !== terminalId) await this.deps.terminals.removeFinishedMaintenance(previous)
+    return status
+  }
+
+  private async pruneLogs(): Promise<void> {
+    const retained = new Set([
+      ...[...this.statuses.values()].map(status => status.terminalId),
+      ...[...this.operations.values()].map(operation => operation.id)
+    ])
+    for (const terminal of this.deps.terminals.list()) {
+      if (terminal.maintenance && terminal.exited && !retained.has(terminal.id)) await this.deps.terminals.removeFinishedMaintenance(terminal.id)
+    }
   }
 
   private release(agent: AgentKind): void {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Environment } from '@conclave/protocol'
 import { cliCommandText, cliVersion, compareCliVersions, desktopCli, inside, latestCliVersion, resolveCliTarget, type CliTargetHost } from './agent-cli-target'
 
@@ -56,6 +56,16 @@ describe('CLI install identity and release versions', () => {
       }
     }))
     expect(target).toMatchObject({ channel: manager, command: { command: manager, args: [manager === 'npm' ? 'install' : 'add', '-g', '@openai/codex@latest'] } })
+  })
+
+  it('gives CLI version and manager probes the environment search path and the selected CLI directory', async () => {
+    const targetHost = host()
+    const run = vi.spyOn(targetHost, 'run')
+    const scoped = { ...environment, searchPath: ['/runtime', '/home/user/.nvm/versions/node/v22.10.0/bin'] }
+    await resolveCliTarget('codex', scoped, targetHost)
+    for (const command of ['/bin/codex', 'npm', 'pnpm', 'bun', 'brew']) {
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({ command }), [...scoped.searchPath, '/bin'])
+    }
   })
 
   it('rejects a different package bin even when the package and manager exist', async () => {

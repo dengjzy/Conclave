@@ -1,24 +1,27 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Terminal } from '@conclave/protocol'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { plainOutput, type Terminal } from '@conclave/protocol'
 import type { DaemonMethod, DaemonParams, DaemonResult } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
 import { CoreDatabase, migrateCoreDatabase } from './core-database'
-import { commandShell, plainOutput, TerminalService, userShell } from './terminal-service'
+import { commandShell, TerminalService, userShell } from './terminal-service'
+
+import { pathEnvKey } from './runtime-path'
 
 type Handlers = { [M in DaemonMethod]: (params: DaemonParams<M>) => DaemonResult<M> }
 
-function fakeDaemon(): SessionHost & { spawns: DaemonParams<'spawn'>[]; killed: string[]; released: string[]; buffers: Map<string, string>; exited: Map<string, number> } {
+function fakeDaemon(): SessionHost & { spawns: DaemonParams<'spawn'>[]; upgrades: DaemonParams<'spawnCliUpgrade'>[]; killed: string[]; released: string[]; buffers: Map<string, string>; exited: Map<string, number> } {
   const spawns: DaemonParams<'spawn'>[] = []
+  const upgrades: DaemonParams<'spawnCliUpgrade'>[] = []
   const killed: string[] = []
   const released: string[] = []
   const buffers = new Map<string, string>()
   const exited = new Map<string, number>()
   const handlers: Handlers = {
-    spawnCliUpgrade: () => { throw new Error('upgrade not mocked') },
+    spawnCliUpgrade: params => { upgrades.push(params); return { sessionId: `upgrade-${upgrades.length}` } },
     portsList: () => [],
     portsStop: () => ({ ok: true }),
     spawn: (params) => {
@@ -43,7 +46,7 @@ function fakeDaemon(): SessionHost & { spawns: DaemonParams<'spawn'>[]; killed: 
     info: () => ({ version: '0.0.0', pid: process.pid }),
     retire: () => ({ retired: false, live: 0 })
   }
-  return { spawns, killed, released, buffers, exited, request: async (method, params) => handlers[method](params), onEvent: () => () => {} }
+  return { spawns, upgrades, killed, released, buffers, exited, request: async (method, params) => handlers[method](params), onEvent: () => () => {} }
 }
 
 describe('TerminalService', () => {
@@ -67,6 +70,34 @@ describe('TerminalService', () => {
     service.close()
     tasks.close()
     rmSync(root, { recursive: true, force: true })
+  })
+
+  it('marks new and recovered upgrades and passes the discovered toolchain PATH to the daemon', async () => {
+    const extra = path.join(root, 'environment')
+    const volta = path.join(root, 'volta', 'bin')
+    const cli = path.join(root, 'cli')
+    for (const dir of [extra, volta, cli]) mkdirSync(dir, { recursive: true })
+    const key = pathEnvKey(process.env)
+    vi.stubEnv(key, root)
+    vi.stubEnv('VOLTA_HOME', path.dirname(volta))
+    try {
+      const command = path.join(cli, 'pi')
+      const terminal = await service.upgradeCli('pi', 'c3c501e0-11a9-4983-9c08-b868d4605179', { command, args: ['update', '--self'] }, [extra])
+      expect(terminal).toMatchObject({ maintenance: true, command: `${command} update --self`, exited: false })
+      expect(daemon.upgrades[0]).toMatchObject({ command, args: ['update', '--self'], agent: 'pi', upgradeId: terminal.id })
+      const entries = daemon.upgrades[0]?.env?.[key]?.split(path.delimiter)
+      expect(entries?.slice(0, 3)).toEqual([root, extra, cli])
+      expect(entries).toContain(volta)
+      daemon.exited.set('restored', 3)
+      const restored = await service.adoptUpgrade('codex', '957dfede-5000-4eb4-8ed6-dcb56052aeaa', 'restored', 'npm install')
+      expect(restored).toMatchObject({ maintenance: true, exited: true, exitCode: 3 })
+      expect(service.list()).toEqual([terminal, restored])
+      await service.removeFinishedMaintenance(terminal.id)
+      expect(service.list()).toContainEqual(terminal)
+      await service.removeFinishedMaintenance(restored.id)
+      expect(service.list()).toEqual([terminal])
+      expect(daemon.released).toEqual(['restored'])
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('opens the user\'s shell in the folder asked for, or home when that is not a folder', async () => {

@@ -3,10 +3,11 @@ import { stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { agentDescriptor, DEFAULT_SPACE_ID, PROCESS_OWNER_ENV, processOwner, Terminal, type AgentKind, type AgentCliInstallation, type ProcessOwner, type TerminalOutput } from '@conclave/protocol'
+import { agentDescriptor, DEFAULT_SPACE_ID, PROCESS_OWNER_ENV, plainOutput, processOwner, Terminal, type AgentKind, type AgentCliInstallation, type ProcessOwner, type TerminalOutput } from '@conclave/protocol'
 import { nodeLaunchHost, resolveCommand, type LaunchHost, type SessionInfo } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
 import { Rejection } from './rejection'
+import { resolveAugmentedRuntimePath } from './runtime-path'
 import { terminalEnv, type ShellPrompt } from './shell-prompt'
 
 // Marks everything a terminal starts as its owner's, so a server the shell outlives still shows.
@@ -35,20 +36,9 @@ export function commandShell(command: string, env: NodeJS.ProcessEnv = process.e
   return { command: env.SHELL || '/bin/sh', args: ['-l', '-c', command] }
 }
 
-// What a terminal printed, as plain text for a model: colours, cursor moves and titles dropped,
-// and a line drawn over with carriage returns (a progress bar) kept as it last stood.
-export function plainOutput(raw: string): string {
-  const stripped = raw
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[@-Z\\-_]/g, '')
-    .replace(/\r\n/g, '\n')
-  return stripped.split('\n').map((line) => line.slice(line.lastIndexOf('\r') + 1)).join('\n')
-}
-
 const DEFAULT_TAIL = 8000
 
-type Row = { id: string; sessionId: string; cwd: string; title: string; createdAt: number; spaceId?: string; conversationId: string | null; command: string | null; exited: number; exitCode: number | null; purpose: TerminalPurpose | null }
+type Row = { id: string; sessionId: string; cwd: string; title: string; createdAt: number; spaceId?: string; conversationId: string | null; command: string | null; exited: number; exitCode: number | null; purpose: TerminalPurpose | null; maintenance: number }
 
 type TerminalPurpose = NonNullable<Terminal['purpose']>
 
@@ -80,16 +70,16 @@ export class TerminalService {
   }
 
   list(): Terminal[] {
-    return this.rows().map(({ exited, ...row }) => Terminal.parse({ ...row, exited: exited === 1 }))
+    return this.rows().map(({ exited, maintenance, ...row }) => Terminal.parse({ ...row, exited: exited === 1, ...(maintenance === 1 ? { maintenance: true } : {}) }))
   }
 
   private rows(): Row[] {
     const rows: unknown[] = this.db
       .prepare(`SELECT id, session_id AS sessionId, cwd, title, created_at AS createdAt, conversation_id AS conversationId,
-        space_id AS spaceId, command, exited, exit_code AS exitCode, purpose FROM terminals ORDER BY created_at`)
+        space_id AS spaceId, command, exited, exit_code AS exitCode, purpose, maintenance FROM terminals ORDER BY created_at`)
       .all()
     return rows.flatMap((row) => {
-      const parsed = Terminal.extend({ exited: Terminal.shape.createdAt, spaceId: Terminal.shape.spaceId.nullable() }).safeParse(row)
+      const parsed = Terminal.extend({ maintenance: Terminal.shape.createdAt, exited: Terminal.shape.createdAt, spaceId: Terminal.shape.spaceId.nullable() }).safeParse(row)
       return parsed.success ? [{ ...parsed.data, spaceId: parsed.data.spaceId ?? undefined, conversationId: parsed.data.conversationId ?? null, command: parsed.data.command ?? null, exitCode: parsed.data.exitCode ?? null, purpose: parsed.data.purpose ?? null }] : []
     })
   }
@@ -185,14 +175,18 @@ export class TerminalService {
     return this.runFinite({ command: argv.command, args: [...argv.args] }, title, [argv.command, ...argv.args].join(' '), env, agent)
   }
 
-  async upgradeCli(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }): Promise<Terminal> {
+  async upgradeCli(agent: AgentKind, upgradeId: string, argv: { command: string; args: string[] }, searchPath: readonly string[] = []): Promise<Terminal> {
     const cwd = os.homedir()
-    const { sessionId } = await this.daemon.request('spawnCliUpgrade', { ...argv, agent, upgradeId, cwd, env: { ...terminalEnv(), ...ownedBy({ kind: 'terminal', id: upgradeId }) }, cols: 120, rows: 32 })
+    const runtimePath = await resolveAugmentedRuntimePath([...searchPath, path.dirname(argv.command)])
+    const { sessionId } = await this.daemon.request('spawnCliUpgrade', {
+      ...argv, agent, upgradeId, cwd, env: { ...terminalEnv(), ...runtimePath, ...ownedBy({ kind: 'terminal', id: upgradeId }) }, cols: 120, rows: 32
+    })
     return this.adoptUpgrade(agent, upgradeId, sessionId, [argv.command, ...argv.args].join(' '))
   }
 
   async adoptUpgrade(agent: AgentKind, id: string, sessionId: string, command: string): Promise<Terminal> {
-    this.db.prepare('INSERT OR IGNORE INTO terminals (id, session_id, cwd, title, created_at, command) VALUES (?, ?, ?, ?, ?, ?)')
+    this.db.prepare(`INSERT INTO terminals (id, session_id, cwd, title, created_at, command, maintenance) VALUES (?, ?, ?, ?, ?, ?, 1)
+      ON CONFLICT(id) DO UPDATE SET maintenance = 1`)
       .run(id, sessionId, os.homedir(), `升级 ${agentDescriptor(agent).label} CLI`, this.now(), command)
     const attached = await this.daemon.request('attach', { sessionId })
     if (attached.exited) this.handleExit(sessionId, attached.exitCode)
@@ -256,10 +250,18 @@ export class TerminalService {
   async kill(id: string): Promise<void> {
     const terminal = this.rows().find((each) => each.id === id)
     if (!terminal) return
-    if (terminal.exited === 1) await this.beforeCloseUpgrade?.()
+    if (terminal.exited === 1 && terminal.maintenance === 1) await this.beforeCloseUpgrade?.()
+    await this.closeRow(terminal)
+  }
+
+  async removeFinishedMaintenance(id: string): Promise<void> {
+    const terminal = this.rows().find(each => each.id === id && each.maintenance === 1 && each.exited === 1)
+    if (terminal) await this.closeRow(terminal)
+  }
+
+  private async closeRow(terminal: Row): Promise<void> {
     this.remove(terminal.sessionId)
-    if (terminal.exited === 1) await this.daemon.request('release', { sessionId: terminal.sessionId }).catch(() => {})
-    else await this.daemon.request('kill', { sessionId: terminal.sessionId }).catch(() => {})
+    await this.daemon.request(terminal.exited === 1 ? 'release' : 'kill', { sessionId: terminal.sessionId }).catch(() => {})
   }
 
   // Interactive shells close on exit; finite commands keep their output and exit code.

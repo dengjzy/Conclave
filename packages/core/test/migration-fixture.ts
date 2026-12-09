@@ -14,7 +14,7 @@ export function upgradeFrom(version: number, table: string): string[] {
       "INSERT INTO tasks (id,title,details,status,created_at,updated_at) VALUES (?,'Owner','Details','pending',3,7)"
     ).run(id)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(78)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(79)
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     expect(db.prepare('SELECT title,details,created_at,updated_at FROM _legacy_tasks WHERE id=?').get(id)).toEqual({
       title: 'Owner',
@@ -71,6 +71,7 @@ export function checkArchiveTable(name: string, archived: boolean): string[] {
     const expectedColumns = addedColumn
       ? [...schema, { name: addedColumn, type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 }]
       : schema
+    if (name === 'terminals') expectedColumns.push({ name: 'maintenance', type: 'INTEGER', notnull: 1, dflt_value: '0', pk: 0 })
     expect(columns(destination)).toEqual(expectedColumns)
     expect(indexes(destination)).toEqual(keys)
     if (name === 'step_runs') {

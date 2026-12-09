@@ -1,16 +1,18 @@
 import { getLocale, t, tr } from '../i18n'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AGENT_KINDS, agentDescriptor, agentReadiness, agentVersionDrift, type AgentCliInstallation, type AgentCliStatus, type Environment, type AgentKind, type DetectedAgent, type EnvironmentCheck, type AgentSmokeTestReport } from '@conclave/protocol'
 import { refreshAgentCli, upgradeAgentCli, upgradeAllAgentClis, cancelAgentCliUpgrade, selectConversation, installAgentCli, refreshEnvironment, runSmokeTest, showTerminal, useActiveSpace, useCore } from '../core-store'
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
 import { agentLabel } from '../labels'
 import { setPreference, usePreferences } from '../preferences'
+import { AgentCliLogViewer } from './AgentCliLogViewer'
 import { CopyButton } from './CopyButton'
 import { AgentIcon, RefreshIcon } from './icons'
 import { Segmented, Toggle } from './SettingsControls'
 import { agentReadinessText } from '../agent-readiness-text'
 import { localNodeLabel, spaceNodes, useCoreNodes } from '../workspace-nodes'
+import { isMaintenanceTerminal } from '../terminal-visibility'
 
 // Turning one off takes it out of every choice of agent for new work; the last one on stays on.
 function setEnabled(kind: AgentKind, enabled: boolean): void {
@@ -38,6 +40,32 @@ function updateAvailable(status?: AgentCliStatus): status is AgentCliStatus & { 
   return Boolean(status?.canUpgrade && status.availability === 'available' && status.latestVersion && !cliBackendOutdated(status.error))
 }
 
+function useAgentUpgradeLog(kind: AgentKind, nodeId: string, status?: AgentCliStatus) {
+  const terminal = useCore(s => s.terminals.find(each => each.id === status?.terminalId && (each.nodeId ?? 'local') === nodeId && !each.nodeOffline))
+  const logId = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const phase = status?.phase
+  const terminalId = status?.terminalId
+  const prior = useRef({ phase, terminalId })
+  useEffect(() => {
+    const previous = prior.current
+    prior.current = { phase, terminalId }
+    if (terminalId && (phase === 'error' || phase === 'unchanged') && previous.phase && phase !== previous.phase &&
+        (previous.phase === 'starting' || previous.phase === 'running' || terminalId !== previous.terminalId)) setExpandedId(terminalId)
+  }, [phase, terminalId])
+  const expanded = terminal !== undefined && expandedId === terminal.id
+  return {
+    button: terminal && <button type="button" className="button ghost small" ref={toggle} aria-expanded={expanded}
+      aria-controls={expanded ? logId : undefined} data-testid={`agent-cli-log-toggle-${kind}`}
+      onClick={() => setExpandedId(expanded ? null : terminal.id)}>{t(expanded ? 'agentCli.hideLog' : 'agentCli.output')}</button>,
+    viewer: expanded && <AgentCliLogViewer id={logId} key={terminal.sessionId} terminal={terminal} collapse={() => {
+      setExpandedId(null)
+      toggle.current?.focus()
+    }} />
+  }
+}
+
 function AgentRow({ kind, check, environment, status, nodeId, enabled, last, smokeReport }: {
   kind: AgentKind; check: EnvironmentCheck; environment: Environment; status?: AgentCliStatus;
   nodeId: string; enabled: boolean; last: boolean; smokeReport?: AgentSmokeTestReport;
@@ -48,7 +76,7 @@ function AgentRow({ kind, check, environment, status, nodeId, enabled, last, smo
   const readiness = agentReadiness(kind, environment, [])
   const version = status?.currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   const compat = check.compatibility ?? agentVersionDrift(kind, check.version)
-  const terminal = useCore(s => s.terminals.find(each => each.id === status?.terminalId && (each.nodeId ?? 'local') === nodeId && !each.nodeOffline))
+  const log = useAgentUpgradeLog(kind, nodeId, status)
   const conversations = useCore(s => s.conversations)
   const blockers = status?.blockers.length ? Object.values(conversations).filter(each =>
     (each.nodeId ?? 'local') === nodeId && (!each.spaceId || each.spaceId === space.id) && each.sessionId && status.blockers.includes(each.sessionId)) : []
@@ -93,7 +121,7 @@ function AgentRow({ kind, check, environment, status, nodeId, enabled, last, smo
             <button type="button" className="button small agent-row-action" onClick={() => void upgrade()}>{t('agentCli.checkUpgrade')}</button>
           )}
           {activity && <span className="agent-row-activity" role="status" data-busy={busy || undefined}>{activity}</span>}
-          {terminal && <button type="button" className="button ghost small" onClick={() => showTerminal(terminal.id)}>{t('agentCli.output')}</button>}
+          {log.button}
           {running && <button type="button" className="button ghost small" onClick={() => void cancelAgentCliUpgrade(kind, nodeId)}>{t('agentCli.cancel')}</button>}
           {blockers.map(conversation => (
             <button key={conversation.id} type="button" className="button ghost small" onClick={() => selectConversation(conversation.id)}>
@@ -101,6 +129,7 @@ function AgentRow({ kind, check, environment, status, nodeId, enabled, last, smo
             </button>
           ))}
         </div>
+        {log.viewer}
         {smokeReport && (
           <div className="agent-smoke-summary">
             {smokeReport.checks.map((chk) => (
@@ -138,12 +167,14 @@ function AgentRow({ kind, check, environment, status, nodeId, enabled, last, smo
 }
 
 // One Conclave can run but this machine does not have: dimmed, with what to type to install it.
-function MissingAgentRow({ kind, nodeId, scan, installation }: { kind: AgentKind; nodeId: string; scan: Environment; installation?: AgentCliInstallation }) {
+function MissingAgentRow({ kind, nodeId, scan, installation, status }: { kind: AgentKind; nodeId: string; scan: Environment; installation?: AgentCliInstallation; status?: AgentCliStatus }) {
+  const log = useAgentUpgradeLog(kind, nodeId, status)
   const environment = agentDescriptor(kind, getLocale()).environment
   // An installation is offered without the application too, for a runtime Conclave downloads itself.
   const appFound = scan.detectedAgents?.some(each => each.id === kind && each.locations.some(location => location.source === 'application')) ?? false
   const [opening, setOpening] = useState(false)
-  const terminal = useCore((s) => installation ? s.terminals.findLast(each => (each.nodeId ?? 'local') === nodeId && !each.conversationId && each.command === installation.command) : undefined)
+  const terminal = useCore((s) => installation ? s.terminals.findLast(each => (each.nodeId ?? 'local') === nodeId && !each.conversationId && each.command === installation.command &&
+    !isMaintenanceTerminal(each, s.agentCli, s.agentCliByNode)) : undefined)
   const running = terminal && !terminal.exited
   const failed = terminal?.exited && terminal.exitCode !== 0
   const install = async () => {
@@ -159,7 +190,9 @@ function MissingAgentRow({ kind, nodeId, scan, installation }: { kind: AgentKind
         <div className="agent-row-head">
           <span className="settings-row-label">{agentLabel(kind)}</span>
           <span className="agent-row-pill">{environment.missing?.status ?? (appFound ? t('InstalledAgentsSettings.cliNotFound') : t('AgentPicker.notInstalled'))}</span>
+          {log.button}
         </div>
+        {log.viewer}
         <p className="settings-row-description">{environment.missing?.hint ?? (appFound ? t('InstalledAgentsSettings.appDetectedInstallItsCliToUseIt', { value1: agentLabel(kind) }) : environment.role)}</p>
         {!installation && <Fix label={t('InstalledAgentsSettings.install')} command={environment.install} />}
         {installation && (
@@ -343,7 +376,7 @@ function AgentInventory({ nodeId, spaceId }: { nodeId: string; spaceId: string }
         ))}
       </Group>}
       {environment && <Group title={t('InstalledAgentsSettings.availableToInstall')} count={missing.length} folded={found.length > 0}>
-        {missing.map((kind) => <MissingAgentRow key={kind} kind={kind} nodeId={nodeId} scan={environment} installation={installationSupported ? environment.cliInstallations?.find((each) => each.agent === kind) : undefined} />)}
+        {missing.map((kind) => <MissingAgentRow key={kind} kind={kind} nodeId={nodeId} scan={environment} status={maintenanceSupported ? cliStatuses?.[kind] : undefined} installation={installationSupported ? environment.cliInstallations?.find((each) => each.agent === kind) : undefined} />)}
       </Group>}
       <Group title={t('InstalledAgentsSettings.notSupportedYet')} count={other.length}>
         <p className="settings-row-description agent-list-note">{t('InstalledAgentsSettings.foundOnThisComputerButCannotRunIn')}</p>

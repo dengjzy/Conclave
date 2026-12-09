@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { conclaveToolName } from './chat'
 
-// A terminal in the app's panel: a shell, an agent command, or a user-started CLI installer.
+// A daemon terminal recorded by Core: a shell, a command, or CLI maintenance.
 export const Terminal = z.object({
   id: z.string().uuid(),
   sessionId: z.string(),
@@ -17,12 +17,25 @@ export const Terminal = z.object({
   // installers have a command without a conversation. Interactive shells have neither.
   conversationId: z.string().nullable().optional(),
   command: z.string().nullable().optional(),
+  // An upgrade log, not a user terminal tab.
+  maintenance: z.boolean().optional(),
   exited: z.boolean().optional(),
   exitCode: z.number().int().nullable().optional(),
   // A project's own command Conclave ran in a worktree (ProjectConfig), not the agent's.
   purpose: z.enum(['setup', 'check']).nullable().optional()
 })
 export type Terminal = z.infer<typeof Terminal>
+
+// What a terminal printed, as plain text for logs: colours, cursor moves and titles dropped,
+// and a line drawn over with carriage returns (a progress bar) kept as it last stood.
+export function plainOutput(raw: string): string {
+  const stripped = raw
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b[@-Z\\-_]/g, '')
+    .replace(/\r\n/g, '\n')
+  return stripped.split('\n').map((line) => line.slice(line.lastIndexOf('\r') + 1)).join('\n')
+}
 
 export const MAX_TERMINAL_COMMANDS = 200
 

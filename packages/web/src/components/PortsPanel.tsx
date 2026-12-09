@@ -2,7 +2,7 @@ import type { ListeningPort } from '@conclave/protocol'
 import { t, tr } from '../i18n'
 import { agentLabel } from '../labels'
 import { useEffect, useState } from 'react'
-import { setPortsMaximized, showTerminal, togglePortsPanel, useCore } from '../core-store'
+import { setPortsMaximized, showTerminal, togglePortsPanel, useCore, useUserTerminals } from '../core-store'
 import { openPort, portGroups, portKey, stopPort, usePorts } from '../port-state'
 import { ChatPicker } from './ChatPicker'
 import { AgentIcon, CloseIcon, GlobeIcon, MaximizeIcon, PortsIcon, RestoreIcon, TerminalIcon } from './icons'
@@ -13,7 +13,7 @@ function PortRow({ port }: { port: ListeningPort }) {
   const [busy, setBusy] = useState(false)
   const connected = useCore((s) => s.connection === 'connected')
   const processName = port.command.split(/[\\/]/).at(-1) ?? port.command
-  const terminalExists = useCore((s) => s.terminals.some((each) => each.id === port.terminalId))
+  const terminalExists = useUserTerminals().some(each => each.id === port.terminalId)
   const stop = async () => {
     setBusy(true)
     try { if (await stopPort(port)) setConfirm(false) } finally { setBusy(false) }
@@ -35,7 +35,7 @@ function PortRow({ port }: { port: ListeningPort }) {
 export function PortsPanel() {
   const { list, loading } = usePorts()
   const conversations = useCore((s) => s.conversations)
-  const terminals = useCore((s) => s.terminals)
+  const terminals = useUserTerminals()
   const selectedConversation = useCore((s) => s.selectedConversationId)
   const maximized = useCore((s) => s.portsMaximized)
   const [scope, setScope] = useState('all')

@@ -6,7 +6,7 @@ import {
   conversationDraftVisible, filesContext, filesScope, installAgentCli, openBeside, openConversationDraft,
   openNewConversationDraft, openUsageCard, resumeTerminalTab, selectConversation, setSchedulesOpen, setSection,
   setSettingsOpen, showConversationChanges, showConversationPlan, showFilesPanel, showInspectorFile, showNodeDetails,
-  showProjectSessions, switchSpace, toggleSplit, upgradeAgentCli, useCore
+  showProjectSessions, showTerminal, switchSpace, toggleSplit, toggleTerminalPanel, refreshSpace, upgradeAgentCli, useCore
 } from './core-store'
 import { usePreferences } from './preferences'
 import { conversationSurface } from './components/chat-surface'
@@ -404,4 +404,35 @@ it('keeps an unsent draft when visiting Git Graph and Nodes', () => {
   expect(conversationDraftVisible(state())).toBe(true)
   expect(state().conversationDraftKey).toBe(key)
   expect(state().conversationDraftProjects?.paths).toEqual(['/kept'])
+})
+
+
+it('opens a real shell when only local, routed, and legacy maintenance records remain', async () => {
+  seedSpace()
+  const client = wire(['core-node-federation'])
+  const base = { cwd: '/tmp', createdAt: 1, command: 'pi update --self' }
+  const maintenance = [
+    { ...base, id: id(40), sessionId: 'local', maintenance: true, title: 'Upgrade' },
+    { ...base, id: id(41), sessionId: 'routed', nodeId: node.id, title: 'Upgrade Pi' },
+    { ...base, id: id(42), sessionId: 'legacy', nodeId: node.id, title: '升级 Pi CLI' }
+  ]
+  const routed = maintenance[1]!
+  useCore.setState({ terminals: maintenance, agentCliByNode: { [node.id]: { pi: { ...initialAgentCliStatus('pi'), terminalId: routed.id } } } })
+  for (const terminal of maintenance) {
+    showTerminal(terminal.id)
+    resumeTerminalTab(terminal.id)
+  }
+  expect(state()).toMatchObject({ terminalPanelOpen: false, terminalWorkTabId: null, activeTerminalId: null })
+  expect(prefs().workspaceTabs[space.id]?.tabs ?? []).toEqual([])
+  const opening = toggleTerminalPanel()
+  expect(client.sent.at(-1)).toMatchObject({ method: 'terminals.open', params: { spaceId: space.id } })
+  const shell = { id: id(43), sessionId: 'shell', cwd: '/tmp', title: 'Real shell', createdAt: 2, spaceId: space.id }
+  client.respond('terminals.open', shell)
+  await opening
+  expect(state()).toMatchObject({ terminalPanelOpen: true, activeTerminalId: shell.id, terminals: [...maintenance, shell] })
+  const reload = refreshSpace()
+  client.respond('nodes.list', [node])
+  client.respond('terminals.list', maintenance)
+  await reload
+  expect(state()).toMatchObject({ terminalPanelOpen: false, activeTerminalId: null, terminals: maintenance })
 })

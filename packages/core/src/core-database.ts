@@ -488,7 +488,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 78): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 79): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -548,6 +548,9 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 78): void {
     }
     if (target >= 78 && version < 78) db.exec(`ALTER TABLE conversations ADD COLUMN line_metadata TEXT;
     PRAGMA user_version = 78`)
+    if (target >= 79 && version < 79) db.exec(`ALTER TABLE terminals ADD COLUMN maintenance INTEGER NOT NULL DEFAULT 0;
+    UPDATE terminals SET maintenance = 1 WHERE conversation_id IS NULL AND command IS NOT NULL AND title GLOB '升级 ?* CLI';
+    PRAGMA user_version = 79`)
   })
 }
 
