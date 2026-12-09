@@ -95,8 +95,6 @@ export const MESSAGES = {
   'LineBridge.fromLine': { zh: '← 来自 {title}', en: '← From {title}' },
   'LineBridge.originLabel': { zh: '来源名称', en: 'Origin label' },
   'LineBridge.originNode': { zh: '来源节点', en: 'Origin node' },
-  'LineBridge.reviewHint': { zh: '打开本工作线的审查移交草稿', en: 'Prepare a review handoff on this Line' },
-  'LineBridge.reviewNote': { zh: '请审查最新的 Work：检查正确性、回归和测试覆盖，仅报告发现，不修改文件。', en: 'Review the latest Work for correctness, regressions, and test coverage. Report findings without editing files.' },
   'LineBridge.forkHint': { zh: '从最近结束的回合分叉会话', en: 'Fork from the latest completed turn' },
   'LineBridge.entryExit': { zh: '入口/出口', en: 'Entry/Exit' },
   'LineBridge.copyPath': { zh: '复制索引路径', en: 'Copy index path' },

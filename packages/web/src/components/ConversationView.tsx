@@ -133,11 +133,7 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
       </div>
       <div className="toolbar">
-        {bridge && free && <>
-          <LinePeerMenu key={id} conversation={conversation} disabled={busy || !editable} />
-          <button type="button" className="button line-header-action" disabled={busy || !editable}
-            title={t('LineBridge.reviewHint')} onClick={() => beginHandoff(conversation, undefined, t('LineBridge.reviewNote'))}>Review</button>
-        </>}
+        {bridge && free && <LinePeerMenu key={id} conversation={conversation} disabled={busy || !editable} />}
         {!pane && firstChild && <button type="button" className="button line-header-action line-children-toggle" data-testid="line-children-toggle"
           aria-pressed={Boolean(activeChild)} onClick={() => setSelectedChild(id, activeChild ? null : firstChild.id)}>
           {t('LineChildren.toggle', { count: children.length })}

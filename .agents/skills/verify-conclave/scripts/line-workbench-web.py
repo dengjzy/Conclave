@@ -241,9 +241,7 @@ def drive(page, info, out):
     expect(page.get_by_role("status").filter(has_text="Succeeded")).to_contain_text(main_line["id"])
     page.screenshot(path=out / "line-exit.png")
     page.get_by_role("button", name="Inspector", exact=True).click()
-    page.get_by_role("button", name="Review", exact=True).click()
-    expect(page.get_by_role("textbox", name="Message to Agent")).to_contain_text("Review the latest Work")
-    expect(page.locator(".chat-handoff-send")).to_be_visible()
+    expect(page.get_by_role("button", name="Review", exact=True)).to_have_count(0)
     worker = rpc(page, info, "conversations.create", {"projectPaths": [repo], "agent": "claude",
         "origin": caller, "lineEntry": True, "deferStart": True})
     rpc(page, info, "conversations.rename", {"id": worker["id"], "title": "Check Line"})
