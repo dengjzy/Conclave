@@ -89,11 +89,13 @@ export class AgentCliMaintenance {
   async list(agent?: AgentKind, refresh = false): Promise<AgentCliStatus[]> {
     await this.reconcile()
     const kinds = agent ? [agent] : AGENT_KINDS
-    await Promise.all(kinds.map((kind) => this.check(kind, refresh)))
+    let pendingScan: Promise<Environment> | undefined
+    const scan = () => pendingScan ??= this.deps.environment.check(refresh)
+    await Promise.all(kinds.map((kind) => this.check(kind, refresh, scan)))
     return kinds.map((kind) => this.status(kind))
   }
 
-  private check(agent: AgentKind, refresh: boolean): Promise<AgentCliStatus> {
+  private check(agent: AgentKind, refresh: boolean, scan: () => Promise<Environment>): Promise<AgentCliStatus> {
     if (this.operations.has(agent) || this.pendingAgent === agent) return Promise.resolve(this.status(agent))
     const pending = this.checks.get(agent)
     if (pending) return pending
@@ -103,7 +105,7 @@ export class AgentCliMaintenance {
     const promise = (async () => {
       this.update(agent, { phase: 'checking', error: null, blockers: [] })
       try {
-        const environment = await this.deps.environment.check(refresh)
+        const environment = await scan()
         const target = await agentCliAccess.use(agent, () => (this.deps.resolve ?? resolveCliTarget)(agent, environment))
         if (!target) return this.update(agent, { ...initialAgentCliStatus(agent), availability: 'missing', checkedAt: this.now() })
         this.targets.set(agent, target)
@@ -261,7 +263,9 @@ export class AgentCliMaintenance {
           this.update(agent, { terminalId: operation.id, phase: 'running', error: null })
         }
         if (!session.exited) return
-        const after = await (this.deps.resolve ?? resolveCliTarget)(agent, operation.environment).catch(() => null)
+        // The pre-upgrade scan cannot verify the version of the upgraded binary.
+        const environment = { ...operation.environment, checks: operation.environment.checks.map(check => check.tool === agent ? { ...check, version: null } : check) }
+        const after = await (this.deps.resolve ?? resolveCliTarget)(agent, environment).catch(() => null)
         const comparison = after?.version && operation.before ? compareCliVersions(after.version, operation.before) : null
         const reached = after?.version && operation.target ? compareCliVersions(after.version, operation.target) : null
         let phase: AgentCliStatus['phase'] = 'error'

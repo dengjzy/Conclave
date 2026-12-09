@@ -1,11 +1,12 @@
 import { seedSpace, space, chat, node, wire, id } from '../test/workbench-fixture'
+import { initialAgentCliStatus } from '@conclave/protocol'
 import { expect, it } from 'vitest'
 import {
   activeSpaceSnapshot, activateWorkTab, closeConversationDraft, closeSplitPane, closeWorkTab, completeConversationDraft,
   conversationDraftVisible, filesContext, filesScope, installAgentCli, openBeside, openConversationDraft,
   openNewConversationDraft, openUsageCard, resumeTerminalTab, selectConversation, setSchedulesOpen, setSection,
   setSettingsOpen, showConversationChanges, showConversationPlan, showFilesPanel, showInspectorFile, showNodeDetails,
-  showProjectSessions, switchSpace, toggleSplit, useCore
+  showProjectSessions, switchSpace, toggleSplit, upgradeAgentCli, useCore
 } from './core-store'
 import { usePreferences } from './preferences'
 import { conversationSurface } from './components/chat-surface'
@@ -272,6 +273,27 @@ it('keeps an independent work tab list per space and never closes a terminal fro
   expect(prefs().workspaceTabs.elsewhere?.tabs).toHaveLength(1)
   expect(prefs().workspaceTabs[space.id]?.tabs).toHaveLength(3)
   expect(prefs().workspaceTabs[space.id]?.active).toBe(`draft:${first.id}`)
+})
+
+it('records an upgrade terminal without opening the drawer or leaving Settings', async () => {
+  const client = wire(['agent-cli-maintenance'])
+  setSettingsOpen(true, 'agents')
+  const upgrading = upgradeAgentCli('opencode')
+  const terminal = { id: id(13), sessionId: 'upgrade', cwd: '/tmp', title: 'Upgrade OpenCode', createdAt: 0 }
+  const status = { ...initialAgentCliStatus('opencode'), phase: 'running', terminalId: terminal.id }
+  expect(client.sent[0]).toMatchObject({ method: 'system.upgradeAgentCli', params: { agent: 'opencode' } })
+  client.respond('system.upgradeAgentCli', { status, terminal })
+  await upgrading
+  expect(state()).toMatchObject({ settingsOpen: true, settingsSection: 'agents', terminalPanelOpen: false, activeTerminalId: null, terminals: [terminal] })
+  expect(state().agentCli.opencode).toEqual(status)
+  expect(state().agentCliByNode.local).toBe(state().agentCli)
+})
+
+it('does not send a remote upgrade to a primary that cannot honor the node scope', async () => {
+  const client = wire(['core-node-federation', 'agent-cli-maintenance'])
+  await upgradeAgentCli('opencode', 'ubuntu-build')
+  expect(client.sent).toEqual([])
+  expect(state().error).toContain('unavailable for Agent management')
 })
 
 it('opens a CLI install terminal without duplicating an announced tab', async () => {

@@ -1,4 +1,4 @@
-import { canReuseConversation, CoreNodeUrl, DEFAULT_SPACE_ID, rpcNotifications, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
+import { canReuseConversation, CoreNodeUrl, DEFAULT_SPACE_ID, rpcNotifications, type AgentCliStatus, type AgentKind, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
 import { z } from 'zod'
 import type { CredentialStore } from './credential-store'
 import { CoreNodeClient } from './core-node-client'
@@ -41,6 +41,8 @@ function boundUrls(payload: Record<string, string>): string[] {
 
 export class CoreNodeFederation {
   private readonly clients = new Map<string, CoreNodeClient>()
+  private readonly bulkCliSpaces = new Map<string, Map<AgentKind, string>>()
+  private readonly remoteTerminals = new Map<string, Terminal[]>()
   private readonly terminalOffsets = new Map<string, number>()
   private readonly terminalReplays = new Map<string, TerminalChunk[]>()
   private readonly observedConnections = new WeakSet<Connection>()
@@ -237,6 +239,22 @@ export class CoreNodeFederation {
     return this.routes.terminal(route, this.isOffline(route))
   }
 
+  routeCliStatus(nodeId: string, status: AgentCliStatus, spaceId?: string): AgentCliStatus {
+    if (!status.terminalId) return status
+    const route = this.routes.remote('terminal', nodeId, status.terminalId)
+    return { ...status, terminalId: route && (!spaceId || route.spaceId === spaceId) ? route.id : null }
+  }
+
+  async upgradeAllAgentClis(node: RoutedNode, spaceId: string, agents?: AgentKind[]) {
+    const result = await this.onNode(node, 'system.upgradeAllAgentClis', { agents })
+    if (result.queued.length) {
+      const spaces = this.bulkCliSpaces.get(node.id) ?? new Map<AgentKind, string>()
+      for (const agent of result.queued) spaces.set(agent, spaceId)
+      this.bulkCliSpaces.set(node.id, spaces)
+    }
+    return result
+  }
+
   forget(route: FederatedRoute): void {
     this.routes.forget(route)
     this.terminalOffsets.delete(route.id)
@@ -419,6 +437,8 @@ export class CoreNodeFederation {
   private drop(id: string): void {
     const client = this.clients.get(id)
     this.clients.delete(id)
+    this.bulkCliSpaces.delete(id)
+    this.remoteTerminals.delete(id)
     this.conversationReconciles.delete(id)
     this.pendingConversationRoutes.get(id)?.discoveries.clear()
     client?.close()
@@ -509,6 +529,7 @@ export class CoreNodeFederation {
   }
 
   private syncTerminals(nodeId: string, terminals: Terminal[], known = this.visible(this.routes.all('terminal'), { nodeId })): void {
+    this.remoteTerminals.set(nodeId, terminals)
     const byId = new Map(terminals.map(terminal => [terminal.id, terminal]))
     for (const route of known) {
       if (!this.routes.get('terminal', route.id)) continue
@@ -523,6 +544,28 @@ export class CoreNodeFederation {
   }
 
   private receive(nodeId: string, method: string, params: unknown): void {
+    if (method === 'system.environmentChanged') {
+      const changed = rpcNotifications[method].safeParse(params)
+      if (changed.success && !changed.data.nodeId) this.emit(method, { environment: changed.data.environment, nodeId })
+    }
+    if (method === 'system.agentCliChanged') {
+      const changed = rpcNotifications[method].safeParse(params)
+      if (!changed.success || changed.data.nodeId) return
+      const { status } = changed.data
+      const spaces = this.bulkCliSpaces.get(nodeId)
+      const spaceId = spaces?.get(status.agent)
+      if (spaceId && ((status.phase === 'running' && status.terminalId) || status.phase === 'error' || status.phase === 'unchanged' || status.phase === 'cancelled')) {
+        spaces?.delete(status.agent)
+        if (spaces?.size === 0) this.bulkCliSpaces.delete(nodeId)
+        // Batch upgrades have no terminal in the RPC reply. The peer publishes its inventory before the running status.
+        const terminal = status.phase === 'running' && status.terminalId && this.remoteTerminals.get(nodeId)?.find(each => each.id === status.terminalId)
+        const node = this.nodes.get(nodeId)
+        if (terminal && (node.allowedSpaces === null || node.allowedSpaces.includes(spaceId)) && !this.routes.remote('terminal', nodeId, terminal.id)) {
+          this.saveTerminal(nodeId, spaceId, terminal)
+        }
+      }
+      this.emit(method, { status: this.routeCliStatus(nodeId, status), nodeId })
+    }
     if (method === 'conversations.changed') {
       const changed = rpcNotifications['conversations.changed'].safeParse(params)
       if (!changed.success) return

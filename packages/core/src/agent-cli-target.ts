@@ -49,7 +49,7 @@ export function cliCommandText({ command, args }: CliCommand): string {
   return [command, ...args].map((part) => /[\s"']/.test(part) ? `"${part}"` : part).join(' ')
 }
 export function cliVersion(text: string): string | null {
-  return /\b\d{4}\.\d{2}\.\d{2}(?:-[\w.-]+)?\b/.exec(text)?.[0] ?? /\b\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?\b/.exec(text)?.[0] ?? null
+  return /\bv?(\d{4}\.\d{2}\.\d{2}(?:-[\w.-]+)?)\b/i.exec(text)?.[1] ?? /\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/i.exec(text)?.[1] ?? null
 }
 export function compareCliVersions(a: string, b: string): number | null {
   const date = /^\d{4}\.\d{2}\.\d{2}/
@@ -72,11 +72,12 @@ export function desktopCli(file: string, platform: NodeJS.Platform): boolean {
 }
 
 export async function resolveCliTarget(agent: AgentKind, environment: Environment, host: CliTargetHost = cliTargetHost): Promise<CliTarget | null> {
-  const selected = environment.checks.find((check) => check.tool === agent)?.path
+  const check = environment.checks.find((check) => check.tool === agent)
+  const selected = check?.path
   if (!selected) return null
   const paths = host.platform === 'win32' ? path.win32 : path.posix
   const canonical = await host.canonical(selected).catch(() => selected)
-  const version = cliVersion(await host.run({ command: selected, args: ['--version'] }).catch(() => ''))
+  const version = cliVersion(await host.run({ command: selected, args: ['--version'] }).catch(() => '')) ?? cliVersion(check.version ?? '')
   const base = { path: selected, version }
   const target = (channel: CliTarget['channel'], command: CliCommand | null, latestUrl: string | null, tagPrefix?: string): CliTarget => ({ ...base, channel, command, latestUrl, tagPrefix, identity: JSON.stringify({ selected, canonical, channel, command }) })
   if (desktopCli(selected, host.platform) || desktopCli(canonical, host.platform)) return target('desktop', null, null)
@@ -138,13 +139,13 @@ export async function resolveCliTarget(agent: AgentKind, environment: Environmen
     } catch { /* No proven Homebrew installation. */ }
   }
   const native = maintenance?.native
-  if (native?.roots[host.platform]?.some((root) => inside(canonical, paths.join(host.home, root), host.platform))) {
+  const home = native ? await host.canonical(host.home).catch(() => host.home) : host.home
+  if (native?.roots[host.platform]?.some((root) => inside(canonical, paths.join(home, root), host.platform))) {
     // Old CLIs may interpret unknown commands as prompts. Help is the read-only capability probe.
     const help = await host.run({ command: selected, args: ['--help'] }).catch(() => '')
     const subcommand = native.args[0]
     if (subcommand && new RegExp(`(?:^|\\b)${subcommand}\\b`, 'm').test(help)) {
-      const mend = `${selected} ${native.args.join(' ')}`
-      return { ...target('native', { command: selected, args: [...native.args] }, native.latestUrl ?? null, native.tagPrefix), mendCommand: mend }
+      return { ...target('native', { command: selected, args: [...native.args] }, native.latestUrl ?? null, native.tagPrefix), mendCommand: null }
     }
   }
   return target('unknown', null, null)

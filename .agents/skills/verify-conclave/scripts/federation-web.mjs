@@ -78,19 +78,25 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
     assert.ok(localTranscript.items.some((item) => item.kind === 'assistant' && item.text.includes(handoff) && item.text.includes(followup)))
     assert.ok(!(await primary.call('conversations.list', { spaceId: otherSpace.id })).some(({ id }) => id === draft.id || id === imported.id))
     const terminals = await primary.call('terminals.list', scope)
-    const terminal = terminals.find((item) => item.nodeId === paired.id)
+    const terminal = terminals.find((item) => item.nodeId === paired.id && !item.command)
     assert.ok(terminal?.remoteId)
     const remoteTerminal = (await secondary.call('terminals.list', {})).find(({ id }) => id === terminal.remoteId)
     assert.ok(remoteTerminal)
+    const [agentCli] = await primary.call('system.agentCliStatus', { ...scope, agent: 'opencode' })
+    const [peerCli] = await secondary.call('system.agentCliStatus', { agent: 'opencode' })
+    assert.equal(agentCli.phase, 'succeeded')
+    assert.equal(agentCli.currentVersion, '2.0.30')
+    assert.ok(terminals.some(item => item.id === agentCli.terminalId && item.remoteId === peerCli.terminalId))
+    assert.ok(!(await primary.call('terminals.list', { nodeId: 'local', spaceId: 'default' })).some(item => item.command?.endsWith('opencode upgrade')))
     ids = {
       nodeId: paired.id, importedId: imported.remoteId, chatId: draft.remoteId,
-      terminalId: remoteTerminal.id, terminalSession: remoteTerminal.sessionId, handoffId: local.id
+      terminalId: remoteTerminal.id, terminalSession: remoteTerminal.sessionId, handoffId: local.id, remoteUpgradeId: peerCli.terminalId
     }
   } finally {
     primary.close()
     secondary.close()
   }
-})
+}, { fixtureAgentUpgrade: true })
 
 const primary = await json(path.join(evidence, 'primary', 'db-and-git-snapshot.json'))
 const secondary = await json(path.join(evidence, 'secondary', 'db-and-git-snapshot.json'))
@@ -101,5 +107,7 @@ assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === 
 assert.ok(!secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === ids.importedId))
 assert.ok(secondary.database.tables.terminals.rows.some((row) => row.id === ids.terminalId))
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === ids.terminalSession && session.io === 'pty' && !session.exited))
+assert.ok(secondary.database.tables.agent_cli_operations.rows.some(row => row.agent === 'opencode' && JSON.parse(row.data).status.terminalId === ids.remoteUpgradeId))
+assert.ok(!primary.database.tables.agent_cli_operations.rows.some(row => row.agent === 'opencode'))
 await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...ids })
-console.log('federation-web: passed · two live cores · pairing · directory import, sync and source deletion · xterm · native Pi and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)
+console.log('federation-web: passed · two live cores · pairing and remote Agent upgrade · directory import, sync and source deletion · xterm · native Pi and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)

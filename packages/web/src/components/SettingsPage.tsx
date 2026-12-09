@@ -475,7 +475,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
   {
     id: 'agents',
     group: 'Agent',
-    title: t('SettingsPage.localAgents'),
+    title: t('SettingsPage.agents'),
     description: t('SettingsPage.installationSignInAndDefaultsForAgentExecution'),
     keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), ...AGENT_KINDS],
     Icon: RobotIcon,

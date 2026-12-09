@@ -97,9 +97,23 @@ describe('CLI install identity and release versions', () => {
 
   it('uses a proven native updater only when help advertises the command', async () => {
     const cursor: Environment = { ...environment, checks: [{ ...environment.checks[0]!, tool: 'cursor', path: '/home/.local/bin/agent' }] }
-    const native = host({ canonical: async () => '/home/.local/share/cursor-agent/versions/2026.10.19/cursor-agent', run: async ({ args }) => args[0] === '--version' ? '2026.10.19-abc' : 'Commands:\n  update  Update Cursor' })
+    const native = host({ canonical: async file => file === '/home/.local/bin/agent' ? '/home/.local/share/cursor-agent/versions/2026.10.19/cursor-agent' : file, run: async ({ args }) => args[0] === '--version' ? '2026.10.19-abc' : 'Commands:\n  update  Update Cursor' })
     expect(await resolveCliTarget('cursor', cursor, native)).toMatchObject({ channel: 'native', command: { args: ['update'] }, latestUrl: null })
     expect((await resolveCliTarget('cursor', cursor, { ...native, run: async () => '2026.10.19-abc' }))?.command).toBeNull()
+  })
+
+  it.each(['failed', 'unparseable', 'successful'])('uses the environment version only when the version probe is %s', async (probe) => {
+    const opencode: Environment = { ...environment, checks: [{ tool: 'opencode', status: 'ok', version: 'OpenCode v2.0.29', path: '/home/.opencode/bin/opencode', signedIn: null }] }
+    const target = await resolveCliTarget('opencode', opencode, host({ canonical: async file => `/private${file}`, run: async ({ args }) => {
+      if (args[0] === '--help') return 'Commands: upgrade'
+      if (args[0] === '--version' && probe !== 'failed') return probe === 'successful' ? '2.0.30' : 'unknown version'
+      throw new Error('probe failed')
+    } }))
+    expect(target).toMatchObject({
+      version: probe === 'successful' ? '2.0.30' : '2.0.29', channel: 'native', mendCommand: null,
+      latestUrl: 'https://api.github.com/repos/anomalyco/opencode/releases/latest',
+      command: { command: '/home/.opencode/bin/opencode', args: ['upgrade'] }
+    })
   })
 
   it('reads versions only from successful official metadata responses', async () => {

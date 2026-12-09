@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Node, NodeTransport } from './execution-node'
-import { PROTOCOL_VERSION, rpcSchemas } from './rpc'
+import { initialAgentCliStatus } from './agent-cli'
+import { PROTOCOL_VERSION, rpcNotifications, rpcSchemas } from './rpc'
 
 describe('Core node federation wire', () => {
   it('loads legacy node transports and negotiates on protocol 19', () => {
@@ -69,4 +70,28 @@ describe('Core node federation wire', () => {
     expect(rpcSchemas['sessionImports.delete'].params.parse({ nodeId: 'ubuntu-build', spaceId: 'work', agent: 'claude', sessionId: 'session-1' }))
       .toEqual({ nodeId: 'ubuntu-build', spaceId: 'work', agent: 'claude', sessionId: 'session-1' })
   })
+
+  it.each([
+    ['system.environment', { refresh: true }],
+    ['system.agentCliStatus', { refresh: true }],
+    ['system.upgradeAgentCli', { agent: 'opencode' }],
+    ['system.upgradeAllAgentClis', { agents: ['opencode'] }],
+    ['system.cancelAgentCliUpgrade', { agent: 'opencode' }],
+    ['system.installAgentCli', { agent: 'opencode' }]
+  ] as const)('accepts local and node-scoped %s requests', (method, params) => {
+    const scope = { nodeId: 'ubuntu-build', spaceId: 'work' }
+    expect(rpcSchemas[method].params.parse(params)).toEqual(params)
+    expect(rpcSchemas[method].params.parse({ ...params, ...scope })).toEqual({ ...params, ...scope })
+  })
+
+  it('keeps local notifications readable and preserves the remote source', () => {
+    const nodeId = 'ubuntu-build'
+    const status = initialAgentCliStatus('opencode')
+    const environment = { checks: [], searchPath: [], checkedAt: 0 }
+    expect(rpcNotifications['system.agentCliChanged'].parse({ status })).toEqual({ status })
+    expect(rpcNotifications['system.agentCliChanged'].parse({ status, nodeId })).toEqual({ status, nodeId })
+    expect(rpcNotifications['system.environmentChanged'].parse({ environment })).toEqual({ environment })
+    expect(rpcNotifications['system.environmentChanged'].parse({ environment, nodeId })).toEqual({ environment, nodeId })
+  })
+
 })

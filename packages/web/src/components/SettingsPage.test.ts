@@ -1,7 +1,7 @@
-import { AGENT_COMPAT_BASELINE, agentReadiness, agentVersionDrift, Environment } from '@conclave/protocol'
+import { AGENT_COMPAT_BASELINE, agentReadiness, agentVersionDrift, Environment, initialAgentCliStatus, Node } from '@conclave/protocol'
 import { expect, it, vi } from 'vitest'
 import { beginRender, control, dispatch } from '../../test/workbench-events'
-import { render, wire } from '../../test/workbench-fixture'
+import { id, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { setSettingsOpen, useCore } from '../core-store'
 import { currentInstalledAgents } from '../installed-agents'
 import { SettingsPage } from './SettingsPage'
@@ -49,7 +49,7 @@ it.each([
 it.each([
   ['shortcuts', 'Shortcuts', 'shortcuts'], ['notifications', 'Notifications', 'shortcuts'], ['about', 'About', 'shortcuts'],
   ['usage', 'Usage quota', 'usage'], ['history', 'Usage history', 'usage'],
-  ['agents', 'Local Agents', 'agents'], ['run', 'Run', 'agents'], ['permissions', 'Permissions', 'agents'],
+  ['agents', 'Agents', 'agents'], ['run', 'Run', 'agents'], ['permissions', 'Permissions', 'agents'],
   ['conversation', 'Conversations', 'agents'], ['chat-commands', 'Chat commands', 'agents']
 ])('uses the selected sub-tab instead of a visible heading for %s', (id, title, category) => {
   const notification = globalThis.Notification
@@ -116,4 +116,82 @@ it.each([true, false])('advises on a newer CLI without blocking launch (server c
   expect(html).toContain('Run pnpm agent:compat to check compatibility.')
   expect(currentInstalledAgents()).toContain(check.tool)
   expect(agentReadiness(check.tool, environment, []).state).toBe('ready')
+})
+
+const localScan = Environment.parse({
+  checks: [{ tool: 'opencode', status: 'ok', path: '/local/opencode', version: '2.0.29', signedIn: null }], searchPath: [], checkedAt: 1
+})
+const remoteScan = Environment.parse({
+  checks: [{ tool: 'opencode', status: 'ok', path: '/remote/opencode', version: '2.0.30', signedIn: null }], searchPath: [], checkedAt: 2
+})
+
+it('checks the local environment and all CLI versions from the Agents toolbar', async () => {
+  const client = wire(['environment', 'agent-cli-maintenance'])
+  useCore.setState({ settingsSection: 'agents', environment: localScan })
+  const html = render(SettingsPage, {})
+  expect(html).toContain('Check for updates')
+  expect(html).not.toContain('Local Agents')
+  dispatch(control('button', 'data-testid', 'agents-check-updates'), 'onClick')
+  expect(client.sent.map(({ method, params }) => ({ method, params }))).toEqual([
+    { method: 'system.environment', params: { refresh: true } },
+    { method: 'system.agentCliStatus', params: { refresh: true } }
+  ])
+  client.respond('system.environment', localScan)
+  client.respond('system.agentCliStatus', [])
+  await expect.poll(() => useCore.getState().environmentByNode.local).toEqual(localScan)
+  expect(useCore.getState().environmentByNode.local).toBe(useCore.getState().environment)
+})
+
+it('renders a legacy duplicated native command only once and omits up-to-date copy', () => {
+  wire(['environment', 'agent-cli-maintenance'])
+  const command = '/local/opencode upgrade'
+  const status = { ...initialAgentCliStatus('opencode'), phase: 'idle' as const, availability: 'current' as const, channel: 'native' as const, upgradeCommand: command, mendCommand: command }
+  useCore.setState({ settingsSection: 'agents', environment: localScan, agentCli: { opencode: status } })
+  const html = render(SettingsPage, {})
+  expect(html.split(command)).toHaveLength(2)
+  expect(html).not.toContain('At or above the latest stable version')
+  expect(html.split('Check for updates')).toHaveLength(2)
+})
+
+it('switches Agent inventory and scopes refresh and upgrade to the selected node and space', async () => {
+  seedSpace()
+  const client = wire(['environment', 'agent-cli-maintenance', 'core-node-federation', 'node-agent-cli-maintenance'])
+  const remote = Node.parse({ id: 'ubuntu-build', label: 'Ubuntu Build', transport: { kind: 'core', url: 'http://builder/' }, allowedSpaces: [space.id], status: 'online' })
+  const status = { ...initialAgentCliStatus('opencode'), canUpgrade: true, availability: 'available' as const, currentVersion: '2.0.30', latestVersion: '2.0.31' }
+  useCore.setState({ settingsSection: 'agents', nodes: [remote], environment: localScan })
+  const local = render(SettingsPage, {})
+  expect(local).toContain('data-testid="agent-node-switcher"')
+  expect(local).toContain('/local/opencode')
+  dispatch(control('button', 'children', remote.label), 'onClick')
+  expect(useCore.getState().settingsAgentNodeId).toBe(remote.id)
+  beginRender()
+  const loading = render(SettingsPage, {})
+  expect(loading).not.toContain('/local/opencode')
+  expect(loading).not.toContain('Connectivity &amp; Health Doctor')
+  dispatch(control('button', 'data-testid', 'agents-check-updates'), 'onClick')
+  const scope = { nodeId: remote.id, spaceId: space.id }
+  expect(client.sent.map(({ method, params }) => ({ method, params }))).toEqual([
+    { method: 'system.environment', params: { refresh: true, ...scope } },
+    { method: 'system.agentCliStatus', params: { refresh: true, ...scope } }
+  ])
+  client.respond('system.environment', remoteScan)
+  client.respond('system.agentCliStatus', [status])
+  await expect.poll(() => useCore.getState().agentCliByNode[remote.id]?.opencode).toEqual(status)
+  expect(useCore.getState().environment).toEqual(localScan)
+  expect(useCore.getState().agentCli).toEqual({})
+  beginRender()
+  const remoteHtml = render(SettingsPage, {})
+  expect(remoteHtml).toContain('/remote/opencode')
+  expect(remoteHtml).not.toContain('role="switch"')
+  expect(remoteHtml).toContain('Upgrade all (1)')
+  dispatch(control('button', 'children', 'Upgrade to v2.0.31'), 'onClick')
+  expect(client.sent.at(-1)).toMatchObject({ method: 'system.upgradeAgentCli', params: { agent: 'opencode', ...scope } })
+  const terminal = { id: id(19), sessionId: 'upgrade', cwd: '/tmp', title: 'Upgrade OpenCode', createdAt: 0, ...scope }
+  client.respond('system.upgradeAgentCli', { status: { ...status, phase: 'running', terminalId: terminal.id, revision: 1 }, terminal })
+  await expect.poll(() => useCore.getState().terminals).toEqual([terminal])
+  expect(useCore.getState().terminalPanelOpen).toBe(false)
+  beginRender()
+  expect(render(SettingsPage, {})).toContain('Upgrading 2.0.30 → 2.0.31…')
+  dispatch(control('button', 'children', 'View log'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ activeTerminalId: terminal.id, terminalPanelOpen: true })
 })

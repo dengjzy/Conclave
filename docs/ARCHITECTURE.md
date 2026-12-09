@@ -320,7 +320,9 @@ Freehand 0.1.3 不支持 ACP。daemon 持有 `agents/freehand/freehand-stdio-bri
 
 ### Agent CLI 版本与升级
 
-设置 → 外部智能体 打开时调用 `system.agentCliStatus`，按需查询版本；成功缓存一小时，失败五分钟，手动检查绕过缓存。不做启动通知或自动升级。`agent-cli-maintenance` feature 区分新旧 core，daemon 的 `info.features` 单独声明升级能力；旧 daemon 保留版本检查，只禁用升级，设置页在列表顶部提示一次，不逐项重复。有新版本时才在 Agent 一行显示「升级」；升级进度、失败原因、挡住升级的会话和输出入口在行内，其余收在「详情」。
+设置 → Agent 打开时调用 `system.agentCliStatus`，按需查询版本；成功缓存一小时，失败五分钟。「检查更新」同时刷新环境和全部 Agent 版本，绕过缓存。不做启动通知或自动升级。`agent-cli-maintenance` feature 区分新旧 core，daemon 的 `info.features` 单独声明升级能力；旧 daemon 保留版本检查，只禁用升级，设置页在列表顶部提示一次，不逐项重复。有新版本时可逐项或批量升级；升级在后台运行，不打开终端。进度、失败、挡住升级的会话和「查看日志」在行内，安装来源和手动命令收在「详情」。
+
+`node-agent-cli-maintenance` 表示主 Core 支持为环境、检查、升级、批量升级、取消和安装 RPC 路由节点作用域。设置页按节点缓存环境和维护状态；在线且允许进入当前工作台的配对 Core 可在 Agent 面板切换，节点详情有直达入口。启用开关和健康体检只作用于本机。执行 Core 独立管理升级与安装，主 Core 转发带 `nodeId` 的变更通知，并为远程终端保留当前工作台的路由。旧主 Core 不会显示远程维护入口，避免忽略作用域而误操作本机。
 
 安装与更新事实属于各 Agent adapter 的 `maintenance`。core 的 `agent-cli-target.ts` 从环境检测选中的实际路径开始，验证包管理器的全局包名、bin 与真实路径，或 Homebrew 的安装前缀与安装记录；不按路径里出现 `homebrew` 就判断来源。npm/pnpm/bun 使用原管理器，Homebrew 使用原 formula/cask，已确认的原生安装必须在 help 中声明自更新子命令。应用内置、项目本地和归属不明的 CLI 只给手动指引。确认了来源的，状态里带上可复制的终端升级命令（`upgradeCommand`，就是应用内升级会运行的那条）；不按 Agent 猜一条通用命令，免得装出第二份、PATH 仍指向旧的。Cursor 的日期版本保留完整构建标识，同一天不同 hash 不推断先后；没有最新版本接口时显示由 CLI 检查，查询失败不显示「已是最新」。默认查询稳定版本，拒绝降级。
 

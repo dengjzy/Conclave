@@ -100,11 +100,12 @@ export function nodeInput(target, token = target.token) {
   }
 }
 
-export async function runWithFederation(evidence, run) {
+export async function runWithFederation(evidence, run, { fixtureAgentUpgrade = false } = {}) {
   await mkdir(evidence, { recursive: true })
   const sandboxFile = (name) => path.join(evidence, name, 'sandbox.json')
   const names = ['primary', 'secondary']
-  const results = await Promise.allSettled(names.map((name) => sandbox('start', '--out', path.join(evidence, name), '--fake-pi', '--fake-agents', '--fixture-quota')))
+  const results = await Promise.allSettled(names.map((name) => sandbox('start', '--out', path.join(evidence, name), '--fake-pi', '--fake-agents', '--fixture-quota',
+    ...(fixtureAgentUpgrade && name === 'secondary' ? ['--fixture-agent-upgrade'] : []))))
   let externalProject
   let failed = false
   try {

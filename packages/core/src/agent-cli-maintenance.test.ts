@@ -38,7 +38,7 @@ function setup() {
   }
   const deps = {
     daemon, environment: { check: vi.fn(async () => environment) }, changed: (status: AgentCliStatus) => changed.push(status), invalidate: vi.fn(), now: () => now,
-    resolve: vi.fn(async () => target), latest: vi.fn(async () => '2.0.0'),
+    resolve: vi.fn(async (_agent: AgentCliStatus['agent'], _environment: Environment): Promise<CliTarget | null> => target), latest: vi.fn(async () => '2.0.0'),
     terminals: {
       list: () => terminals,
       upgradeCli: vi.fn(async (agent: 'claude' | 'codex' | 'cursor' | 'opencode' | 'pi', id: string) => {
@@ -70,6 +70,17 @@ describe('CLI maintenance lifecycle', () => {
     await service.list('codex')
     await service.list('codex', true)
     expect(deps.latest).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares one environment scan across an all-Agent update check', async () => {
+    const { service, deps } = setup()
+    deps.resolve.mockImplementation(async (agent, environment) => agent === 'codex'
+      ? { path: environment.checks[0]?.path ?? '', identity: 'original', channel: 'npm', command: null, latestUrl: null, version: '1.0.0' }
+      : null)
+    const statuses = await service.list(undefined, true)
+    expect(deps.environment.check).toHaveBeenCalledExactlyOnceWith(true)
+    expect(statuses.find(status => status.agent === 'codex')?.availability).toBe('available')
+    expect(statuses.find(status => status.agent === 'opencode')?.availability).toBe('missing')
   })
 
   it('never reports an unavailable release feed as current', async () => {
@@ -113,6 +124,20 @@ describe('CLI maintenance lifecycle', () => {
     sessions[0]!.exited = true; sessions[0]!.exitCode = exitCode
     await service.reconcile()
     expect((await service.list('codex'))[0]?.phase).toBe(phase)
+  })
+
+  it('does not use the pre-upgrade environment version as proof after exit', async () => {
+    const { service, sessions, deps } = setup()
+    const start = await service.upgrade('codex')
+    expect(start.status.phase).toBe('running')
+    deps.resolve.mockImplementation(async (_agent, environment) => ({
+      path: '/bin/codex', identity: 'original', channel: 'npm', command: null, latestUrl: null,
+      version: environment.checks[0]?.version ?? null
+    }))
+    sessions[0]!.exited = true
+    sessions[0]!.exitCode = 0
+    await service.reconcile()
+    expect((await service.list('codex'))[0]).toMatchObject({ phase: 'error', error: 'agent-cli-version-unverified' })
   })
 
   it('checks identity again, refuses downgrades, and does not spawn against an old daemon', async () => {
@@ -159,7 +184,7 @@ describe('CLI maintenance lifecycle', () => {
     const resolve = deps.resolve.getMockImplementation()
     if (!resolve) throw new Error('missing resolver')
     let resume: () => void = () => {}
-    deps.resolve.mockImplementationOnce(() => new Promise((done) => { resume = () => { void resolve().then(done) } }))
+    deps.resolve.mockImplementationOnce((agent, environment) => new Promise((done) => { resume = () => { void resolve(agent, environment).then(done) } }))
     const upgrade = service.upgrade('codex')
     await vi.waitFor(() => expect(deps.resolve).toHaveBeenCalledOnce())
     await service.cancel('codex')

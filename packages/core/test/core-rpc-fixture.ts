@@ -6,6 +6,7 @@ import path from 'node:path'
 import { expect } from 'vitest'
 import { WebSocket } from 'ws'
 import { RpcFrame, rpcSchemas, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParams } from '@conclave/protocol'
+import { AgentCliMaintenance } from '../src/agent-cli-maintenance'
 import { AgentRunStore } from '../src/agent-run-store'
 import { AttachmentStore } from '../src/attachment-store'
 import { AttachmentUploads } from '../src/attachment-uploads'
@@ -121,9 +122,10 @@ async function callRpc<M extends RpcMethod>(server: Server, method: M, params: R
 
 export type CoreFixtureServices = { store: ConversationStore; conversations: ConversationService; home: string }
 
-export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false, imports }: {
+export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false, imports, agentCliMaintenance = false }: {
   usage?: UsageService
   federate?: boolean
+  agentCliMaintenance?: boolean
   imports?: (services: CoreFixtureServices) => SessionImports
 } = {}) {
   const file = path.join(home, 'conclave.db')
@@ -176,10 +178,13 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
     nodes, new FederatedRoutes(db), new CredentialStore(path.join(home, 'credentials.json')),
     () => {}, (node, status) => nodes.setConnectionStatus(node, status), () => connections, () => terminals.list()
   ) : undefined
+  const maintenance = agentCliMaintenance ? new AgentCliMaintenance(file, {
+    daemon, environment, terminals, changed: status => broadcast('system.agentCliChanged', { status }), invalidate: () => {}
+  }) : undefined
   const handlers = createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
     store: attachments, uploads: new AttachmentUploads(attachments)
   }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire,
-  undefined, undefined, undefined, undefined, undefined, undefined, sessionImports, undefined, undefined, undefined,
+  undefined, undefined, undefined, undefined, undefined, undefined, sessionImports, undefined, maintenance, undefined,
   undefined, undefined, topology, federation, home)
   const { httpServer, wss, connections: clients } = createRpcServer({ port: 0, token: coreFixtureToken, handlers })
   connections = clients
@@ -189,6 +194,7 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
     rpc: <M extends RpcMethod>(method: M, params: RpcParams<M>) => callRpc(httpServer, method, params),
     async close() {
       federation?.close()
+      maintenance?.close()
       conversations.closeInitialMessages()
       for (const [id, session] of daemon.sessions) if (session.exitCode === null) daemon.exit(id, 0)
       await expect.poll(() => conversations.listAll().every((line) => !line.starting)).toBe(true)

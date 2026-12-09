@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { canReuseConversation, DEFAULT_SPACE_ID, type Node, type NodeInspection } from '@conclave/protocol'
 import {
-  activeSpaceSnapshot, clearConnectNodePrompt, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, showTerminal,
+  activeSpaceSnapshot, clearConnectNodePrompt, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, setSettingsOpen, showTerminal,
   showNodeDetails, showProjectSessions, useActiveSpace, useCore, useSessionImportSupported
 } from '../core-store'
 import { t } from '../i18n'
@@ -138,6 +138,7 @@ function NodeDetail({ node, project, edit, erase, busy }: {
   const local = node.id === 'local'
   const core = federation && node.transport.kind === 'core'
   const direct = local || (core && node.status === 'online')
+  const manageAgents = useCore(s => s.rpc?.features.includes('node-agent-cli-maintenance')) && core && direct
   const canChat = direct && (local || node.supportsAgentHost)
   const canSetDefault = node.id !== space.defaultNodeId && (local || (node.transport.kind === 'core' && node.supportsAgentHost))
   const { inspection, refresh } = useNodeInspection(local || core ? node.id : undefined, true)
@@ -166,6 +167,8 @@ function NodeDetail({ node, project, edit, erase, busy }: {
           <p className="node-description">{nodeTransportText(node, inspection)}{workPath && ' · ' + workPath}</p>
         </div>
         {(direct || core || canSetDefault) && <div className="node-detail-launch">
+          {manageAgents && <button type="button" className="button ghost" data-testid="node-manage-agents"
+            onClick={() => setSettingsOpen(true, 'agents', node.id)}>{t('Nodes.manageAgents')}</button>}
           {canSetDefault && <button type="button" className="button ghost" data-testid="node-set-default" disabled={savingDefault}
             onClick={() => void setDefault()}>{t('Nodes.setAsDefault')}</button>}
           {(direct || core) && <>

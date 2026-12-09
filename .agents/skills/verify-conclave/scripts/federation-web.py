@@ -131,7 +131,50 @@ def verify_node_configuration(page, config, evidence, remote, node_id):
     nav_nodes.click()
 
 
-def drive(page, config, evidence, terminal_output):
+def verify_remote_agents(page, node_label, node_id, evidence, terminal_output, requests):
+    page.get_by_test_id("node-manage-agents").click()
+    settings = page.get_by_test_id("global-settings")
+    switcher = settings.get_by_test_id("agent-node-switcher")
+    remote = switcher.get_by_role("radio", name=node_label)
+    local = switcher.get_by_role("radio", name="本机")
+    expect(remote).to_have_attribute("aria-checked", "true")
+    row = settings.get_by_test_id("installed-agent-opencode")
+    expect(row).to_contain_text("2.0.29")
+    expect(row.get_by_role("switch")).to_have_count(0)
+    expect(settings.get_by_role("button", name="连通性与健康体检")).to_have_count(0)
+    local.click()
+    expect(local).to_have_attribute("aria-checked", "true")
+    expect(settings.get_by_role("button", name="连通性与健康体检")).to_be_visible()
+    start = len(requests)
+    remote.click()
+    expect(remote).to_have_attribute("aria-checked", "true")
+    check = settings.get_by_test_id("agents-check-updates")
+    check.click()
+    expect(check).to_be_enabled(timeout=30_000)
+    scope = {"nodeId": node_id, "spaceId": "default"}
+    for method in ("system.environment", "system.agentCliStatus"):
+        assert any(frame.get("method") == method and frame.get("params") == {**scope, "refresh": True}
+                   for frame in requests[start:]), method
+    expect(settings.get_by_role("button", name="全部升级 (1)")).to_be_visible()
+    page.screenshot(path=evidence / "remote-agents.png")
+    row.get_by_role("button", name="升级到 v2.0.30").click()
+    log = row.get_by_role("button", name="查看日志")
+    expect(log).to_be_visible(timeout=30_000)
+    assert any(frame.get("method") == "system.upgradeAgentCli" and frame.get("params") == {**scope, "agent": "opencode"}
+               for frame in requests[start:])
+    drawer = page.locator("aside.terminal-panel")
+    expect(drawer).to_have_count(0)
+    log.click()
+    expect(drawer.get_by_role("tab", selected=True)).to_contain_text(node_label)
+    expect(row).to_contain_text("升级成功", timeout=30_000)
+    assert "Fixture upgrade complete" in "".join(terminal_output), terminal_output
+    page.screenshot(path=evidence / "remote-agent-upgrade-log.png")
+    drawer.get_by_role("button", name="隐藏终端", exact=True).click()
+    page.keyboard.press("Escape")
+    expect(settings).to_have_count(0)
+
+
+def drive(page, config, evidence, terminal_output, requests):
     node_label = config["remoteNode"]
     nav_sessions = page.get_by_test_id("nav-conversations")
     expect(nav_sessions).to_have_text("会话")
@@ -170,6 +213,7 @@ def drive(page, config, evidence, terminal_output):
     assert config["remote"]["token"] not in page.locator("body").inner_text()
     expect(detail.locator(".node-route-settings")).to_have_count(0)
     page.screenshot(path=evidence / "paired-node.png")
+    verify_remote_agents(page, node_label, node_id, evidence, terminal_output, requests)
     page.set_viewport_size({"width": 390, "height": 720})
     expect(hub.get_by_test_id("node-mobile-select")).to_have_value(node_id)
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
@@ -405,6 +449,11 @@ def main():
         frame = json.loads(payload)
         if frame.get("method") == "sessions.data":
             terminal_output.append(frame["params"]["data"])
+        result = frame.get("result")
+        if isinstance(result, dict) and isinstance(result.get("buffer"), str):
+            terminal_output.append(result["buffer"])
+
+    requests = []
 
     def socket_open(socket):
         address = urlsplit(socket.url)
@@ -412,6 +461,7 @@ def main():
         if address.port != config["primaryPort"]:
             errors["nonPrimaryWebSocket"].append(address.netloc)
         socket.on("framereceived", receive)
+        socket.on("framesent", lambda payload: requests.append(json.loads(payload)))
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
@@ -424,7 +474,7 @@ def main():
         page.on("websocket", socket_open)
         try:
             page.goto(config["url"], wait_until="networkidle")
-            node_id, imported_id = drive(page, config, evidence, terminal_output)
+            node_id, imported_id = drive(page, config, evidence, terminal_output, requests)
             assert socket_ports and not leaked_secrets and not any(errors.values()), (errors, leaked_secrets)
             (evidence / "browser-result.json").write_text(json.dumps({"ok": True, "nodeId": node_id, "importedId": imported_id, "sockets": socket_ports}, indent=2))
         except BaseException:

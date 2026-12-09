@@ -1,11 +1,14 @@
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_SPACE_ID, type Conversation, type UsageWindow } from '@conclave/protocol'
+import { DEFAULT_SPACE_ID, initialAgentCliStatus, rpcNotifications, RpcFrame, type AgentCliStatus, type Conversation, type UsageWindow } from '@conclave/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { ClientOptions } from 'ws'
+import { WebSocket, type ClientOptions } from 'ws'
+import { EnvironmentService } from './environment-check'
+import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { coreFixtureToken, memoryConnection, openCore, type CoreFixtureServices } from '../test/core-rpc-fixture'
 import { isCoreNode } from './core-node-endpoints'
 import { claudeTranscripts } from './agents/claude/claude-transcripts'
@@ -53,7 +56,7 @@ beforeEach(async () => {
   const imports = (projects: string) => ({ store, conversations, home }: CoreFixtureServices) =>
     new SessionImports(store, conversations, home, [{ agent: 'claude', transcripts: claudeTranscripts(() => projects) }], [])
   hub = openCore(hubHome, { federate: true, imports: imports(join(root, 'hub-claude')) })
-  peer = openCore(peerHome, { usage, imports: imports(join(root, 'peer-claude')) })
+  peer = openCore(peerHome, { usage, agentCliMaintenance: true, imports: imports(join(root, 'peer-claude')) })
   transports.set('ws://peer.test/', () => memoryConnection(peer.http))
 })
 
@@ -62,6 +65,7 @@ afterEach(async () => {
     await hub.close()
     await peer.close()
   } finally {
+    vi.restoreAllMocks()
     transports.clear()
     await rm(root, { recursive: true, force: true })
   }
@@ -133,6 +137,82 @@ it('forwards deleting an external session to the core that holds it', async () =
   await expect(hub.rpc('sessionImports.delete', { agent: 'claude', sessionId: localSession }))
     .resolves.toEqual({ ok: true, status: 'deleted' })
   await expect(stat(localFile)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('routes maintenance and publishes a node-tagged status with the routed upgrade terminal', async () => {
+  await addHubSpace(otherSpace)
+  await pair([otherSpace])
+  const scope = { nodeId, spaceId: otherSpace }
+  const status: AgentCliStatus = { ...initialAgentCliStatus('opencode'), canUpgrade: true, availability: 'available', revision: 1 }
+  const list = vi.spyOn(AgentCliMaintenance.prototype, 'list').mockResolvedValue([status])
+  const terminal = await peer.rpc('terminals.open', { cwd: peerProject })
+  const running: AgentCliStatus = { ...status, phase: 'running', terminalId: terminal.id, revision: 2 }
+  const upgrade = vi.spyOn(AgentCliMaintenance.prototype, 'upgrade').mockResolvedValue({ status: running, terminal })
+  const cancel = vi.spyOn(AgentCliMaintenance.prototype, 'cancel').mockResolvedValue({ ...running, phase: 'cancelled', revision: 3 })
+  const socket = new WebSocket(`ws://localhost/?token=${coreFixtureToken}`, { createConnection: () => memoryConnection(hub.http) })
+  const frames: RpcFrame[] = []
+  socket.on('message', bytes => frames.push(RpcFrame.parse(JSON.parse(String(bytes)))))
+  try {
+    await once(socket, 'open')
+    await expect(hub.rpc('system.agentCliStatus', { ...scope, agent: 'opencode', refresh: true })).resolves.toEqual([status])
+    expect(list).toHaveBeenCalledExactlyOnceWith('opencode', true)
+    const forbidden = await hub.frame('system.upgradeAgentCli', { ...scope, spaceId: DEFAULT_SPACE_ID, agent: 'opencode' })
+    expect(forbidden).toHaveProperty('error.data.reason', 'node-not-in-space')
+    expect(upgrade).not.toHaveBeenCalled()
+    const result = await hub.rpc('system.upgradeAgentCli', { ...scope, agent: 'opencode' })
+    expect(upgrade).toHaveBeenCalledExactlyOnceWith('opencode')
+    expect(result.terminal).toMatchObject({ ...scope, remoteId: terminal.id })
+    if (!result.terminal) throw new Error('Expected a routed terminal')
+    expect(result.status.terminalId).toBe(result.terminal.id)
+    expect(result.terminal.id).not.toBe(terminal.id)
+    list.mockResolvedValue([running])
+    await expect(hub.rpc('system.agentCliStatus', scope)).resolves.toEqual([result.status])
+    await expect(hub.rpc('sessions.attach', { sessionId: result.terminal.sessionId })).resolves.toMatchObject({ exited: false })
+    const cancelled = await hub.rpc('system.cancelAgentCliUpgrade', { ...scope, agent: 'opencode' })
+    expect(cancelled).toMatchObject({ phase: 'cancelled', terminalId: result.terminal.id })
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('opencode')
+    const environment = await hub.rpc('system.environment', { ...scope })
+    peer.broadcast('system.agentCliChanged', { status: { ...running, phase: 'cancelled', revision: 3 } })
+    peer.broadcast('system.environmentChanged', { environment })
+    await flushPeer()
+    const forMethod = (method: string) => frames.flatMap(frame => 'method' in frame && frame.method === method ? [frame.params] : [])
+    await expect.poll(() => forMethod('system.agentCliChanged').map(params => rpcNotifications['system.agentCliChanged'].parse(params)))
+      .toContainEqual({ nodeId, status: cancelled })
+    await expect.poll(() => forMethod('system.environmentChanged').map(params => rpcNotifications['system.environmentChanged'].parse(params)))
+      .toContainEqual({ nodeId, environment })
+  } finally { socket.terminate() }
+})
+
+it('installs a missing CLI using the paired Core terminal and leaves the hub untouched', async () => {
+  await addHubSpace(otherSpace)
+  await pair([otherSpace])
+  const scope = { nodeId, spaceId: otherSpace }
+  const command = 'echo fixture installer'
+  vi.spyOn(EnvironmentService.prototype, 'check').mockResolvedValue({
+    checks: [], searchPath: [], checkedAt: 0, cliInstallations: [{ agent: 'opencode', shell: 'bash', command }]
+  })
+  const terminal = await hub.rpc('system.installAgentCli', { ...scope, agent: 'opencode' })
+  expect(terminal).toMatchObject({ ...scope, command })
+  const [onPeer] = await peer.rpc('terminals.list', {})
+  expect(onPeer).toMatchObject({ id: terminal.remoteId, command })
+  await expect(hub.rpc('terminals.list', { nodeId: 'local' })).resolves.toEqual([])
+})
+
+it('registers bulk-upgrade logs in the initiating space when the peer announces the terminal', async () => {
+  await addHubSpace(otherSpace)
+  await pair(null)
+  const scope = { nodeId, spaceId: otherSpace }
+  const queue = vi.spyOn(AgentCliMaintenance.prototype, 'upgradeAll').mockResolvedValue({ queued: ['opencode'] })
+  await expect(hub.rpc('system.upgradeAllAgentClis', { ...scope, agents: ['opencode'] })).resolves.toEqual({ queued: ['opencode'] })
+  expect(queue).toHaveBeenCalledExactlyOnceWith(['opencode'])
+  const remote = await peer.rpc('terminals.open', { cwd: peerProject })
+  const running: AgentCliStatus = { ...initialAgentCliStatus('opencode'), phase: 'running', terminalId: remote.id }
+  peer.broadcast('terminals.changed', { terminals: [remote] })
+  peer.broadcast('system.agentCliChanged', { status: running })
+  await flushPeer()
+  const [terminal] = await hub.rpc('terminals.list', scope)
+  expect(terminal).toMatchObject({ ...scope, remoteId: remote.id })
+  await expect(hub.rpc('terminals.list', { spaceId: DEFAULT_SPACE_ID })).resolves.toEqual([])
 })
 
 it('refreshes and lists scoped usage on the paired Core over RPC', async () => {

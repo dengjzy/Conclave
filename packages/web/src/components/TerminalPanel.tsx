@@ -58,14 +58,15 @@ function QuoteSelection({ terminal, dismiss }: { terminal: Terminal; dismiss: ()
 function TabLabel({ terminal }: { terminal: Terminal }) {
   const owner = useCore((s) => (terminal.conversationId ? s.conversations[terminal.conversationId] : undefined))
   const node = useNodeLabel(terminal.nodeId)
-  if (!terminal.command) return <>{terminal.nodeId && terminal.nodeId !== 'local' ? `${node} · ` : ''}{terminal.title}</>
+  const label = terminal.nodeId && terminal.nodeId !== 'local' ? `${node} · ${terminal.title}` : terminal.title
+  if (!terminal.command) return <>{label}</>
   const failed = terminal.exited && terminal.exitCode !== 0
   return (
     <>
       {terminal.conversationId && <span className="terminal-tab-agent" aria-hidden="true"><AgentIcon agent={owner?.agent ?? null} /></span>}
       {/* Before the command, which a narrow tab cuts short. */}
       {terminal.exited && <span className="terminal-tab-exit" data-failed={failed || undefined}>{failed ? terminal.exitCode ?? t('SquadWorkPanel.ended') : '✓'}</span>}
-      {terminal.title}
+      {label}
     </>
   )
 }

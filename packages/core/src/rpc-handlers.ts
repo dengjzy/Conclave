@@ -257,6 +257,7 @@ export function createRpcHandlers(
     'node-connection-test': Boolean(topology),
     'session-retention': Boolean(sessionImports),
     'core-node-federation': Boolean(federation),
+    'node-agent-cli-maintenance': Boolean(federation),
     'core-node-endpoints': Boolean(federation),
     'remote-node-workspace': Boolean(federation),
     plugins: Boolean(plugins),
@@ -509,14 +510,38 @@ export function createRpcHandlers(
     'debug.unwatchWire': ({ id }, connection) => { connection.wiring.delete(id); return OK },
     'debug.wireUsage': () => wire.usage(),
     'debug.clearWire': () => wire.clear(),
-    'system.agentCliStatus': ({ agent, refresh }) => maintenance().list(agent, refresh),
-    'system.upgradeAgentCli': ({ agent }) => maintenance().upgrade(agent),
-    'system.upgradeAllAgentClis': ({ agents }) => maintenance().upgradeAll(agents),
-    'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
+    'system.agentCliStatus': async ({ agent, refresh, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) return maintenance().list(agent, refresh)
+      const statuses = await federation.onNode(node, 'system.agentCliStatus', { agent, refresh })
+      return statuses.map(status => federation.routeCliStatus(node.id, status, spaceId ?? DEFAULT_SPACE_ID))
+    },
+    'system.upgradeAgentCli': async ({ agent, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) return maintenance().upgrade(agent)
+      const result = await federation.onNode(node, 'system.upgradeAgentCli', { agent })
+      const terminal = result.terminal && federation.saveTerminal(node.id, spaceId, result.terminal)
+      const status = terminal ? { ...result.status, terminalId: terminal.id } : federation.routeCliStatus(node.id, result.status, spaceId ?? DEFAULT_SPACE_ID)
+      return { status, terminal }
+    },
+    'system.upgradeAllAgentClis': ({ agents, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      return node && federation ? federation.upgradeAllAgentClis(node, spaceId ?? DEFAULT_SPACE_ID, agents) : maintenance().upgradeAll(agents)
+    },
+    'system.cancelAgentCliUpgrade': async ({ agent, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      if (!node || !federation) return maintenance().cancel(agent)
+      return federation.routeCliStatus(node.id, await federation.onNode(node, 'system.cancelAgentCliUpgrade', { agent }), spaceId ?? DEFAULT_SPACE_ID)
+    },
     'system.nodeHealth': () => checkNodeHealth(sessions),
-    'system.environment': ({ refresh }) => environment.check(refresh ?? false),
+    'system.environment': (input, connection) => routedNode('system.environment', input, connection, () => environment.check(input.refresh ?? false)),
     'agent.smokeTest': ({ agent }) => runAgentSmokeTest(agent, environment),
-    'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
+    'system.installAgentCli': async ({ agent, nodeId, spaceId }, connection) => {
+      const node = target({ nodeId, spaceId }, connection)
+      return node && federation
+        ? federation.saveTerminal(node.id, spaceId, await federation.onNode(node, 'system.installAgentCli', { agent }))
+        : cliInstaller.install(agent)
+    },
     'acpRegistry.search': ({ query, refresh }) => acpRegistryService().search({ query, refresh }),
     'acpRegistry.list': () => acpRegistryService().list(),
     'acpRegistry.install': ({ id }) => acpRegistryService().install(id),

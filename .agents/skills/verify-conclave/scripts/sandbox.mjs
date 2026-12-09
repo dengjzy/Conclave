@@ -223,19 +223,21 @@ async function waitFor(fn, timeoutMs, label) {
   throw new Error(`${label} timed out after ${timeoutMs}ms${lastError ? `: ${lastError.message}` : ''}`)
 }
 
-function processEnvironment({ home, scratchDir, fakeAgents, fakePi }) {
+function processEnvironment({ home, scratchDir, fakeAgents, fakePi, fixtureAgentUpgrade }) {
   const env = sandboxEnvironment(home)
   if (fakeAgents || fakePi) env.PATH = path.join(scratchDir, 'bin') + path.delimiter + (env.PATH ?? '')
+  if (fixtureAgentUpgrade) env.PATH = path.join(env.HOME, '.opencode', 'bin') + path.delimiter + (env.PATH ?? '')
   if (fakeAgents) env.CLAUDE_CONFIG_DIR = path.join(scratchDir, 'claude-config')
   return env
 }
 
 async function startCore(sandbox, outDir, env = processEnvironment(sandbox)) {
-  const { repoRoot, home, port, fixtureQuota } = sandbox
+  const { repoRoot, home, port, fixtureQuota, fixtureAgentUpgrade } = sandbox
   const log = openSync(path.join(outDir, 'core.log'), 'a')
   const proc = spawn(
     process.execPath,
     ['--import', 'tsx', ...(fixtureQuota ? ['--import', new URL('./fixtures/quota-responses.mjs', import.meta.url).href] : []),
+      ...(fixtureAgentUpgrade ? ['--import', new URL('./fixtures/agent-release-response.mjs', import.meta.url).href] : []),
       'packages/core/src/main.ts', '--host', '127.0.0.1', '--port', String(port)],
     {
       cwd: repoRoot,
@@ -264,13 +266,14 @@ async function startCore(sandbox, outDir, env = processEnvironment(sandbox)) {
 async function cmdStart(flags) {
   const outArg = flags.out
   if (typeof outArg !== 'string' || !outArg) {
-    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi] [--fixture-agent-drift]')
+    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi] [--fixture-agent-drift] [--fixture-agent-upgrade]')
   }
   const repoRoot = typeof flags.repo === 'string' ? path.resolve(flags.repo) : DEFAULT_REPO_ROOT
   const outDir = path.resolve(outArg)
   const fakeAgents = Boolean(flags['fake-agents'])
   const fakePi = Boolean(flags['fake-pi'])
   const fixtureQuota = Boolean(flags['fixture-quota'])
+  const fixtureAgentUpgrade = Boolean(flags['fixture-agent-upgrade'])
 
   const webDist = path.join(repoRoot, 'packages/web/dist/index.html')
   const dshRuntime = path.join(repoRoot, 'packages/dsh-runtime/dist/runtime.tgz')
@@ -290,13 +293,19 @@ async function cmdStart(flags) {
   }
   await initSampleRepo(sampleRepo)
 
-  const env = processEnvironment({ home, scratchDir, fakeAgents, fakePi })
+  const env = processEnvironment({ home, scratchDir, fakeAgents, fakePi, fixtureAgentUpgrade })
   await mkdir(env.HOME, { recursive: true, mode: 0o700 })
   if (fakeAgents) await writeFakeClaudeShim(scratchDir, flags['fixture-agent-drift'] ? '2.1.999' : '2.1.282')
   if (fakePi) {
     const binDir = path.join(scratchDir, 'bin')
     await mkdir(binDir, { recursive: true })
     await writeFile(path.join(binDir, 'pi'), await readFile(new URL('./fixtures/fake-pi.mjs', import.meta.url)), { mode: 0o755 })
+  }
+
+  if (fixtureAgentUpgrade) {
+    const binDir = path.join(env.HOME, '.opencode', 'bin')
+    await mkdir(binDir, { recursive: true })
+    await writeFile(path.join(binDir, 'opencode'), await readFile(new URL('./fixtures/fake-opencode.mjs', import.meta.url)), { mode: 0o755 })
   }
 
   const daemonSocket = daemonSocketPath(home)
@@ -326,7 +335,7 @@ async function cmdStart(flags) {
       throw new Error(`Unexpected daemon info for ${daemon.backend}: ${JSON.stringify(daemonInfo)}`)
     }
 
-    const started = await startCore({ home, repoRoot, port, fixtureQuota }, outDir, env)
+    const started = await startCore({ home, repoRoot, port, fixtureQuota, fixtureAgentUpgrade }, outDir, env)
     corePid = started.corePid
     const info = {
       scratchDir,
@@ -344,6 +353,7 @@ async function cmdStart(flags) {
       fakeAgents,
       fakePi,
       fixtureQuota,
+      fixtureAgentUpgrade,
       repoRoot,
       startedAt: new Date().toISOString()
     }

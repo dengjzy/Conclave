@@ -67,6 +67,9 @@ export type CoreState = {
   chatSettings: ChatSettings | null
   agentCli: Partial<Record<AgentKind, AgentCliStatus>>
   environment: Environment | null
+  environmentByNode: Record<string, Environment>
+  agentCliByNode: Record<string, Partial<Record<AgentKind, AgentCliStatus>>>
+  settingsAgentNodeId: string
   settingsOpen: boolean
   settingsSection: string | null
   schedules: ScheduledRun[]
@@ -123,6 +126,9 @@ export const useCore = create<CoreState>()(() => ({
   chatSettings: null,
   agentCli: {},
   environment: null,
+  environmentByNode: {},
+  agentCliByNode: {},
+  settingsAgentNodeId: 'local',
   settingsOpen: false,
   settingsSection: null,
   schedules: [],
@@ -350,34 +356,57 @@ function visibleTerminals(terminals: Terminal[], spaceId = activeSpaceSnapshot()
   return terminals.filter(terminal => !terminal.spaceId || terminal.spaceId === spaceId)
 }
 
-export async function refreshAgentCli(agent?: AgentKind, refresh = false): Promise<void> {
-  const statuses = await perform((rpc) => rpc.call('system.agentCliStatus', { agent, refresh }))
-  if (statuses) useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, statuses) }))
+function agentNodeScope(rpc: RpcConnection, nodeId: string) {
+  if (nodeId === 'local') return {}
+  // An older primary may ignore nodeId and run a mutating RPC locally instead.
+  if (!rpc.features.includes('node-agent-cli-maintenance')) throw new Error(t('InstalledAgentsSettings.nodeUnavailable'))
+  return { nodeId, spaceId: activeSpaceSnapshot().space.id }
 }
 
-export async function upgradeAgentCli(agent: AgentKind): Promise<void> {
-  const result = await perform((rpc) => rpc.call('system.upgradeAgentCli', { agent }))
+function withCliStatuses(s: CoreState, nodeId: string, statuses: readonly AgentCliStatus[]) {
+  const current = nodeId === 'local' ? s.agentCli : s.agentCliByNode[nodeId] ?? {}
+  const next = mergeCliStatuses(current, statuses)
+  return { agentCliByNode: { ...s.agentCliByNode, [nodeId]: next }, ...(nodeId === 'local' ? { agentCli: next } : {}) }
+}
+
+function receiveEnvironment(environment: Environment, nodeId = 'local') {
+  useCore.setState(s => {
+    const current = s.environmentByNode[nodeId]
+    if (current && current.checkedAt > environment.checkedAt) return s
+    return {
+      environmentByNode: { ...s.environmentByNode, [nodeId]: environment },
+      ...(nodeId === 'local' ? { environment } : {})
+    }
+  })
+}
+
+export async function refreshAgentCli(agent?: AgentKind, refresh = false, nodeId = 'local'): Promise<void> {
+  const statuses = await perform((rpc) => rpc.call('system.agentCliStatus', { agent, refresh, ...agentNodeScope(rpc, nodeId) }))
+  if (statuses) useCore.setState(s => withCliStatuses(s, nodeId, statuses))
+}
+
+export async function upgradeAgentCli(agent: AgentKind, nodeId = 'local'): Promise<void> {
+  const result = await perform((rpc) => rpc.call('system.upgradeAgentCli', { agent, ...agentNodeScope(rpc, nodeId) }))
   if (!result) return
-  useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, [result.status]) }))
-  if (result.terminal) {
-    const terminal = result.terminal
-    useCore.setState((s) => ({ terminals: s.terminals.some((each) => each.id === terminal.id) ? s.terminals : [...s.terminals, terminal] }))
-    showTerminal(terminal.id)
-  }
+  const terminal = result.terminal
+  useCore.setState(s => ({
+    ...withCliStatuses(s, nodeId, [result.status]),
+    ...(terminal && !s.terminals.some(each => each.id === terminal.id) ? { terminals: visibleTerminals([...s.terminals, terminal]) } : {})
+  }))
 }
 
-export async function upgradeAllAgentClis(agents?: AgentKind[]): Promise<void> {
-  await perform((rpc) => rpc.call('system.upgradeAllAgentClis', { agents }))
+export async function upgradeAllAgentClis(agents?: AgentKind[], nodeId = 'local'): Promise<void> {
+  await perform((rpc) => rpc.call('system.upgradeAllAgentClis', { agents, ...agentNodeScope(rpc, nodeId) }))
 }
 
-export async function cancelAgentCliUpgrade(agent: AgentKind): Promise<void> {
-  const status = await perform((rpc) => rpc.call('system.cancelAgentCliUpgrade', { agent }))
-  if (status) useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, [status]) }))
+export async function cancelAgentCliUpgrade(agent: AgentKind, nodeId = 'local'): Promise<void> {
+  const status = await perform((rpc) => rpc.call('system.cancelAgentCliUpgrade', { agent, ...agentNodeScope(rpc, nodeId) }))
+  if (status) useCore.setState(s => withCliStatuses(s, nodeId, [status]))
 }
 
-export async function installAgentCli(agent: AgentKind): Promise<Terminal | null> {
-  const terminal = await perform((rpc) => rpc.call('system.installAgentCli', { agent }))
-  if (terminal) {
+export async function installAgentCli(agent: AgentKind, nodeId = 'local'): Promise<Terminal | null> {
+  const terminal = await perform((rpc) => rpc.call('system.installAgentCli', { agent, ...agentNodeScope(rpc, nodeId) }))
+  if (terminal && (!terminal.spaceId || terminal.spaceId === activeSpaceSnapshot().space.id)) {
     useCore.setState((s) => ({
       terminals: s.terminals.some((each) => each.id === terminal.id) ? s.terminals : [...s.terminals, terminal],
       activeTerminalId: terminal.id,
@@ -710,6 +739,8 @@ export async function refreshSpace() {
     const terminals = terminalRevision === terminalCatalogRevision ? terminalRows : null
     useCore.setState(s => ({
       nodes,
+      // A restarted peer can publish fresh status revisions lower than those cached before disconnect.
+      agentCliByNode: Object.fromEntries(Object.entries(s.agentCliByNode).filter(([id]) => id === 'local' || nodes.some(next => next.id === id && next.status === 'online'))),
       ...(terminals ? { terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals) } : {})
     }))
     const terminalIds = terminals && new Set(terminals.map(terminal => terminal.id))
@@ -942,7 +973,7 @@ export function useConversationArchiveSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-archive') ?? false)
 }
 
-export function setSettingsOpen(open: boolean, section: string | null = null): void {
+export function setSettingsOpen(open: boolean, section: string | null = null, agentNodeId = 'local'): void {
   if (open && section === 'nodes') {
     setSection('nodes')
     return
@@ -952,7 +983,7 @@ export function setSettingsOpen(open: boolean, section: string | null = null): v
     useCore.setState({ settingsSection: null })
     return
   }
-  useCore.setState({ settingsOpen: open, settingsSection: section === 'support' ? 'about' : section })
+  useCore.setState({ settingsOpen: open, settingsSection: section === 'support' ? 'about' : section, settingsAgentNodeId: agentNodeId })
   if (!open) restoreWorkspace()
 }
 export function setSchedulesOpen(open: boolean): void { setSettingsOpen(open, 'schedules') }
@@ -1150,9 +1181,9 @@ export function useEnvironmentSupported(): boolean {
 }
 
 // Looks at the machine again, for the user who has just installed something.
-export async function refreshEnvironment(): Promise<void> {
-  const environment = await perform((rpc) => rpc.call('system.environment', { refresh: true }))
-  if (environment) useCore.setState({ environment })
+export async function refreshEnvironment(nodeId = 'local'): Promise<void> {
+  const environment = await perform((rpc) => rpc.call('system.environment', { refresh: true, ...agentNodeScope(rpc, nodeId) }))
+  if (environment) receiveEnvironment(environment, nodeId)
 }
 
 export async function runSmokeTest(agent?: AgentKind): Promise<AgentSmokeTestResult | null> {
@@ -1274,7 +1305,7 @@ export function startCoreConnection(): void {
         let initialized = false
         const conversationChanges = new Map<string, Conversation | null>()
         let changedSchedules: ScheduledRun[] | null = null
-        useCore.setState({ agentCli: {} })
+        useCore.setState({ agentCli: {}, agentCliByNode: { local: {} } })
         rpc.on('git.changed', () => useCore.setState((s) => ({ gitRevision: s.gitRevision + 1 })))
         rpc.on('conversations.changed', ({ conversation }) => {
           if (!initialized) conversationChanges.set(conversation.id, conversation)
@@ -1307,8 +1338,8 @@ export function startCoreConnection(): void {
         rpc.on('conversations.chatReplay', ({ conversationId, items, before }) => setChatPage(conversationId, { items, before }))
         rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         rpc.on('system.chatSettingsChanged', ({ settings }) => useCore.setState({ chatSettings: settings }))
-        rpc.on('system.agentCliChanged', ({ status }) => useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, [status]) })))
-        rpc.on('system.environmentChanged', ({ environment }) => useCore.setState({ environment }))
+        rpc.on('system.agentCliChanged', ({ status, nodeId = 'local' }) => useCore.setState(s => withCliStatuses(s, nodeId, [status])))
+        rpc.on('system.environmentChanged', ({ environment, nodeId }) => receiveEnvironment(environment, nodeId))
         rpc.on('usage.changed', ({ usage }) =>
           useCore.setState((s) => withUsage([...s.accountUsage.filter((entry) => entry.agent !== usage.agent || usageAccount(entry) !== usageAccount(usage)), usage], s.accounts))
         )
@@ -1364,7 +1395,7 @@ export function startCoreConnection(): void {
         if (rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         const accounts = rpc.features.includes('agent-accounts') ? await rpc.call('accounts.list', {}).catch(() => null) : null
-        if (rpc.features.includes('environment')) void rpc.call('system.environment', {}).then((environment) => useCore.setState({ environment })).catch(() => {})
+        if (rpc.features.includes('environment')) void rpc.call('system.environment', {}).then((environment) => receiveEnvironment(environment)).catch(() => {})
         const catalog = replaySummaryChanges(conversations, conversationChanges)
         useCore.setState((s) => ({
           rpc,
@@ -1402,7 +1433,7 @@ export function startCoreConnection(): void {
       } catch {
         // Retry the handshake when core restarts.
       }
-      useCore.setState({ rpc: null, connection: 'connecting', environment: null })
+      useCore.setState({ rpc: null, connection: 'connecting', environment: null, environmentByNode: {} })
       await sleep(RETRY_MS)
     }
   })()

@@ -62,7 +62,44 @@ def section_without_visible_header(settings, section_id, name):
     return section
 
 
-def drive(page, info, out, repo):
+def verify_agent_upgrade(page, section, out, requests):
+    check = section.get_by_test_id("agents-check-updates")
+    expect(check).to_have_text("Check for updates")
+    expect(section.get_by_test_id("agent-node-switcher")).to_have_count(0)
+    expect(section.get_by_role("button", name="Connectivity & Health Doctor")).to_be_visible()
+    row = section.get_by_test_id("installed-agent-opencode")
+    expect(row).to_contain_text("2.0.29")
+    start = len(requests)
+    check.click()
+    expect(check).to_be_enabled(timeout=30_000)
+    methods = {(frame.get("method"), json.dumps(frame.get("params"), sort_keys=True)) for frame in requests[start:]}
+    for method in ("system.environment", "system.agentCliStatus"):
+        assert (method, '{"refresh": true}') in methods, methods
+    expect(section.get_by_role("button", name="Upgrade all (1)")).to_be_visible()
+    expect(section.get_by_role("button", name="Check for updates", exact=True)).to_have_count(1)
+    row.get_by_text("Details", exact=True).click()
+    expect(row.locator("code").filter(has_text="opencode upgrade")).to_have_count(0)
+    row.get_by_text("Details", exact=True).click()
+    row.get_by_role("button", name="Upgrade to v2.0.30").click()
+    drawer = page.locator("aside.terminal-panel")
+    log = row.get_by_role("button", name="View log")
+    expect(log).to_be_visible(timeout=30_000)
+    expect(drawer).to_have_count(0)
+    expect(row).to_contain_text("Upgrading 2.0.29 → 2.0.30…")
+    page.screenshot(path=out / "settings-agents-upgrading.png")
+    expect(row).to_contain_text("Upgrade complete", timeout=30_000)
+    expect(row).to_contain_text("2.0.30")
+    log.click()
+    expect(drawer.get_by_role("tab", selected=True)).to_contain_text("OpenCode")
+    page.screenshot(path=out / "settings-agent-upgrade-log.png")
+    drawer.get_by_role("button", name="Hide terminal", exact=True).click()
+    page.reload()
+    expect(row).to_contain_text("2.0.30", timeout=30_000)
+    expect(log).to_be_visible()
+    expect(drawer).to_have_count(0)
+
+
+def drive(page, info, out, repo, requests):
     sources = seed_sources(info, repo)
     config = Path(repo, ".conclave/project.json")
     original = json.loads(config.read_text())
@@ -81,7 +118,7 @@ def drive(page, info, out, repo):
     tab_groups = [
         ("shortcuts", [("shortcuts", "Shortcuts"), ("notifications", "Notifications"), ("about", "About")]),
         ("usage", [("usage", "Usage quota"), ("history", "Usage history")]),
-        ("agents", [("agents", "Local Agents"), ("run", "Run"), ("permissions", "Permissions"),
+        ("agents", [("agents", "Agents"), ("run", "Run"), ("permissions", "Permissions"),
                     ("conversation", "Conversations"), ("chat-commands", "Chat commands")]),
     ]
     for category, tabs in tab_groups:
@@ -103,6 +140,7 @@ def drive(page, info, out, repo):
             elif tab == "agents":
                 expect(section.get_by_text("External agents on this computer", exact=True)).to_have_count(0)
                 page.screenshot(path=out / "settings-agents.png")
+                verify_agent_upgrade(page, section, out, requests)
             elif tab == "permissions":
                 expect(section.get_by_role("heading", level=3, name="Per-agent overrides", exact=True)).to_be_visible()
 
@@ -205,7 +243,10 @@ def drive(page, info, out, repo):
     expect(settings.get_by_text("/review-notes", exact=True)).to_be_visible()
     commands = rpc(page, info, "chatCommands.list")
     assert [(cmd["name"], cmd["projectPath"]) for cmd in commands] == [("review-notes", str(repo))], commands
-    (out / "settings-readback.json").write_text(json.dumps({"config": saved, "commands": commands,
+    [agent_cli] = rpc(page, info, "system.agentCliStatus", {"agent": "opencode"})
+    assert agent_cli["currentVersion"] == "2.0.30" and agent_cli["phase"] == "succeeded", agent_cli
+    assert any(terminal["id"] == agent_cli["terminalId"] for terminal in rpc(page, info, "terminals.list")), agent_cli
+    (out / "settings-readback.json").write_text(json.dumps({"config": saved, "commands": commands, "agentCli": agent_cli,
         "deletedSourceAbsent": not sources["Delete fixture"].exists(), "otherSourcePresent": sources["Keep fixture"].exists()}, indent=2))
 
 
@@ -215,9 +256,10 @@ def main():
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    sandbox("start", "--out", out, "--fake-agents", "--fake-pi", "--fixture-quota")
+    sandbox("start", "--out", out, "--fake-agents", "--fake-pi", "--fixture-quota", "--fixture-agent-upgrade")
     descriptor = out / "sandbox.json"
     errors = []
+    requests = []
     try:
         (out / "doctor.json").write_text(sandbox("doctor", "--sandbox", descriptor))
         info = json.loads(descriptor.read_text())
@@ -227,6 +269,7 @@ def main():
             page.add_init_script("""if (!localStorage.getItem('conclave.preferences')) {
               localStorage.setItem('conclave.preferences', JSON.stringify({language: 'en'}))
             }""")
+            page.on("websocket", lambda socket: socket.on("framesent", lambda payload: requests.append(json.loads(payload))))
             page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("requestfailed", lambda req: errors.append([req.url, req.failure]))
@@ -236,7 +279,7 @@ def main():
                 with TemporaryDirectory(prefix=".settings-project-", dir=Path(__file__).parent) as temp:
                     repo = Path(temp)
                     shutil.copytree(info["sampleRepo"], repo, dirs_exist_ok=True)
-                    drive(page, info, out, repo)
+                    drive(page, info, out, repo, requests)
                 assert not errors, errors
             except Exception:
                 page.screenshot(path=out / "failure.png")
