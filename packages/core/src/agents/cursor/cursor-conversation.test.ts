@@ -122,6 +122,8 @@ it('lets an idle Cursor process go after half an hour, and resumes its session a
 const stallNotice = (id: string) => service.chatPage(id).items.find((item) => item.kind === 'notice' && item.id.startsWith('cursor-stalled:'))
 const promptText = (sessionId: string) => daemon.written(sessionId).map((frame) => Frame.parse(frame)).filter((frame) => frame.method === 'session/prompt')
   .map((frame) => z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params).prompt[0]?.text)
+// A restarted process reads Conclave's start note first; the message it was given follows last.
+const lastParagraph = (text: string | undefined) => text?.split('\n\n').at(-1)
 
 it('tells the user at 30 seconds that Cursor has not answered, stops it at 60, and retries it only when asked', async () => {
   vi.useFakeTimers()
@@ -148,12 +150,9 @@ it('tells the user at 30 seconds that Cursor has not answered, stops it at 60, a
   await vi.runAllTimersAsync()
   expect(daemon.spawns).toHaveLength(2)
   expect(daemon.written('pipe-2')).toEqual(expect.arrayContaining([
-    expect.objectContaining({ method: 'session/load' }),
-    expect.objectContaining({
-      method: 'session/prompt',
-      params: expect.objectContaining({ prompt: [expect.objectContaining({ text: 'do this once' })] })
-    })
+    expect.objectContaining({ method: 'session/load' })
   ]))
+  expect(promptText('pipe-2').map(lastParagraph)).toEqual(['do this once'])
   expect(service.chatItem(created.id, notice!.stageId, notice!.id)).toMatchObject({ action: null })
 })
 
@@ -172,7 +171,7 @@ it('stops a still silent Cursor turn and sends it again when the user asks befor
   await vi.runAllTimersAsync()
   expect(daemon.written('pipe-1')).toEqual(expect.arrayContaining([expect.objectContaining({ method: 'session/cancel' })]))
   expect(daemon.spawns).toHaveLength(2)
-  expect(promptText('pipe-2')).toEqual(['do this once'])
+  expect(promptText('pipe-2').map(lastParagraph)).toEqual(['do this once'])
   expect(service.chatItem(created.id, notice.stageId, notice.id)).toMatchObject({ action: null })
 })
 
@@ -204,7 +203,7 @@ it('starts a new Cursor session when the one to resume was never saved', async (
   expect(daemon.written('pipe-2')).toEqual(expect.arrayContaining([expect.objectContaining({ method: 'session/load' })]))
   expect(daemon.written('pipe-3')).toEqual(expect.arrayContaining([expect.objectContaining({ method: 'session/new' })]))
   // The unanswered message is sent again on its own, not handed over as well.
-  expect(promptText('pipe-3')).toEqual(['do this once'])
+  expect(promptText('pipe-3').map(lastParagraph)).toEqual(['do this once'])
   expect(service.get(created.id).sessionId).toBe('pipe-3')
 })
 

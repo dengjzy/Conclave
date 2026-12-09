@@ -227,6 +227,25 @@ describe('ConversationService', () => {
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions']))
   })
 
+  it('tells a normal start what the peer CLI reaches, and a helper nothing', async () => {
+    service.setPeerInventory(() => ({
+      localAgents: ['codex'],
+      onlineNodes: [{ id: 'gpu-1', label: 'Build box' }]
+    }))
+    const note = (args: readonly string[] | undefined) => {
+      const at = args?.indexOf('--append-system-prompt') ?? -1
+      return at < 0 ? null : args?.[at + 1] ?? null
+    }
+    const parent = await service.create('claude', [])
+    expect(note(daemon.spawns.at(-1)?.args))
+      .toContain('Local agents: codex; online remote nodes: Build box (gpu-1). Run conclave agents --all-nodes to refresh.')
+    const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
+    await service.continue(helper.id)
+    // A helper serves the Line it belongs to; it does not hand work on to others.
+    expect(note(daemon.spawns.at(-1)?.args)).toBeNull()
+    expect(service.get(helper.id).helperOf).toBe(parent.id)
+  })
+
   it('lets a deferred helper choose its model and effort before its first stage', async () => {
     // Started, so the models come from its stage rather than from a claude CLI on this machine.
     const parent = await service.create('claude', [])
@@ -523,7 +542,10 @@ describe('ConversationService', () => {
     expect(scopes).toEqual([readOnly])
     const args = daemon.spawns.at(-1)!.args
     expect(args).not.toContain('--add-dir')
-    expect(args).not.toContain('--append-system-prompt')
+    // Only the peer CLI note: the reference folder is fenced by tools, never announced as a note.
+    const note = args[args.indexOf('--append-system-prompt') + 1]
+    expect(note).toContain('You can delegate work to other agents or nodes using the conclave CLI')
+    expect(note).not.toContain(ref)
     expect(args[args.indexOf('--allowedTools') + 1]).toContain(`Read(/${ref}/**)`)
     expect(args[args.indexOf('--disallowedTools') + 1]).toContain(`Edit(/${ref}/**)`)
     expect(args.includes('--allow-dangerously-skip-permissions')).toBe(!readOnly)
@@ -854,7 +876,10 @@ describe('ConversationService', () => {
 
   it('runs Codex through app-server and binds the thread it opens', async () => {
     const created = await codexOpens(service.create('codex', []))
-    expect(daemon.spawns[0]).toMatchObject({ command: 'codex', args: ['app-server'] })
+    expect(daemon.spawns[0]).toMatchObject({ command: 'codex' })
+    expect(daemon.spawns[0]?.args.slice(0, 1)).toEqual(['app-server'])
+    // The peer CLI note is a codex config override, not a user message.
+    expect(daemon.spawns[0]?.args.join('\n')).toContain('developer_instructions="You can delegate work to other agents or nodes using the conclave CLI')
     expect(daemon.written('pipe-1').find((frame) => JSON.stringify(frame).includes('thread/start')))
       .toMatchObject({ params: { approvalPolicy: 'on-request', sandbox: 'workspace-write' } })
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')

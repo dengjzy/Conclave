@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { AGENT_KINDS, DEFAULT_SPACE_ID, agentDescriptor, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentKind, type AgentUsage, type ChatItem } from '@conclave/protocol'
+import { AGENT_KINDS, DEFAULT_SPACE_ID, agentDescriptor, isAgentKind, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentKind, type AgentUsage, type ChatItem } from '@conclave/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { readCoreEndpoint, removeCoreEndpoint, conclavePaths, writeCoreEndpoint } from '@conclave/protocol/node'
 import { adapterOf } from './agents'
@@ -325,6 +325,11 @@ conversations.setSkillsProvider(async (agent, selected) => {
 const nodes = new NodeRegistry(sharedDb, key => credentials.get('node', key)?.payload.token)
 const spaces = new SpaceStore(sharedDb, nodes)
 conversations.setWorkbenches(spaces)
+// Read at each agent start from the last discovery, never from a fresh probe.
+conversations.setPeerInventory(() => ({
+  localAgents: (environment.cached()?.checks ?? []).flatMap((check) => isAgentKind(check.tool) && check.status !== 'missing' ? [check.tool] : []),
+  onlineNodes: nodes.list().filter((node) => node.status === 'online' && node.transport.kind === 'core').map((node) => ({ id: node.id, label: node.label }))
+}))
 const worktreeInUse = (dir: string) => hasUnfinishedAllocation(sharedDb, dir)
 worktrees.setRunWorktreeUsage(worktreeInUse)
 const nodeChanged = (id: string) => server?.broadcast('workbenchV2.changed', { entity: 'node', id })

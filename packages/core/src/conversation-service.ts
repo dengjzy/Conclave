@@ -46,6 +46,7 @@ import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
 import { conversationLineContext } from './line-bridge'
 import { persistLineIndex } from './line-index'
 import { appendPathDir, ensurePeerCliShim, PEER_CLI_ENV_KEYS, resolveConclaveCliEntry } from './peer-cli-shim'
+import { peerCliInstructions, type PeerCliInventory } from './peer-cli-instructions'
 
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
@@ -132,6 +133,10 @@ export class ConversationService {
   async registerNative(agent: AgentKind, session: NativeSession, processSessionId: string): Promise<void> { this.deletion.registerNative(agent, session, processSessionId) }
   // Core's chat settings say; main hands them over before any stage starts.
   private promptSuggestions = false
+  // What this machine can reach, read at each start for the peer CLI note; main answers from
+  // what discovery last found, so a start never waits on a probe.
+  private peerInventory: (() => PeerCliInventory) | null = null
+  setPeerInventory(inventory: () => PeerCliInventory): void { this.peerInventory = inventory }
   private readonly retiring = new Set<string>()
   private readonly launching = new Map<string, AgentKind>()
   // Conversations whose last start took its opening into the handoff it began from.
@@ -1257,7 +1262,9 @@ export class ConversationService {
   // as its process was given them; a stage taken back keeps what its process started with.
   private roleInstructions(conversation: Conversation): string {
     const profile = conversation.profile
-    const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
+    // A helper or an automated run does not start peer chains, so it is not told how to.
+    const peer = canReuseConversation(conversation) ? peerCliInstructions(conversation, this.peerInventory?.()) : null
+    const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '', peer]
     return notes.filter(Boolean).join('\n\n')
   }
 

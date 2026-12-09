@@ -144,6 +144,9 @@ export class EnvironmentService {
     this.now = options.now ?? Date.now
   }
 
+  // What the last look found, for a caller that must answer now rather than start a probe.
+  cached(): Environment | null { return this.last }
+
   check(refresh = false): Promise<Environment> {
     // An explicit refresh after installation must not reuse a look that started before it.
     if (this.pending) return refresh ? this.pending.then(() => this.check(true)) : this.pending

@@ -31,7 +31,13 @@ describe('line bridge', () => {
       .toBe(`echo: ${text}`)
     return peerSpawn(id)
   }
-  const launchArgs = (args: string[] | undefined) => args?.filter((_, index) => args[index - 1] !== '--session-id')
+  const launchArgs = (args: string[] | undefined) => args?.filter((arg, index) => arg !== '--append-system-prompt' && args[index - 1] !== '--session-id' && args[index - 1] !== '--append-system-prompt')
+  // What the start told the agent once, in its system prompt rather than the chat.
+  const instructions = (args: string[] | undefined) => {
+    if (!args) return null
+    const at = args.indexOf('--append-system-prompt')
+    return at < 0 ? null : args[at + 1] ?? null
+  }
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'conclave-line-bridge-')))
@@ -276,6 +282,10 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
     expect(disabled?.env?.CONCLAVE_BIN).toBeUndefined()
     expect(disabled?.unsetEnv).toEqual(['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID', 'CONCLAVE_BIN', 'CONCLAVE_PEER_TARGETS'])
     expect(launchArgs(enabled?.args)).toEqual(launchArgs(disabled?.args))
+    expect(instructions(enabled?.args)).toContain('You can delegate work to other agents or nodes using the conclave CLI')
+    expect(instructions(enabled?.args)).toContain('Run conclave agents --all-nodes')
+    // A peer-spawned child Line is not told how to spawn further ones.
+    expect(instructions(disabled?.args)).toBeNull()
 
     expect(peerCliActive(await core.rpc('conversations.setPeerCli', { id: peer.id, enabled: true }))).toBe(true)
     await core.rpc('conversations.stop', { id: peer.id })
@@ -305,6 +315,7 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
       CONCLAVE_HOME: home, CONCLAVE_CONVERSATION_ID: conversation.id, CONCLAVE_PEER_TARGETS: JSON.stringify(targets)
     })
     expect(enabled?.unsetEnv).toBeUndefined()
+    expect(instructions(enabled?.args)).toContain('Allowed targets (nodeId:agent): local:codex, gpu-1:freehand. Do not invoke other targets.')
     expect(await core.rpc('conversations.setPeerCli', { id: conversation.id, enabled: true, targets: null }))
       .toMatchObject({ peerCliTargets: null })
     await core.rpc('conversations.stop', { id: conversation.id })
@@ -312,6 +323,8 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
     const unrestricted = peerSpawn(conversation.id)
     expect(unrestricted?.env?.CONCLAVE_PEER_TARGETS).toBeUndefined()
     expect(unrestricted?.unsetEnv).toEqual(['CONCLAVE_PEER_TARGETS'])
+    // The restarted stage reads the new reach: no allowlist, so it is pointed at discovery.
+    expect(instructions(unrestricted?.args)).toContain('Run conclave agents --all-nodes to inspect available local agents and online remote nodes.')
 
     const { conversation: disabledLine } = await core.rpc('lines.create', entry())
     await core.rpc('conversations.setPeerCli', { id: disabledLine.id, enabled: true })
@@ -322,6 +335,7 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
     expect(disabled?.env?.CONCLAVE_HOME).toBeFalsy()
     expect(disabled?.unsetEnv).toEqual(['CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID', 'CONCLAVE_BIN', 'CONCLAVE_PEER_TARGETS'])
     expect(launchArgs(disabled?.args)).toEqual(launchArgs(enabled?.args))
+    expect(instructions(disabled?.args)).toBeNull()
     await core.close()
     core = openCore(home)
     expect(await core.rpc('conversations.get', { id: disabledLine.id })).toMatchObject({ peerCliEnabled: false })
