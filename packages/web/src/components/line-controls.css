@@ -267,20 +267,24 @@
 .line-child-panel { flex: none; border-inline-start: 1px solid var(--border); background: var(--surface); }
 .line-child-transcript, .line-child-inspector { flex: 1; }
 .line-child-transcript[hidden] { display: none; }
-.line-child-selector {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  max-height: min(160px, 18dvh);
-  overflow: auto;
-  padding: var(--space-1);
+.line-child-switcher {
+  flex: none;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border);
 }
-.line-child-select.button { flex: none; justify-content: flex-start; min-height: 28px; padding: 0 var(--space-2); font-size: 12px; }
-.line-child-select[aria-current] { background: var(--accent-bg); color: var(--text); }
-.line-child-select:focus-visible { outline-offset: -2px; }
-.line-child-select .line-child-name { flex: 1; text-align: start; }
-.line-child-select .muted, .line-child-select .node-badge, .line-monitor-card .node-badge { max-width: 32%; }
+/* The index, agent and title of every child in one bar: no button stack, and no overflow at phone
+   width however many children there are. */
+.line-child-picker.input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+}
+.line-child-picker.input:focus { outline: none; border-color: var(--border-2); }
+.line-child-picker.input:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.line-monitor-card .node-badge { max-width: 32%; }
 .line-child-header {
   display: flex;
   align-items: center;
@@ -354,4 +358,80 @@
   .line-monitor { padding: var(--space-3); }
   .conversation-header:has(.line-children-toggle),
   .conversation-header:has(.line-children-toggle) > .toolbar { flex-wrap: wrap; }
+}
+
+/* The child Lines a turn spawned, in the chat that asked for them: a row to open while they are
+   few, a summary line once they would crowd it. */
+.chat-peer-children {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.chat-peer-children-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--chat-font-small, 12px);
+  text-align: start;
+  cursor: pointer;
+}
+.chat-peer-children-header:is(:hover, :focus-visible) { background: var(--fill); }
+.chat-peer-children-header:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.chat-peer-children-chevron { flex: none; display: grid; place-items: center; width: 14px; height: 14px; }
+.chat-peer-children-chevron svg { width: 12px; height: 12px; }
+.chat-peer-children-title { flex: none; color: var(--text); font-weight: 500; }
+.chat-peer-children-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-peer-children-toggle { flex: none; margin-inline-start: auto; }
+.chat-peer-children-list { display: flex; flex-direction: column; padding: var(--space-1) 0; border-top: 1px solid var(--border); }
+.chat-peer-child-row { display: flex; align-items: center; gap: var(--space-1); padding-inline: var(--space-1); }
+.chat-peer-child-row:is(:hover, :focus-within) { background: var(--fill); }
+.chat-peer-child-row[data-active] { background: var(--fill-2); }
+.chat-peer-child-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--chat-font-small, 12px);
+  text-align: start;
+  cursor: pointer;
+}
+.chat-peer-child-open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.chat-peer-child-agent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 30%;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--fill);
+  color: var(--text-muted);
+}
+.chat-peer-child-agent .agent-mark { flex: none; width: 12px; height: 12px; }
+.chat-peer-child-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-peer-child-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-peer-child-open > .node-badge { flex: 0 1 auto; min-width: 0; max-width: 24%; }
+.chat-peer-child-open > .muted { flex: 0 1 auto; min-width: 0; max-width: 30%; }
+.chat-peer-child-state { flex: none; max-width: 26%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.chat-peer-child-view { flex: none; color: var(--text-3); }
+.chat-peer-child-row:is(:hover, :focus-within) .chat-peer-child-view { color: var(--text); }
+.chat-peer-child-stop.button { flex: none; min-height: 24px; padding-inline: var(--space-2); font-size: var(--chat-font-small, 12px); }
+@media (max-width: 480px) {
+  .chat-peer-child-agent-name, .chat-peer-child-state { display: none; }
 }

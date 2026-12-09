@@ -53,6 +53,9 @@ import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, FileChangesIcon, Agen
 import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
+import { InlinePeerChildrenCard } from './InlinePeerChildrenCard'
+import { peerChildrenOf } from '../peer-child-lines'
+import { groupPeerChildrenByBlock } from '../peer-child-turns'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
@@ -692,6 +695,11 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     () => chatBlocks(entries, { foldTurns: variant === 'compact' || foldTurns }),
     [entries, foldTurns, variant, getLocale()]
   )
+  // The Lines this conversation delegated work to: in a child's own embedded chat there are none, so
+  // a parent's children stay in the parent.
+  const conversations = useCore((s) => s.conversations)
+  const peerChildren = useMemo(() => (variant === 'compact' ? [] : peerChildrenOf(id, conversations)), [variant, id, conversations])
+  const anchoredChildren = useMemo(() => groupPeerChildrenByBlock(blocks, peerChildren), [blocks, peerChildren])
   for (const key of freshKeys(seen.current, blocks.map((block) => block.key), olderLoaded.current)) entered.current.add(key)
   useEffect(() => {
     if (!page) return
@@ -977,13 +985,18 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           // A message's answer opens with the agent's head, under the message: as soon as it is sent
           // and the turn runs, before the agent has said anything, and kept in place once it does.
           const head = sentAt !== null && (next ? userAt(next) === null : live !== null)
+          const turnChildren = variant === 'compact' ? undefined : anchoredChildren.byBlockKey.get(block.key)
           return (
             <Fragment key={block.key}>
               <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
               {variant !== 'compact' && head && message && <div className="chat-entry" data-fresh={entering || undefined}><TurnHead at={message.at} stageId={message.stageId} messageKey={block.key} live={live} /></div>}
+              {turnChildren && <div className="chat-entry"><InlinePeerChildrenCard parent={conversation} children={turnChildren} /></div>}
             </Fragment>
           )
         })}
+        {variant !== 'compact' && anchoredChildren.trailing.length > 0 && (
+          <div className="chat-entry"><InlinePeerChildrenCard parent={conversation} children={anchoredChildren.trailing} /></div>
+        )}
         {initialMessage && (
           <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} scope={conversation.initialMessage ? attachmentScope : undefined} showMessage={!items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
         )}

@@ -14,7 +14,6 @@ import { conversationSurface } from './chat-surface'
 import { AgentIcon, CloseIcon, InspectorIcon } from './icons'
 import type { InspectorTab } from './Inspector'
 import { LineOriginBadge } from './LineOriginBadge'
-import { LineStatusMark } from './LineStatusMark'
 import { PanelSeparator } from './PanelSeparator'
 import { primaryProjectName } from './ProjectPicker'
 import './line-controls.css'
@@ -80,21 +79,20 @@ export function LineChildPanel({ parent, children, activeChild, ratio, onRatioCh
   ratio: number
   onRatioChange: (ratio: number) => void
 }) {
-  const unseen = useCore(s => s.unseen)
   return <>
     <PanelSeparator panelName={t('LineChildren.title')} ratio={ratio} onRatioChange={onRatioChange} />
     <aside className="line-child-panel" data-child-panel={activeChild.id} aria-label={t('LineChildren.title')}
       style={{ flexBasis: `calc((100% - var(--side-panel-separator-size)) * ${ratio})` }}>
-      {children.length > 1 && <nav className="line-child-selector" aria-label={t('LineChildren.title')}>
-        {children.map(child => <button type="button" className="button ghost line-child-select" key={child.id}
-          data-child-line={child.id} aria-current={child.id === activeChild.id || undefined} onClick={() => setSelectedChild(parent.id, child.id)}>
-          <AgentIcon agent={child.agent} />
-          <span className="line-truncate line-child-name" title={child.title}>{child.title}</span>
-          {child.projectPaths[0] !== parent.projectPaths[0] && <span className="line-truncate muted" title={child.projectPaths[0]}>{primaryProjectName(child.projectPaths)}</span>}
-          <ChildNode nodeId={child.nodeId} />
-          <LineStatusMark status={lineDisplayStatus(child, Boolean(unseen[child.id]))} />
-        </button>)}
-      </nav>}
+      {children.length > 1 && <div className="line-child-switcher">
+        <select className="input line-child-picker" data-testid="line-child-picker" aria-label={t('LineChildren.switch')}
+          value={activeChild.id} onChange={event => setSelectedChild(parent.id, event.target.value)}>
+          {children.map((child, index) => (
+            <option key={child.id} value={child.id}>
+              {`${index + 1}/${children.length} · ${agentLabel(child.agent)} · ${child.title}`}
+            </option>
+          ))}
+        </select>
+      </div>}
       <ChildTranscript key={activeChild.id} child={activeChild} onClose={() => setSelectedChild(parent.id, null)} />
     </aside>
   </>
