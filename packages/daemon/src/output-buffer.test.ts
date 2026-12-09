@@ -26,6 +26,17 @@ describe('OutputBuffer', () => {
     expect(buf.snapshot()).toEqual({ buffer: 'ab', bufferStart: 3, endOffset: 5 })
   })
 
+  it('truncates a UTF-8 tail without splitting Chinese or emoji across writes', () => {
+    const buf = new OutputBuffer(5)
+    expect(buf.append('头🙂')).toBe(0)
+    expect(buf.append('中🚀尾')).toBe(3)
+    expect(buf.snapshot()).toEqual({ buffer: '中🚀尾', bufferStart: 3, endOffset: 7 })
+    expect(buf.append('界')).toBe(7)
+    expect(buf.snapshot()).toEqual({ buffer: '中🚀尾界', bufferStart: 3, endOffset: 8 })
+    expect(buf.append('末')).toBe(8)
+    expect(buf.snapshot()).toEqual({ buffer: '🚀尾界末', bufferStart: 4, endOffset: 9 })
+  })
+
   it('extracts metric score, goal reached, and tail lines', () => {
     const buf = new OutputBuffer(1000)
     buf.append('line 1\nline 2\nMETRIC_SCORE=85.5\nline 3\nGOAL_REACHED=true\nfinal line\n')

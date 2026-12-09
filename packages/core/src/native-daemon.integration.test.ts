@@ -177,6 +177,41 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
     } finally { await daemon.close() }
   }, 20_000)
 
+  it.runIf(unix)('reaps a background sleep when the PTY process group is killed', async () => {
+    const daemon = await startDaemon(backend)
+    try {
+      for (const force of [false, true]) {
+        const ref = await daemon.client.request('spawn', {
+          ...launch(daemon.home, `
+            const child = require('node:child_process').spawn('sleep', ['60'], {stdio: 'ignore'});
+            child.once('spawn', () => console.log('sleep pid=' + child.pid));
+            process.on('SIGHUP', () => {});`), ...dims
+        })
+        let pid: number | undefined
+        try {
+          await expect.poll(async () => {
+            const match = /sleep pid=(\d+)/.exec((await daemon.client.request('attach', ref)).buffer)
+            pid = match ? Number(match[1]) : undefined
+            return pid
+          }, poll).toBeGreaterThan(0)
+          const alive = () => {
+            // A zombie (before PID 1 reaps it) no longer holds files or sockets.
+            try { return !/^Z/.test(execFileSync('ps', ['-o', 'state=', '-p', String(pid)], { encoding: 'utf8' }).trim()) }
+            catch { return false }
+          }
+          expect(alive()).toBe(true)
+          expect(await daemon.client.request('kill', { ...ref, force })).toEqual({ ok: true })
+          await expect.poll(() => daemon.client.request('attach', ref), poll).toMatchObject({ exited: true, exitCode: 0 })
+          await expect.poll(alive, poll).toBe(false)
+          pid = undefined
+        } finally {
+          await daemon.client.request('kill', { ...ref, force: true }).catch(() => {})
+          if (pid) { try { process.kill(pid, 'SIGKILL') } catch {} }
+        }
+      }
+    } finally { await daemon.close() }
+  }, 30_000)
+
   it.runIf(unix)('signals the pipe process group including an agent child', async () => {
     const daemon = await startDaemon(backend)
     try {

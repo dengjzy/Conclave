@@ -35,6 +35,7 @@ impl Output {
                 self.chunks.pop_front();
                 continue;
             }
+            // Count wire units, but drain whole code points so the byte cut is a char boundary.
             let mut removed = 0;
             let mut bytes = 0;
             for ch in front.chars() {
@@ -125,6 +126,19 @@ mod tests {
         let mut tail = Output::new(1);
         tail.append("🙂");
         assert_eq!(tail.snapshot(), (String::new(), 2, 2));
+    }
+
+    #[test]
+    fn truncated_tail_keeps_chinese_and_emoji_whole() {
+        let mut output = Output::new(5);
+        assert_eq!(output.append("头🙂"), 0);
+        assert_eq!(output.append("中🚀尾"), 3);
+        // A five-unit tail would start in the middle of the first emoji.
+        assert_eq!(output.snapshot(), ("中🚀尾".into(), 3, 7));
+        assert_eq!(output.append("界"), 7);
+        assert_eq!(output.snapshot(), ("中🚀尾界".into(), 3, 8));
+        assert_eq!(output.append("末"), 8);
+        assert_eq!(output.snapshot(), ("🚀尾界末".into(), 4, 9));
     }
 
     #[test]

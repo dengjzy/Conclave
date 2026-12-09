@@ -16,7 +16,16 @@ export function startPty({ command, args, cwd, env }: Launch, cols: number, rows
     pid: proc.pid,
     write: (data) => proc.write(data),
     resize: (cols, rows) => proc.resize(cols, rows),
-    // node-pty refuses a signal name on Windows, where every kill is forceful anyway.
-    kill: (force) => (force && process.platform !== 'win32' ? proc.kill('SIGKILL') : proc.kill())
+    kill(force) {
+      if (process.platform === 'win32') {
+        proc.kill()
+        return
+      }
+      if (!proc.pid) return
+      // node-pty's Unix kill only signals the leader of the forkpty group.
+      try { process.kill(-proc.pid, force ? 'SIGKILL' : 'SIGHUP') } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
+      }
+    }
   }
 }

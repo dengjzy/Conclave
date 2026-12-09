@@ -14,6 +14,7 @@ export class OutputBuffer {
 
   append(data: string): number {
     const offset = this.total
+    if (!data) return offset
     this.chunks.push(data)
     this.size += data.length
     this.total += data.length
@@ -24,13 +25,13 @@ export class OutputBuffer {
         this.chunks.shift()
         this.size -= first.length
       } else {
-        // Avoid splitting between a UTF-16 surrogate pair (0xD800..0xDBFF + 0xDC00..0xDFFF).
+        // Wire offsets are UTF-16. If the cut lands inside a pair, drop the whole code point.
         const code = first.charCodeAt(excess)
-        const isLowSurrogate = code >= 0xdc00 && code <= 0xdfff
-        if (isLowSurrogate) {
-          excess += 1
-        }
-        this.chunks[0] = first.slice(excess)
+        if (code >= 0xdc00 && code <= 0xdfff) excess++
+        const byteOffset = Buffer.byteLength(first.slice(0, excess), 'utf8')
+        const tail = Buffer.from(first, 'utf8').subarray(byteOffset).toString('utf8')
+        if (tail) this.chunks[0] = tail
+        else this.chunks.shift()
         this.size -= excess
       }
     }

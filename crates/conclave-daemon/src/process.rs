@@ -314,15 +314,13 @@ impl Process {
         #[cfg(unix)]
         {
             let pid = self.pid as libc::pid_t;
-            match self.io {
-                Io::Pipe => {
-                    unsafe { libc::kill(-pid, if force { libc::SIGKILL } else { libc::SIGTERM }) };
-                }
-                Io::Pty if !self.root_exited.load(Ordering::Acquire) => {
-                    unsafe { libc::kill(pid, if force { libc::SIGKILL } else { libc::SIGHUP }) };
-                }
-                Io::Pty => {}
-            }
+            let signal = match (force, self.io) {
+                (true, _) => libc::SIGKILL,
+                (false, Io::Pty) => libc::SIGHUP,
+                (false, Io::Pipe) => libc::SIGTERM,
+            };
+            // Both launch paths create a session whose initial group is led by this PID.
+            unsafe { libc::killpg(pid, signal) };
         }
         #[cfg(windows)]
         {
