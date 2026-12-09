@@ -16,7 +16,7 @@ import { UsageFilter, UsageHistory, UsageScanStatus, UsageForecast, UsageAutomat
 import { AgentStats, ConversationStats } from './agent-stats'
 import { DashboardParams, DashboardStats } from './dashboard'
 import { MAX_CONVERSATION_PROJECTS, CommitPushResult, CommitResult, Conversation, ConversationConfiguration, ConversationMessage, ConversationSearchHit, ConversationStage, ProjectBranches, ProjectHead, PushResult } from './conversation'
-import { ChatCatalog, ChatDecision, ChatItemList, ChatOption, ChatPermissionMode, ChatSettings, ChatStageOptions } from './chat'
+import { ChatCatalog, ChatDecision, ChatItemList, ChatOption, ChatPermissionMode, ChatSettings, ChatStageOptions, ContextReceipt } from './chat'
 import { TranslateLanguage, Translation } from './translation'
 import { FileDiff, FolderChanges } from './changes'
 import { Terminal, TerminalCommand, TerminalCommandFields, TerminalOutput, TerminalRun } from './terminal'
@@ -61,7 +61,7 @@ export const CORE_FEATURES = [
   'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees',
   'conversation-start-branch', 'deferred-conversation-start', 'conversation-archive', 'translate',
   'release-idle-chats', 'durable-initial-message', 'conversation-stats', 'prompt-suggestions',
-  'wire-log', 'session-import', 'turn-checkpoints', 'line-bridge', 'worktrees',
+  'wire-log', 'session-import', 'turn-checkpoints', 'line-bridge', 'context-receipt', 'worktrees',
   'find-file', 'git-management', 'git-commit-branches', 'commit-message',
   'git-commit-actions', 'file-editor', 'file-preview', 'git-update',
   'git-push-target', 'git-favorites', 'project-files', 'project-config',
@@ -396,6 +396,7 @@ export const rpcMethods = {
   'conversations.releaseIdle': { params: z.object({}), result: z.object({ released: z.number().int() }) },
   'conversations.delete': { params: ConversationRef, result: Ok },
   'conversations.messages': { params: ConversationRef, result: z.array(ConversationMessage) },
+  'conversations.contextReceipt': { params: z.object({ id: z.string(), stageId: z.string().optional() }), result: ContextReceipt.nullable() },
   'conversations.stages': { params: ConversationRef, result: z.array(ConversationStage) },
   // Messages only: clients match titles and projects themselves. Older cores lack it.
   // Read on every call: the agent works in the project folders themselves, so either it or

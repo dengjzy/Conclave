@@ -2512,12 +2512,16 @@ body.side-panel-resizing * {
 
 .inspector-tabs {
   display: flex;
+  min-width: 0;
+  overflow-x: auto;
   gap: 2px;
   margin-right: auto;
 }
 
 .inspector-tabs [role='tab'] {
   display: inline-flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
@@ -2548,6 +2552,33 @@ body.side-panel-resizing * {
   margin: 12px 2px;
 }
 div.inspector-empty > p { margin: 0 0 8px; }
+
+.context-receipt-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.context-receipt-table :is(th, td) {
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.context-receipt-table thead,
+.context-receipt-source {
+  color: var(--text-muted);
+}
+
+.context-receipt-label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.context-receipt-table .mono {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 /* 原始数据: a toolbar over a list that scrolls on its own, so the body gives up its padding and scroll. */
 .inspector-body:has(> .wire-log) {

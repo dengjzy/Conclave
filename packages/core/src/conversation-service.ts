@@ -8,7 +8,7 @@ import { appendFile, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs
 import path from 'node:path'
 import { chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, modelPrice, type CostBaseline, checkEditAdditionalProjects, checkSwitchBranch, forkMessage, handoffMessage, isPlanApproval, parseForkMessage, parseHandoffMessage, MAX_CONVERSATION_PROJECTS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type UnattendedMode, isConclaveRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@conclave/protocol'
 import type { DaemonEvent, SessionInfo } from '@conclave/protocol/node'
-import { canReuseConversation, DEFAULT_ACCOUNT, peerCliActive, type ConversationConfiguration, type ChatStageOptions, type PeerCliTarget } from '@conclave/protocol'
+import { canReuseConversation, DEFAULT_ACCOUNT, peerCliActive, type ContextReceipt, type ConversationConfiguration, type ChatStageOptions, type PeerCliTarget } from '@conclave/protocol'
 import type { AttachmentStore } from './attachment-store'
 import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog } from './chat-catalog'
@@ -47,6 +47,8 @@ import { conversationLineContext } from './line-bridge'
 import { persistLineIndex } from './line-index'
 import { appendPathDir, ensurePeerCliShim, PEER_CLI_ENV_KEYS, resolveConclaveCliEntry } from './peer-cli-shim'
 import { peerCliInstructions, type PeerCliInventory } from './peer-cli-instructions'
+import { buildContextReceipt, collectContextFiles } from './context-receipt'
+import type { SkillBundle } from './skill-bundle'
 
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
@@ -58,6 +60,8 @@ export type ConversationEvent =
   | { type: 'usage'; agent: AgentKind; account: string; report: UsageReport }
 
 export type ChatStageRef = { conversationId: string; taskId: string | null; stageId: string; agent: AgentKind; ended: boolean }
+
+type PreparedSkills = { bundle: Pick<SkillBundle, 'dir' | 'skills'> | null; omitted?: readonly SkillRef[] }
 
 export type ModelChoice = Pick<ChatStageOptions, 'model' | 'effort'>
 // What an agent takes over with on a handoff; each left out stays as the chat last had it.
@@ -380,14 +384,14 @@ export class ConversationService {
 
   // The skills bundle an agent's start gets, from the library, or null for none; asked at each
   // start. A bundle that cannot be built keeps no agent from starting: it is noted and left out.
-  private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>) | null = null
+  private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<PreparedSkills | null>) | null = null
   // The user's MCP servers an agent's start gets beside Conclave's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
   }
-  setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>): void {
+  setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<PreparedSkills | null>): void {
     this.skillsFor = provider
   }
 
@@ -457,6 +461,10 @@ export class ConversationService {
   }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
   stages(id: string): ConversationStage[] { this.get(id); return this.store.stages(id) }
+  contextReceipt(id: string, stageId?: string): ContextReceipt | null {
+    this.get(id)
+    return this.store.contextReceipt(id, stageId)
+  }
   lineStartCommit(id: string): string | null {
     return this.store.projectStarts(id)[this.get(id).workspacePath] ?? null
   }
@@ -1114,23 +1122,28 @@ export class ConversationService {
     const selection = this.store.toolSelection(id)
     const allowedSkills = current.profile?.skills
     const selectedSkills = selection?.skills.filter(ref => !allowedSkills || allowedSkills.some(allowed => allowed.repo === ref.repo && allowed.skill === ref.skill))
-    const skills = await this.skillsFor?.(agent, selectedSkills ?? allowedSkills).catch((error: unknown) => {
+    const wantedSkills = selectedSkills ?? allowedSkills
+    const preparedSkills = await this.skillsFor?.(agent, wantedSkills).catch((error: unknown) => {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'skills-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
       return null
     }) ?? null
+    const skills = preparedSkills?.bundle
+    const allowedMcp = current.mcpServers ?? current.profile?.mcpServers
+    const wantedMcp = selection?.mcpServers.filter(name => !allowedMcp || allowedMcp.includes(name)) ?? allowedMcp
     let userMcp: AgentMcpServer[] = []
     try {
-      const allowed = current.mcpServers ?? current.profile?.mcpServers
-      const selected = selection?.mcpServers.filter(name => !allowed || allowed.includes(name))
-      userMcp = this.userMcpFor?.(agent, Boolean(current.discussionId || current.workspaceReadOnly || stage.planOnly), selected ?? allowed) ?? []
+      userMcp = this.userMcpFor?.(agent, Boolean(current.discussionId || current.workspaceReadOnly || stage.planOnly), wantedMcp) ?? []
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
-    const { options } = this.chatStage(current, stage, forkAt, userMcp)
+    const instructions = this.stageInstructions(current)
+    const note = [instructions.roleInstructions, instructions.peerCliInstructions].filter(Boolean).join('\n\n')
+    const opened = this.chatStage(current, stage, forkAt, userMcp, note)
+    const { options } = opened
     const { launch } = adapterOf(agent)
     const agentStage = this.agentStage(id, stage)
     const agentLaunch: AgentLaunch = {
-      instructions: this.roleInstructions(current),
+      instructions: options.instructions,
       providerSessionId: stage.providerSessionId,
       sessionArtifacts: mergeNativeArtifacts(...this.store.nativeSessions([id])
         .filter((entry) => entry.agent === agent && entry.providerSessionId === stage.providerSessionId)
@@ -1149,12 +1162,13 @@ export class ConversationService {
       // As its adapter starts it, for an agent that takes it on its command (OpenCode's config).
       ...(this.mcp ? { mcp: launch ? launch.mcp(this.mcp(id), agentStage) : this.mcp(id) } : {}),
       ...(userMcp.length ? { userMcp } : {}),
-      ...(skills ? { skills } : {}),
+      ...(skills ? { skills: { dir: skills.dir } } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     }
     const command = adapterOf(agent).command(agentLaunch)
     const launched: StageRef = { sessionsRoot: this.sessionsRoot, conversationId: id, stageId: stage.id }
     let sessionId: string
+    let receipt: ContextReceipt
     this.preparing.add(stage.id)
     try {
       await this.rememberNativeSession(stage.id)
@@ -1165,6 +1179,17 @@ export class ConversationService {
         if (prepared.args) command.args = [...command.args, ...prepared.args]
         if (prepared.env) env = { ...env, ...prepared.env }
       }
+      const userMcpNames = userMcp.map(server => server.name)
+      receipt = buildContextReceipt({ conversationId: id, stageId: stage.id, agent, parts: {
+        ...instructions,
+        ...await collectContextFiles(options.cwd, skills, preparedSkills?.omitted ?? wantedSkills ?? []),
+        workspace: options.cwd,
+        extraDirs: options.extraDirs,
+        userMcp: userMcpNames,
+        omittedUserMcp: wantedMcp?.filter(name => !userMcpNames.includes(name)),
+        conclaveMcp: Boolean(options.mcp)
+      } })
+      this.store.setStageContextReceipt(stage.id, receipt)
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       const spawned = await agentCliAccess.use(agent, () => {
         if (account) this.accounts?.validateLaunch?.(agent, account.id)
@@ -1216,9 +1241,12 @@ export class ConversationService {
           text: JSON.stringify({ event: `${agent}-lifecycle`, phase: 'process-spawned', sessionId })
         }])
       }
-      const opened = this.chatStage(current, stage, forkAt, userMcp)
       await this.chats.open(opened, sessionId, 0, true)
       await launch?.ready(agentStage)
+      if (receipt.items.some(item => item.delivery === 'mcp')) {
+        this.store.setStageContextReceipt(stage.id, { ...receipt, items: receipt.items.map(item =>
+          item.delivery === 'mcp' ? { ...item, load: 'delivered' } : item) })
+      }
       this.readySessions.add(sessionId)
       if (handoff) {
         const message = handoff.lineIndex ? [handoff.path, handoff.note].filter(Boolean).join('\n\n')
@@ -1257,18 +1285,17 @@ export class ConversationService {
     }
   }
 
-  // forkAt: only while the stage is being opened as a fork; a stage taken back later resumes the
-  // session the fork made, which the stage then holds. userMcp: only at a start,
-  // as its process was given them; a stage taken back keeps what its process started with.
-  private roleInstructions(conversation: Conversation): string {
+  private stageInstructions(conversation: Conversation) {
     const profile = conversation.profile
     // A helper or an automated run does not start peer chains, so it is not told how to.
-    const peer = canReuseConversation(conversation) ? peerCliInstructions(conversation, this.peerInventory?.()) : null
-    const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '', peer]
-    return notes.filter(Boolean).join('\n\n')
+    return {
+      roleInstructions: profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '',
+      peerCliInstructions: canReuseConversation(conversation) ? peerCliInstructions(conversation, this.peerInventory?.()) : null
+    }
   }
 
-  private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, userMcp: readonly AgentMcpServer[] = []): ChatStage {
+  // An attached process keeps the session and MCP settings it started with.
+  private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, userMcp: readonly AgentMcpServer[] = [], note?: string): ChatStage {
     const chosen = this.store.chatOptions(conversation.id)
     const mcp = this.mcp?.(conversation.id)
     let permissionMode = isHelper(conversation) && chosen.permissionMode && !helperAllowsMode(chosen.permissionMode) ? 'ask' : chosen.permissionMode
@@ -1280,7 +1307,7 @@ export class ConversationService {
       agent: stage.agent,
       ended: stage.endedAt != null,
       options: {
-        instructions: this.roleInstructions(conversation),
+        instructions: note ?? Object.values(this.stageInstructions(conversation)).filter(Boolean).join('\n\n'),
         cwd: conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
         extraDirs: conversation.projectPaths.slice(1),

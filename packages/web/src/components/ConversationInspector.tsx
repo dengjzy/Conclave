@@ -12,6 +12,7 @@ import { WireLogView } from './WireLogView'
 import { LineBridgeInspector } from './LineBridgeInspector'
 import type { ChatEdit, InspectorFile } from '../inspector-file'
 import { DiffCommentConversation } from './DiffComments'
+import { ContextReceiptPanel } from './ContextReceiptPanel'
 
 // Read again whenever the conversation changes (every agent turn and exit), the window regains
 // focus, or the user refreshes. An older core without the method has nothing to show.
@@ -84,7 +85,8 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const bridge = rpc?.features.includes('line-bridge') && canReuseConversation(conversation)
   const tabs: InspectorTab[] = [
     ...(git ? GIT_TABS : []), ...(plans.length > 0 ? ['plan' as const] : []),
-    ...(bridge ? ['index', 'exits'] as const : []), ...(wire ? ['wire' as const] : [])
+    ...(bridge ? ['index', 'exits'] as const : []), ...(wire ? ['wire' as const] : []),
+    ...(rpc?.features.includes('context-receipt') ? ['context' as const] : [])
   ]
   const tab = tabs.includes(wanted) ? wanted : (tabs[0] ?? 'changes')
   const [refreshCount, setRefreshCount] = useState(0)
@@ -111,7 +113,9 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
     >
       <DiffCommentConversation.Provider value={conversation.id}>
         {bridge && <LineBridgeInspector key={conversation.id} conversation={conversation} tab={tab === 'index' || tab === 'exits' ? tab : null} refresh={refreshCount} />}
-        {tab === 'index' || tab === 'exits' ? null : tab === 'wire' ? (
+        {tab === 'index' || tab === 'exits' ? null : tab === 'context' && rpc ? (
+          <ContextReceiptPanel key={conversation.id} rpc={rpc} id={conversation.id} updatedAt={conversation.updatedAt} refresh={refreshCount} />
+        ) : tab === 'wire' ? (
           <WireLogView conversationId={conversation.id} />
         ) : tab === 'plan' ? (
           <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={embedded?.onPlan ?? showConversationPlan} />

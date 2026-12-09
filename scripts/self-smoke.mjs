@@ -23,7 +23,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility', 'context-receipt']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -134,6 +134,7 @@ async function main() {
     if (response.status !== 201) throw new Error(`line entry returned HTTP ${response.status}`)
     const { conversation: line } = await response.json()
     if (line.draftText !== entryFile || line.initialMessage || line.sessionId) throw new Error('line entry lost the unsent file reference')
+    assert.equal(await call('conversations.contextReceipt', { id: line.id }), null)
     const duplicate = await call('lines.create', entry)
     if (!duplicate.deduplicated || duplicate.conversation.id !== line.id) throw new Error('line entry duplicated across HTTP and RPC')
     const index = await call('lines.index', { id: line.id })

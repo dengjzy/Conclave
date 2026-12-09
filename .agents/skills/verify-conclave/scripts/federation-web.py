@@ -378,6 +378,7 @@ def drive(page, config, evidence, terminal_output, requests):
     chat_host = page.get_by_test_id("conversation-node")
     assert chat_host.evaluate("badge => badge.scrollWidth <= badge.clientWidth")
     page.screenshot(path=evidence / "remote-chat-restored.png")
+    check_context_receipt(page, evidence, "remote", second_reply)
     peer = page.locator(".line-header-action[data-peer-active]")
     expect(peer).to_have_attribute("data-peer-active", "true")
     peer.click()
@@ -435,7 +436,31 @@ def drive(page, config, evidence, terminal_output, requests):
     expect(page.locator(".chat-view")).to_contain_text(config["handoff"])
     expect(page.locator(".chat-view")).to_contain_text(config["followup"])
     page.screenshot(path=evidence / "handoff-reply.png")
+    check_context_receipt(page, evidence, "local", reply)
     return node_id, imported_id
+
+
+def check_context_receipt(page, evidence, scope, ready):
+    before = None
+    for suffix in ("", "-reloaded"):
+        expect(ready).to_be_visible(timeout=20_000)
+        page.get_by_role("button", name="检查器", exact=True).click()
+        page.get_by_role("tab", name="上下文", exact=True).click()
+        details = page.locator("details.context-receipt")
+        expect(details).to_be_visible()
+        assert not details.evaluate("element => element.open")
+        details.locator("summary").click()
+        table = details.get_by_role("table")
+        row = table.get_by_role("row").filter(has_text="工作区")
+        expect(row).to_contain_text("已送达")
+        content = table.inner_text()
+        if before is not None:
+            assert before == content
+        before = content
+        page.screenshot(path=evidence / f"{scope}-context-receipt{suffix}.png")
+        page.get_by_role("button", name="收起检查器").click()
+        if not suffix:
+            page.reload(wait_until="networkidle")
 
 
 def main():

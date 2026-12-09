@@ -237,13 +237,17 @@ export class SkillsLibrary {
     })
   }
 
+  activatedRefsForAgent(agent: AgentKind): SkillRef[] {
+    return this.repos.flatMap((repo) => {
+      if (repo.activation?.agents && !repo.activation.agents.includes(agent)) return []
+      return activatedSkillNames(repo).map((skill) => ({ repo: repo.id, skill }))
+    })
+  }
+
   bundleForAgent(agent: AgentKind): Promise<SkillBundle | null> {
     return this.serially(async () => {
       if (!agentDescriptor(agent).capabilities.skills) return null
-      const selected = this.repos.flatMap((repo) => {
-        if (repo.activation?.agents && !repo.activation.agents.includes(agent)) return []
-        return activatedSkillNames(repo).map((skill) => ({ repo: repo.id, skill }))
-      })
+      const selected = this.activatedRefsForAgent(agent)
       // A damaged or hand-edited lock must not make every unrelated skill disappear at launch.
       const counts = new Map<string, number>()
       for (const ref of selected) counts.set(ref.skill, (counts.get(ref.skill) ?? 0) + 1)

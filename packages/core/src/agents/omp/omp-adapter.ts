@@ -6,6 +6,7 @@ import { ompNativeSessions } from './omp-native-sessions'
 
 export const omp: AgentAdapter = {
   kind: 'omp',
+  contextDelivery: { extraDirs: 'inline' },
   maintenance: { native: { roots: { darwin: ['.local/bin', '.omp/bin'], linux: ['.local/bin', '.omp/bin'], win32: ['AppData/Local/omp'] }, args: ['update'], latestUrl: 'https://api.github.com/repos/can1357/oh-my-pi/releases/latest', tagPrefix: 'v' } },
   createDriver: (stageId, options) => new AcpDriver(ompDialect, stageId, options),
   // ACP's client gate covers commands and destructive edits, but ordinary writes follow omp's own

@@ -817,6 +817,10 @@ export function createRpcHandlers(
     },
     'conversations.messages': async (input, connection) => (await routed('conversations.messages', input, connection, () => conversations.messages(input.id)))
       .map(message => ({ ...message, conversationId: input.id })),
+    'conversations.contextReceipt': async (input, connection) => {
+      const receipt = await routed('conversations.contextReceipt', input, connection, () => conversations.contextReceipt(input.id, input.stageId))
+      return receipt && { ...receipt, conversationId: input.id }
+    },
     'conversations.stages': async (input, connection) => (await routed('conversations.stages', input, connection, () => conversations.stages(input.id)))
       .map(stage => ({ ...stage, conversationId: input.id })),
     'conversations.branches': (input, connection) => routed('conversations.branches', input, connection, () => conversations.branches(input.id, input.includeRepository)),

@@ -5,6 +5,33 @@ import { AgentKind } from './agent'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
 
+export const MAX_CONTEXT_RECEIPT_ITEMS = 200
+export const MAX_CONTEXT_RECEIPT_LABEL = 120
+
+export const ContextReceiptSource = z.enum([
+  'peer-cli', 'role-instructions', 'skill', 'user-mcp', 'conclave-mcp', 'project-instructions', 'extra-dir', 'workspace'
+])
+export type ContextReceiptSource = z.infer<typeof ContextReceiptSource>
+
+export const ContextReceiptItem = z.object({
+  source: ContextReceiptSource,
+  label: z.string().min(1).max(MAX_CONTEXT_RECEIPT_LABEL),
+  delivery: z.enum(['inline', 'file', 'mcp', 'env', 'omitted']),
+  load: z.enum(['delivered', 'verified', 'unverified', 'omitted']),
+  bytes: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{12}$/).optional()
+})
+export type ContextReceiptItem = z.infer<typeof ContextReceiptItem>
+
+export const ContextReceipt = z.object({
+  conversationId: z.string(),
+  stageId: z.string(),
+  agent: AgentKind,
+  at: z.number().int().nonnegative(),
+  items: z.array(ContextReceiptItem).max(MAX_CONTEXT_RECEIPT_ITEMS)
+})
+export type ContextReceipt = z.infer<typeof ContextReceipt>
+
 // idle: the agent waits for a message · running: a turn is under way · awaiting: the turn waits
 // on the user to approve or answer something
 export const ChatTurnActivity = z.enum(['idle', 'running', 'awaiting'])

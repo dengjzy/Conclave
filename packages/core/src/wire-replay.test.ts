@@ -56,7 +56,10 @@ describe('Provider Wire Replay', () => {
 
     const created = await conversations.create('antigravity', [repo], false)
     await conversations.send(created.id, 'Reply with exactly AGY_WIRE_OK and nothing else.')
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    await vi.waitFor(() => expect(conversations.messages(created.id).some(message => message.role === 'assistant' && message.complete)).toBe(true))
+    expect(conversations.contextReceipt(created.id)?.items).toContainEqual({
+      source: 'conclave-mcp', label: 'conclave', delivery: 'mcp', load: 'delivered', bytes: 0
+    })
 
     const page = conversations.chatPage(created.id)
     const assistant = page.items.find((item) => item.kind === 'assistant')

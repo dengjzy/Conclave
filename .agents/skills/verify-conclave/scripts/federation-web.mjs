@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,6 +16,13 @@ const followup = 'Confirm our second remote turn'
 const handoff = 'Continue the verified Ubuntu session locally'
 const json = async (pathname) => JSON.parse(await readFile(pathname, 'utf8'))
 let ids
+let receipts
+function checkWorkspaceReceipt(receipt, cwd) {
+  const workspace = receipt?.items.find(({ source }) => source === 'workspace')
+  assert.deepEqual(workspace, { source: 'workspace', label: path.basename(cwd), delivery: 'file', load: 'delivered',
+    bytes: Buffer.byteLength(cwd), sha256: createHash('sha256').update(cwd).digest('hex').slice(0, 12) })
+  assert.ok(!JSON.stringify(receipt).includes(cwd))
+}
 
 await runWithFederation(evidence, async ({ a, b, externalProject }) => {
   const primary = await connectRpc(a.wsUrl)
@@ -74,6 +82,13 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
     assert.ok(importedChat.items.some((item) => item.kind === 'assistant' && item.text === externalSession.update))
     const local = (await primary.call('conversations.list', { nodeId: 'local', spaceId: 'default' })).find((item) => item.agent === 'pi')
     assert.ok(local?.id)
+    const routedReceipt = await primary.call('conversations.contextReceipt', { id: draft.id })
+    const remoteReceipt = await secondary.call('conversations.contextReceipt', { id: draft.remoteId })
+    const localReceipt = await primary.call('conversations.contextReceipt', { id: local.id })
+    assert.deepEqual(routedReceipt, { ...remoteReceipt, conversationId: draft.id })
+    checkWorkspaceReceipt(remoteReceipt, draft.workspacePath)
+    checkWorkspaceReceipt(localReceipt, local.workspacePath)
+    receipts = { primary: localReceipt, secondary: remoteReceipt }
     const localTranscript = await primary.call('conversations.watchChat', { id: local.id })
     assert.ok(localTranscript.items.some((item) => item.kind === 'assistant' && item.text.includes(handoff) && item.text.includes(followup)))
     assert.ok(!(await primary.call('conversations.list', { spaceId: otherSpace.id })).some(({ id }) => id === draft.id || id === imported.id))
@@ -109,5 +124,9 @@ assert.ok(secondary.database.tables.terminals.rows.some((row) => row.id === ids.
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === ids.terminalSession && session.io === 'pty' && !session.exited))
 assert.ok(secondary.database.tables.agent_cli_operations.rows.some(row => row.agent === 'opencode' && JSON.parse(row.data).status.terminalId === ids.remoteUpgradeId))
 assert.ok(!primary.database.tables.agent_cli_operations.rows.some(row => row.agent === 'opencode'))
-await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...ids })
+for (const [snapshot, receipt] of [[primary, receipts.primary], [secondary, receipts.secondary]]) {
+  const stage = snapshot.database.tables.conversation_stages.rows.find((row) => row.id === receipt.stageId)
+  assert.deepEqual(JSON.parse(stage.context_receipt_json), receipt)
+}
+await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...ids, receipts })
 console.log('federation-web: passed · two live cores · pairing and remote Agent upgrade · directory import, sync and source deletion · xterm · native Pi and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)

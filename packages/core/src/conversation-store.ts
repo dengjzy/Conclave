@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { NativeArtifact, NativeSession, NativeSessionTarget, mergeNativeArtifacts, mergeNativeSessions, nativeSessionArtifacts } from './native-session'
 import { ConversationDeletionJob } from './conversation-deletion'
 import { peerLineParentId } from './peer-line-origin'
-import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
+import { ToolSelection, AgentKind, AgentProfile, Conversation, ContextReceipt, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
@@ -320,6 +320,18 @@ export class ConversationStore {
     return this.stage(id)!
   }
 
+  setStageContextReceipt(id: string, receipt: ContextReceipt): void {
+    this.db.prepare('UPDATE conversation_stages SET context_receipt_json = ? WHERE id = ?')
+      .run(JSON.stringify(ContextReceipt.parse(receipt)), id)
+  }
+
+  contextReceipt(conversationId: string, stageId?: string): ContextReceipt | null {
+    const row = stageId === undefined
+      ? this.db.prepare(`SELECT context_receipt_json FROM conversation_stages WHERE conversation_id = ?
+          ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(conversationId)
+      : this.db.prepare('SELECT context_receipt_json FROM conversation_stages WHERE conversation_id = ? AND id = ?').get(conversationId, stageId)
+    return typeof row?.context_receipt_json === 'string' ? ContextReceipt.parse(JSON.parse(row.context_receipt_json)) : null
+  }
 
   // How far a chat stage's output has been read, counted like the daemon's offsets.
   chatOffset(id: string): number {

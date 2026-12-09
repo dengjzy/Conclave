@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { migrateCoreDatabase } from './core-database'
+import { ConversationStore } from './conversation-store'
 import { expect, it } from 'vitest'
 import { upgradeFrom } from '../test/migration-fixture'
 
@@ -262,11 +266,35 @@ it('upgrades v78 terminal rows and marks legacy CLI maintenance without changing
       ('c', 'interactive', '/', '升级 Pi CLI', 3, NULL)`)
     migrateCoreDatabase(db)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 79 })
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 80 })
     expect(db.prepare('SELECT session_id, maintenance FROM terminals ORDER BY created_at').all()).toEqual([
       { session_id: 'upgrade', maintenance: 1 }, { session_id: 'install', maintenance: 0 }, { session_id: 'interactive', maintenance: 0 }
     ])
     expect(db.prepare(`SELECT type, "notnull", dflt_value FROM pragma_table_info('terminals') WHERE name = 'maintenance'`).get())
       .toEqual({ type: 'INTEGER', notnull: 1, dflt_value: '0' })
   } finally { db.close() }
+})
+
+
+it('adds a nullable receipt column to existing stage rows without fabricating receipts', () => {
+  const root = mkdtempSync(join(tmpdir(), 'conclave-receipt-migration-'))
+  const file = join(root, 'conclave.db')
+  const db = new DatabaseSync(file)
+  try {
+    migrateCoreDatabase(db, 79)
+    db.exec(`INSERT INTO conversations (id, title, title_locked, agent, workspace_path, managed_workspace, created_at, updated_at)
+      VALUES ('old', 'Old chat', 0, 'claude', '/', 0, 1, 1);
+      INSERT INTO conversation_stages (id, conversation_id, agent, started_at) VALUES ('old-stage', 'old', 'claude', 1)`)
+    migrateCoreDatabase(db)
+    expect(db.prepare('SELECT context_receipt_json FROM conversation_stages WHERE id = ?').get('old-stage'))
+      .toEqual({ context_receipt_json: null })
+    const store = new ConversationStore(file)
+    try {
+      expect(store.contextReceipt('old')).toBeNull()
+      expect(store.contextReceipt('old', 'old-stage')).toBeNull()
+    } finally { store.close() }
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

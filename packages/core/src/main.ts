@@ -321,9 +321,9 @@ await mcpServers.load()
 conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forAgent(agent).filter((server) => selected == null || selected.includes(server.name)).map((server) => userMcpServer(paths.home, server, readOnly)) : [])
 // Explicit activation takes precedence over the legacy, knowledge-base-provided selection.
 conversations.setSkillsProvider(async (agent, selected) => {
-  if (!agentDescriptor(agent).capabilities.skills) return null
+  if (!agentDescriptor(agent).capabilities.skills) return { bundle: null, omitted: selected ?? skills.activatedRefsForAgent(agent) }
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
-  return bundle ? { dir: bundle.dir } : null
+  return { bundle, omitted: bundle?.missing ?? selected ?? [] }
 })
 const nodes = new NodeRegistry(sharedDb, key => credentials.get('node', key)?.payload.token)
 const spaces = new SpaceStore(sharedDb, nodes)

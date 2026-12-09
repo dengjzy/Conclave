@@ -19,6 +19,7 @@ import { freehand } from './freehand/freehand-adapter'
 // Hooks that only work together: a stalled turn is stopped and offered for retry. An adapter
 // declaring one without the other fails as core starts rather than mid-turn.
 type RegisteredAgentAdapter = Omit<AgentAdapter, 'detect'> & {
+  readonly capabilities: ReturnType<typeof agentDescriptor>['capabilities']
   detect(pathEnv: string, platform: NodeJS.Platform, signedIn?: () => Promise<boolean>): Promise<AgentDetection>
 }
 
@@ -29,6 +30,7 @@ export function checkAdapter(adapter: AgentAdapter): RegisteredAgentAdapter {
   }
   const detect = adapter.detect?.bind(adapter)
   return Object.assign(adapter, {
+    capabilities: agentDescriptor(adapter.kind).capabilities,
     detect(pathEnv: string, platform: NodeJS.Platform, signedIn?: () => Promise<boolean>) {
       return detect?.(pathEnv, platform) ?? detectOnPath(adapter.kind, pathEnv, platform, signedIn ?? adapter.signedIn)
     }

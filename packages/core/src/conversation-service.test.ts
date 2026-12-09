@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -106,6 +106,71 @@ describe('ConversationService', () => {
     expect(conversation.mcpServers).toEqual(['docs'])
     await service.continue(conversation.id, false)
     expect(handed).toEqual([['docs']])
+  })
+
+  it('records launch metadata before spawn, not the files or MCP credentials, across reopen', async () => {
+    const secret = 'CONTEXT_SECRET_THAT_MUST_NOT_PERSIST'
+    const extra = path.join(root, 'extra')
+    const bundle = path.join(root, 'bundle')
+    const skillDir = path.join(bundle, 'skills', 'review')
+    mkdirSync(extra)
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(path.join(root, 'AGENTS.md'), `项目 ${secret}`)
+    writeFileSync(path.join(skillDir, 'SKILL.md'), `Skill ${secret}`)
+    service.setSkillsProvider(async () => ({ bundle: { dir: bundle, skills: [{ repo: 'repo', skill: 'review' }] } }))
+    service.setUserMcpProvider(() => [{ name: 'docs', type: 'stdio', command: 'node', args: [], env: { TOKEN: secret } }])
+    const chat = await service.create('claude', [root, extra], false, { deferStart: true })
+    expect(service.contextReceipt(chat.id)).toBeNull()
+    const request = daemon.request
+    daemon.request = async (method, params) => {
+      if (method === 'spawnPipe') expect(store.contextReceipt(chat.id)?.items).toContainEqual({ source: 'user-mcp', label: 'docs', delivery: 'mcp', load: 'unverified', bytes: 0 })
+      return request(method, params)
+    }
+    await service.continue(chat.id)
+    const stage = service.stages(chat.id).at(-1)!
+    const receipt = service.contextReceipt(chat.id)
+    expect(receipt).toMatchObject({ conversationId: chat.id, stageId: stage.id, agent: 'claude' })
+    const file = `项目 ${secret}`
+    expect(receipt?.items).toEqual(expect.arrayContaining([
+      { source: 'project-instructions', label: 'AGENTS.md', delivery: 'file', load: 'unverified', bytes: Buffer.byteLength(file), sha256: createHash('sha256').update(file).digest('hex').slice(0, 12) },
+      expect.objectContaining({ source: 'peer-cli', delivery: 'inline', load: 'delivered' }),
+      expect.objectContaining({ source: 'extra-dir', label: 'extra', delivery: 'inline', load: 'delivered' }),
+      expect.objectContaining({ source: 'skill', label: 'review', delivery: 'file', load: 'delivered' }),
+      { source: 'user-mcp', label: 'docs', delivery: 'mcp', load: 'delivered', bytes: 0 }
+    ]))
+    expect(receipt?.items.some(item => item.label === 'CLAUDE.md')).toBe(false)
+    const saved = tasks.database().prepare('SELECT context_receipt_json FROM conversation_stages WHERE id = ?').get(stage.id)
+    expect(saved?.context_receipt_json).toBe(JSON.stringify(receipt))
+    expect(saved?.context_receipt_json).not.toContain(secret)
+    writeFileSync(path.join(root, 'AGENTS.md'), 'changed after launch')
+    const reopened = new ConversationStore(path.join(root, 'conclave.db'))
+    try {
+      expect(reopened.contextReceipt(chat.id, stage.id)).toEqual(receipt)
+      const other = store.create('claude', root, [root], randomUUID())
+      expect(reopened.contextReceipt(other.id, stage.id)).toBeNull()
+      const next = store.startStage(chat.id, 'claude', null, 0)
+      expect(reopened.contextReceipt(chat.id)).toBeNull()
+      expect(reopened.contextReceipt(chat.id, stage.id)).toEqual(receipt)
+      store.deleteStage(next.id)
+      expect(reopened.contextReceipt(chat.id)).toEqual(receipt)
+    } finally { reopened.close() }
+  })
+
+  it('drops the receipt with its stage if spawning fails', async () => {
+    const chat = await service.create('claude', [root], false, { deferStart: true })
+    const request = daemon.request
+    let failedStage: string | undefined
+    daemon.request = async (method, params) => {
+      if (method === 'spawnPipe') {
+        failedStage = store.contextReceipt(chat.id)?.stageId
+        throw new Error('spawn failed')
+      }
+      return request(method, params)
+    }
+    await expect(service.continue(chat.id)).rejects.toThrow('spawn failed')
+    expect(failedStage).toBeTypeOf('string')
+    expect(service.stages(chat.id)).toEqual([])
+    expect(service.contextReceipt(chat.id, failedStage)).toBeNull()
   })
 
   it('refuses to resume a legacy unsupported read-only conversation', async () => {
@@ -418,8 +483,7 @@ describe('ConversationService', () => {
 
     let ready = false
     const starting = service.continue(created.id).then((conversation) => { ready = true; return conversation })
-    await settle()
-    expect(daemon.spawns).toHaveLength(1)
+    await vi.waitFor(() => expect(daemon.spawns).toHaveLength(1))
     expect(ready).toBe(false)
     expect(service.get(created.id).sessionId).toBe('pipe-1')
     expect(service.get(created.id).starting).toBe(true)
@@ -435,7 +499,7 @@ describe('ConversationService', () => {
     daemon.answerInit = false
     const starting = service.continue(created.id)
     const failed = expect(starting).rejects.toThrow()
-    await settle()
+    await vi.waitFor(() => expect(service.get(created.id).sessionId).toBe('pipe-1'))
     daemon.exit('pipe-1', 1)
     await failed
     expect(service.get(created.id)).toMatchObject({ sessionId: null, starting: false, chatOptions: { permissionMode: 'plan' } })

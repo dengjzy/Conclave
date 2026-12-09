@@ -150,7 +150,7 @@ it('keeps newer v2 content while importing new old-UI records on the next startu
     const before = catalog.runs({ spaceId: 'lab' })
     migrateCoreDatabase(db)
     expect(catalog.runs({ spaceId: 'lab' })).toEqual(before)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(79)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(80)
   })
 })
 

@@ -1,4 +1,0 @@
-{
-  "setup": "pnpm install",
-  "check": "pnpm check && pnpm run build && pnpm run self:smoke"
-}

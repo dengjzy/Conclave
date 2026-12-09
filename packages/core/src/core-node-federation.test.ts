@@ -139,6 +139,23 @@ it('reports the paired Core build identity and reads an older node without one',
   expect(legacy.core?.pendingRestart).toBeUndefined()
 })
 
+it('reads a stage receipt over the routed conversation ID and leaves the receipt on its owner', async () => {
+  await pair(null)
+  expect((await hub.rpc('system.hello', { protocolVersion: 19 })).features).toContain('context-receipt')
+  await writeFile(join(peerProject, 'AGENTS.md'), 'PRIVATE_PROJECT_BODY_327')
+  const { id, remoteId } = await hub.rpc('conversations.create', { agent: 'claude', projectPaths: [peerProject], deferStart: true, nodeId, spaceId: DEFAULT_SPACE_ID })
+  if (!remoteId) throw new Error('Expected a routed conversation')
+  await expect(hub.rpc('conversations.contextReceipt', { id })).resolves.toBeNull()
+  await hub.rpc('conversations.continue', { id })
+  const receipt = await peer.rpc('conversations.contextReceipt', { id: remoteId })
+  expect(receipt?.items).toContainEqual({ source: 'project-instructions', label: 'AGENTS.md', delivery: 'file', load: 'unverified', bytes: 24, sha256: expect.stringMatching(/^[a-f0-9]{12}$/) })
+  expect(JSON.stringify(receipt)).not.toContain('PRIVATE_PROJECT_BODY_327')
+  await expect(hub.rpc('conversations.contextReceipt', { id })).resolves.toEqual({ ...receipt, conversationId: id })
+  await expect(hub.rpc('conversations.contextReceipt', { id, stageId: receipt?.stageId })).resolves.toEqual({ ...receipt, conversationId: id })
+  await expect(hub.rpc('conversations.contextReceipt', { id, stageId: randomUUID() })).resolves.toBeNull()
+  expect(hub.db.prepare('SELECT context_receipt_json FROM conversation_stages').all()).toEqual([])
+})
+
 it('forwards deleting an external session to the core that holds it', async () => {
   const remoteSession = randomUUID()
   const localSession = randomUUID()

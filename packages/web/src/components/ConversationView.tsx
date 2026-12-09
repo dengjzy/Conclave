@@ -51,7 +51,8 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   // inspector still shows the agent's plans.
   const inspectable = (conversation?.projectPaths.length ?? 0) > 0
   const bridge = useCore(state => state.rpc?.features.includes('line-bridge'))
-  const hasPanel = Boolean(conversation && (!conversation.nodeId || conversation.nodeId === 'local' || (bridge && canReuseConversation(conversation))))
+  const context = useCore(state => state.rpc?.features.includes('context-receipt'))
+  const hasPanel = Boolean(conversation && (!conversation.nodeId || conversation.nodeId === 'local' || context || (bridge && canReuseConversation(conversation))))
   const hint = inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : t('ConversationView.inspector')
   return { hasPanel, wire, hint }
 }

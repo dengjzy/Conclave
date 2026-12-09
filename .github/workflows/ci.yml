@@ -61,7 +61,7 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/settings-browser.py --out "$RUNNER_TEMP/settings-evidence"'
       - name: Stream and resume a Freehand chat in the browser
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/freehand-web.py --out "$RUNNER_TEMP/freehand-evidence"'
-      - name: Exercise pairing, remote PTY and Pi, project imports and space isolation
+      - name: Exercise pairing, remote PTY and Pi, project imports, context receipts and space isolation
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Exercise remote free session folders, branches, mentions and images
         run: node --import tsx scripts/remote-free-session-web.mjs "$RUNNER_TEMP/remote-free-session-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"

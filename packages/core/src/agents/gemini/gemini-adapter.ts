@@ -11,6 +11,7 @@ const readyFile = (stage: Parameters<typeof mcpReadyFile>[0]) => mcpReadyFile(st
 
 export const gemini: AgentAdapter = {
   kind: 'gemini',
+  contextDelivery: { extraDirs: 'inline' },
   nativeSessions: geminiSessions(), maintenance: { packageName: '@google/gemini-cli' },
   createDriver: (stageId, options) => new AcpDriver(geminiDialect, stageId, options),
   command: (launch) => ({ command: 'gemini', args: ['--acp', '--skip-trust', ...[...new Set([...launch.extraProjects, ...(launch.references ?? [])])].flatMap((dir) => ['--include-directories', dir])] }),

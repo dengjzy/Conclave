@@ -11,6 +11,7 @@ const readyFile = (stage: AgentStage) => cursorMcpReadyFile(stage.sessionsRoot, 
 
 export const cursor: AgentAdapter = {
   kind: 'cursor',
+  contextDelivery: { extraDirs: 'inline' },
   nativeSessions: cursorSessions(),
   maintenance: { native: { roots: { darwin: ['.local/share/cursor-agent'], linux: ['.local/share/cursor-agent'], win32: ['AppData/Local/cursor-agent'] }, args: ['update'] } },
   createDriver: (stageId, options) => new CursorAcp(stageId, options),

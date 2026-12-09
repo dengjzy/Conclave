@@ -10,6 +10,7 @@ export const freehandBridge = fileURLToPath(new URL('./freehand-stdio-bridge.mjs
 
 export const freehand: AgentAdapter = {
   kind: 'freehand',
+  contextDelivery: { conclaveMcp: false },
   createDriver: (stageId, options) => new FreehandDriver(stageId, options),
   command: () => ({ command: process.execPath, args: [freehandBridge], env: { ELECTRON_RUN_AS_NODE: '1' } }),
   permissionModes: FREEHAND_MODES,

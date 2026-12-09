@@ -9,6 +9,7 @@ import { readZCodeUsage } from './zcode-usage'
 
 export const zcode: AgentAdapter = {
   kind: 'zcode',
+  contextDelivery: { extraDirs: 'inline' },
   maintenance: { packageName: 'zcode-app-cli' },
   createDriver: (stageId, options) => new ZCodeAppServer(stageId, options),
   command: zcodeCommand,

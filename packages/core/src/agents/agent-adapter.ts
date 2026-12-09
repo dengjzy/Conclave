@@ -80,6 +80,12 @@ export interface AgentAdapter {
     native?: { roots: Partial<Record<NodeJS.Platform, readonly string[]>>; args: readonly string[]; latestUrl?: string; tagPrefix?: string }
     scripts?: boolean
   }
+  // Where the launch itself supplies context, rather than a later turn or CLI-specific negotiation.
+  readonly contextDelivery?: {
+    instructionsAtLaunch?: true
+    extraDirs?: 'inline' | 'env'
+    conclaveMcp?: false
+  }
   readonly kind: AgentKind
   createDriver(stageId: string, options: ChatStageOptions): ChatDriver
   command(launch: AgentLaunch): AgentCommand
