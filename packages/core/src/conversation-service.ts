@@ -443,6 +443,8 @@ export class ConversationService {
   listAll(): Conversation[] {
     return this.store.list().map((conversation) => this.withChat(conversation))
   }
+  // The conversations that go when this one goes, before anything is stopped.
+  deletionTree(id: string): string[] { return this.store.deletionTree(id) }
   get(id: string): Conversation {
     const found = this.store.get(id)
     if (!found) throw new Rejection('conversation-not-found', `no conversation ${id}`)

@@ -63,6 +63,14 @@ function createPeerConversation() {
   return peer.rpc('conversations.create', { agent: 'claude', projectPaths: [peerHome], deferStart: true })
 }
 
+// What an agent on another core does with `conclave line`: a Line naming the Line that opened it.
+function spawnPeerLine(parentId: string, node = nodeId, home = peerHome) {
+  return hub.rpc('conversations.create', {
+    agent: 'claude', projectPaths: [home], deferStart: true, nodeId: node, spaceId: DEFAULT_SPACE_ID,
+    origin: { source: 'conclave://line', externalId: parentId }
+  })
+}
+
 async function flushPeer() {
   const node = await hub.rpc('nodes.get', { id: nodeId })
   if (!hub.federation || !isCoreNode(node)) throw new Error('Expected a paired Core node')
@@ -181,4 +189,86 @@ it('persists discovered routes across restart and removes the remote conversatio
   expect(await peer.rpc('conversations.list', {})).toEqual([])
   await pair(null)
   expect(await mirrored(DEFAULT_SPACE_ID)).toEqual([])
+})
+
+it('deletes the Lines a deleted Line spawned on other cores, down the chain of cores', async () => {
+  const thirdHome = join(root, 'third')
+  await mkdir(thirdHome)
+  const third = openCore(thirdHome)
+  transports.set('ws://third.test/', () => memoryConnection(third.http))
+  try {
+    await pair(null)
+    await hub.rpc('nodes.save', {
+      id: 'third', label: 'Third', transport: { kind: 'core', url: 'http://third.test/' }, token: coreFixtureToken
+    })
+    const parent = (await hub.rpc('lines.create', { agent: 'claude', dir: hubHome })).conversation
+    const child = await spawnPeerLine(parent.id)
+    const childRemoteId = child.remoteId
+    if (!childRemoteId) throw new Error('Expected a mirrored conversation')
+    // The Line on the third core was opened by the caller's view of the child, as its CLI sees it.
+    const grandchild = await spawnPeerLine(childRemoteId, 'third', thirdHome)
+    const bridge = await hub.rpc('conversations.create', {
+      agent: 'claude', projectPaths: [peerHome], deferStart: true, nodeId, spaceId: DEFAULT_SPACE_ID,
+      origin: { source: 'conclave://inbox', externalId: parent.id }
+    })
+
+    await expect(hub.rpc('conversations.delete', { id: parent.id })).resolves.toEqual({ ok: true })
+
+    expect(await peer.rpc('conversations.list', {})).toEqual([expect.objectContaining({ id: bridge.remoteId })])
+    expect(await third.rpc('conversations.list', {})).toEqual([])
+    expect(hub.federation?.routes.all('conversation').map(route => route.remoteId)).toEqual([bridge.remoteId])
+    const remaining = (await hub.rpc('conversations.list', {})).map(conversation => conversation.id)
+    expect(remaining).toContain(bridge.id)
+    expect(remaining).not.toContain(parent.id)
+    expect(remaining).not.toContain(child.id)
+    expect(remaining).not.toContain(grandchild.id)
+  } finally {
+    transports.delete('ws://third.test/')
+    await third.close()
+  }
+})
+
+it('deletes the Lines a Line deleted on its own core spawned on other cores', async () => {
+  const thirdHome = join(root, 'third')
+  await mkdir(thirdHome)
+  const third = openCore(thirdHome)
+  transports.set('ws://third.test/', () => memoryConnection(third.http))
+  try {
+    await pair(null)
+    await hub.rpc('nodes.save', {
+      id: 'third', label: 'Third', transport: { kind: 'core', url: 'http://third.test/' }, token: coreFixtureToken
+    })
+    const remoteParent = await createPeerConversation()
+    const [route] = (await mirrored(DEFAULT_SPACE_ID)).filter(conversation => conversation.remoteId === remoteParent.id)
+    if (!route) throw new Error('Expected a mirrored conversation')
+    await spawnPeerLine(route.id, 'third', thirdHome)
+
+    await expect(hub.rpc('conversations.delete', { id: route.id })).resolves.toEqual({ ok: true })
+
+    expect(await peer.rpc('conversations.list', {})).toEqual([])
+    expect(await third.rpc('conversations.list', {})).toEqual([])
+    expect(hub.federation?.routes.all('conversation')).toEqual([])
+  } finally {
+    transports.delete('ws://third.test/')
+    await third.close()
+  }
+})
+
+it('keeps the local deletion when the core holding a child Line cannot be reached', async () => {
+  await pair(null)
+  const parent = (await hub.rpc('lines.create', { agent: 'claude', dir: hubHome })).conversation
+  const child = await spawnPeerLine(parent.id)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    transports.set('ws://peer.test/', () => { throw new Error('peer offline') })
+    await hub.rpc('nodes.save', { id: nodeId, label: 'Peer', transport, token: coreFixtureToken })
+
+    await expect(hub.rpc('conversations.delete', { id: parent.id })).resolves.toEqual({ ok: true })
+    expect(await hub.rpc('conversations.list', {})).not.toContainEqual(expect.objectContaining({ id: parent.id }))
+    // The unreachable child keeps its Line here, because it still has one there.
+    expect(hub.federation?.routes.all('conversation').map(route => route.remoteId)).toEqual([child.remoteId])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('peer Line deletion failed'), nodeId, child.remoteId, expect.anything())
+  } finally {
+    warn.mockRestore()
+  }
 })

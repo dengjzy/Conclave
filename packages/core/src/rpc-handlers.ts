@@ -771,7 +771,13 @@ export function createRpcHandlers(
       if (route && federation) {
         await federation.onRoute(route, 'conversations.delete', { id: route.remoteId })
         if (federation.routes.get('conversation', id)) federation.forget(route)
-      } else await conversations.delete(id)
+        // The Line's own core takes its own children; the ones it spawned on other cores are here.
+        await federation.deletePeered([id, route.remoteId])
+      } else {
+        const tree = conversations.deletionTree(id)
+        await conversations.delete(id)
+        await federation?.deletePeered(tree)
+      }
       return OK
     },
     'conversations.messages': async (input, connection) => (await routed('conversations.messages', input, connection, () => conversations.messages(input.id)))

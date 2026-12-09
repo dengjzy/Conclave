@@ -6,6 +6,7 @@ import { coreUrls, isCoreNode, type RoutedNode } from './core-node-endpoints'
 import { CoreNodeTunnelSupervisor } from './core-node-tunnel'
 import { FederatedRoutes, type FederatedRoute } from './federated-routes'
 import type { NodeRegistry } from './node-registry'
+import { peerLineParentId } from './peer-line-origin'
 import { Rejection } from './rejection'
 import { requireNativeModel } from './retired-rpc'
 import type { Connection } from './rpc-server'
@@ -244,6 +245,34 @@ export class CoreNodeFederation {
     else {
       this.recordConversationDeletion(route.nodeId, route.remoteId)
       this.emit('conversations.deleted', { id: route.id })
+    }
+  }
+
+  // The Lines a deleted Line spawned on other cores go too, down to the ones they in turn spawned.
+  // A peer that is away keeps its Line: this core cannot delete what it cannot reach.
+  async deletePeered(ids: readonly string[]): Promise<void> {
+    const visited = new Set<string>()
+    let parents = new Set(ids)
+    while (parents.size) {
+      for (const id of parents) visited.add(id)
+      const children = this.routes.all('conversation').filter(route => {
+        const parentId = peerLineParentId(this.routes.conversation(route, false).origin)
+        return parentId !== null && parents.has(parentId)
+      })
+      parents = new Set()
+      for (const route of children) {
+        if (visited.has(route.id) || !this.routes.get('conversation', route.id)) continue
+        try {
+          await this.onRoute(route, 'conversations.delete', { id: route.remoteId })
+        } catch (error) {
+          console.warn('[conclave-core] peer Line deletion failed', route.nodeId, route.remoteId, error)
+          continue
+        }
+        this.forget(route)
+        // A grandchild names the Line as its own core knows it, or as this one mirrors it.
+        parents.add(route.id)
+        parents.add(route.remoteId)
+      }
     }
   }
 

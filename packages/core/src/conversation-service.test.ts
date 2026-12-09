@@ -271,6 +271,23 @@ describe('ConversationService', () => {
     expect(existsSync(workspace)).toBe(true)
   })
 
+  it('takes the Lines a deleted Line spawned with conclave line, leaving its bridges', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
+    const parent = store.create('claude', root, [root])
+    const child = await service.create('claude', [], false, { origin: { source: 'conclave://line', externalId: parent.id }, deferStart: true })
+    const grandchild = await service.create('claude', [], false, { origin: { source: 'conclave://line', externalId: child.id }, deferStart: true })
+    const bridge = await service.create('claude', [], false, { origin: { source: 'conclave://inbox', externalId: parent.id }, deferStart: true })
+    const started = await service.continue(child.id)
+    events.length = 0
+    await service.delete(parent.id)
+    expect([store.get(parent.id), store.get(child.id), store.get(grandchild.id)]).toEqual([null, null, null])
+    expect(store.get(bridge.id)).not.toBeNull()
+    expect(daemon.killed.map((entry) => entry.sessionId)).toContain(started.sessionId)
+    const deleted = events.flatMap((event) => event.type === 'deleted' ? [event.id] : [])
+    expect(new Set(deleted)).toEqual(new Set([parent.id, child.id, grandchild.id]))
+  })
+
   it('rejects missing, nested, group, squad, routine and archived helper parents', async () => {
     const parent = await service.create('claude', [], false, { deferStart: true })
     const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })

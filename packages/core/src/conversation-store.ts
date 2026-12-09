@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { NativeArtifact, NativeSession, NativeSessionTarget, mergeNativeArtifacts, mergeNativeSessions, nativeSessionArtifacts } from './native-session'
 import { ConversationDeletionJob } from './conversation-deletion'
+import { peerLineParentId } from './peer-line-origin'
 import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
@@ -419,6 +420,8 @@ export class ConversationStore {
 
   deleteDeletion(id: string): void { this.db.prepare('DELETE FROM conversation_deletions WHERE root_id = ?').run(id) }
 
+  // The helpers, delegates and agent-spawned Lines below one conversation. Only a Line named as the
+  // origin of another Line, never a bridge's, goes with it.
   deletionTree(id: string): string[] {
     const conversations = this.list()
     const ids = new Set([id])
@@ -426,9 +429,9 @@ export class ConversationStore {
     while (previous !== ids.size) {
       previous = ids.size
       for (const conversation of conversations) {
-        if ((conversation.parentConversationId && ids.has(conversation.parentConversationId)) || (conversation.helperOf && ids.has(conversation.helperOf))) ids.add(conversation.id)
+        const peerParent = peerLineParentId(conversation.origin)
+        if ((conversation.parentConversationId && ids.has(conversation.parentConversationId)) || (conversation.helperOf && ids.has(conversation.helperOf)) || (peerParent !== null && ids.has(peerParent))) ids.add(conversation.id)
       }
-
     }
     return [...ids]
   }

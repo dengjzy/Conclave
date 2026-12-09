@@ -25,6 +25,9 @@ describe('conversation native history deletion', () => {
   let adapter: NativeSessions
   const ref = (id: string, cwd: string, home = '/shared-history'): NativeSession => ({ id, root: home, locator: id, cwd })
   const create = (agent: AgentKind = 'claude') => store.create(agent, '/project', ['/project'])
+  // A Line an agent opened with `conclave line`, naming the Line that opened it.
+  const spawn = (parentId: string, source = 'conclave://line') =>
+    store.create('claude', '/project', ['/project'], undefined, {}, null, { origin: { source, externalId: parentId } })
   const stage = (id: string, native: string, agent: AgentKind = 'claude') => store.startStage(id, agent, native, 0)
   const setup = () => {
     deletion = new ConversationDeletion(store, {
@@ -67,6 +70,22 @@ describe('conversation native history deletion', () => {
     expect(local).toEqual([child.id, parent.id])
     expect(stopped[0]).toEqual([parent.id, child.id])
     expect(store.get(fork.id)).not.toBeNull()
+    expect(store.deletions()).toEqual([])
+  })
+
+  it('deletes the Lines an agent spawned from a deleted Line, down to their grandchildren', async () => {
+    const parent = create()
+    const child = spawn(parent.id)
+    const grandchild = spawn(child.id)
+    const unrelated = create()
+    const bridge = spawn(parent.id, 'conclave://inbox')
+    for (const conversation of [parent, child, grandchild, unrelated, bridge]) stage(conversation.id, `native-${conversation.id}`)
+    await deletion.delete(parent.id)
+    expect(stopped[0]).toEqual([parent.id, child.id, grandchild.id])
+    expect(new Set(local)).toEqual(new Set([parent.id, child.id, grandchild.id]))
+    expect(new Set(removed)).toEqual(new Set([parent.id, child.id, grandchild.id].map((id) => `native-${id}`)))
+    expect(store.get(unrelated.id)).not.toBeNull()
+    expect(store.get(bridge.id)).not.toBeNull()
     expect(store.deletions()).toEqual([])
   })
 
