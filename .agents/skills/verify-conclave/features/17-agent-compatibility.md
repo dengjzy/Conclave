@@ -3,7 +3,7 @@
 Run the compatibility inventory and confirm it covers all registered agents. Missing CLIs and versions above the verified baseline are informational. Check `--strict` against an installed version drift and confirm that the normal inventory still succeeds. `system.hello` advertises `agent-compatibility` and `system.environment` reports the optional `compatibility` data for detected agents.
 
 ```sh
-pnpm exec vitest run packages/core/src/agent-compat.test.ts
+pnpm exec vitest run packages/core/src/agent-compat.test.ts packages/core/src/agents/acp packages/core/src/chat-host.test.ts
 pnpm agent:compat --check --json
 pnpm agent:compat --live --agent freehand --out /tmp/conclave-compat-evidence
 pnpm self:smoke
@@ -14,3 +14,5 @@ The live command uses the CLI's active account. With no `--agent`, it selects ag
 Run the [Freehand chat journey](14-freehand-chat.md) to exercise Wire Log display and copy on the final Web build. Its shim adds an unknown frame during a turn. The reply must complete and survive reload, and the inspected and copied frame must retain its type with the dummy credential redacted.
 
 The [Line workbench journey](16-line-workbench.md) uses a newer version of the fake Claude CLI. Confirm Settings → Local Agents shows the advisory with the verified baseline and `pnpm agent:compat` tooltip (`agent-compatibility.png`). The same CLI must still start and finish a real sandbox Line.
+
+For ACP restore, a provider response naming a missing session permits a fresh start. Authentication, cancellation, timeout, and MCP errors remain visible without discarding the saved session ID. A startup failure with no new ID does not update the provider session.

@@ -613,7 +613,7 @@ export class ChatHost {
     if (items.length) this.sink.items(live.conversationId, items)
     deltas.forEach((delta) => this.sink.delta(live.conversationId, live.stageId, delta.itemId, delta.append))
     const provider = live.driver.providerSessionId()
-    if (provider && provider !== live.provider) {
+    if (provider?.trim() && provider !== live.provider) {
       live.provider = provider
       this.sink.provider(live, provider)
     }

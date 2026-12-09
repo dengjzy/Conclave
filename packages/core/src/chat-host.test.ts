@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatReference, ChatItem } from '@conclave/protocol'
 import type { StageMessage } from './chat-driver'
 import type { UsageReport } from './usage-source'
@@ -72,6 +72,29 @@ describe('ChatHost', () => {
     await host.open(STAGE, sessionId, 0, true)
     return { host, sessionId }
   }
+
+  it.each([
+    { resume: 'saved-id', method: 'session/load', reply: { error: { code: -32603, message: 'MCP executable not found' } } },
+    { resume: null, method: 'session/new', reply: { result: { sessionId: '  ' } } }
+  ])('does not persist another provider ID when $method fails before the first prompt', async ({ resume, method, reply }) => {
+    const { sink } = recordingSink()
+    const provider = vi.spyOn(sink, 'provider')
+    const host = new ChatHost(daemon, root, attachments, sink)
+    daemon.deliver = (event) => {
+      if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)
+    }
+    const { sessionId } = await daemon.request('spawnPipe', { command: 'kimi', args: [], cwd: root, env: {} })
+    const opening = host.open({ ...STAGE, agent: 'kimi', options: { cwd: root, extraDirs: [], resume } }, sessionId, 0, true)
+    const rejected = expect(opening).rejects.toMatchObject({ reason: 'chat-start-failed' })
+    await vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method: 'initialize' })))
+    daemon.emit(sessionId, { id: 'kimi-init', result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
+    await vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    daemon.emit(sessionId, { id: 'kimi-session', ...reply })
+    await rejected
+    expect(provider).not.toHaveBeenCalled()
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    host.forget(sessionId, STAGE.stageId)
+  })
 
   it('shows what an ended stage left asking as no longer waiting', () => {
     // An agent killed while core was down leaves no exit behind to close what it asked.

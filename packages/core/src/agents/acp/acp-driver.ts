@@ -9,6 +9,7 @@ import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type
 import { Rejection } from '../../rejection'
 import { referencePathIn } from '../../reference-paths'
 import type { AcpDialect } from './acp-dialect'
+import { isSessionUnavailable } from './acp-session-error'
 import { AcpConfigs, valuesOf, type AcpConfig, type AcpOptionValue } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -520,7 +521,7 @@ export class AcpDriver implements ChatDriver {
       else if (!this.setup || String(frame.id).startsWith(this.id('initial-')) || OPENING.has(request.method)) {
         const detail = errorDetail(frame.error.data)
         this.startError = `${request.method}: ${this.dialect.startupError?.(detail ?? frame.error.message) ?? detail ?? frame.error.message}`
-        this.lost = RESTORING.has(request.method) && /not found|not resumable|unknown sessionid/i.test(detail ?? frame.error.message)
+        this.lost = RESTORING.has(request.method) && isSessionUnavailable(new Error([frame.error.code, frame.error.message, detail].join('\n')))
       }
       else this.items.notice('error', frame.error.message, at)
       return
@@ -547,9 +548,10 @@ export class AcpDriver implements ChatDriver {
       const opened = Opened.safeParse(frame.result ?? {})
       if (!opened.success) { this.startError = `${this.name} 返回了无效的会话信息`; return }
       // A loaded session goes on under its id; a new or forked one is named in the answer.
-      this.session = opened.data.sessionId ?? (RESTORING.has(request.method) ? this.options.resume : null)
+      const session = opened.data.sessionId ?? (RESTORING.has(request.method) ? this.options.resume : null)
+      if (!session?.trim()) { this.startError = `${this.name} 没有返回会话 ID`; return }
+      this.session = session
       if (request.method === 'session/new') this.sessionCost = 0
-      if (!this.session) { this.startError = `${this.name} 没有返回会话 ID`; return }
       this.catalog(opened.data)
       this.setup = true
       const preferred = { ...this.options.preferred, ...(this.options.planOnly ? { permissionMode: 'plan' } : this.options.readOnly ? { permissionMode: this.readOnlyMode } : {}) }

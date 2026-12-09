@@ -258,6 +258,34 @@ describe('ACP without a dialect of its own', () => {
     expect(items(driver, 'turn').at(-1)).toMatchObject({ usage: { input: 10, output: 2 }, metering: { reportedCostUsd: null } })
   })
 
+  it.each([
+    { capabilities: { sessionCapabilities: { resume: {} } }, method: 'session/resume', message: 'Session not found', detail: undefined, lost: true },
+    { capabilities: { loadSession: true }, method: 'session/load', message: 'Invalid params', detail: 'Session "old" does not exist', lost: true },
+    { capabilities: { sessionCapabilities: { resume: {} } }, method: 'session/resume', message: 'Invalid params', detail: 'MCP executable not found', lost: false },
+    { capabilities: { loadSession: true }, method: 'session/load', message: 'Session not found', detail: 'Request timed out', lost: false }
+  ])('classifies $method with $message ($detail)', ({ capabilities, method, message, detail, lost }) => {
+    const driver = new AcpDriver(plain, 'stage', { ...OPTIONS, resume: 'old' })
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 1, agentCapabilities: capabilities } })
+    expect(due(driver)).toMatchObject([{ method, params: { sessionId: 'old' } }])
+    receive(driver, { id: 'plain-session', error: { code: -32602, message, data: { message: detail } } })
+    expect(driver.sessionLost()).toBe(lost)
+    expect(driver.failure()).toBe(`${method}: ${detail ?? message}`)
+    expect(driver.ready()).toBe(false)
+    expect(due(driver)).toEqual([])
+  })
+
+  it.each(['', '   ', undefined])('does not expose an empty ID (%j) from session/new', (sessionId) => {
+    const driver = new AcpDriver(plain, 'stage', OPTIONS)
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 1 } })
+    expect(due(driver)).toMatchObject([{ method: 'session/new' }])
+    receive(driver, { id: 'plain-session', result: { sessionId } })
+    expect(driver.providerSessionId()).toBeNull()
+    expect(driver.failure()).toContain('ID')
+    expect(driver.sessionLost()).toBe(false)
+  })
+
   it('handles session/prompt error with Session not found, marks session lost, and offers retryTurn notice', () => {
     const driver = new AcpDriver(plain, 'stage', OPTIONS)
     due(driver)
