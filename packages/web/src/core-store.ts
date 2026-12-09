@@ -8,7 +8,7 @@ import {
   type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
-  type ModelProvider, type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
+  type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
   type Environment, type ScheduledRun, type Conversation, type Node, type PeerCliTarget
 } from '@conclave/protocol'
 import { useMemo } from 'react'
@@ -54,7 +54,7 @@ export type CoreState = {
   conversationDraftKey: string
   conversationDraftProjects: { paths: readonly string[] } | null
   conversationDraftFrom: { key: string; title: string; configuration: ConversationConfiguration } | null
-  conversationDraftTarget: { nodeId: string; agent?: AgentKind; provider?: string } | null
+  conversationDraftTarget: { nodeId: string; agent?: AgentKind } | null
   projectSessionNodeId: string | null
   selectedNodeId: string | null
   connectNodePrompt: boolean
@@ -96,7 +96,6 @@ export type CoreState = {
   chatCommands: SavedChatCommand[]
   skillRepos: SkillRepo[]
   mcpServers: McpServer[]
-  modelProviders: ModelProvider[]
 }
 
 export const useCore = create<CoreState>()(() => ({
@@ -155,7 +154,6 @@ export const useCore = create<CoreState>()(() => ({
   chatCommands: [],
   skillRepos: [],
   mcpServers: [],
-  modelProviders: [],
   nodes: [],
   spaces: [initialSpace]
 }))
@@ -892,11 +890,11 @@ export async function removeSpaceProject(spaceId: string, target: Pick<Workspace
     .filter(project => project.nodeId !== target.nodeId || project.path !== target.path))))
 }
 
-export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null, nodeId?: string, agent?: AgentKind, provider?: string): void {
+export function openConversationDraft(projects?: readonly string[], from: CoreState['conversationDraftFrom'] = null, nodeId?: string, agent?: AgentKind): void {
   const { space } = activeSpaceSnapshot()
   const tab: WorkTab = {
     kind: 'draft', id: crypto.randomUUID(), paths: [...(projects ?? space.projectPaths.slice(0, MAX_CONVERSATION_PROJECTS))], from,
-    target: nodeId ? { nodeId, agent, provider } : null
+    target: nodeId ? { nodeId, agent } : null
   }
   const legacy = from?.key ?? `new-conversation:${space.id}`
   const draft = composerDraft(legacy)
@@ -1208,10 +1206,6 @@ export function useAccountsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-accounts') ?? false)
 }
 
-export function useModelProvidersSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('model-providers') ?? false)
-}
-
 export function useSessionImportSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('session-import') ?? false)
 }
@@ -1437,7 +1431,6 @@ export function startCoreConnection(): void {
         rpc.on('chatCommands.changed', ({ commands }) => useCore.setState({ chatCommands: commands }))
         rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
-        rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
         rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs, schedulesError: false })
@@ -1458,7 +1451,6 @@ export function startCoreConnection(): void {
         await reloadSpaces()
         const conversations = await rpc.call('conversations.list', { includeTasks: true })
         const usage = await rpc.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] }).catch(() => null)
-        const modelProviders = rpc.features.includes('model-providers') ? await rpc.call('modelProviders.list', {}) : []
         const terminals = visibleTerminals(await rpc.call('terminals.list', rpc.features.includes('core-node-federation') ? { spaceId: activeSpaceSnapshot().space.id } : {}).catch(() => []))
         const terminalCommands = rpc.features.includes('terminal-commands') ? await rpc.call('terminalCommands.list', {}).catch(() => []) : []
         if (rpc.features.includes('keep-awake')) void rpc.call('system.awakeStatus', {}).then((awake) => useCore.setState({ awake })).catch(() => {})
@@ -1476,7 +1468,7 @@ export function startCoreConnection(): void {
           conversations: catalog, openTabsBySpace: reconcileOpenTabs(s.openTabsBySpace, catalog), schedules: changedSchedules ?? schedules ?? [],
           schedulesError: (changedSchedules ?? schedules) === null,
           accounts, ...(usage ? withUsage(usage, accounts) : { usage: null, accountUsage: [] }),
-          modelProviders, terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
+          terminals, activeTerminalId: activeAmong(s.activeTerminalId, terminals), terminalCommands
         }))
         if (focus.chat) {
           const state = useCore.getState()

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { NodeRegistry } from './node-registry'
 import type { SpaceStore } from './space-store'
-import { retiredRpcHandlers } from './retired-rpc'
+import { requireNativeModel, retiredRpcHandlers } from './retired-rpc'
 import { isCoreNode, type CoreNodeFederation } from './core-node-federation'
 import { checkNodeHealth } from './node-health'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
@@ -11,7 +11,7 @@ import { boundBranches } from './worktree-bindings'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
 import { randomUUID } from 'node:crypto'
-import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, spaceIdOf, type ChatItem, type Conversation, type LineEntryResult, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
+import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, canReuseConversation, chatReferencesFor, spaceIdOf, type ChatItem, type Conversation, type LineEntryResult, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
 import { conclaveHome, resolveNativeBinary } from '@conclave/protocol/node'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
@@ -51,7 +51,6 @@ import { TranslationService } from './translation-service'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
 import type { McpServerStore } from './mcp-servers'
-import type { ModelProviderStore } from './model-providers'
 import type { AgentAccountStore } from './agent-accounts'
 import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
@@ -94,7 +93,6 @@ export function createRpcHandlers(
   mcpServers?: McpServerStore,
   smallModels?: SmallModelStore,
   projectConfigs?: ProjectConfigStore,
-  modelProviders?: ModelProviderStore,
   sessionImports?: SessionImports,
   accounts?: AgentAccountStore,
   cliMaintenance?: AgentCliMaintenance,
@@ -143,10 +141,12 @@ export function createRpcHandlers(
     observe: (facts) => analytics?.quick(facts)
   })
   const translations = new TranslationService(quick)
-  conversations.setTitleGenerator(async (conversation, prompt) => (await quick.ask(conversation.agent, prompt,
-    chatSettings.current().titleModels[conversation.agent], {
+  conversations.setTitleGenerator(async (conversation, prompt) => {
+    requireNativeModel(conversation.modelProvider)
+    return (await quick.ask(conversation.agent, prompt, chatSettings.current().titleModels[conversation.agent], {
       kind: 'title', conversationId: conversation.id, baseline: () => conversations.costBaseline(conversation.id)
-    }, conversations.quickProvider(conversation.id))).text)
+    })).text
+  })
   const cliInstaller = new AgentCliInstaller(environment, terminals)
   const ports = new PortService(sessions, () => ({ terminals: terminals.list(), conversations: conversations.listAll() }))
   // An agent's own terminals: run in the conversation's folder unless it names another, and
@@ -184,10 +184,6 @@ export function createRpcHandlers(
   const imports = () => {
     if (!sessionImports) throw new Rejection('session-import-unavailable')
     return sessionImports
-  }
-  const modelProviderStore = () => {
-    if (!modelProviders) throw new Rejection('model-providers-unavailable')
-    return modelProviders
   }
   const pluginService = () => {
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
@@ -271,7 +267,6 @@ export function createRpcHandlers(
     'skills-activation': Boolean(skills),
     'mcp-servers': Boolean(mcpServers),
     'small-model-stats': Boolean(smallModels),
-    'model-providers': Boolean(modelProviders),
     'agent-accounts': Boolean(accounts),
     'acp-registry': Boolean(acpRegistry)
   }
@@ -323,7 +318,7 @@ export function createRpcHandlers(
       ])
       return { ...node, core: {
         ...runtime, serverVersion: packageJson.version, protocolVersion: PROTOCOL_VERSION,
-        compatible: true, environment: checked, modelProviders: modelProviders?.list() ?? []
+        compatible: true, environment: checked
       } }
     },
     'nodes.save': ({ token, keepCredential, ...node }) => {
@@ -383,13 +378,14 @@ export function createRpcHandlers(
     },
     'git.outgoing': (input, connection) => routedGit('git.outgoing', input, connection, () => git.outgoing(input, input.remote, input.name)),
     'git.commitMessage': (input, connection) => routedGit('git.commitMessage', input, connection, async () => {
+      if (input.kind === 'conversation') requireNativeModel(conversations.get(input.id).modelProvider)
       const { agent, dir } = git.writer(input)
       const context = await commitContext(dir)
       const conversationId = input.kind === 'conversation' ? input.id : null
       const answer = await quick.ask(agent, commitMessagePrompt(context), input.model, {
         kind: 'commitMessage', conversationId,
         baseline: () => conversationId ? conversations.costBaseline(conversationId) : EMPTY_BASELINE
-      }, conversationId ? conversations.quickProvider(conversationId) : undefined)
+      })
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     }),
     'system.hello': async () => {
@@ -474,24 +470,6 @@ export function createRpcHandlers(
       }
       if (target({ nodeId, spaceId }, connection)) throw new Rejection('conversation-not-found')
       return { synced: await imports().sync(conversationId) }
-    },
-    'modelProviders.list': (scope, connection) => {
-      const node = target(scope, connection)
-      return node && federation ? federation.onNode(node, 'modelProviders.list', {}) : modelProviderStore().list()
-    },
-    'modelProviders.save': ({ nodeId, spaceId, ...input }, connection) => {
-      const node = target({ nodeId, spaceId }, connection)
-      return node && federation ? federation.onNode(node, 'modelProviders.save', input) : modelProviderStore().save(input)
-    },
-    'modelProviders.remove': async ({ id, nodeId, spaceId }, connection) => {
-      const node = target({ nodeId, spaceId }, connection)
-      if (node && federation) return federation.onNode(node, 'modelProviders.remove', { id })
-      await modelProviderStore().remove(id)
-      return OK
-    },
-    'modelProviders.probe': ({ id, nodeId, spaceId }, connection) => {
-      const node = target({ nodeId, spaceId }, connection)
-      return node && federation ? federation.onNode(node, 'modelProviders.probe', { id }) : modelProviderStore().probe(id)
     },
     'accounts.list': () => accountStore().list(),
     'accounts.add': ({ agent, label }) => accountStore().add(agent, label),
@@ -638,26 +616,30 @@ export function createRpcHandlers(
     },
     'conversations.configuration': (input, connection) => routed('conversations.configuration', input, connection, () => conversations.configuration(input.id)),
     'conversations.helper': ({ id }, connection) => convRoute(id, connection) ? null : conversations.helper(id),
-    'conversations.create': async ({ agent, projectPaths, allowBypass, nodeId, spaceId, toolkit, toolSelection, ...start }, connection) => {
+    'conversations.create': async ({ agent, projectPaths, allowBypass, nodeId, spaceId, toolkit, toolSelection, modelProvider, ...start }, connection) => {
+      requireNativeModel(modelProvider)
       if (toolkit) throw new Rejection('workspace-toolkits-retired')
       const options = { ...start, toolSelection: connection.federated ? toolSelection : undefined }
       const node = target({ nodeId, spaceId }, connection)
       if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
       return federation.withConversationRoutes(node.id, async () => {
-        const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options })
+        const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options, modelProvider: null })
         return federation.saveConversation(node.id, spaceId, remote)
       })
     },
     'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId }, connection) => {
+      requireNativeModel(modelProvider)
       const node = target({ nodeId, spaceId }, connection)
       return node && federation
-        ? federation.onNode(node, 'conversations.chatCatalog', { agent, modelProvider })
-        : conversations.chatCatalog(agent, modelProvider)
+        ? federation.onNode(node, 'conversations.chatCatalog', { agent })
+        : conversations.chatCatalog(agent)
     },
     'conversations.translate': (input, connection) => routed('conversations.translate', input, connection, () => {
       const { id, text, to, model } = input
-      return translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id))
+      const current = conversations.get(id)
+      requireNativeModel(current.modelProvider)
+      return translations.translate(current.agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) })
     }),
     'conversations.setAdditionalProjects': (input, connection) => updateRemote('conversations.setAdditionalProjects', input, connection, async () => conversations.setAdditionalProjects(input.id, input.projectPaths)),
     'conversations.rename': (input, connection) => updateRemote('conversations.rename', input, connection, async () => conversations.rename(input.id, input.title)),
@@ -667,16 +649,21 @@ export function createRpcHandlers(
     'conversations.continue': (input, connection) => updateRemote('conversations.continue', input, connection, () => userActed(input.id, () => conversations.continue(input.id, input.allowBypass))),
     'conversations.handoff': async (input, connection) => {
       const { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, nodeId, modelProvider, projectPaths } = input
+      requireNativeModel(modelProvider)
       const route = convRoute(id, connection)
       const current = route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id)
       const destination = nodeId ?? route?.nodeId ?? 'local'
       const spaceId = spaceIdOf(current)
-      if (destination === (route?.nodeId ?? 'local') && modelProvider === undefined && projectPaths === undefined) {
+      const sameNode = destination === (route?.nodeId ?? 'local')
+      if (sameNode && agent === current.agent && modelProvider !== null) requireNativeModel(current.modelProvider)
+      // A routed Line stays historical; hand off into a new native conversation instead.
+      if (sameNode && current.modelProvider == null && projectPaths === undefined) {
         return updateRemote('conversations.handoff', { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references }, connection, () =>
           conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references }))
       }
       const node = target({ nodeId: destination, spaceId }, connection)
-      if (current.workflowManaged || current.taskId || current.workspaceReadOnly) throw new Rejection('read-only-workspace')
+      if (current.archivedAt != null) throw new Rejection('conversation-archived')
+      if (!canReuseConversation(current) || current.workspaceReadOnly) throw new Rejection('read-only-workspace')
       if (current.starting || (current.chat && current.chat.turn !== 'idle')) {
         if (!stopRunning) throw new Rejection('conversation-running')
       }
@@ -690,20 +677,21 @@ export function createRpcHandlers(
           .slice(-16).map(message => `${message.role}: ${message.text.slice(0, 2400)}`).join('\n\n')
         text = ['Continue this conversation using the context below.', current.title, note, transcript].filter(Boolean).join('\n\n')
       }
-      const paths = projectPaths ?? (destination === (route?.nodeId ?? 'local') ? current.projectPaths : [])
-      const options = { deferStart: true, permissionMode: permissionMode ?? undefined, model: model ?? undefined, effort: effort ?? undefined, modelProvider, lineEntry: current.lineEntry }
+      const paths = projectPaths ?? (sameNode ? current.projectPaths : [])
+      const options = { deferStart: true, permissionMode: permissionMode ?? undefined, model: model ?? undefined, effort: effort ?? undefined, lineEntry: current.lineEntry }
       const ref = randomUUID()
+      const message = { ref, text, ...(sameNode ? { references: chatReferencesFor(note, text, references) } : {}) }
       if (node && federation) {
         const created = await federation.withConversationRoutes(node.id, async () => {
-          const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options })
+          const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options, modelProvider: null })
           federation.saveConversation(node.id, spaceId, remote)
           return remote
         })
-        const started = await federation.onNode(node, 'conversations.submit', { id: created.id, ref, text })
+        const started = await federation.onNode(node, 'conversations.submit', { id: created.id, ...message })
         return federation.saveConversation(node.id, spaceId, started)
       }
       const created = await conversations.create(agent, paths, allowBypass, { ...options, spaceId })
-      return conversations.submit(created.id, { ref, text })
+      return conversations.submit(created.id, message)
     },
     'conversations.fork': async (input, connection) => {
       const { id, stageId, itemId, agent, context } = input
@@ -722,6 +710,7 @@ export function createRpcHandlers(
       const { id, text, images, queue, steer, ref, references } = input
       const route = convRoute(id, connection)
       if (route && federation) {
+        requireNativeModel(federation.routes.conversation(route, false).modelProvider)
         const mapped = await forwardImages(federation, route, images)
         return federation.onRoute(route, 'conversations.send', { ...input, id: route.remoteId, images: mapped })
       }
@@ -734,6 +723,7 @@ export function createRpcHandlers(
       const { id, ...message } = input
       const route = convRoute(id, connection)
       if (!route || !federation) return userActed(id, () => conversations.submit(id, message))
+      requireNativeModel(federation.routes.conversation(route, false).modelProvider)
       const images = await forwardImages(federation, route, message.images)
       const fresh = await federation.onRoute(route, 'conversations.submit', { ...message, id: route.remoteId, images })
       return federation.saveConversation(route.nodeId, route.spaceId, fresh)

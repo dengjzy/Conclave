@@ -60,7 +60,6 @@ import { ConversationAutoArchive } from './conversation-auto-archive'
 import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
 import { McpServerStore } from './mcp-servers'
-import { ModelProviderStore } from './model-providers'
 import { AgentAccountStore } from './agent-accounts'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
@@ -166,10 +165,7 @@ for (const kind of AGENT_KINDS) {
   if (source) usageSources[kind] = async (home) => {
     const account = accounts.homes().find((entry) => entry.agent === kind && entry.home === home)
     if (account) await accounts.refreshIdentity(kind, account.id)
-    return source(home, modelProviders.list().filter((provider) => provider.agents.includes(kind)).flatMap((provider) => {
-      const resolved = modelProviders.resolve(provider.id)
-      return resolved ? [resolved] : []
-    }))
+    return source(home)
   }
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
@@ -318,9 +314,6 @@ const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('ski
 await skills.load()
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
-const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => server?.broadcast('modelProviders.changed', { providers }))
-await modelProviders.load()
-conversations.setModelProviders(modelProviders)
 // Handed through Conclave's launcher, so no secret is in an agent's command line or Conclave's logs.
 conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forAgent(agent).filter((server) => selected == null || selected.includes(server.name)).map((server) => userMcpServer(paths.home, server, readOnly)) : [])
 // Explicit activation takes precedence over the legacy, knowledge-base-provided selection.
@@ -430,7 +423,7 @@ try {
     handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)
-    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, { nodes, spaces, db: sharedDb, worktreeInUse, changed: (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }) }, federation, paths.home)
+    }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire, () => server?.broadcast('git.changed', {}), plugins, skills, mcpServers, smallModels, projectConfigs, sessionImports, accounts, cliMaintenance, analytics, automation, acpRegistry, { nodes, spaces, db: sharedDb, worktreeInUse, changed: (entity, id) => server?.broadcast('workbenchV2.changed', { entity, id }) }, federation, paths.home)
   })
 } catch (error) {
   if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE') {

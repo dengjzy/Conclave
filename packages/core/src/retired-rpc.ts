@@ -5,8 +5,16 @@ function retired(reason: string): () => never {
   return () => { throw new Rejection(reason) }
 }
 
+export function requireNativeModel(modelProvider?: string | null): void {
+  if (modelProvider != null) throw new Rejection('model-providers-retired', 'Model providers have been retired. Start a new conversation or hand off to a native agent.')
+}
+
 // v19 clients still get an explicit rejection after their original params are validated.
 export const retiredRpcHandlers = {
+  'modelProviders.list': retired('model-providers-retired'),
+  'modelProviders.save': retired('model-providers-retired'),
+  'modelProviders.remove': retired('model-providers-retired'),
+  'modelProviders.probe': retired('model-providers-retired'),
   'savedViews.list': retired('saved-views-retired'),
   'savedViews.preview': retired('saved-views-retired'),
   'savedViews.save': retired('saved-views-retired'),

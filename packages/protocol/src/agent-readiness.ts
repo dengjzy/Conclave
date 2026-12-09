@@ -1,17 +1,13 @@
 import type { AgentKind } from './agent'
 import { agentDescriptor } from './agents'
 import type { Environment } from './environment'
-import { providerEndpoint, type ModelProvider, type ModelProviderProbe } from './model-provider'
 
-export type ProviderReadiness = Readonly<Record<string, { revision: number; result: ModelProviderProbe | 'running' }>>
 
 export type AgentReadiness =
   | { state: 'checking' | 'unsupported' | 'disabled' | 'missing' | 'cli-missing' | 'incompatible-version' | 'probe-failed' | 'needs-check' | 'needs-account' | 'needs-provider' | 'unknown-auth' | 'authorize-on-use' }
   | { state: 'ready'; via: 'account' }
-  | { state: 'ready'; via: 'provider'; provider: ModelProvider }
-  | { state: 'provider-failed'; provider: ModelProvider; message: string | null }
 
-export function agentReadiness(agent: AgentKind, environment: Pick<Environment, 'checks' | 'detectedAgents'> | null, disabled: readonly AgentKind[], providers: readonly ModelProvider[], probes: ProviderReadiness = {}): AgentReadiness {
+export function agentReadiness(agent: AgentKind, environment: Pick<Environment, 'checks' | 'detectedAgents'> | null, disabled: readonly AgentKind[]): AgentReadiness {
   if (!environment) return { state: 'checking' }
   const check = environment.checks.find((entry) => entry.tool === agent)
   if (!check) return { state: 'unsupported' }
@@ -23,15 +19,6 @@ export function agentReadiness(agent: AgentKind, environment: Pick<Environment, 
   if (check.problem) return { state: check.problem }
   if (check.status === 'unknown') return { state: 'needs-check' }
   if (check.signedIn === true) return { state: 'ready', via: 'account' }
-  const compatible = providers.filter((entry) => entry.hasKey && providerEndpoint(entry, agent) !== null)
-  const failure = (entry: ModelProvider): ModelProviderProbe | null => {
-    const probe = probes[entry.id]
-    return probe?.revision === entry.revision && probe.result !== 'running' && !probe.result.ok ? probe.result : null
-  }
-  const provider = compatible.find((entry) => !failure(entry))
-  if (provider) return { state: 'ready', via: 'provider', provider }
-  const failed = compatible[0]
-  if (failed) return { state: 'provider-failed', provider: failed, message: failure(failed)?.checks.find((entry) => !entry.ok)?.message ?? null }
   const setup = agentDescriptor(agent).setup
   if (setup === 'first-use') return { state: 'authorize-on-use' }
   if (check.signedIn === null) return { state: 'unknown-auth' }

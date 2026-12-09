@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { AgentUsage, ModelProvider, Node, NodeInspection, RpcConnection, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
+import type { AgentUsage, Node, NodeInspection, RpcConnection, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
 import { loadNodeUsage, refreshUsage, saveWorkbench, useActiveSpace, useCore } from './core-store'
 import { t } from './i18n'
 
@@ -78,29 +78,6 @@ export function useNodeLabel(nodeId?: string) {
   const label = useCore(s => s.nodes.find(node => node.id === nodeId)?.label)
   return nodeId && nodeId !== 'local' ? label ?? nodeId : localNodeLabel()
 }
-
-export function useNodeProviders(nodeId?: string) {
-  const rpc = useCore(s => s.rpc)
-  const local = useCore(s => s.modelProviders)
-  const { space } = useActiveSpace()
-  const [scoped, setScoped] = useState<{ nodeId: string; spaceId: string; providers: ModelProvider[] }>()
-  const [revision, setRevision] = useState(0)
-  const refresh = useCallback(() => setRevision(current => current + 1), [])
-  const ready = useCore(s => s.nodes.some(node => node.id === nodeId && node.status === 'online'))
-  useEffect(() => {
-    if (!rpc || !nodeId || nodeId === 'local' || !ready) return
-    let live = true
-    void rpc.call('modelProviders.list', { nodeId, spaceId: space.id }).then(providers => {
-      if (live) setScoped({ nodeId, spaceId: space.id, providers })
-    }).catch(() => {})
-    return () => { live = false }
-  }, [rpc, nodeId, ready, space.id, revision])
-  const providers = !nodeId || nodeId === 'local' ? local
-    : scoped && scoped.nodeId === nodeId && scoped.spaceId === space.id ? scoped.providers : emptyProviders
-  return { providers, refresh }
-}
-
-const emptyProviders: ModelProvider[] = []
 
 const emptyAccountUsage: AgentUsage[] = []
 

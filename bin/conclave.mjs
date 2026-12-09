@@ -294,7 +294,7 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   handoff ID --to AGENT [启动选项] [--stop] [等待选项] [--] [NOTE]
   stop ID [--json]                        停止指定会话的 Agent
 
-启动选项: --node ID --dir PATH (可重复) --mode MODE --model MODEL --effort EFFORT --provider ID
+启动选项: --node ID --dir PATH (可重复) --mode MODE --model MODEL --effort EFFORT
   MODE: readOnly | plan | ask | autoEdit | bypass
 等待选项: --no-wait --stream --progress --timeout SEC (默认: 180) --json
   wait 等待当前回合结束。空闲会话立即返回最近的回复。
@@ -310,7 +310,6 @@ Conclave - 异构多智能体协作与代码编排平台 (v${pkg.version})
   node-pack [--out FILE]                   打包 Linux x86-64 节点 (源码工作树)
   zero-gcc [ARCHIVE]                       隔离检查归档的 Core、Daemon 和 PTY
   node-pair ID LABEL URL                   从标准输入读取 Token 并配对 Core 节点
-  node-pi-provider NODE_ID NAME URL MODEL [--space SPACE_ID]  从标准输入读取 API Key 并探测 Pi 模型路线
   help      显示此帮助信息
 
 start 选项:
@@ -371,11 +370,6 @@ async function main() {
     case 'node-pair': {
       const { pairNode } = await import('../scripts/node-pair.mjs')
       await pairNode(conclaveHome(), args.slice(1))
-      break
-    }
-    case 'node-pi-provider': {
-      const { pairPiProvider } = await import('../scripts/node-pair.mjs')
-      await pairPiProvider(conclaveHome(), args.slice(1))
       break
     }
     case '--version':

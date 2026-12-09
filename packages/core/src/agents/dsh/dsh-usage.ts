@@ -5,7 +5,6 @@ import { parseEnv } from 'node:util'
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
 import type { UsageBalance } from '@conclave/protocol'
-import type { ResolvedModelProvider } from '../../model-providers'
 import { UsageFetchError, type UsageReading } from '../../usage-source'
 
 const ENDPOINT = 'https://api.deepseek.com/user/balance'
@@ -49,16 +48,6 @@ async function nativeKey(home: string): Promise<string | undefined> {
   return dotenv === null ? undefined : parseEnv(dotenv).DEEPSEEK_API_KEY?.trim() || undefined
 }
 
-function officialProvider({ provider }: ResolvedModelProvider): boolean {
-  return [provider.openai?.chatUrl, provider.openai?.responsesUrl, provider.anthropic?.baseUrl].some((address) => {
-    if (!address) return false
-    try {
-      const url = new URL(address)
-      return url.origin === 'https://api.deepseek.com' && !url.username && !url.password
-    } catch { return false }
-  })
-}
-
 export function parseDshBalance(body: unknown, source: Pick<BalanceSource, 'id' | 'name'>): UsageBalance[] {
   const parsed = BalanceResponse.safeParse(body)
   if (!parsed.success || new Set(parsed.data.balance_infos.map((balance) => balance.currency)).size !== parsed.data.balance_infos.length) {
@@ -86,13 +75,9 @@ async function readBalance(source: BalanceSource): Promise<UsageBalance[]> {
   return parseDshBalance(body, source)
 }
 
-export async function readDshUsage(home?: string, providers: readonly ResolvedModelProvider[] = []): Promise<UsageReading> {
-  const sources: BalanceSource[] = providers.filter(officialProvider).map(({ provider, apiKey }) => ({ id: provider.id, name: provider.name, key: apiKey }))
+export async function readDshUsage(home?: string): Promise<UsageReading> {
   const key = await nativeKey(home ?? (process.env.DSH_HOME || path.join(homedir(), '.dsh')))
-  if (key) sources.push({ id: 'dsh:deepseek', name: 'DeepSeek', key })
-  // The same key can be configured in both Conclave and DSH.
-  const unique = sources.filter((source, index) => sources.findIndex((other) => other.key === source.key) === index)
-  if (!unique.length) return { signedIn: false }
-  const balances = (await Promise.all(unique.map(readBalance))).flat()
+  if (!key) return { signedIn: false }
+  const balances = await readBalance({ id: 'dsh:deepseek', name: 'DeepSeek', key })
   return { signedIn: true, windows: [], plan: null, balances }
 }

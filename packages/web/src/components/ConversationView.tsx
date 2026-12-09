@@ -1,6 +1,5 @@
 import type { ConversationPane } from './conversation-pane'
 import { t, tr } from '../i18n'
-import { RouteBadge } from './RouteBadge'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useChat, usePlans } from '../chat-state'
 import { closeConversationTab, selectConversation, setConversationInspectorOpen, setSelectedChild, useCore, useWireLogShown } from '../core-store'
@@ -122,7 +121,6 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
           : <button type="button" className="terminal-view-title conversation-title" title={t('ConversationView.clickToRename', { value1: conversation.title })} disabled={busy} onClick={() => setRenaming(true)}>{conversation.title}</button>}
         <span className="muted">{agentLabel(conversation.agent)}</span>
         {conversation.nodeId && conversation.nodeId !== 'local' && <span className="node-badge" data-testid="conversation-node">{nodeLabel}</span>}
-        <RouteBadge conversation={conversation} />
         <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(conversation.projectPaths)}</span>
         {!conversation.nodeId && <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />}
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>

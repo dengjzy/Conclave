@@ -6,7 +6,6 @@ import { ZCODE_MODES } from './zcode-modes'
 import { zcodeTranscripts } from './zcode-transcripts'
 import { zcodeNativeSessions } from './zcode-native-sessions'
 import { readZCodeUsage } from './zcode-usage'
-import { zcodeProviderLaunch, zcodeProviderModels } from './zcode-provider'
 
 export const zcode: AgentAdapter = {
   kind: 'zcode',
@@ -31,11 +30,4 @@ export const zcode: AgentAdapter = {
   usage: (home) => readZCodeUsage(home),
   installation: zcodeInstallation,
   discovery: { commands: ['zcode'], applications: { darwin: ['ZCode.app'] } },
-  providerModels: zcodeProviderModels,
-  // On a model provider, its own data folder with that provider's file (zcode-provider.ts).
-  launch: {
-    mcp: (server) => server,
-    prepare: async (stage, _mcp, launch) => (launch.provider ? zcodeProviderLaunch(stage, launch.provider) : {}),
-    ready: async () => {}
-  }
 }

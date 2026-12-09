@@ -6,23 +6,12 @@ Open Conclave in a browser after starting its Node services; see [Run from sourc
 
 ## Agent installation and sign-in
 
-Open [**Settings → External agents**](conclave:settings/agents) to check installation, enabled state and readiness. Agents can use their own account or a compatible model provider; the setup check shows what your agent needs.
+Open [**Settings → External agents**](conclave:settings/agents) to check installation, enabled state and readiness. Agents use their own sign-in or native configuration; the setup check shows what your agent needs.
 
 ![Settings → External agents: agents installed and signed in show Ready](assets/guide/agents-ready.en.png)
 
 - To use the agent's own account: run the sign-in command on that row in a terminal, then click **Scan again**.
 - Listed under **Available to install** (click to open it): click **Install in terminal**, or run the install command yourself, then click **Scan again**.
-- To use a model provider: configure a compatible provider as described below. If it is already configured in the agent itself, follow the setup check's confirmation prompt.
-
-## Model providers
-
-**Skip this when the agent uses its own account.** Add one for a coding plan such as Volcengine Ark, Zhipu GLM or Kimi, or to let OpenCode, Pi or DeepSeek Harness answer.
-
-![Settings → Model providers → Add provider: pick a plan, paste the API key](assets/guide/provider.en.png)
-
-In [**Settings → Model providers**](conclave:settings/model-providers), click **Add provider**: pick a plan, paste the API key, tick the agents that use it, and click **Save and test**. A ✓ on every line means it works. Cursor cannot use a provider.
-
-Pick it in the **Provider** control of the input box when starting a conversation. It bills the provider's plan, not the agent's quota, and cannot be changed once the conversation has started.
 
 ## Multiple accounts
 

@@ -67,7 +67,7 @@ export const CORE_FEATURES = [
   'git-push-target', 'git-favorites', 'project-files', 'project-config',
   'project-config-edit', 'terminal-commands', 'agent-terminals', 'terminal-color-prompt',
   'ports', 'keep-awake', 'rust-daemon', 'native-io', 'environment', 'agent-cli-installation',
-  'agent-cli-maintenance', 'agent-compatibility', 'freehand-agent', 'acp-registry', 'model-providers', 'agent-accounts',
+  'agent-cli-maintenance', 'agent-compatibility', 'freehand-agent', 'acp-registry', 'agent-accounts',
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
@@ -264,16 +264,14 @@ export const rpcMethods = {
       model: z.string().trim().min(1).max(200).optional(),
       effort: z.string().trim().min(1).max(200).optional(),
       agentPreset: z.string().trim().min(1).max(100).optional(),
-      // The model provider it runs on (Conversation.modelProvider), which must serve the agent; a
-      // helper runs on its parent's. Needs model-providers.
+      // Retired v19 selection: only omitted or null is accepted by current Core.
       modelProvider: ModelProviderId.nullable().optional(),
       ...NodeScope.shape
     }),
     result: Conversation
   },
   // What the agent offers a new chat: the models its latest chat stage listed, or, when it never
-  // ran one, what it lists when asked; on a model provider, that provider's. null when it cannot
-  // be asked.
+  // ran one, what it lists when asked. The retired v19 selection only serves param validation.
   'conversations.chatCatalog': { params: NodeScope.extend({ agent: AgentKind, modelProvider: ModelProviderId.optional() }), result: ChatCatalog.nullable() },
   // A reply of the conversation's put into another language by its own agent, on the smallest model
   // it has, in a one-off request with no tools that is kept nowhere. Needs translate.
@@ -569,7 +567,7 @@ export const rpcNotifications = {
   'skills.changed': z.object({ repos: z.array(SkillRepo) }),
   // Every MCP server (mcpServers.list) after one is added, changed or removed.
   'mcpServers.changed': z.object({ servers: z.array(McpServer) }),
-  // Every model provider (modelProviders.list) after one is added, changed or removed.
+  // Retired v19 notification.
   'modelProviders.changed': z.object({ providers: z.array(ModelProvider) }),
   // The accounts (accounts.list) after one is added, signed in, changed, removed or made active.
   'accounts.changed': z.object({ accounts: AgentAccounts }),

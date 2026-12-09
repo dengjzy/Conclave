@@ -1,36 +1,50 @@
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import type { ConversationStage, ModelProvider } from '@conclave/protocol'
-import { decideRoute, providerRoute, sameRoute } from './conversation-route'
+import { historicalStageRoute, markHistoricallyRouted, retiredProviderId, retiredProviderReason } from '../test/historical-provider-rows'
+import { retiredWireFixture } from '../test/retired-wire-fixture'
 
-const provider: ModelProvider = {
-  id: 'gw', name: 'Gateway', preset: 'custom', anthropic: { baseUrl: 'https://gw.example.com', auth: 'auth_token', env: {} }, openai: null,
-  models: [{ id: 'm', label: null, contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'm', smallModel: 'm',
-  agents: ['claude', 'opencode'], hasKey: true, revision: 1, createdAt: 0, updatedAt: 0
-}
-const resolved = { provider, apiKey: 'k' }
-const route = providerRoute(provider, { wire: 'anthropic', baseUrl: 'https://gw.example.com', anthropic: provider.anthropic })
-const stage = (onProvider: boolean): ConversationStage => ({
-  id: '00000000-0000-4000-8000-000000000001', conversationId: '00000000-0000-4000-8000-000000000002', agent: 'claude',
-  providerSessionId: 's', sessionId: null, receivedSequence: 0, startedAt: 0, endedAt: 1, exitCode: 0, route: onProvider ? route : null
-})
+describe('historical conversation routing', () => {
+  const core = retiredWireFixture()
 
-describe('decideRoute', () => {
-  it('runs an agent the provider serves on it, and one it does not on its own account', () => {
-    expect(decideRoute(null, 'claude', null, null)).toEqual({ kind: 'own', unsupported: false })
-    expect(decideRoute('gw', 'claude', null, resolved)).toMatchObject({ kind: 'provider', apiKey: 'k', route: { providerId: 'gw', key: 'gw|anthropic|https://gw.example.com' } })
-    expect(decideRoute('gw', 'codex', null, resolved)).toEqual({ kind: 'own', unsupported: true })
+  async function history(route: string) {
+    const source = await core.live('conversations.create', { agent: 'codex', projectPaths: [], deferStart: true })
+    markHistoricallyRouted(core.db, source.id)
+    const stageId = randomUUID()
+    core.db.prepare(`INSERT INTO conversation_stages (id, conversation_id, agent, provider_session_id, received_sequence, started_at, ended_at, provider_route)
+      VALUES (?, ?, 'codex', 'historical-session', 0, 1, 2, ?)`).run(stageId, source.id, route)
+    return { id: source.id, stageId }
+  }
+
+  it('lists the historical selection and stage snapshot over v19', async () => {
+    const { id, stageId } = await history(JSON.stringify(historicalStageRoute))
+    expect((await core.live('conversations.list', {})).find(line => line.id === id)?.modelProvider).toBe(retiredProviderId)
+    expect(await core.live('conversations.stages', { id })).toMatchObject([{ id: stageId, route: historicalStageRoute }])
   })
 
-  it('keeps an agent on whatever it ran on here, refusing rather than moving it to its own account', () => {
-    expect(decideRoute('gw', 'claude', stage(false), resolved)).toEqual({ kind: 'own', unsupported: true })
-    expect(decideRoute('gw', 'claude', stage(true), null).kind).toBe('unavailable')
-    expect(decideRoute('gw', 'claude', stage(true), { ...resolved, provider: { ...provider, agents: ['opencode'] } }).kind).toBe('unavailable')
-    expect(decideRoute('gw', 'claude', null, null).kind).toBe('unavailable')
+  it('reads a damaged stage as unknown history and still rejects continuation', async () => {
+    const { id, stageId } = await history('{')
+    expect(await core.live('conversations.stages', { id })).toMatchObject([{ id: stageId, route: { providerId: 'unreadable' } }])
+    expect(await core.call('conversations.continue', { id }, 'conversations', 'conversation_stages')).toMatchObject({ error: { data: { reason: retiredProviderReason } } })
   })
 
-  it('tells routes apart by provider, wire and address only', () => {
-    expect(sameRoute(route, { ...route, models: [] })).toBe(true)
-    expect(sameRoute(route, null)).toBe(false)
-    expect(sameRoute(undefined, null)).toBe(true)
+  it('hands off to a new native conversation while preserving the source and stages', async () => {
+    const { id, stageId } = await history(JSON.stringify(historicalStageRoute))
+    const handoff = await core.live('conversations.handoff', { id, agent: 'claude', note: 'Keep the original for reference', stopRunning: false })
+    expect(handoff.id).not.toBe(id)
+    expect(handoff.modelProvider).toBeNull()
+    await expect.poll(async () => (await core.live('conversations.get', { id: handoff.id })).initialMessage?.phase).toBe('sent')
+    expect(await core.live('conversations.get', { id })).toMatchObject({ modelProvider: retiredProviderId, sessionId: null })
+    expect(await core.live('conversations.stages', { id })).toMatchObject([{ id: stageId, route: historicalStageRoute }])
+    expect(await core.live('conversations.stages', { id: handoff.id })).toMatchObject([{ agent: 'claude', route: null }])
+  })
+
+  it('accepts an explicit null same-agent handoff from an older v19 client', async () => {
+    const source = await core.live('conversations.create', { agent: 'claude', projectPaths: [], deferStart: true })
+    markHistoricallyRouted(core.db, source.id)
+    const handoff = await core.live('conversations.handoff', { id: source.id, agent: 'claude', modelProvider: null, note: 'Switch to my native account', stopRunning: false })
+    expect(handoff.id).not.toBe(source.id)
+    expect(handoff.modelProvider).toBeNull()
+    await expect.poll(async () => (await core.live('conversations.get', { id: handoff.id })).initialMessage?.phase).toBe('sent')
+    expect((await core.live('conversations.get', { id: source.id })).modelProvider).toBe(retiredProviderId)
   })
 })

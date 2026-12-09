@@ -2,7 +2,6 @@ import { parseClaudeQuick } from '../../model-metering'
 import type { AgentAdapter } from '../agent-adapter'
 import { claudeAccounts, claudeDefaultHome } from './claude-account'
 import { claudeCommand } from './claude-command'
-import { claudeProviderModels } from './claude-provider'
 import { CLAUDE_MODE_NAMES, ClaudeStream } from './claude-stream'
 import { claudeTranscripts } from './claude-transcripts'
 import { claudeNativeSessions } from './claude-native-sessions'
@@ -15,7 +14,6 @@ export const claude: AgentAdapter = {
   maintenance: { packageName: '@anthropic-ai/claude-code', scripts: true, brew: { name: 'claude-code', cask: true }, native: { roots: { darwin: ['.local/share/claude', '.claude/bin'], linux: ['.local/share/claude', '.claude/bin'] }, args: ['update'], latestUrl: 'https://registry.npmjs.org/@anthropic-ai/claude-code/latest' } },
   createDriver: (stageId, options) => new ClaudeStream(stageId, options),
   command: claudeCommand,
-  providerModels: claudeProviderModels,
   permissionModes: Object.keys(CLAUDE_MODE_NAMES),
   session: { preassignedId: true, folderBound: true, nativeFork: 'any' },
   // Claude Code asks for MCP tools itself, under whatever mode the user set.

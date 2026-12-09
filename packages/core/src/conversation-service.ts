@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { appendFile, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, modelPrice, providerEndpoint, type CostBaseline, checkEditAdditionalProjects, checkSwitchBranch, forkMessage, handoffMessage, isPlanApproval, parseForkMessage, parseHandoffMessage, MAX_CONVERSATION_PROJECTS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type UnattendedMode, isConclaveRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@conclave/protocol'
+import { chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, modelPrice, type CostBaseline, checkEditAdditionalProjects, checkSwitchBranch, forkMessage, handoffMessage, isPlanApproval, parseForkMessage, parseHandoffMessage, MAX_CONVERSATION_PROJECTS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type UnattendedMode, isConclaveRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@conclave/protocol'
 import type { DaemonEvent, SessionInfo } from '@conclave/protocol/node'
 import { canReuseConversation, DEFAULT_ACCOUNT, peerCliActive, type ConversationConfiguration, type ChatStageOptions, type PeerCliTarget } from '@conclave/protocol'
 import type { AttachmentStore } from './attachment-store'
@@ -35,17 +35,14 @@ import { resolveStart } from './worktree-start'
 import { commitAll, commitAndPush, pushBranch } from './project-commit'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import { requireNativeModel } from './retired-rpc'
 import type { UsageReport } from './usage-source'
 import { mainWorktree, normalizeRepoPath, prepareConversationWorktrees, projectHead } from './workspace'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
 import { ConversationTitles, type TitleGenerator } from './conversation-titles'
-import { conversationRoute, decideRoute, providerLaunch, sameRoute, type RouteDecision } from './conversation-route'
-import type { ModelProviderStore } from './model-providers'
 import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
-import type { ProviderLaunch } from './provider-launch'
-import type { QuickProvider } from './quick-request'
 import { conversationLineContext } from './line-bridge'
 import { persistLineIndex } from './line-index'
 import { appendPathDir, ensurePeerCliShim, PEER_CLI_ENV_KEYS, resolveConclaveCliEntry } from './peer-cli-shim'
@@ -73,10 +70,9 @@ type HandoffSeed = { note: string; references?: ChatReference[] } & (
 // The provider session another conversation's stage ran, taken over through the turn `at` names;
 // neither null means a session the agent can fork, else the fork starts afresh.
 // latest: the point is the last the agent's session holds, so the session forked whole is the same.
-// routeKey: the route that session was opened on (ProviderRoute.key), null on the agent's own account.
 // allowNative: whether the agent going on may take the session at the point over; false when another
 // agent was asked for, or the caller wants the visible chat as the branch's context.
-type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null; allowNative: boolean }
+type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; allowNative: boolean }
 
 // A chat page stops adding older stages once it holds this many items.
 const CHAT_PAGE_ITEMS = 1000
@@ -277,7 +273,7 @@ export class ConversationService {
       // A stage on a provider reports the provider's limits, not the agent's account's; any other,
       // the limits of the account it runs on.
       usage: (stage, report) => {
-        if (!stage.options.providerModels) this.emit({ type: 'usage', agent: stage.agent, account: this.store.stage(stage.stageId)?.account ?? DEFAULT_ACCOUNT, report })
+        if (!this.store.stage(stage.stageId)?.route) this.emit({ type: 'usage', agent: stage.agent, account: this.store.stage(stage.stageId)?.account ?? DEFAULT_ACCOUNT, report })
       },
       turnStalled: (conversationId, sessionId) => {
         const agent = this.store.get(conversationId)?.agent
@@ -390,13 +386,10 @@ export class ConversationService {
     this.skillsFor = provider
   }
 
-  // The user's model providers, for a conversation started on one; without them none can be.
-  private providers: ModelProviderStore | null = null
   private accounts: (Pick<AgentAccountStore, 'launch' | 'activeOf'> & Partial<Pick<AgentAccountStore, 'validateLaunch'>>) | null = null
-  private workbenches: { defaultsFor(spaceId?: string | null, agent?: AgentKind | null): { spaceId: string; preferredAccount: string | null; modelProvider: string | null; mcpServers: string[] | null } } | null = null
-  setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
+  private workbenches: { defaultsFor(spaceId?: string | null, agent?: AgentKind | null): { spaceId: string; preferredAccount: string | null; mcpServers: string[] | null } } | null = null
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf'> & Partial<Pick<AgentAccountStore, 'validateLaunch'>>): void { this.accounts = accounts }
-  setWorkbenches(workbenches: { defaultsFor(spaceId?: string | null, agent?: AgentKind | null): { spaceId: string; preferredAccount: string | null; modelProvider: string | null; mcpServers: string[] | null } }): void {
+  setWorkbenches(workbenches: { defaultsFor(spaceId?: string | null, agent?: AgentKind | null): { spaceId: string; preferredAccount: string | null; mcpServers: string[] | null } }): void {
     this.workbenches = workbenches
   }
 
@@ -405,42 +398,6 @@ export class ConversationService {
     if (fromSpace) return fromSpace
     if (agent === conversation.agent && conversation.preferredAccount) return conversation.preferredAccount
     return undefined
-  }
-
-  // What the agent's next stage here runs on (see decideRoute).
-  private routeFor(conversation: Pick<Conversation, 'id' | 'modelProvider'>, agent: AgentKind): RouteDecision {
-    const chosen = conversation.modelProvider ?? null
-    const resolved = chosen === null ? null : this.providers?.resolve(chosen) ?? null
-    return decideRoute(chosen, agent, this.store.latestStage(conversation.id, agent), resolved)
-  }
-
-  // The provider whose models an agent picks from here, where it runs on one.
-  private catalogProvider(conversation: Pick<Conversation, 'id' | 'modelProvider'>, agent: AgentKind): string | undefined {
-    const decision = this.routeFor(conversation, agent)
-    return decision.kind === 'provider' ? decision.route.providerId : undefined
-  }
-
-  // Where a small job for the conversation goes (a title, a translation, a commit message): the
-  // provider its agent runs on, else the agent's own account (undefined). A provider gone refuses
-  // the job rather than spend the agent's own account on it.
-  quickProvider(conversationId: string): QuickProvider | undefined {
-    const conversation = this.store.get(conversationId)
-    return conversation?.modelProvider ? quickProviderOf(this.routeFor(conversation, conversation.agent)) : undefined
-  }
-
-  // The same for something that has no conversation yet, such as a task's branch name: as its
-  // first start would run.
-  quickProviderFor(providerId: string, agent: AgentKind): QuickProvider | undefined {
-    return quickProviderOf(decideRoute(providerId, agent, null, this.providers?.resolve(providerId) ?? null))
-  }
-
-  // A provider a new conversation is to start on: one that has a key and serves its agent.
-  private requireProvider(providerId: string, agent: AgentKind): void {
-    const resolved = this.providers?.resolve(providerId)
-    if (!resolved) throw new Rejection('model-provider-unavailable', '服务商不存在或没有 API Key')
-    if (!providerEndpoint(resolved.provider, agent)) {
-      throw new Rejection('model-provider-agent-unsupported', `服务商「${resolved.provider.name}」不服务这个 Agent`)
-    }
   }
 
   setCapacity(settings: Pick<ChatSettings, 'maxConcurrentAgents' | 'agentConcurrency'>, released: () => void): void {
@@ -632,27 +589,24 @@ export class ConversationService {
     start: LineCreation & { permissionMode?: string; model?: string; effort?: string; agentPreset?: string; worktree?: boolean; branch?: string; deferStart?: boolean; helperOf?: string; modelProvider?: string | null; spaceId?: string; mcpServers?: readonly string[] | null; toolSelection?: ToolSelection; readOnly?: boolean; referencePaths?: readonly string[] } = {},
     id: string = randomUUID()
   ): Promise<Conversation> {
+    requireNativeModel(start.modelProvider)
     this.deletion.requireWritable(id)
     if (start.helperOf) {
       if (this.store.deletionFor(start.helperOf)) throw new Rejection('invalid-params', '这个会话不能创建小助手')
       const parent = this.get(start.helperOf)
+      requireNativeModel(parent.modelProvider)
       if (this.retiring.has(parent.id) || !canHaveHelper(parent) || start.worktree || start.branch) throw new Rejection('invalid-params', '这个会话不能创建小助手')
       const permissionMode = start.permissionMode ?? 'ask'
       if (!helperAllowsMode(permissionMode)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
       if (this.store.helper(parent.id)) throw new Rejection('invalid-params', '这个会话已有小助手')
       if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
-      // On what its parent runs on now: the provider, unless the parent's agent runs on its own account.
-      const parentStage = this.store.stages(parent.id).at(-1)
-      const modelProvider = parentStage ? parentStage.route?.providerId ?? null : parent.modelProvider ?? null
-      const helperProvider = modelProvider !== null && this.routeFor({ id, modelProvider }, agent).kind === 'provider' ? modelProvider : undefined
-      await this.validateStartOptions(agent, { ...start, permissionMode }, helperProvider)
+      await this.validateStartOptions(agent, { ...start, permissionMode })
       // Recheck after catalog discovery: concurrent creates must not open two helpers.
       if (this.store.deletionFor(parent.id)) throw new Rejection('invalid-params', '这个会话不能创建小助手')
       const currentParent = this.get(parent.id)
       if (this.retiring.has(parent.id) || !canHaveHelper(currentParent) || this.store.helper(parent.id)) throw new Rejection('invalid-params', '不能创建小助手或已有小助手')
       this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), parent.id, start)
       this.store.setSpace(id, currentParent.spaceId ?? 'default', this.resolveAccountFor(currentParent, agent) ?? null)
-      this.store.setModelProvider(id, modelProvider)
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort } })
       const selection = this.store.toolSelection(currentParent.id)
       if (selection) this.store.setToolSelection(id, selection)
@@ -663,7 +617,6 @@ export class ConversationService {
     }
     if (projectPaths.length > MAX_CONVERSATION_PROJECTS) throw new Rejection('too-many-projects')
     const spaceDefaults = this.workbenches?.defaultsFor(start.spaceId, agent)
-    const effectiveModelProvider = start.modelProvider === null ? undefined : start.modelProvider ?? spaceDefaults?.modelProvider ?? undefined
     const effectiveMcpServers = start.mcpServers !== undefined
       ? start.mcpServers
       : (spaceDefaults?.mcpServers !== null && spaceDefaults?.mcpServers !== undefined ? spaceDefaults.mcpServers : undefined)
@@ -673,8 +626,7 @@ export class ConversationService {
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
     if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
-    if (effectiveModelProvider) this.requireProvider(effectiveModelProvider, agent)
-    await this.validateStartOptions(agent, { permissionMode, model, effort }, effectiveModelProvider)
+    await this.validateStartOptions(agent, { permissionMode, model, effort })
     const resolved = await resolveProjects(projectPaths)
     const { picked } = resolved
     const primary = resolved.projects[0]
@@ -711,7 +663,6 @@ export class ConversationService {
     if (spaceDefaults || start.spaceId) {
       this.store.setSpace(id, spaceDefaults?.spaceId ?? start.spaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
     }
-    if (effectiveModelProvider) this.store.setModelProvider(id, effectiveModelProvider)
     if (start.toolSelection) this.store.setToolSelection(id, start.toolSelection)
     if (effectiveMcpServers !== undefined) this.store.setMcpServers(id, effectiveMcpServers)
     if (readOnly) this.store.setWorkspaceReadOnly(id, true)
@@ -779,16 +730,13 @@ export class ConversationService {
   }
 
   // Validate before preparing a workspace or replacing a task's existing stage.
-  // providerId: the provider the agent runs on, whose models it picks from.
-  async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null }, providerId?: string): Promise<void> {
+  async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null }): Promise<void> {
     const { permissionMode, model, effort } = options
     if (permissionMode && !adapterOf(agent).permissionModes.includes(permissionMode)) {
       throw new Rejection('chat-option-invalid', `${agent} has no permission mode ${permissionMode}`)
     }
     if (model || effort) {
-      // An agent the provider does not serve runs on its own account (decideRoute).
-      const provider = providerId === undefined ? null : this.providers?.get(providerId)
-      const models = (await this.chatCatalog(agent, provider && providerEndpoint(provider, agent) ? providerId : undefined))?.models ?? []
+      const models = (await this.chatCatalog(agent))?.models ?? []
       const picked = models.find((each) => each.id === (model ?? models.find((one) => one.isDefault)?.id))
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
       if (effort && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
@@ -852,6 +800,7 @@ export class ConversationService {
   async continue(id: string, allowBypass?: boolean, readable?: readonly string[], initialMessage = false): Promise<Conversation> {
     if (!initialMessage) this.requireInitialMessageSettled(id)
     const current = this.writable(id)
+    requireNativeModel(current.modelProvider)
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     this.checkReadOnly(current.agent, Boolean(current.workspaceReadOnly || current.discussionId), Boolean(current.discussionId))
     if (current.sessionId && this.chats.activity(id) !== null && !this.chats.sessionLost(id)) return current
@@ -879,15 +828,14 @@ export class ConversationService {
   private async handoffNow(id: string, agent: AgentKind, note: string, stopRunning: boolean, allowBypass: boolean | undefined, choice: HandoffChoice): Promise<Conversation> {
     this.writable(id)
     const current = this.free(id)
+    requireNativeModel(current.modelProvider)
     // A group chat's member is the agent the group chat names; another would speak in its place.
     if (isHelper(current)) throw new Rejection('invalid-params', '小助手不能移交')
     if (current.squadRunId || current.parentConversationId) throw new Rejection('squad-managed')
     if (current.discussionId) throw new Rejection('discussion-member', 'a group chat member keeps its agent')
     if (agent === current.agent) throw new Rejection('conversation-same-agent')
     this.checkReadOnly(agent, Boolean(current.workspaceReadOnly))
-    const decision = this.routeFor(current, agent)
-    if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
-    await this.validateStartOptions(agent, choice, decision.kind === 'provider' ? decision.route.providerId : undefined)
+    await this.validateStartOptions(agent, choice)
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass: current.workspaceReadOnly ? false : allowBypass })
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId && !stopRunning && !this.chats.idle(id)) throw new Rejection('conversation-running')
@@ -920,6 +868,7 @@ export class ConversationService {
   async fork(sourceId: string, stageId: string, itemId: string, options: { agent?: AgentKind; context?: 'session' | 'record' } = {}): Promise<Conversation> {
     this.deletion.requireWritable(sourceId)
     const source = this.free(sourceId)
+    requireNativeModel(source.modelProvider)
     if (isHelper(source)) throw new Rejection('invalid-params', '小助手不能 fork')
     if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
     const stages = this.store.stages(sourceId)
@@ -960,7 +909,7 @@ export class ConversationService {
       stages.slice(index + 1).every((stage) => stage.providerSessionId !== providerSessionId || !said(this.chats.items(this.chatStage(source, stage))))
     const fork: ForkPoint = {
       providerSessionId, at: earlier?.kind === 'turn' ? earlier.providerRef ?? null : null, latest,
-      routeKey: sessionStage?.route?.key ?? null, allowNative: agent === atPoint && options.context !== 'record'
+      allowNative: !sessionStage?.route && agent === atPoint && options.context !== 'record'
     }
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
@@ -971,7 +920,6 @@ export class ConversationService {
     if (selection) this.store.setToolSelection(id, selection)
     if (source.mcpServers !== undefined) this.store.setMcpServers(id, source.mcpServers)
     this.store.setForkedFrom(id, sourceId)
-    this.store.setModelProvider(id, source.modelProvider ?? null)
     this.store.setChatOptions(id, this.store.chatOptions(sourceId))
     this.store.update(id, { title: `${source.title} · 分支`, titleLocked: true })
     // The chat so far: every earlier stage whole, the cut stage up to the point, each as a stage
@@ -1028,6 +976,7 @@ export class ConversationService {
   private async start(id: string, agent: AgentKind, note: string, handoff: boolean, launch: StageLaunch = {}): Promise<Conversation> {
     this.deletion.requireWritable(id)
     const conversation = this.get(id)
+    requireNativeModel(conversation.modelProvider)
     this.checkReadOnly(agent, Boolean(conversation.workspaceReadOnly || conversation.discussionId), Boolean(conversation.discussionId))
     if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
     if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
@@ -1059,15 +1008,12 @@ export class ConversationService {
   // lost: the provider session that turned out not to be there to resume.
   private async startStage(current: Conversation, agent: AgentKind, note: string, handoff: boolean, launch: StageLaunch, lost: string | null): Promise<Conversation> {
     const { id } = current
-    const decision = this.routeFor(current, agent)
-    if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
-    const route = decision.kind === 'provider' ? decision.route : null
     const previous = launch.fresh ? null : this.store.latestStage(id, agent)
     // A session named before launch may never have been saved, one bound to its folder is left
     // behind by a move, and one opened on another route would reach another account: in each case
     // the agent starts afresh from a handoff.
     const { session } = adapterOf(agent)
-    const resumable = session.nativeResume !== false && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route)
+    const resumable = session.nativeResume !== false && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && !previous?.route
     const saved = resumable && previous?.providerSessionId && (!session.preassignedId || this.store.hasProviderMessages(id, previous.providerSessionId))
       ? previous.providerSessionId : null
     const providerSessionId = saved ?? (session.preassignedId ? randomUUID() : null)
@@ -1091,11 +1037,10 @@ export class ConversationService {
       seed = { path: handoffPath, note, references: launch.references }
     }
     if (launch.brief) seed = { path: launch.brief, note, references: launch.references }
-    const account = route ? null : await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
+    const account = await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
     const stageId = randomUUID()
-    const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null)
-    const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    return { ...await this.startChat(current, stage, saved !== null, seed, launch.readable ?? [], null, provider, account), starting: false }
+    const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, null, account?.id ?? null)
+    return { ...await this.startChat(current, stage, saved !== null, seed, launch.readable ?? [], null, account), starting: false }
   }
 
   private async lineHandoff(current: Conversation, note: string, references?: ChatReference[]): Promise<HandoffSeed | null> {
@@ -1126,11 +1071,8 @@ export class ConversationService {
   // its own earlier work. The chat it continues is already copied.
   private async startFork(current: Conversation, agent: AgentKind, fork: ForkPoint): Promise<Conversation> {
     const { session } = adapterOf(agent)
-    const decision = this.routeFor(current, agent)
-    if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
-    const route = decision.kind === 'provider' ? decision.route : null
     const whole = session.nativeFork === 'latest' && fork.latest
-    const native = fork.allowNative && fork.providerSessionId !== null && (whole || (session.nativeFork === 'any' && fork.at !== null)) && fork.routeKey === (route?.key ?? null)
+    const native = fork.allowNative && fork.providerSessionId !== null && (whole || (session.nativeFork === 'any' && fork.at !== null))
     const providerSessionId = native ? fork.providerSessionId : session.preassignedId ? randomUUID() : null
     // Without a session to fork, the copied chat reaches the agent as its own record, not a handoff:
     // it may be the agent at the point going on, or another one asked for; either way the visible
@@ -1143,10 +1085,9 @@ export class ConversationService {
       recordPath = path.join(directory, `${randomUUID()}.md`)
       await writeFile(recordPath, buildForkRecord(current, messages, agent), { mode: 0o600 })
     }
-    const account = route ? null : await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
-    const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, route, account?.id ?? null)
-    const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    return this.startChat(current, stage, native, recordPath === null ? null : { path: recordPath, note: '', fork: true }, [], whole ? WHOLE_SESSION_FORK : native ? fork.at : null, provider, account)
+    const account = await this.accounts?.launch(agent, this.resolveAccountFor(current, agent)) ?? null
+    const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, null, account?.id ?? null)
+    return this.startChat(current, stage, native, recordPath === null ? null : { path: recordPath, note: '', fork: true }, [], whole ? WHOLE_SESSION_FORK : native ? fork.at : null, account)
   }
 
   // Runs the stage's agent over stdio, driven by the chat host, and waits until it can take a message.
@@ -1159,9 +1100,6 @@ export class ConversationService {
     handoff: HandoffSeed | null,
     readable: readonly string[],
     forkAt: string | null = null,
-    // The model provider the stage runs on, with its key; the stage's route says which.
-    provider?: ProviderLaunch,
-    // The agent account it runs on otherwise; the stage's account says which.
     account?: AccountLaunch | null
   ): Promise<Conversation> {
     const { id } = current
@@ -1205,7 +1143,6 @@ export class ConversationService {
       ...(this.mcp ? { mcp: launch ? launch.mcp(this.mcp(id), agentStage) : this.mcp(id) } : {}),
       ...(userMcp.length ? { userMcp } : {}),
       ...(skills ? { skills } : {}),
-      ...(provider ? { provider } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     }
     const command = adapterOf(agent).command(agentLaunch)
@@ -1274,8 +1211,6 @@ export class ConversationService {
       }
       const opened = this.chatStage(current, stage, forkAt, userMcp)
       await this.chats.open(opened, sessionId, 0, true)
-      const retired = this.rememberedOnProvider(this.store.chatOptions(id)[agent], opened.options.providerModels)
-      if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
       await launch?.ready(agentStage)
       this.readySessions.add(sessionId)
       if (handoff) {
@@ -1328,10 +1263,8 @@ export class ConversationService {
     const chosen = this.store.chatOptions(conversation.id)
     const mcp = this.mcp?.(conversation.id)
     let permissionMode = isHelper(conversation) && chosen.permissionMode && !helperAllowsMode(chosen.permissionMode) ? 'ask' : chosen.permissionMode
-    const { fallbackMode, permissionModes, launch, providerModels } = adapterOf(stage.agent)
+    const { fallbackMode, permissionModes, launch } = adapterOf(stage.agent)
     if (fallbackMode && (!permissionMode || !permissionModes.includes(permissionMode))) permissionMode = fallbackMode
-    const onProvider = stage.route ? providerModels?.(stage.route) ?? [] : undefined
-    const remembered = this.rememberedOnProvider(chosen[stage.agent], onProvider)
     return {
       conversationId: conversation.id,
       stageId: stage.id,
@@ -1350,24 +1283,11 @@ export class ConversationService {
         readOnly: !stage.planOnly && Boolean(conversation.workspaceReadOnly),
         allowBypass: !stage.planOnly && !conversation.workspaceReadOnly && (chosen.allowBypass ?? false),
         promptSuggestions: this.promptSuggestions && !conversation.taskId && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId,
-        preferred: { permissionMode, ...remembered.preferred },
+        preferred: { permissionMode, ...chosen[stage.agent] },
         keepImage: (data) => this.keepImage(data),
-        ...(userMcp.length ? { userMcp } : {}),
-        ...(onProvider ? { providerModels: onProvider } : {})
+        ...(userMcp.length ? { userMcp } : {})
       }
     }
-  }
-
-  // The model and effort the conversation last ran with, as a stage on a provider can take them: one
-  // the provider no longer serves is dropped, so the stage starts on its default model rather than
-  // fail, and its effort goes too unless that model takes it. Never another provider's or the
-  // agent's own account: the stage stays on its provider's models.
-  private rememberedOnProvider(remembered: { model?: string; effort?: string; agentPreset?: string } | undefined, offered: readonly ChatModel[] | undefined): { preferred: { model?: string; effort?: string; agentPreset?: string }; dropped: string | null; instead: string | null } {
-    const preferred = remembered ?? {}
-    if (!offered || !preferred.model || offered.some((model) => model.id === preferred.model)) return { preferred, dropped: null, instead: null }
-    const fallback = offered.find((model) => model.isDefault) ?? offered[0]
-    const effort = preferred.effort && fallback?.efforts.includes(preferred.effort) ? { effort: preferred.effort } : {}
-    return { preferred: { ...effort, ...(preferred.agentPreset ? { agentPreset: preferred.agentPreset } : {}) }, dropped: preferred.model, instead: fallback ? fallback.label : null }
   }
 
   private agentStage(conversationId: string, stage: ConversationStage): AgentStage {
@@ -1383,6 +1303,7 @@ export class ConversationService {
 
   private async changeOption(id: string, option: ChatOption, value: string): Promise<void> {
     const conversation = this.get(id)
+    requireNativeModel(conversation.modelProvider)
     if (conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly) throw new Rejection(conversation.profile ? 'profile-managed' : 'squad-managed', conversation.profile ? '本次运行沿用智能体配置' : '本次运行沿用团队配置')
     if (isHelper(conversation) && option === 'permissionMode' && !helperAllowsMode(value)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
     const { agent } = conversation
@@ -1403,7 +1324,7 @@ export class ConversationService {
       }
       const chosen = this.store.chatOptions(id)[conversation.agent] ?? {}
       const choice = option === 'model' ? { model: value } : { ...chosen, effort: value }
-      await this.validateStartOptions(conversation.agent, choice, this.catalogProvider(conversation, conversation.agent))
+      await this.validateStartOptions(conversation.agent, choice)
       this.store.setChatOptions(id, { [conversation.agent]: choice })
       this.changed(this.get(id))
       return
@@ -1440,8 +1361,7 @@ export class ConversationService {
     const state = stageValid && stageItems
       ? stageItems.findLast((item) => item.kind === 'state')
       : undefined
-    const providerId = this.catalogProvider(conversation, agent)
-    const catalog = await this.chatCatalog(agent, providerId)
+    const catalog = await this.chatCatalog(agent)
     const catalogModels = catalog?.models ?? []
     const availableModels = catalogModels.length > 0 ? catalogModels : (state?.models ?? [])
     const availableModes = (state?.permissionModes && state.permissionModes.length > 0)
@@ -1476,14 +1396,8 @@ export class ConversationService {
 
   // What a new chat can pick from before its agent starts: the models the agent listed last,
   // kept as each chat stage reports them, read back from the newest stage after a restart, and
-  // asked of the CLI only when it never ran a chat. On a provider, the provider's models; null
-  // where it does not serve the agent.
-  chatCatalog(agent: AgentKind, providerId?: string): Promise<ChatCatalog | null> {
-    if (providerId !== undefined) {
-      const provider = this.providers?.get(providerId)
-      const offered = provider && providerEndpoint(provider, agent) ? adapterOf(agent).providerModels?.({ ...provider, providerId }) : undefined
-      return Promise.resolve(offered ? { models: offered } : null)
-    }
+  // asked of the CLI only when it never ran a chat.
+  chatCatalog(agent: AgentKind): Promise<ChatCatalog | null> {
     const known = this.catalogs.get(agent)
     if (known) return known
     const found = this.freshCatalogs.has(agent) ? null : this.catalogFromStages(agent)
@@ -1562,6 +1476,7 @@ export class ConversationService {
   async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[]): Promise<void> {
     this.requireInitialMessageSettled(id)
     const conversation = this.writable(id)
+    requireNativeModel(conversation.modelProvider)
     if (adapterOf(conversation.agent).turns?.serialized) {
       return this.serially(id, () => this.sendNow(id, text, imageIds, queue, steer, ref, references))
     }
@@ -1569,6 +1484,7 @@ export class ConversationService {
   }
 
   private async sendNow(id: string, text: string, imageIds: readonly string[], queue: boolean, steer: boolean, ref?: string, references?: ChatReference[]): Promise<void> {
+    requireNativeModel(this.get(id).modelProvider)
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       this.deletion.requireWritable(id)
@@ -1608,6 +1524,7 @@ export class ConversationService {
     const imageIds = [...new Set(input.images ?? [])]
     const check = (): Conversation => {
       const current = this.writable(id)
+      requireNativeModel(current.modelProvider)
       if (this.initialTargetChanges.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running', '会话配置正在更新，请稍后重试')
       if (current.helperOf) {
         const parent = this.writable(current.helperOf)
@@ -1728,6 +1645,7 @@ export class ConversationService {
   // through its task) and told to go ahead. A turn still running has the message wait behind it.
   // images go with the text; a message of pictures alone is sent as it is, not as the go-ahead.
   async runScheduled(id: string, text: string, images: readonly string[], mode: UnattendedMode, ready: () => Promise<unknown>, ref: string, references?: ChatReference[]): Promise<void> {
+    requireNativeModel(this.get(id).modelProvider)
     const conversation = this.get(id)
     if (isHelper(conversation)) throw new Rejection('chat-option-invalid', '小助手不能无人值守执行')
     checkUnattended(conversation.agent)
@@ -1826,6 +1744,7 @@ export class ConversationService {
   }
 
   async sendQueued(id: string, ref?: string, now = false): Promise<void> {
+    requireNativeModel(this.get(id).modelProvider)
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       await this.gitGuard?.(this.get(id).projectPaths)
@@ -1878,6 +1797,7 @@ export class ConversationService {
   }
 
   async respond(id: string, requestId: string, answer: ChatAnswer): Promise<void> {
+    requireNativeModel(this.get(id).modelProvider)
     const conversation = this.get(id)
     if (isHelper(conversation)) {
       const stage = this.store.activeStage(id)
@@ -1924,6 +1844,7 @@ export class ConversationService {
   }
 
   async retryTurn(id: string, stageId: string, itemId: string): Promise<void> {
+    requireNativeModel(this.get(id).modelProvider)
     await this.serially(id, async () => {
       const conversation = this.get(id)
       const { agent } = conversation
@@ -2234,7 +2155,10 @@ export class ConversationService {
         const stage = this.store.activeStage(conversation.id)
         // Started, or spawned, since the list was taken.
         if (!info && stage && (stage.startedAt >= listedAt || (this.launches.get(conversation.sessionId)?.at ?? -Infinity) >= listedAt)) continue
-        if (!info || !stage) {
+        if (info && !info.exited && stage && (conversation.modelProvider != null || stage.route)) {
+          // Do not reattach old processes: replay could dispatch a queued turn.
+          await this.stop(conversation.id, true)
+        } else if (!info || !stage) {
           if (stage) this.store.endStage(stage.id, null)
           this.changed(this.store.update(conversation.id, { sessionId: null }))
           this.capacityReleased?.()
@@ -2350,9 +2274,7 @@ export class ConversationService {
     const suggestion = turn === 'idle' && this.promptSuggestions ? this.chats.suggestion(conversation.id) : null
     const request = turn ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
-    const providerId = conversation.modelProvider ?? null
-    const route = providerId === null ? null : conversationRoute(providerId, this.routeFor(conversation, conversation.agent), this.providers?.get(providerId)?.name ?? this.store.latestStage(conversation.id, conversation.agent)?.route?.name ?? null)
-    return { ...conversation, ...(this.deletion.pending(conversation.id) ? { deletion: this.deletion.pending(conversation.id) } : {}), starting: this.launching.has(conversation.id), chat: turn ? { turn, ...(suggestion ? { suggestion } : {}), ...(request ? { request } : {}), ...(doing ? { doing } : {}) } : null, chatOptions, route }
+    return { ...conversation, ...(this.deletion.pending(conversation.id) ? { deletion: this.deletion.pending(conversation.id) } : {}), starting: this.launching.has(conversation.id), chat: turn ? { turn, ...(suggestion ? { suggestion } : {}), ...(request ? { request } : {}), ...(doing ? { doing } : {}) } : null, chatOptions }
   }
 
   private changed(value: Conversation): Conversation {
@@ -2360,13 +2282,6 @@ export class ConversationService {
     this.emit({ type: 'changed', conversation: decorated })
     return decorated
   }
-}
-
-function quickProviderOf(decision: RouteDecision): QuickProvider | undefined {
-  if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
-  if (decision.kind === 'own') return undefined
-  const { route, apiKey } = decision
-  return { endpoint: { wire: route.wire, baseUrl: route.baseUrl, anthropic: route.anthropic }, apiKey, model: route.smallModel, routeKey: route.key }
 }
 
 // What was said in a lost provider session that never got an answer is left out of the handoff:

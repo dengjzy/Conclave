@@ -1,3 +1,4 @@
+import { markHistoricallyRouted, retiredProviderReason } from '../test/historical-provider-rows'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
@@ -18,8 +19,6 @@ import { UsageLimitResumes } from './usage-limit-resume'
 import { MIGRATIONS, CoreDatabase } from './core-database'
 import { applyLegacyMigrations } from './legacy-database'
 import { HistoricalWorkbenchRows } from '../test/historical-workbench-rows'
-import { CredentialStore } from './credential-store'
-import { ModelProviderStore } from './model-providers'
 
 const HOUR = 3_600_000
 
@@ -149,28 +148,14 @@ describe('ScheduleService', () => {
     expect(userTexts(original.id)).toEqual([])
   })
 
-  it('runs a conversation on a model provider whatever the agent\'s own quota says, and waits on no reset of it', async () => {
-    const credentials = new CredentialStore(path.join(root, 'credentials.json'))
-    await credentials.load()
-    const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
-    await providers.load()
-    conversations.setModelProviders(providers)
-    const { id: modelProvider } = await providers.save({
-      id: null, name: 'Gateway', preset: 'custom', agents: ['claude'], apiKey: 'k',
-      anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: {} }, openai: null,
-      models: [{ id: 'gw', label: null, contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'gw', smallModel: 'gw'
-    })
+  it('fails a scheduled send to historical routing rather than waiting on native quota', async () => {
     usage = exhausted(clock + 2 * HOUR)
-    const conversation = await conversations.create('claude', [], undefined, { modelProvider })
+    const conversation = await conversations.create('claude', [], undefined, { deferStart: true })
     const scheduled = schedules.create({ kind: 'conversation', conversationId: conversation.id, text: 'Implement the plan' }, clock)
+    markHistoricallyRouted(core.database(), conversation.id)
     await due()
-    expect(run(scheduled.id)).toMatchObject({ status: 'started', conversationId: conversation.id })
-    // A limit the provider sets says when it lifts, or nothing: never the agent's own reset.
-    limitTurns(1, null)
-    await conversations.send(conversation.id, 'again')
-    await settle()
-    const item = conversations.chatPage(conversation.id).items.find((each) => each.kind === 'usageLimit')
-    expect(item && statusOf(item)?.resetsAt).toBeNull()
+    expect(run(scheduled.id)).toMatchObject({ status: 'failed', error: retiredProviderReason })
+    expect(userTexts(conversation.id)).toEqual([])
   })
 
   it('sends a conversation\'s message once its time has come and the quota has reset, unattended', async () => {

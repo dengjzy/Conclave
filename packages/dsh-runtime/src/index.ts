@@ -241,6 +241,6 @@ export function apply(ctx: Context): void {
       output.end()
     }
   })
-  const selection = config.initialModel ?? ctx.agentDefaultModel.currentSelection()
+  const selection = ctx.agentDefaultModel.currentSelection()
   applyAcp(ctx, { provider: selection.provider, model: selection.model, stream: ndJsonStream(Writable.toWeb(output), Readable.toWeb(input)) })
 }

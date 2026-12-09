@@ -310,7 +310,7 @@ export class ScheduleService {
       const checked = new Set<AgentKind>()
       for (const run of this.rows("WHERE status = 'waiting' ORDER BY position")) {
         const quotaDelay = run.target.kind === 'resume' && run.resetsAt !== null && run.notBefore === run.resetsAt + GRACE_MS
-        if ((!quotaDelay && run.notBefore !== null && run.notBefore > now) || this.onProvider(run)) continue
+        if ((!quotaDelay && run.notBefore !== null && run.notBefore > now) || this.historicalRoute(run)) continue
         const agent = this.agentOf(run)
         if (agent && !checked.has(agent) && this.exhausted(agent) && !this.holder(agent)) {
           checked.add(agent)
@@ -339,9 +339,12 @@ export class ScheduleService {
         this.limitChanged(run)
         continue
       }
-      // Every run of an agent whose quota is used up waits for the reset, and says when it is; one
-      // on a model provider spends the provider's, not the agent's.
-      const exhausted = this.onProvider(run) ? null : this.exhausted(agent)
+      if (this.historicalRoute(run)) {
+        this.settle(run, { status: 'failed', error: 'model-providers-retired', settled_at: this.now() })
+        this.limitChanged(run)
+        continue
+      }
+      const exhausted = this.exhausted(agent)
       if (exhausted) {
         const resetsAt = exhausted.resetsAt
         this.refilledAt.set(agent, Math.max(this.refilledAt.get(agent) ?? 0, resetsAt ?? this.now()))
@@ -485,9 +488,9 @@ export class ScheduleService {
     if ((run.heldBy ?? null) !== title) this.settle(run, { held_by: title })
   }
 
-  private onProvider(run: Row): boolean {
+  private historicalRoute(run: Row): boolean {
     const id = conversationOf(run)
-    return id !== null && this.conversation(id)?.route?.reason === 'served'
+    return id !== null && this.conversation(id)?.modelProvider != null
   }
 
   private exhausted(agent: AgentKind): { resetsAt: number | null } | null {

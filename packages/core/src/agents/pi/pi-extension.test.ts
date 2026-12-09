@@ -34,24 +34,16 @@ async function load(config: PiExtensionConfig) {
 
 const CONFIG: PiExtensionConfig = { mode: 'ask', servers: {}, noEdit: [], workDirs: [], readTools: ['mcp__conclave__show_preview'] }
 
-const PROVIDER = { name: 'conclave-glm', baseUrl: 'https://open.bigmodel.cn/api/anthropic', api: 'anthropic-messages' as const, bearer: true, models: [] }
-const KEY = 'CONCLAVE_MODEL_PROVIDER_KEY'
-
 describe('Conclave extension for Pi', () => {
-  it('registers the model provider with its key, then takes the key out of the environment Pi starts tools in', async () => {
-    process.env[KEY] = 'sk-secret'
-    const { providers } = await load({ ...CONFIG, provider: PROVIDER })
-    expect(providers).toEqual([['conclave-glm', { name: 'conclave-glm', baseUrl: 'https://open.bigmodel.cn/api/anthropic', api: 'anthropic-messages', apiKey: 'sk-secret', headers: { authorization: 'Bearer sk-secret' }, models: [] }]])
-    expect(process.env[KEY]).toBeUndefined()
+  it('does not register an injected connection even on a stale config', async () => {
+    const stale = { ...CONFIG, provider: { name: 'retired', baseUrl: 'https://example.test', models: [] } }
+    expect((await load(stale)).providers).toEqual([])
   })
 
-  it('keeps a key Pi would read as a variable or a command its own', async () => {
-    process.env[KEY] = '$dollar'
-    expect((await load({ ...CONFIG, provider: { ...PROVIDER, bearer: false } })).providers[0]?.[1]).toMatchObject({ apiKey: '$$dollar' })
-    process.env[KEY] = '!bang'
-    expect((await load({ ...CONFIG, provider: { ...PROVIDER, bearer: false } })).providers[0]?.[1]).toMatchObject({ apiKey: '$CONCLAVE_MODEL_PROVIDER_KEY' })
-    expect(process.env[KEY]).toBe('!bang')
-    delete process.env[KEY]
+  it('does not register a connection with the native configuration', async () => {
+    const { providers, commands } = await load(CONFIG)
+    expect(providers).toEqual([])
+    expect(commands.size).toBeGreaterThan(0)
   })
 
   it('brings Conclave MCP servers in as tools the model sees', async () => {

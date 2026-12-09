@@ -20,8 +20,8 @@ it('leaves the draft target unset so the composer can use the saved default node
 
 it('uses an explicit node and agent for a draft from the Nodes page', () => {
   seedSpace()
-  openConversationDraft([], null, node.id, 'pi', 'provider')
-  expect(useCore.getState().conversationDraftTarget).toEqual({ nodeId: node.id, agent: 'pi', provider: 'provider' })
+  openConversationDraft([], null, node.id, 'pi')
+  expect(useCore.getState().conversationDraftTarget).toEqual({ nodeId: node.id, agent: 'pi' })
 })
 
 it('serializes only Line metadata in the draft tab', () => {

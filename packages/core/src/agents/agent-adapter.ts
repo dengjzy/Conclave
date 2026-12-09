@@ -1,9 +1,8 @@
-import type { AgentCliInstallation, AgentKind, ChatCatalog, ChatItem, ChatModel, ChatPermissionMode, EnvironmentCheck } from '@conclave/protocol'
+import type { AgentCliInstallation, AgentKind, ChatCatalog, ChatItem, ChatPermissionMode, EnvironmentCheck } from '@conclave/protocol'
 import type { AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
-import type { ProviderLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
 import type { NativeArtifact, NativeSessions, NativeSessionExecutor } from '../native-session'
 
@@ -34,9 +33,6 @@ export type AgentLaunch = {
   // A folder of Agent Skills built for this start (the skills library): its adapter hands it over
   // the way its CLI takes one, and one that cannot ignores it. Not a project: never fenced.
   skills?: { dir: string }
-  // A model provider to run on in place of the agent's own account; preferred.model, if any, is
-  // one of providerModels'.
-  provider?: ProviderLaunch
   // The account to run on, other than the user's own: the variables pointing it at its folder.
   account?: { id: string; env: Record<string, string> }
   // Explicitly registered artifacts of the native session being resumed.
@@ -108,9 +104,6 @@ export interface AgentAdapter {
   readonly startTimeoutMs?: number
   // Who asks before Conclave's MCP tools run a terminal command: the agent itself, or Conclave in the chat.
   readonly mcpApproval: 'agent' | 'conclave'
-  // A model provider's models under the ids it takes them by, for an agent that can run on one
-  // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
-  providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]
   // The sessions it kept of its runs outside Conclave, which an imported conversation resumes.
   readonly transcripts?: TranscriptSource
   readonly nativeSessions?: NativeSessions

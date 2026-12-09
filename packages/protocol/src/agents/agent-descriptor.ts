@@ -1,6 +1,5 @@
 import type { ChatPermissionMode } from '../chat'
 import type { ModelPrice } from '../model-cost'
-import type { ProviderWire } from '../model-provider'
 
 export type AgentModeText = { label: string; description: string }
 export type AgentPresetOption = { id: string; label: string; description?: string }
@@ -47,7 +46,6 @@ export type AgentDescriptor = {
     userMcp: boolean
     // The wires it can reach a third-party model provider over, the one it prefers first; none, and
     // it only runs on its own account.
-    modelProviders: readonly ProviderWire[]
     // Signs in to more than one account, each in a config folder of its own (agent-account.ts).
     accounts: boolean
   }

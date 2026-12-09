@@ -325,8 +325,7 @@ export const MIGRATIONS = [
   `ALTER TABLE terminals ADD COLUMN purpose TEXT;`,
   // When the user last took a conversation out of the archive, which auto-archiving counts as activity.
   `ALTER TABLE conversations ADD COLUMN restored_at INTEGER;`,
-  // The model provider a conversation was started on, and what each stage ran on (a ProviderRoute
-  // as JSON); null on the agent's own account.
+  // Historical routing markers. Keep them so retired conversations cannot start on native billing.
   `ALTER TABLE conversations ADD COLUMN model_provider TEXT;
    ALTER TABLE conversation_stages ADD COLUMN provider_route TEXT;`,
   TASK_AUTO_RUN_MIGRATION,

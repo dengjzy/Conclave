@@ -1,71 +1,54 @@
 import { describe, expect, it } from 'vitest'
-import { MODEL_PROVIDER_PRESETS } from './model-provider-presets'
-import { AnthropicEndpoint, MODEL_PROVIDER_PRESET_IDS, ModelProvider, OpenAiEndpoint, ProviderModel, providerEndpoint, providerRouteKey, providerUrlProblem, providerWireFor } from './model-provider'
+import { CORE_FEATURES, PROTOCOL_VERSION, rpcNotifications, rpcSchemas } from './rpc'
+import { ConversationStage } from './conversation'
+import { NodeCoreInspection } from './execution-node'
+import { MODEL_PROVIDER_PRESET_IDS, ModelProviderInput, ProviderUrl } from './model-provider'
 
-const provider = (changes: Partial<ModelProvider> = {}): ModelProvider => ({
-  id: 'p1', name: 'P', preset: 'custom',
-  anthropic: { baseUrl: 'https://a.example.com/anthropic', auth: 'auth_token', env: {} },
-  openai: { chatUrl: 'https://a.example.com/v1', responsesUrl: null },
-  models: [{ id: 'm', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
-  defaultModel: 'm', smallModel: 'm', agents: ['claude', 'codex', 'opencode', 'cursor'],
-  hasKey: true, revision: 1, createdAt: 0, updatedAt: 0, ...changes
-})
+const model = { id: 'model', label: null, contextWindow: null, maxOutput: null, efforts: [] }
+const endpoint = { baseUrl: 'http://127.0.0.1:4000', auth: 'api_key', env: {} }
+const input = { id: null, name: 'Legacy', preset: 'custom', anthropic: endpoint, models: [model], defaultModel: model.id, smallModel: model.id, agents: ['claude'], apiKey: 'test-only' }
+const { apiKey: _key, ...publicInput } = input
+const provider = { ...publicInput, id: 'legacy', openai: null, hasKey: true, revision: 1, createdAt: 1, updatedAt: 2 }
+const inspection = { compatible: true, environment: null, serverVersion: 'test', protocolVersion: 19, daemon: true, pty: true }
 
-describe('model provider presets', () => {
-  it.each(MODEL_PROVIDER_PRESET_IDS)('%s is a provider every agent it names can reach', (id) => {
-    const preset = MODEL_PROVIDER_PRESETS[id]
-    if (preset.anthropic) expect(AnthropicEndpoint.safeParse(preset.anthropic).success).toBe(true)
-    if (preset.openai) expect(OpenAiEndpoint.safeParse(preset.openai).success).toBe(true)
-    for (const model of preset.models) expect(ProviderModel.safeParse(model).success).toBe(true)
-    const ids = preset.models.map((model) => model.id)
-    expect(new Set(ids).size).toBe(ids.length)
-    expect(ids).toContain(preset.defaultModel)
-    expect(ids).toContain(preset.smallModel)
-    for (const agent of preset.agents) expect(providerWireFor(preset, agent), agent).not.toBeNull()
-    for (const url of [preset.keyUrl, preset.consoleUrl, preset.docsUrl]) expect(new URL(url).protocol).toBe('https:')
+describe('retired provider v19 schema', () => {
+  it.each(MODEL_PROVIDER_PRESET_IDS)('still validates the %s preset literal in old frames', (preset) => {
+    expect(ModelProviderInput.parse({ ...input, preset }).preset).toBe(preset)
   })
 
-  it('names Cursor in none, which runs only on its own account', () => {
-    for (const preset of Object.values(MODEL_PROVIDER_PRESETS)) expect(preset.agents).not.toContain('cursor')
-  })
-})
-
-describe('providerUrlProblem', () => {
-  it('takes https anywhere and plain http only on this machine', () => {
-    expect(providerUrlProblem('https://ark.cn-beijing.volces.com/api/plan')).toBeNull()
-    expect(providerUrlProblem('http://127.0.0.1:3425/v1')).toBeNull()
-    expect(providerUrlProblem('http://localhost:8080')).toBeNull()
-    expect(providerUrlProblem('http://example.com/v1')).toBe('insecure')
-    expect(providerUrlProblem('ftp://example.com')).toBe('invalid')
-    expect(providerUrlProblem('not a url')).toBe('invalid')
+  it('does not advertise the feature or change the wire version', () => {
+    expect(CORE_FEATURES).not.toContain('model-providers')
+    expect(PROTOCOL_VERSION).toBe(19)
   })
 
-  it('refuses an address that would carry a secret into config or a command line', () => {
-    expect(providerUrlProblem('https://user:pass@example.com/v1')).toBe('credentials')
-    expect(providerUrlProblem('https://example.com/v1?key=abc')).toBe('query')
-    expect(providerUrlProblem('https://example.com/v1#frag')).toBe('query')
-  })
-})
-
-describe('providerEndpoint', () => {
-  it('gives each agent the first wire it prefers that the provider serves', () => {
-    const both = provider({ openai: { chatUrl: 'https://a.example.com/chat', responsesUrl: 'https://a.example.com/responses' } })
-    expect(providerEndpoint(both, 'claude')).toMatchObject({ wire: 'anthropic', baseUrl: 'https://a.example.com/anthropic' })
-    expect(providerEndpoint(both, 'codex')).toMatchObject({ wire: 'openai-responses', baseUrl: 'https://a.example.com/responses' })
-    expect(providerEndpoint(both, 'opencode')).toMatchObject({ wire: 'openai-chat' })
-    expect(providerEndpoint(provider({ openai: { chatUrl: null, responsesUrl: 'https://a.example.com/v1' } }), 'opencode')).toMatchObject({ wire: 'openai-responses' })
+  it('validates the same scoped save params', () => {
+    expect(rpcSchemas['modelProviders.save'].params.parse({ ...input, nodeId: 'peer', spaceId: 'default' })).toMatchObject({ ...input, nodeId: 'peer', spaceId: 'default' })
   })
 
-  it('serves no agent the provider leaves out, none that lacks the wire, and never Cursor', () => {
-    expect(providerEndpoint(provider({ agents: ['claude'] }), 'opencode')).toBeNull()
-    expect(providerEndpoint(provider(), 'codex')).toBeNull()
-    expect(providerEndpoint(provider({ anthropic: null }), 'claude')).toBeNull()
-    expect(providerWireFor(provider(), 'cursor')).toBeNull()
+  it('still rejects insecure or credential-bearing legacy URLs', () => {
+    expect(ProviderUrl.safeParse('http://remote.example/v1').success).toBe(false)
+    expect(ProviderUrl.safeParse('https://user:secret@remote.example').success).toBe(false)
+    expect(ProviderUrl.safeParse('https://remote.example?token=secret').success).toBe(false)
+    expect(ProviderUrl.parse(endpoint.baseUrl)).toBe(endpoint.baseUrl)
   })
 
-  it('keys a route by provider, wire and address alone', () => {
-    const endpoint = providerEndpoint(provider(), 'claude')
-    if (!endpoint) throw new Error('expected an endpoint')
-    expect(providerRouteKey('p1', endpoint)).toBe('p1|anthropic|https://a.example.com/anthropic')
+  it('reads the old notification without retaining an extraneous key', () => {
+    expect(rpcNotifications['modelProviders.changed'].parse({ providers: [{ ...provider, apiKey: 'ignored' }] })).toEqual({ providers: [provider] })
+  })
+
+  it('reads an old node inspection but does not require a catalog', () => {
+    expect(NodeCoreInspection.parse(inspection).modelProviders).toBeUndefined()
+    expect(NodeCoreInspection.parse({ ...inspection, modelProviders: [provider] }).modelProviders).toEqual([provider])
+  })
+
+  it('reads the persisted stage route on the conversation wire', () => {
+    const id = '11223344-0000-4000-8000-000000000001'
+    const route = { providerId: 'legacy', name: 'Legacy', wire: 'anthropic', baseUrl: endpoint.baseUrl, anthropic: endpoint, key: 'legacy-route', models: [model], defaultModel: model.id, smallModel: model.id }
+    expect(ConversationStage.parse({ id, conversationId: id, agent: 'claude', providerSessionId: 'native-id', sessionId: null, receivedSequence: 0, startedAt: 1, endedAt: 2, exitCode: 0, route }).route).toEqual(route)
+  })
+
+  it('accepts historical selections in create and handoff frames before Core rejects them', () => {
+    expect(rpcSchemas['conversations.create'].params.parse({ agent: 'claude', projectPaths: [], modelProvider: 'legacy' }).modelProvider).toBe('legacy')
+    expect(rpcSchemas['conversations.handoff'].params.parse({ id: '11223344-0000-4000-8000-000000000001', agent: 'codex', note: '', stopRunning: false, modelProvider: null }).modelProvider).toBeNull()
   })
 })

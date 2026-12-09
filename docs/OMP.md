@@ -11,7 +11,7 @@ omp --version
 
 Windows 使用 `irm https://omp.sh/install.ps1 | iex`。Conclave 接受 **18.18.8 及以上**版本；更早的版本不保证具备本文依赖的 ACP 会话控制。
 
-omp 使用自己的模型服务商凭据：在终端运行 `omp` 或 `omp login` 登录，或给它可见的环境变量（如 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`）配置 API key。Conclave 不读取或迁移这些凭据；设置里的「服务商」不会给 omp 提供模型。
+omp 使用自己的模型服务商凭据：在终端运行 `omp` 或 `omp login` 登录，或给它可见的环境变量（如 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`）配置 API key。Conclave 不读取或迁移这些凭据。
 
 ## 权限与模式
 

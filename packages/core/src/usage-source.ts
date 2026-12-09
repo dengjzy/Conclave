@@ -1,6 +1,5 @@
 import type { ResetCreditOutcome, ResetCredits, UsageBalance, UsageWindow } from '@conclave/protocol'
 import { ProxyAgent } from 'undici'
-import type { ResolvedModelProvider } from './model-providers'
 
 export function getProxyDispatcher(): ProxyAgent | undefined {
   const proxy = process.env.HTTPS_PROXY || process.env.HTTP_PROXY || process.env.ALL_PROXY || 'http://127.0.0.1:7897'
@@ -16,7 +15,7 @@ export type UsageReading =
   | { signedIn: true; windows: UsageWindow[]; balances?: UsageBalance[]; plan: string | null; resetCredits?: ResetCredits | null }
 
 // home: an account's own folder (AccountSupport); without one, the user's.
-export type UsageSource = (home?: string, providers?: readonly ResolvedModelProvider[]) => Promise<UsageReading>
+export type UsageSource = (home?: string) => Promise<UsageReading>
 
 // Spends one usage reset, the one `creditId` names if given, under an id the service uses to spend
 // it at most once.

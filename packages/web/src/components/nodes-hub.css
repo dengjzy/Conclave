@@ -94,7 +94,7 @@
 .node-detail h2 { margin: 0; font-size: 14px; font-weight: 600; }
 .node-runtime-status { display: flex; align-items: center; gap: var(--space-1); margin: 0 auto 0 0; color: var(--text-muted); font-size: 12px; }
 .node-inspection-grid {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2); margin-top: var(--space-3);
 }
 .node-check {
@@ -111,21 +111,6 @@
 .node-check > .node-tunnel-status[data-state='reconnecting'] { color: var(--warning); }
 .node-check > .node-tunnel-status[data-state='error'], .node-check > .node-tunnel-error { color: var(--danger); }
 .node-check .node-dot { margin-inline-end: var(--space-1); vertical-align: 1px; }
-.node-route-settings { padding: var(--space-3) var(--space-4); }
-.node-provider-routes > header { flex-wrap: wrap; }
-.node-provider-routes > header .link-button { display: inline-flex; align-items: center; gap: var(--space-1); }
-.node-provider-routes > header svg { width: 14px; height: 14px; }
-.node-provider-routes .provider-entry {
-  display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between;
-  gap: var(--space-2) var(--space-4); min-width: 0;
-  padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--fill);
-}
-.node-provider-routes .provider-entry > .settings-row { flex: 1 1 15rem; min-width: 0; padding: 0; }
-.node-provider-routes .agent-row-head { flex-wrap: wrap; }
-.node-provider-routes .settings-row-description, .node-route-settings .provider-settings-form { overflow-wrap: anywhere; }
-.node-provider-routes .plugin-actions { margin: 0; }
-.node-provider-routes .provider-checks { order: 1; width: 100%; }
-.node-route-settings .provider-settings-form { max-width: 100%; padding: 0; }
 .node-probe-result { order: 1; flex-basis: 100%; font-size: 12px; color: var(--text-muted); }
 .node-session-panel { flex: 1; }
 .node-hub-views {
@@ -166,7 +151,6 @@
 .input.composer-node-picker:is(:hover:not(:disabled), :focus) { background: var(--surface-muted); color: var(--text); }
 .input.composer-node-picker:focus:not(:focus-visible) { outline: 0; }
 .input.composer-node-picker:disabled { cursor: default; }
-.draft-provider-picker:empty { display: none; }
 .draft-remote-directory {
   display: flex;
   flex-wrap: wrap;

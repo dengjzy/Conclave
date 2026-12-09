@@ -5,7 +5,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectRpc } from '../../../../packages/protocol/src/client.ts'
-import { providerName } from './fixtures/federation-model.mjs'
 import { externalFile, externalSession, otherSpace, remoteNode, runWithFederation, saveOtherSpace, unusedLoopbackUrl, writeJson } from './fixtures/federation-sandbox.mjs'
 
 const evidence = path.resolve(process.argv[2] ?? await mkdtemp(path.join(os.tmpdir(), 'conclave-federation-web-')))
@@ -17,13 +16,12 @@ const handoff = 'Continue the verified Ubuntu session locally'
 const json = async (pathname) => JSON.parse(await readFile(pathname, 'utf8'))
 let ids
 
-await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) => {
+await runWithFederation(evidence, async ({ a, b, externalProject }) => {
   const primary = await connectRpc(a.wsUrl)
   const secondary = await connectRpc(b.wsUrl)
   try {
     await saveOtherSpace(primary)
     // Fixture setup stays on the secondary. The browser pairs it and only connects to the primary.
-    const provider = await secondary.call('modelProviders.save', endpoint.provider)
     await writeJson(path.join(b.home, 'exits.json'), { actions: [
       { id: 'fixture', label: 'Remote fixture exit', kind: 'command', command: [process.execPath, '-e', 'console.log("Remote exit ran")'] }
     ] })
@@ -31,7 +29,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
     const refusedUrl = await unusedLoopbackUrl()
     const config = {
       url: a.url, primaryPort: a.port, otherSpaceId: otherSpace.id, remoteNode, externalSession, externalProject, refusedUrl,
-      remote: { url: new URL(b.url).origin, token: b.token }, providerName, terminalProof, prompt, followup, handoff,
+      remote: { url: new URL(b.url).origin, token: b.token }, terminalProof, prompt, followup, handoff,
       externalTranscript: externalFile(b, 'fixture')
     }
     await new Promise((resolve, reject) => {
@@ -59,14 +57,13 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
     const session = (await primary.call('sessionImports.list', scope)).sessions.find((item) => item.sessionId === externalSession.id)
     assert.equal(session.status, 'imported')
     const imported = conversations.find(({ id }) => id === session.conversationId)
-    const draft = conversations.find((conversation) => conversation.modelProvider === provider.id)
+    const draft = conversations.find((conversation) => conversation.agent === 'pi' && conversation.id !== imported?.id)
     assert.ok(imported?.remoteId && draft?.remoteId)
     assert.ok(draft.peerCliTargets?.some(({ nodeId, agent }) => nodeId === 'local' && agent === 'pi'))
     assert.ok(!draft.peerCliTargets.some(({ nodeId, agent }) => nodeId === paired.id && agent === 'pi'))
     const transcript = await primary.call('conversations.watchChat', { id: draft.id })
     for (const text of [prompt, followup]) {
-      assert.ok(transcript.items.some((item) => item.kind === 'assistant' && item.text === 'Remote Pi: ' + text))
-      assert.ok(endpoint.requests.some((request) => request.stream && request.prompt === text))
+      assert.ok(transcript.items.some((item) => item.kind === 'assistant' && item.text === 'Pi: ' + text))
     }
     const importedChat = await primary.call('conversations.watchChat', { id: imported.id })
     assert.ok(importedChat.items.some((item) => item.kind === 'assistant' && item.text === externalSession.update))
@@ -81,7 +78,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject }) =>
     const remoteTerminal = (await secondary.call('terminals.list', {})).find(({ id }) => id === terminal.remoteId)
     assert.ok(remoteTerminal)
     ids = {
-      nodeId: paired.id, providerId: provider.id, importedId: imported.remoteId, chatId: draft.remoteId,
+      nodeId: paired.id, importedId: imported.remoteId, chatId: draft.remoteId,
       terminalId: remoteTerminal.id, terminalSession: remoteTerminal.sessionId, handoffId: local.id
     }
   } finally {
@@ -99,4 +96,4 @@ assert.ok(secondary.database.tables.session_imports.rows.some((row) => row.conve
 assert.ok(secondary.database.tables.terminals.rows.some((row) => row.id === ids.terminalId))
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === ids.terminalSession && session.io === 'pty' && !session.exited))
 await writeJson(path.join(evidence, 'readback.json'), { ok: true, ...ids })
-console.log('federation-web: passed · two live cores · pairing · directory import and sync · xterm · Pi route and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)
+console.log('federation-web: passed · two live cores · pairing · directory import and sync · xterm · native Pi and handoff · F5 and two spaces · zero browser errors · SQLite and daemon · ' + evidence)

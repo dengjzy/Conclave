@@ -60,14 +60,4 @@ ZCode 运行 MCP 工具前都会问，Conclave 自己那些只读的工具（预
 - 技能库不交给 ZCode：它只从自己的设置文件加载技能。
 - 模型列表是 ZCode 报告的可用模型。用模拟服务商测试时它只报当前模型，真实账号下的列表还没有验证。
 
-## 服务商
-
-ZCode 能跑在设置里的服务商上（Anthropic、Chat、Responses 三种接口，优先 Anthropic）。ZCode 只从它的服务商文件读 Key，所以这是 Conclave 里唯一把服务商 Key 写进文件的 Agent：
-
-- 文件在 `~/.conclave/sessions/<会话>/launch/<阶段>/.zcode/v2/provider_config.json`，目录 0700、文件 0600（Windows 上用 ACL 限定为当前用户，做不到就拒绝启动），只含这一个服务商。
-- 用 `ZCODE_DATA_BASE_DIR` 指向这个目录，再把 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`、`ZCODE_CLI_CREDENTIALS_FILE` 指进去：这个进程看不到用户自己的服务商和 Z.ai 登录；会话、设置和日志仍在 `~/.zcode/cli`，恢复会话不受影响。
-- ZCode 监听这个文件，删掉后下一轮就没有模型，所以文件留到进程退出，由 core 删除（见 ARCHITECTURE.md 的「阶段的启动目录」）。
-- 启动后不在选定的那个服务商模型上（地址或 Key 错了时，ZCode 会静默地没有模型），阶段拒绝启动；恢复会话时切不到它也一样。
-- 已验证：三种接口用本机模拟服务实测了请求地址和鉴权头；正常请求、401、服务商文件写错时，Key 都不出现在 Conclave 的 wire 日志、ZCode 的会话库、model-io 日志和运行日志里。ZCode 自己的工具（如 Bash）仍能读到这个文件，和其他 Agent 能读到环境变量里的 Key 一样，挡不住。
-
 已验证的版本：`zcode-app-cli 3.16.2-38`（运行时 0.17.0，对应 ZCode 3.16.2），2026-10-23。

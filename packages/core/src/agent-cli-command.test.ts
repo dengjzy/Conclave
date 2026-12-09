@@ -39,7 +39,6 @@ const ID = '6feb5d17-22d1-4baa-8e3b-0606300b5847'
 const REMOTE_ID = '4f6594eb-8ed8-474f-ba44-c222e0112601'
 const STAGE = '0c0753f0-3306-434c-8e72-6dcc18ae6bea'
 const HANDOFF_STAGE = '06d58878-0127-4bd9-8709-a962b16e20ff'
-const PROVIDER = '41b609f7-7655-4ffa-a486-64e7a62cffab'
 const TOKEN = randomUUID()
 const LOCAL_ENVIRONMENT = {
   checks: [
@@ -165,15 +164,19 @@ function withPhase(chat: Conversation, phase: NonNullable<Conversation['initialM
 }
 
 describe('parseAgentCliArgs', () => {
+  it('rejects the retired provider flag before launching anything', () => {
+    expect(() => parseAgentCliArgs(['ask', '--agent', 'codex', '--provider', 'legacy', 'hello'])).toThrow('--provider has been retired')
+  })
+
   it('parses flags and repeated paths and treats everything after -- as prompt text', () => {
     expect(parseAgentCliArgs([
       'ask', '--agent', 'codex', '--node', 'peer', '--dir', '/remote path', '--dir', '/another',
-      '--mode', 'readOnly', '--model', 'model', '--effort', 'low', '--provider', PROVIDER,
+      '--mode', 'readOnly', '--model', 'model', '--effort', 'low',
       '--no-wait', '--stream', '--timeout', '30', '--json', '--', '--literal', 'prompt'
     ])).toMatchObject({
       command: 'ask', args: {
         agent: 'codex', node: 'peer', dir: ['/remote path', '/another'], mode: 'readOnly',
-        model: 'model', effort: 'low', provider: PROVIDER, noWait: true, stream: true, json: true,
+        model: 'model', effort: 'low', noWait: true, stream: true, json: true,
         positionals: ['--literal', 'prompt']
       }
     })
@@ -217,7 +220,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
       'system.environment': () => LOCAL_ENVIRONMENT,
       'nodes.inspect': () => ({
         id: 'peer', label: 'Peer', transport: { kind: 'core', url: 'http://127.0.0.1' }, status: 'online',
-        core: { daemon: true, pty: true, compatible: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION, environment: REMOTE_ENVIRONMENT, modelProviders: [] }
+        core: { daemon: true, pty: true, compatible: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION, environment: REMOTE_ENVIRONMENT }
       })
     }, async ({ run, requests }) => {
       const local = await run('agents', [])
@@ -239,7 +242,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
   it('lists and filters agents across online Core nodes even if a peer cannot be inspected', async () => {
     const peer = { id: 'peer', label: 'Peer', transport: { kind: 'core', url: 'http://127.0.0.1' }, status: 'online' }
     const remote = {
-      ...peer, core: { daemon: true, pty: true, compatible: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION, environment: REMOTE_ENVIRONMENT, modelProviders: [] }
+      ...peer, core: { daemon: true, pty: true, compatible: true, serverVersion: 'test', protocolVersion: PROTOCOL_VERSION, environment: REMOTE_ENVIRONMENT }
     }
     await withCliServer({
       'system.environment': () => LOCAL_ENVIRONMENT,
@@ -621,14 +624,14 @@ describe('Agent CLI over Core WebSocket RPC', () => {
     }, async ({ run, requests }) => {
       const { stdout, stderr } = await run('handoff', [
         ID, '--to', 'pi', '--node', 'peer', '--dir', '/first', '--dir', '/second', '--mode', 'bypass',
-        '--model', 'other-model', '--effort', 'high', '--provider', PROVIDER, '--stop', '--stream', '--json', '--', '--keep going'
+        '--model', 'other-model', '--effort', 'high', '--stop', '--stream', '--json', '--', '--keep going'
       ])
       expect(JSON.parse(stdout)).toEqual({ conversationId: REMOTE_ID, nodeId: 'peer', agent: 'pi', status: 'completed', reply: 'Taken over', messages })
       expect(stderr).toBe('')
       expect(requestSequence(requests)).toEqual([
         { method: 'conversations.watchChat', params: { id: ID } },
         { method: 'conversations.messages', params: { id: ID } },
-        { method: 'conversations.handoff', params: { id: ID, agent: 'pi', nodeId: 'peer', projectPaths: ['/first', '/second'], permissionMode: 'bypass', model: 'other-model', effort: 'high', modelProvider: PROVIDER, stopRunning: true, allowBypass: true, note: '--keep going' } },
+        { method: 'conversations.handoff', params: { id: ID, agent: 'pi', nodeId: 'peer', projectPaths: ['/first', '/second'], permissionMode: 'bypass', model: 'other-model', effort: 'high', stopRunning: true, allowBypass: true, note: '--keep going' } },
         { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
         { method: 'conversations.messages', params: { id: REMOTE_ID } }
       ])

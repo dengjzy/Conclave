@@ -2,14 +2,12 @@ import { useEffect, useState } from 'react'
 import { canReuseConversation, DEFAULT_SPACE_ID, type Node, type NodeInspection } from '@conclave/protocol'
 import {
   activeSpaceSnapshot, clearConnectNodePrompt, openConversationDraft, openTerminal, perform, refreshSpace, selectConversation, showTerminal,
-  showNodeDetails, showProjectSessions, useActiveSpace, useCore, useModelProvidersSupported, useSessionImportSupported
+  showNodeDetails, showProjectSessions, useActiveSpace, useCore, useSessionImportSupported
 } from '../core-store'
 import { t } from '../i18n'
-import { detectedAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { nodeConnectionInfo, nodeTransportText, saveDefaultNode, spaceNodes, useFederationSupported, useNodeInspection } from '../workspace-nodes'
 import { SpaceFormDialog } from './SpaceFormDialog'
-import { ModelProviderSettings } from './ModelProviderSettings'
 import { NodeCardActions } from './NodeCard'
 import { ProjectSessions } from './ProjectSessions'
 import { NodeEditor } from './NodeEditor'
@@ -32,10 +30,8 @@ function NodeDot({ node }: { node: Node }) {
 
 function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspection }) {
   const localEnvironment = useCore(s => s.environment)
-  const providers = useCore(s => s.modelProviders)
   const runtime = inspection?.core
   const environment = runtime?.environment ?? (node.id === 'local' ? localEnvironment : null)
-  const routes = node.id === 'local' ? providers : runtime?.modelProviders
   const daemon = runtime?.rustDaemon ? 'Rust Daemon' : 'Daemon'
   const checks = environment?.checks.filter(check => check.status !== 'missing')
   const missingGit = node.id === 'local' ? environment?.checks.find(check => check.tool === 'git' && check.status === 'missing') : undefined
@@ -82,12 +78,6 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
             <CopyButton text={install.text} label={t(install.command ? 'InstalledAgentsSettings.copyCommand' : 'CopyButton.copy')} />
           </div>
         </>}
-      </div>
-      <div className="node-check">
-        <span>{t('Nodes.routeSummary')}</span>
-        {routes && <strong>{t('Nodes.routeCount', { count: routes.length })}</strong>}
-        <small>{routes ? routes.map(provider => `${provider.name} · ${provider.defaultModel}`).join(' · ') || t('Nodes.noRoutes')
-          : t(transport.kind === 'core' ? 'Nodes.checkPending' : 'Nodes.workerOnly')}</small>
       </div>
     </div>
   )
@@ -145,7 +135,6 @@ function NodeDetail({ node, project, edit, erase, busy }: {
   const { space } = useActiveSpace()
   const federation = useFederationSupported()
   const projectAvailable = useSessionImportSupported()
-  const modelProviders = useModelProvidersSupported()
   const local = node.id === 'local'
   const core = federation && node.transport.kind === 'core'
   const direct = local || (core && node.status === 'online')
@@ -161,7 +150,6 @@ function NodeDetail({ node, project, edit, erase, busy }: {
     : transport.kind === 'core' ? node.sharedMountRoot ?? transport.sshTarget?.remoteHome
       : node.sharedMountRoot ?? (local ? space.projectPaths[0] : undefined)
   const paths = local ? space.projectPaths : node.sharedMountRoot ? [node.sharedMountRoot] : []
-  const installed = detectedAgents(inspection?.core?.environment ?? null)
   const open = async () => {
     setOpening(true)
     try { await openTerminal(local ? workPath : node.sharedMountRoot ?? undefined, node.id) } finally { setOpening(false) }
@@ -207,13 +195,6 @@ function NodeDetail({ node, project, edit, erase, busy }: {
         </header>
         {runtimeExpanded && <NodeChecks node={node} inspection={inspection} />}
       </section>
-      {runtimeExpanded && (local || core) && modelProviders && <section className="node-route-settings node-surface" aria-label={t('Nodes.manageRoutes')}>
-        {direct ? <ModelProviderSettings nodeId={local ? undefined : node.id} nodeView onChange={refresh}
-          onStart={canChat ? provider => {
-            const agent = provider.agents.find(agent => installed.includes(agent))
-            openConversationDraft(paths, null, node.id, agent ?? provider.agents[0], provider.id)
-          } : undefined} /> : <><h2>{t('Nodes.manageRoutes')}</h2><p className="muted">{t('Nodes.offlineHistory')}</p></>}
-      </section>}
       <NodeSessions node={node} project={project} projectAvailable={projectAvailable && (local || core)} />
     </div>
   )

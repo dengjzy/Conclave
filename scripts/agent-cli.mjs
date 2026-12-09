@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { connectLocalCore, readLocalCore } from './local-core-rpc.mjs'
 
 const WAIT_FLAGS = ['stream', 'progress', 'timeout']
-const LAUNCH_FLAGS = ['node', 'dir', 'mode', 'model', 'effort', 'provider']
+const LAUNCH_FLAGS = ['node', 'dir', 'mode', 'model', 'effort']
 const COMMAND_FLAGS = new Map([
   ['agents', ['node', 'refresh', 'all-nodes']],
   ['ls', ['node', 'all']],
@@ -39,6 +39,7 @@ export function parseAgentCliArgs(argv) {
     }
     const equals = token.indexOf('=')
     const flag = equals === -1 ? token.slice(2) : token.slice(2, equals)
+    if (token.startsWith('--') && flag === 'provider') throw new Error('--provider has been retired. Configure the agent natively.')
     if (!token.startsWith('--') || (flag !== 'json' && !flags.includes(flag))) {
       throw new Error(`Unknown option for ${command}: ${token}.`)
     }
@@ -92,7 +93,6 @@ function launchOptions(args) {
     permissionMode: args.mode === 'autoEdit' ? 'acceptEdits' : args.mode,
     model: args.model,
     effort: args.effort,
-    modelProvider: args.provider,
     allowBypass: args.mode === 'bypass'
   }
 }

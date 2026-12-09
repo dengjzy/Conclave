@@ -8,7 +8,6 @@ import { markKeptImages, keepImageBlocks, stripImageBytes } from '../../image-fr
 import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage, type TurnSignal } from '../../chat-driver'
 import { Rejection } from '../../rejection'
 import { referencePathIn } from '../../reference-paths'
-import { withoutCost } from '../../model-metering'
 import type { AcpDialect } from './acp-dialect'
 import { AcpConfigs, valuesOf, type AcpConfig, type AcpOptionValue } from './acp-schema'
 
@@ -327,7 +326,7 @@ export class AcpDriver implements ChatDriver {
     if (option === 'effort') return this.changeEffort(value, id)
     const category = option === 'permissionMode' ? 'mode' : 'model'
     const config = this.config.find((entry) => entry.category === category)
-    const offered = config && (category === 'model' ? this.offered(valuesOf(config)) : valuesOf(config))
+    const offered = config && valuesOf(config)
     const wanted = option === 'permissionMode' ? this.nativeMode(value, offered) : value
     if (!config || !offered?.some((entry) => entry.value === wanted)) throw new Rejection('chat-option-invalid', `${this.name} 没有提供 ${option}: ${value}`)
     if (option === 'permissionMode' && !this.hasMode(value)) throw new Rejection('chat-option-invalid', `${this.name} 不支持 ${value}`)
@@ -564,7 +563,7 @@ export class AcpDriver implements ChatDriver {
       const provider = this.peelProviderError(at)
       const ref = this.turn?.ref ?? null
       const error = stop === 'refusal' ? `${this.name} 拒绝了请求` : provider?.summary ?? null
-      this.finish(this.stopping || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.turnMetering(frame.result))
+      this.finish(this.stopping || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.reportedMetering(frame.result))
       if (provider && ref) {
         this.items.notice('warning', provider.detail, at, {
           id: `${this.id('provider')}:${ref}`,
@@ -598,8 +597,7 @@ export class AcpDriver implements ChatDriver {
         this.initial.set(keyOf(requestId), this.change(option, value, requestId))
         return
       } catch (error) {
-        // On a provider, any other model would be the agent's own account's.
-        if (option === 'permissionMode' || (option === 'model' && this.options.providerModels)) this.startError = error instanceof Error ? error.message : `${this.name} 不支持所选${option === 'model' ? '模型' : '模式'}`
+        if (option === 'permissionMode') this.startError = error instanceof Error ? error.message : `${this.name} 不支持所选模式 ${value}`
         else this.items.notice('warning', `${this.name} 未采用保存的 ${option}: ${value}`, at)
       }
     }
@@ -688,7 +686,7 @@ export class AcpDriver implements ChatDriver {
       permissionMode: mode ? this.conclaveMode(mode.currentValue) : null,
       permissionModes: mode ? valuesOf(mode).flatMap((entry) => { const mapped = this.conclaveMode(entry.value); return mapped && (!this.options.planOnly || mapped === 'plan') && (!this.options.readOnly || mapped === this.readOnlyMode) ? [mapped] : [] }) : [],
       model: model?.currentValue ?? null,
-      models: model ? this.offered(valuesOf(model)).map((entry) => {
+      models: model ? valuesOf(model).map((entry) => {
         const fromModels = this.models.find((one) => one.id === entry.value)?.efforts
         const currentEfforts = entry.value === model.currentValue && effort ? valuesOf(effort).map((one) => one.value) : []
         const variantEfforts = this.variantEfforts.get(entry.value) ?? []
@@ -698,17 +696,6 @@ export class AcpDriver implements ChatDriver {
       effort: effort?.currentValue ?? null
     })
     if (this.options.planOnly && mode && mode.currentValue !== 'plan' && this.setup && !this.initial.size && !this.initialChoices.length) this.startError = `${this.name} 离开了仅规划模式`
-  }
-
-  // On a provider, only its models: the agent also lists every other one it knows, which would run
-  // on some other account.
-  private offered(values: AcpOptionValue[]): AcpOptionValue[] {
-    const provided = this.options.providerModels
-    if (!provided) return values
-    return values.flatMap((entry) => {
-      const model = provided.find((one) => one.id === entry.value)
-      return model ? [{ ...entry, name: model.label }] : []
-    })
   }
 
   private update(update: z.infer<typeof Update>, frame: Frame, at: number): void {
@@ -939,11 +926,6 @@ export class AcpDriver implements ChatDriver {
 
   // A turn's tokens and cost, as its answer and the session's running cost tell them; nothing where
   // the agent reports neither (Cursor's CLI so far). The cost needs the total from before the turn.
-  private turnMetering(result: unknown): Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> {
-    const used = this.reportedMetering(result)
-    return used.metering && this.options.providerModels ? { ...used, metering: withoutCost(used.metering) } : used
-  }
-
   private reportedMetering(result: unknown): Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> {
     const tokens = TurnTokens.safeParse(z.looseObject({ usage: z.unknown() }).safeParse(result).data?.usage).data
     // To the micro-dollar: a difference of two totals leaves float dust (0.15000000000000002).

@@ -1,12 +1,8 @@
 import { z } from 'zod'
 import { AgentKind } from './agent'
-import { agentDescriptor } from './agents'
 import { ModelProviderId } from './model-provider-id'
 
-// Third-party model providers (a coding plan's endpoints and key) that an agent can be started on in
-// place of its own account. Core injects one into each agent process it starts; nothing goes into
-// the agent's own configuration.
-
+// Retired v19 wire and historical SQLite schemas.
 // How an agent's CLI talks to an endpoint.
 export const ProviderWire = z.enum(['anthropic', 'openai-responses', 'openai-chat'])
 export type ProviderWire = z.infer<typeof ProviderWire>
@@ -126,40 +122,8 @@ export const ModelProviderCheck = z.object({
 export const ModelProviderProbe = z.object({ ok: z.boolean(), checks: z.array(ModelProviderCheck), at: z.number() })
 export type ModelProviderProbe = z.infer<typeof ModelProviderProbe>
 
-// The endpoint an agent reaches a provider at: the first wire, in the agent's order of preference,
-// that the provider serves.
-export type ProviderEndpoint = { wire: ProviderWire; baseUrl: string; anthropic: AnthropicEndpoint | null }
-
-type Endpoints = Pick<ModelProvider, 'anthropic' | 'openai'>
-
-function endpointFor(provider: Endpoints, wire: ProviderWire): ProviderEndpoint | null {
-  if (wire === 'anthropic') return provider.anthropic ? { wire, baseUrl: provider.anthropic.baseUrl, anthropic: provider.anthropic } : null
-  const url = wire === 'openai-responses' ? provider.openai?.responsesUrl : provider.openai?.chatUrl
-  return url ? { wire, baseUrl: url, anthropic: null } : null
-}
-
-// Whether the agent could use the provider at all, whatever it is set to serve.
-export function providerWireFor(provider: Endpoints, agent: AgentKind): ProviderEndpoint | null {
-  for (const wire of agentDescriptor(agent).capabilities.modelProviders) {
-    const endpoint = endpointFor(provider, wire)
-    if (endpoint) return endpoint
-  }
-  return null
-}
-
-export function providerEndpoint(provider: Endpoints & Pick<ModelProvider, 'agents'>, agent: AgentKind): ProviderEndpoint | null {
-  return provider.agents.includes(agent) ? providerWireFor(provider, agent) : null
-}
-
-// What a native session was opened against: a session resumes only where this is unchanged. Not
-// secret, and blind to the key and the model list, which an agent picks up without a new session.
-export function providerRouteKey(providerId: string, endpoint: Pick<ProviderEndpoint, 'wire' | 'baseUrl'>): string {
-  return `${providerId}|${endpoint.wire}|${endpoint.baseUrl}`
-}
-
 // What a chat stage ran on, kept with the stage: the provider as it was then, never its key. A stage
-// replays, and one still running is taken back after a restart, from this alone. key is
-// providerRouteKey's.
+// can still be read after retirement.
 export const ProviderRoute = z.object({
   providerId: ModelProviderId,
   name: z.string(),

@@ -32,7 +32,7 @@ export const zcode: AgentDescriptor = {
   discussionMode: 'readOnly',
   readOnlyMode: 'readOnly',
   // skills: it loads skills from its own settings file, which Conclave leaves alone.
-  capabilities: { unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: true, skills: false, userMcp: true, modelProviders: ['anthropic', 'openai-chat', 'openai-responses'], accounts: false },
+  capabilities: { unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: true, skills: false, userMcp: true, accounts: false },
   environment: {
     role: '聊天界面以 `zcode app-server` 运行它；没装也可以使用其他 Agent。',
     install: '安装 ZCode 桌面版，或 npm install -g zcode-app-cli',

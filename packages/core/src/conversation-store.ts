@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { NativeArtifact, NativeSession, NativeSessionTarget, mergeNativeArtifacts, mergeNativeSessions, nativeSessionArtifacts } from './native-session'
 import { ConversationDeletionJob } from './conversation-deletion'
-import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
+import { ToolSelection, AgentKind, AgentProfile, Conversation, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
@@ -61,10 +61,11 @@ function parsedJson<T>(raw: unknown, schema: z.ZodType<T>): T | null {
 }
 
 function conversation(row: Record<string, unknown>): Conversation {
-  const { lastExitCode, lastExitAt, providerSessionId, lineMetadata, ...rest } = row
+  const { lastExitCode, lastExitAt, providerSessionId, lineMetadata, modelProvider, ...rest } = row
   const references: unknown = JSON.parse(String(row.referencePaths ?? '[]'))
   return Conversation.parse({ ...rest,
     ...parsedJson(lineMetadata, LineMetadata),
+    modelProvider: modelProvider == null ? null : ModelProviderId.safeParse(modelProvider).data ?? 'unreadable',
     ...(typeof providerSessionId === 'string' && providerSessionId ? { providerSessionId } : {}),
     workflowManaged: Boolean(row.workflowManaged), profile: parsedJson(row.profile, AgentProfile), source: source(row.source), projectPaths: JSON.parse(String(row.projectPaths)),
     mcpServers: parsedJson(row.mcpServers, z.array(z.string())) ?? undefined,
@@ -177,10 +178,6 @@ export class ConversationStore {
   }
 
   // Once, as it is created: a conversation stays on the provider it was started on.
-  setModelProvider(id: string, providerId: string | null): void {
-    this.db.prepare('UPDATE conversations SET model_provider = ? WHERE id = ?').run(providerId, id)
-  }
-
   setForkedFrom(id: string, sourceId: string): void {
     this.db.prepare('UPDATE conversations SET forked_from_id = ? WHERE id = ?').run(sourceId, id)
   }

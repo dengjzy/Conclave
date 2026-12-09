@@ -13,7 +13,7 @@ const WorkTab = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('draft'), id: z.string(), paths: z.array(z.string()),
     from: z.object({ key: z.string(), title: z.string(), configuration: ConversationConfiguration }).nullable(),
-    target: z.object({ nodeId: z.string(), agent: AgentKind.optional(), provider: z.string().optional() }).nullable()
+    target: z.object({ nodeId: z.string(), agent: AgentKind.optional() }).nullable()
   })
 ])
 export type WorkTab = z.infer<typeof WorkTab>

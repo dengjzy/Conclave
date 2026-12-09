@@ -162,6 +162,7 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
   const db = database.database()
   const nodes = new NodeRegistry(db)
   const spaces = new SpaceStore(db, nodes)
+  conversations.setWorkbenches(spaces)
   const topology = { db, nodes, spaces, worktreeInUse: () => false, changed: () => {} }
   const federation = federate ? new CoreNodeFederation(
     nodes, new FederatedRoutes(db), new CredentialStore(path.join(home, 'credentials.json')),
@@ -171,7 +172,7 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
     store: attachments, uploads: new AttachmentUploads(attachments)
   }, terminals, worktrees, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, wire,
   undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, topology, federation, home)
+  undefined, undefined, topology, federation, home)
   const { httpServer, wss, connections: clients } = createRpcServer({ port: 0, token: coreFixtureToken, handlers })
   connections = clients
   return {

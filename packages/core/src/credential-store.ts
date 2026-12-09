@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { readJsonIfExists, writePrivateJson } from '@conclave/protocol/node'
 
-// A secret a provider signed in with. Storage treats its provider-defined payload as opaque.
+// Shared secret records; keep unknown kinds opaque, including records from retired features.
 export const CredentialRecord = z.object({
   kind: z.string().max(32),
   payload: z.record(z.string(), z.string()),
@@ -17,7 +17,7 @@ const recordKey = (provider: string, instance: string) => `${provider}/${instanc
 
 // Records per provider instance in one owner-only file. Configuration elsewhere never holds secrets.
 // Writes go one at a time, each from the records as the last one left them: two callers saving at
-// once (a source and a model provider, say) would otherwise each write the file without the other.
+// once would otherwise each write the file without the other.
 export class CredentialStore {
   private records: Record<string, CredentialRecord> = {}
   private queue: Promise<unknown> = Promise.resolve()

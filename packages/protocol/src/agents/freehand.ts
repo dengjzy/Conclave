@@ -12,7 +12,7 @@ export const freehand: AgentDescriptor = {
   defaultStartMode: 'ask',
   discussionMode: 'ask',
   readOnlyMode: 'ask',
-  capabilities: { readOnly: false, unattended: true, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: false, modelProviders: [], accounts: false },
+  capabilities: { readOnly: false, unattended: true, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: false, accounts: false },
   environment: {
     role: '聊天通过 `freehand -p - --json` 运行；所有工具以你的用户权限运行，不经过沙箱或审批。',
     install: 'uv tool install freehand-ai / pip install freehand-ai',

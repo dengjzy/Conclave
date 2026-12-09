@@ -54,7 +54,7 @@ A new profile opens Lines in the default space. Use Quick Search to switch space
 
 ## Core federation
 
-Run the [two-node journey](features/10-core-node-federation.md) against the same build. Each command creates a primary and a secondary sandbox with separate Core, daemon, profile and database directories. The fake Pi CLI reaches a local OpenAI-compatible fixture and the browser pairs the nodes through the built client.
+Run the [two-node journey](features/10-core-node-federation.md) against the same build. Each command creates a primary and a secondary sandbox with separate Core, daemon, profile and database directories. A fake Pi CLI supplies a deterministic native model catalog and streams replies; the browser pairs the nodes through the built client.
 
 ```bash
 node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs /tmp/conclave-federation-rpc

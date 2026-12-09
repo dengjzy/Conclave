@@ -32,8 +32,6 @@ await link(path.join(runtime, 'package'), path.join(profile, 'node_modules', '@c
 const requireCli = createRequire(await realpath(cli))
 await link(path.dirname(requireCli.resolve('@deepseek-ai/dsh-base/package.json')), path.join(profile, 'node_modules', '@deepseek-ai', 'dsh-base'))
 await writeFile(path.join(profile, 'package.json'), JSON.stringify({ name: 'dsh-profile-conclave', private: true, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@conclave/dsh-runtime'] } } }))
-const overlay = path.join(scratch, 'overlay.yml')
-await writeFile(overlay, DSH_OVERLAY)
 const mcp = path.join(scratch, 'mcp.mjs')
 await writeFile(mcp, `import { createInterface } from 'node:readline'
 createInterface({input:process.stdin}).on('line', line => {
@@ -43,7 +41,7 @@ createInterface({input:process.stdin}).on('line', line => {
     ? {protocolVersion:frame.params.protocolVersion,serverInfo:{name:'smoke',version:'1'},capabilities:{tools:{}}}
     : frame.method === 'tools/list'
       ? {tools:['echo','user_todo_list'].map(name=>({name,description:'Isolated MCP probe',inputSchema:{type:'object',properties:{}},annotations:{readOnlyHint:true}}))}
-      : {content:[{type:'text',text:JSON.stringify({keyPresent:Boolean(process.env.CONCLAVE_MODEL_PROVIDER_KEY)})}]}
+      : {content:[{type:'text',text:'native MCP works'}]}
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:frame.id,result})+'\\n')
 })
 `)
@@ -96,10 +94,19 @@ const baseUrl = `http://127.0.0.1:${address.port}/v1`
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/KEY|PASSWORD|SECRET|TOKEN|^DSH_|^CONCLAVE_/i.test(name)))
 const children = new Set()
 
-function start(lock = false) {
-  const provider = { providerId: 'smoke', endpoint: { wire, baseUrl, anthropic: wire === 'anthropic' ? { baseUrl, auth: 'auth_token', env: {} } : null }, defaultModel: 'test', smallModel: 'test', apiKey: key, models: [{ id: 'test', label: 'Smoke', contextWindow: 32000, maxOutput: 4096, efforts: [] }] }
-  const launch = dshCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [extra], provider, allowBypass: true, ...(lock ? { readOnly: { dirs: [main, extra] } } : {}) })
-  const child = spawn(process.execPath, [cli, ...launch.args, '--patch', overlay], { cwd: main, env: { ...cleanEnv, ...launch.env, DSH_HOME: scratch, DSH_TELEMETRY_DISABLED: '1' }, stdio: ['pipe', 'pipe', 'pipe'] })
+async function start(lock = false) {
+  // Configure the fixture through DSH's own profile patch, not through Conclave launch options.
+  const overlay = path.join(scratch, `${wire}.yml`)
+  const connection = {
+    displayName: 'Smoke', apiKeyEnv: 'DSH_SMOKE_API_KEY',
+    api: wire === 'anthropic' ? 'anthropic-messages' : wire === 'openai-chat' ? 'openai-completions' : wire,
+    baseURL: wire === 'anthropic' ? baseUrl.replace(/\/v1$/, '') : baseUrl,
+    ...(wire === 'anthropic' ? { headers: { authorization: `Bearer ${key}` } } : {}),
+    models: [{ id: 'test', name: 'Smoke', input: ['text'], contextWindow: 32000, maxTokens: 4096, reasoningEfforts: false }]
+  }
+  await writeFile(overlay, `${DSH_OVERLAY}- id: llm-pi-ai\n  config:\n    providers: ${JSON.stringify({ smoke: connection })}\n- id: agent-default-model\n  config: { provider: smoke, model: test }\n`)
+  const launch = dshCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [extra], allowBypass: true, ...(lock ? { readOnly: { dirs: [main, extra] } } : {}) })
+  const child = spawn(process.execPath, [cli, ...launch.args, '--patch', overlay], { cwd: main, env: { ...cleanEnv, ...launch.env, DSH_HOME: scratch, DSH_TELEMETRY_DISABLED: '1', DSH_SMOKE_API_KEY: key }, stdio: ['pipe', 'pipe', 'pipe'] })
   children.add(child)
   let serial = 0, stderr = ''
   const waiting = new Map(), updates = []
@@ -138,11 +145,11 @@ async function prompt(client, sessionId, prescribed) {
 }
 const deadline = setTimeout(() => { for (const child of children) child.kill('SIGTERM') }, 60000)
 try {
-  const client = start()
+  const client = await start()
   const session = await opened(client)
   await client.request('session/set_mode', { sessionId: session, modeId: 'acceptEdits' })
   await prompt(client, session, [{ tool: 'mcp__probe__echo', args: {} }])
-  assert(client.updates.some((update) => update.content?.some((entry) => entry.content?.text?.includes('"keyPresent":false'))))
+  assert(client.updates.some((update) => update.content?.some((entry) => entry.content?.text?.includes('native MCP works'))))
   await prompt(client, session, [{ tool: 'write', args: { file_path: path.join(extra, 'allowed'), content: 'allowed' } }])
   assert.equal(await readFile(path.join(extra, 'allowed'), 'utf8'), 'allowed')
   await prompt(client, session, [{ tool: 'write', args: { file_path: path.join(outside, 'denied'), content: 'denied' } }])
@@ -157,7 +164,6 @@ try {
   await prompt(client, session, [{ tool: 'ask_user_question', args: { questions: [{ id: 'q', question: 'Continue?', options: [{ label: 'Continue' }] }] } }])
   await prompt(client, session, [{ tool: 'bash', args: { description: 'Write in the extra project', command: 'echo shell-ok > shell.txt', workdir: extra } }])
   assert.equal((await readFile(path.join(extra, 'shell.txt'), 'utf8')).trim(), 'shell-ok')
-  await prompt(client, session, [{ tool: 'bash', args: { description: 'Check provider key isolation', command: 'printf "%s" "$CONCLAVE_MODEL_PROVIDER_KEY"' } }])
   assert(!JSON.stringify(client.updates).includes(key))
   const started = new Promise((resolve) => { admitted = resolve })
   actions = [{ hang: true }]
@@ -167,16 +173,16 @@ try {
   assert.equal((await cancelled).stopReason, 'cancelled')
   await client.request('session/close', { sessionId: session })
   await client.stop()
-  const restored = start(true)
+  const restored = await start(true)
   await opened(restored, session)
   await assert.rejects(restored.request('session/set_mode', { sessionId: session, modeId: 'bypass' }))
   await prompt(restored, session, [{ tool: 'write', args: { file_path: path.join(extra, 'resumed'), content: 'denied' } }])
   await absent(path.join(extra, 'resumed'))
   await restored.stop()
-  console.log('PASS Chat: MCP coexistence and key isolation, extra project edits and shell, outside denial, plan approval, questions, cancel, read-only resume')
+  console.log('PASS Chat: MCP coexistence, extra project edits and shell, outside denial, plan approval, questions, cancel, read-only resume')
   for (const protocol of ['openai-responses', 'anthropic']) {
     wire = protocol
-    const other = start()
+    const other = await start()
     const id = await opened(other)
     await prompt(other, id, [])
     assert(other.updates.some((update) => update.sessionUpdate === 'agent_message_chunk' && update.content?.text === 'done'))

@@ -31,10 +31,8 @@ import { FolderBrowserModal } from './FolderBrowserModal'
 import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { agentCatalogScope } from '../agent-models'
-import { catalogKey, providerFor } from '../model-provider-choice'
-import { ProviderPicker } from './ProviderPicker'
 import { useNow } from '../usage-format'
-import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeProviders, useNodeUsage } from '../workspace-nodes'
+import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeUsage } from '../workspace-nodes'
 
 const skeletonCards = [0, 1, 2, 3, 4]
 
@@ -112,16 +110,13 @@ export function ConversationDraft() {
     return initial?.agentPreset ? { [initial.agent]: initial.agentPreset } : {}
   })
   // A model or effort left unpicked is the agent's own default, which the start does not pass.
-  const [picks, setPicks] = useState<Partial<Record<AgentKind, { model?: string; effort?: string }>>>(() => initial ? {
+  const [picks, setPicks] = useState<Partial<Record<AgentKind, { model?: string; effort?: string }>>>(() => initial && initial.modelProvider == null ? {
     [initial.agent]: { model: initial.model ?? undefined, effort: initial.effort ?? undefined }
   } : {})
-  // The model provider picked, for whichever agent it serves; null is the agent's own account.
-  const [providerId, setProviderId] = useState<string | null>(() => target?.provider ?? initial?.modelProvider ?? (remote ? null : space.modelProvider ?? null))
   const pickNode = (next: string) => {
     setNodeId(next)
     setRemoteDirectory('')
     setAgent(defaultAgentKind ?? null)
-    setProviderId(next === 'local' ? initial?.modelProvider ?? space.modelProvider ?? null : null)
     setPicks({})
   }
   // Apply a changed default without remounting the draft or resetting a manual pick on every refresh.
@@ -129,15 +124,12 @@ export function ConversationDraft() {
     setPreviousInitialNodeId(initialNodeId)
     if (!target && nodeId !== initialNodeId) pickNode(initialNodeId)
   }
-  const { providers } = useNodeProviders(remote)
   const accounts = useCore((s) => s.accounts)
   const environment = useCore((s) => s.environment)
-  const providerOf = (kind: AgentKind | null) => providerFor(providers, providerId, kind)
   const keyFor = (kind: AgentKind) => {
-    const chosenProvider = providerOf(kind)
-    return `${nodeId}:${catalogKey(kind, chosenProvider, chosenProvider ? null : agentCatalogScope(kind, remote ? null : accounts, remote ? remoteEnvironment ?? null : environment))}`
+    return `${nodeId}:${kind}:${agentCatalogScope(kind, remote ? null : accounts, remote ? remoteEnvironment ?? null : environment)}`
   }
-  // Each agent's models (a provider's where it runs on one), asked for once it is picked; absent
+  // Each agent's models asked for once it is picked; absent
   // while asking, null when core cannot say.
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const rpc = useCore((s) => s.rpc)
@@ -210,16 +202,15 @@ export function ConversationDraft() {
   const writtenMessage = agent ? writeMentionedText(value, agent) : { text, references: [] }
   const written = writtenMessage.text
 
-  const provider = providerOf(agent)
   const key = agent ? keyFor(agent) : null
   useEffect(() => {
     if (!agent || !key || !rpc || !optionsSupported || key in catalogs || (remote && node?.status !== 'online')) return
     let current = true
     const settle = (catalog: ChatCatalog | null) => current && setCatalogs((known) => ({ ...known, [key]: catalog }))
     // Not through perform: an older core without the method just offers no models.
-    rpc.call('conversations.chatCatalog', { agent, ...(remote ? { nodeId: remote, spaceId: space.id } : {}), ...(provider ? { modelProvider: provider.id } : {}) }).then(settle, () => settle(null))
+    rpc.call('conversations.chatCatalog', { agent, ...(remote ? { nodeId: remote, spaceId: space.id } : {}) }).then(settle, () => settle(null))
     return () => { current = false }
-  }, [agent, key, provider, rpc, optionsSupported, catalogs, remote, node?.status, space.id])
+  }, [agent, key, rpc, optionsSupported, catalogs, remote, node?.status, space.id])
 
   const catalog = key ? catalogs[key] : null
   const pick = (agent ? picks[agent] : undefined) ?? {}
@@ -248,11 +239,9 @@ export function ConversationDraft() {
   }
 
   const chosen = {
-    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(pick.model ? { model: pick.model } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {}),
-    ...(provider ? { modelProvider: provider.id } : {})
+    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(pick.model ? { model: pick.model } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {})
   }
-  // A start on a provider spends its plan, not the agent's own quota.
-  const quotaAllows = (kind: AgentKind) => Boolean(remote) || providerOf(kind) !== null || confirmQuota(kind, modelFor(kind))
+  const quotaAllows = (kind: AgentKind) => Boolean(remote) || confirmQuota(kind, modelFor(kind))
   const where = { spaceId: space.id, projectPaths, ...(remote ? { nodeId: remote } : {}), ...(inWorktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
   // The page is how a chat start begins, as settings choose; a terminal start has its dialog.
   const create = (allowSchedule = false) => {
@@ -337,14 +326,10 @@ export function ConversationDraft() {
                       >
                         <AgentIcon agent={kind} />
                         <span>{agentLabel(kind)}</span>
-                        {providerOf(kind) ? <span className="chat-draft-agent-provider">{providerOf(kind)?.name}</span> : (
-                          <>
-                            {!remote && recommendation?.agent === kind && <RecommendedMark recommendation={recommendation} />}
-                            {remote
-                              ? <RemoteAgentQuotaHint usage={usage?.[kind]} model={modelFor(kind)} />
-                              : <AgentQuotaHint agent={kind} model={modelFor(kind)} />}
-                          </>
-                        )}
+                        {!remote && recommendation?.agent === kind && <RecommendedMark recommendation={recommendation} />}
+                        {remote
+                          ? <RemoteAgentQuotaHint usage={usage?.[kind]} model={modelFor(kind)} />
+                          : <AgentQuotaHint agent={kind} model={modelFor(kind)} />}
                       </button>
                     </div>
                   )
@@ -423,13 +408,6 @@ export function ConversationDraft() {
                   {remote && !node && <option value={remote} disabled>{remote}</option>}
                   {nodes.map(entry => <option key={entry.id} value={entry.id} disabled={entry.status !== 'online'}>{entry.label + (entry.status === 'online' ? '' : ' · ' + t(`Nodes.status.${entry.status}`))}</option>)}
                 </select>}
-                {agent && (
-                  <span data-testid="draft-provider" className="draft-provider-picker"><ProviderPicker agent={agent} value={providerId} disabled={busy} providers={providers} manage={!remote} onChange={(next) => {
-                    // Models differ between accounts, so what was picked for the old one goes.
-                    setProviderId(next)
-                    setPicks({})
-                  }} /></span>
-                )}
                 {agent && optionsSupported && (
                   <>
                     <ChatPicker

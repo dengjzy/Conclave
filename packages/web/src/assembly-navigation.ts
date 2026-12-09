@@ -4,7 +4,7 @@ export const SECTION_CATEGORY = {
   shortcuts: 'shortcuts', notifications: 'shortcuts', about: 'shortcuts',
   agents: 'agents', run: 'agents', permissions: 'agents', conversation: 'agents', 'chat-commands': 'agents',
   usage: 'usage', history: 'usage',
-  accounts: 'accounts', 'model-providers': 'model-providers', mcp: 'mcp', skills: 'skills',
+  accounts: 'accounts', mcp: 'mcp', skills: 'skills',
   plugins: 'plugins', appearance: 'appearance', debug: 'debug', schedules: 'schedules'
 } as const
 

@@ -5,18 +5,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 
 if (process.argv.includes('--version')) {
   console.log('1.3.0')
   process.exit(0)
 }
 
-const { servers, provider } = JSON.parse(process.env.CONCLAVE_PI ?? '{}')
-const key = process.env.CONCLAVE_MODEL_PROVIDER_KEY
-delete process.env.CONCLAVE_MODEL_PROVIDER_KEY
-const models = provider
-  ? provider.models.map((model) => ({ ...model, provider: provider.name }))
-  : [{ id: 'local', provider: 'fixture', name: 'Local fixture model', contextWindow: 128_000 }]
+const { servers } = JSON.parse(process.env.CONCLAVE_PI ?? '{}')
+const models = [
+  { id: 'local', provider: 'fixture', name: 'Fixture model', contextWindow: 128_000 },
+  { id: 'alternate', provider: 'fixture', name: 'Alternate fixture model', contextWindow: 128_000 }
+]
 let model = models[0]
 let thinkingLevel = 'off'
 let active = null
@@ -50,32 +50,6 @@ for (const server of Object.values(servers ?? {})) {
 const emit = (frame) => console.log(JSON.stringify(frame))
 const reply = (request, data) => emit({ id: request.id, type: 'response', command: request.type, success: true, data })
 
-async function* completion(prompt, signal) {
-  if (!provider) {
-    yield 'Local Pi: '
-    yield prompt
-    return
-  }
-  const response = await fetch(provider.baseUrl + '/chat/completions', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: model.id, messages: [{ role: 'user', content: prompt }], stream: true }),
-    signal
-  })
-  if (!response.ok) throw new Error(`fixture completion returned ${response.status}`)
-  let buffer = ''
-  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
-    buffer += chunk
-    const lines = buffer.split('\n')
-    buffer = lines.pop()
-    for (const line of lines) {
-      if (!line.startsWith('data: ') || line === 'data: [DONE]') continue
-      const text = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content
-      if (text) yield text
-    }
-  }
-}
-
 async function prompt(request) {
   const controller = new AbortController()
   active = controller
@@ -88,9 +62,12 @@ async function prompt(request) {
   emit({ type: 'message_start', message: assistant })
   let text = ''
   try {
-    for await (const delta of completion(request.message, controller.signal)) {
+    for (const delta of ['Pi: ', request.message]) {
+      if (controller.signal.aborted) break
       text += delta
       emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta } })
+      // Give Core time to forward the increment before the final snapshot.
+      await delay(75)
     }
   } catch (error) {
     assistant.stopReason = 'error'

@@ -29,7 +29,7 @@ export const grok: AgentDescriptor = {
   defaultStartMode: 'ask',
   discussionMode: 'plan',
   readOnlyMode: 'ask',
-  capabilities: { unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: [], accounts: false },
+  capabilities: { unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, accounts: false },
   environment: {
     role: '聊天界面以 `grok agent stdio` 模式运行 Grok CLI 执行任务。',
     install: 'curl -fsSL https://x.ai/cli/install.sh | bash',

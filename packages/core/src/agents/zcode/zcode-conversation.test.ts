@@ -1,21 +1,18 @@
 import { spawn as spawnProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { ModelProviderInput } from '@conclave/protocol'
+import { markHistoricallyRouted, retiredProviderId, retiredProviderReason } from '../../../test/historical-provider-rows'
 import { AttachmentStore } from '../../attachment-store'
 import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
-import { CredentialStore } from '../../credential-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
-import { ModelProviderStore } from '../../model-providers'
 import { ProjectRegistry } from '../../project-registry'
 import { Rejection } from '../../rejection'
 import { CoreDatabase } from '../../core-database'
 
-const KEY = 'sk-zcode-provider-secret-42'
 const Frame = z.looseObject({ id: z.string().optional(), method: z.string().optional(), params: z.looseObject({ type: z.string().optional(), commandId: z.string().optional(), payload: z.looseObject({}).optional() }).optional() })
 const Spawn = z.object({ command: z.string(), args: z.array(z.string()), env: z.record(z.string(), z.string()) })
 let root: string
@@ -24,16 +21,9 @@ let store: ConversationStore
 let tasks: CoreDatabase
 let projects: ProjectRegistry
 let service: ConversationService
-let providers: ModelProviderStore
+let stageFiles: boolean
 let daemon: ReturnType<typeof fakeChatDaemon>
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
-
-const glm = (): ModelProviderInput => ({
-  id: null, name: 'GLM', preset: 'custom', agents: ['zcode'], apiKey: KEY,
-  anthropic: { baseUrl: 'http://127.0.0.1:4000/api/anthropic', auth: 'auth_token', env: {} }, openai: null,
-  models: [{ id: 'glm-5.3', label: 'GLM-5.3', contextWindow: 1_000_000, maxOutput: null, efforts: [] }],
-  defaultModel: 'glm-5.3', smallModel: 'glm-5.3'
-})
 
 // Answers as `zcode app-server` does, far enough for a stage to open and take a turn.
 const configs = new Map<string, Record<string, unknown>>()
@@ -78,6 +68,13 @@ beforeEach(async () => {
     else if (event.event === 'exit') service.handleExit(event.sessionId, event.exitCode)
     else service.handleStderr(event.sessionId, event.data)
   }
+  stageFiles = true
+  const startStage = store.startStage.bind(store)
+  vi.spyOn(store, 'startStage').mockImplementation((...args) => {
+    const stage = startStage(...args)
+    if (stageFiles) mkdirSync(launchOf(args[0], stage.id), { recursive: true })
+    return stage
+  })
   const request = daemon.request
   daemon.request = async (method, params) => {
     const result = await request(method, params)
@@ -87,11 +84,6 @@ beforeEach(async () => {
     }
     return result
   }
-  const credentials = new CredentialStore(path.join(root, 'credentials.json'))
-  await credentials.load()
-  providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
-  await providers.load()
-  service.setModelProviders(providers)
 })
 
 afterEach(() => { projects.close(); store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
@@ -99,46 +91,33 @@ afterEach(() => { projects.close(); store.close(); tasks.close(); rmSync(root, {
 const spawn = (index = -1) => Spawn.parse(daemon.spawns.at(index))
 const launchOf = (conversationId: string, stageId: string) => path.join(sessions, conversationId, 'launch', stageId)
 
-describe('ZCode on a model provider', () => {
-  it.skipIf(process.platform === 'win32')('runs on a provider file of the stage own, gone once the process exits', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
-    const stage = store.activeStage(created.id)!
-    const dir = launchOf(created.id, stage.id)
-    const { args, env } = spawn()
-    expect(args).toEqual(['app-server', '--stdio'])
-    expect(env).toMatchObject({ ZCODE_DATA_BASE_DIR: dir, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: path.join(dir, '.zcode', 'v2', 'provider_config.json'), CONCLAVE_MODEL_PROVIDER: providerId })
-    // The key is in the file alone: not on the command line, not in the environment.
-    expect([...args, ...Object.values(env)].join(' ')).not.toContain(KEY)
-    const file = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE!
-    expect(statSync(dir).mode & 0o777).toBe(0o700)
-    expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(JSON.parse(readFileSync(file, 'utf8')).config.providerConfigRules.providerRules[0].config).toMatchObject({ access: { apiKey: KEY }, api: { type: 'anthropic-messages', baseUrl: 'http://127.0.0.1:4000/api/anthropic' } })
-    expect(daemon.written(created.sessionId!)[0]).toMatchObject({ params: { payload: { config: { provider: `conclave-${providerId}`, model: 'glm-5.3' } } } })
-    await service.send(created.id, 'hi')
-    await settle()
-    expect(service.chatPage(created.id).items.filter((item) => item.kind === 'assistant').map((item) => item.kind === 'assistant' && item.text)).toEqual(['hello from GLM'])
-    await service.stop(created.id)
-    // Removed as the exit comes in, without holding the stop up.
-    for (let i = 0; i < 100 && existsSync(dir); i++) await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(existsSync(dir)).toBe(false)
+describe('native ZCode and historical launch cleanup', () => {
+  it('keeps a historical selection without opening a native ZCode session', async () => {
+    const created = await service.create('zcode', [root], undefined, { deferStart: true })
+    markHistoricallyRouted(tasks.database(), created.id)
+    await expect(service.continue(created.id)).rejects.toMatchObject({ reason: retiredProviderReason })
+    expect(service.get(created.id)).toMatchObject({ modelProvider: retiredProviderId, sessionId: null })
+    expect(daemon.spawns).toEqual([])
   })
 
   it('writes nothing for a stage on ZCode own models', async () => {
+    stageFiles = false
     const created = await service.create('zcode', [root])
+    await service.send(created.id, 'hi')
+    await settle()
+    expect(service.chatPage(created.id).items).toContainEqual(expect.objectContaining({ kind: 'assistant', text: 'hello from GLM' }))
     expect(spawn().env.ZCODE_DATA_BASE_DIR).toBeUndefined()
     expect(existsSync(path.join(sessions, created.id, 'launch'))).toBe(false)
   })
 
   it('removes what a start wrote when the daemon refused it, and keeps it when the answer was lost', async () => {
-    const { id: providerId } = await providers.save(glm())
     const request = daemon.request
     let failWith: Rejection | null = new Rejection('spawn-failed', 'no such file')
     daemon.request = async (method, params) => {
       if (method === 'spawnPipe' && failWith) throw failWith
       return request(method, params)
     }
-    const created = await service.create('zcode', [root], undefined, { deferStart: true, modelProvider: providerId })
+    const created = await service.create('zcode', [root], undefined, { deferStart: true })
     await expect(service.continue(created.id)).rejects.toThrow('no such file')
     expect(readLaunches(created.id)).toEqual([])
     failWith = new Rejection('daemon-unavailable', 'daemon disconnected')
@@ -148,8 +127,7 @@ describe('ZCode on a model provider', () => {
   })
 
   it('sweeps what no process names once the daemon is back, and keeps the rest', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     const live = launchOf(created.id, store.activeStage(created.id)!.id)
     const orphan = launchOf(created.id, 'stage-gone')
     const named = launchOf(created.id, 'stage-leaving')
@@ -165,8 +143,7 @@ describe('ZCode on a model provider', () => {
   })
 
   it('where no process can be seen (Windows), waits a grace per folder, and keeps one an unclaimed agent may hold', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     const ended = launchOf(created.id, store.activeStage(created.id)!.id)
     const orphan = launchOf(created.id, 'start-in-doubt')
     mkdirSync(orphan, { recursive: true })
@@ -194,13 +171,12 @@ describe('ZCode on a model provider', () => {
   })
 
   it('leaves a folder a process may still use when the conversation goes, until none does', async () => {
-    const { id: providerId } = await providers.save(glm())
     const request = daemon.request
     daemon.request = async (method, params) => {
       if (method === 'spawnPipe') throw new Rejection('daemon-unavailable', 'daemon disconnected')
       return request(method, params)
     }
-    const created = await service.create('zcode', [root], undefined, { deferStart: true, modelProvider: providerId })
+    const created = await service.create('zcode', [root], undefined, { deferStart: true })
     await expect(service.continue(created.id)).rejects.toThrow('daemon disconnected')
     daemon.request = request
     // The daemon started it after all: the process names the folder.
@@ -213,7 +189,6 @@ describe('ZCode on a model provider', () => {
   })
 
   it('keeps the folder of a start under way however the sweep runs meanwhile', async () => {
-    const { id: providerId } = await providers.save(glm())
     const request = daemon.request
     let release = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
@@ -221,7 +196,7 @@ describe('ZCode on a model provider', () => {
       if (method === 'spawnPipe') await held
       return request(method, params)
     }
-    const created = await service.create('zcode', [root], undefined, { deferStart: true, modelProvider: providerId })
+    const created = await service.create('zcode', [root], undefined, { deferStart: true })
     const starting = service.continue(created.id)
     for (let i = 0; i < 50 && !readLaunches(created.id).length; i++) await settle()
     expect(readLaunches(created.id)).toHaveLength(1)
@@ -233,19 +208,17 @@ describe('ZCode on a model provider', () => {
   })
 
   it('goes once the daemon says its process exited while core was away', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     expect(readLaunches(created.id)).toHaveLength(1)
     await service.reconcile([{ sessionId: created.sessionId!, exited: true, exitCode: 0, io: 'pipe', agent: 'zcode' }])
     expect(readLaunches(created.id)).toEqual([])
   })
 
   it.skipIf(process.platform === 'win32')('keeps one a restarted daemon no longer knows while a process still names it', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     const dir = launchOf(created.id, store.activeStage(created.id)!.id)
     // The old process, still leaving: started with the folder in its environment.
-    const leaving = spawnProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { env: { ...process.env, ZCODE_DATA_BASE_DIR: dir }, stdio: 'ignore' })
+    const leaving = spawnProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { env: { ...process.env, CONCLAVE_TEST_LAUNCH_DIR: dir }, stdio: 'ignore' })
     await new Promise((resolve) => setTimeout(resolve, 200))
     try {
       await service.reconcile([])
@@ -263,18 +236,16 @@ describe('ZCode on a model provider', () => {
 
   it('leaves alone a stage started after the daemon listed its sessions', async () => {
     const listedAt = Date.now() - 1000
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     await service.reconcile([], listedAt)
     expect(store.get(created.id)?.sessionId).toBe(created.sessionId)
     expect(readLaunches(created.id)).toHaveLength(1)
   })
 
   it('stops a process whose start failed after it was spawned, its folder kept until it exits', async () => {
-    const { id: providerId } = await providers.save(glm())
-    // Raw data is recorded once the process runs, and the disk is full by then.
-    Reflect.set(service, 'wire', { record: (_conversation: string, _stage: string, inputs: Array<{ text: string }>) => { if (inputs[0]?.text.includes('process-spawned')) throw new Error('ENOSPC') } })
-    await expect(service.create('zcode', [root], undefined, { modelProvider: providerId })).rejects.toThrow('ENOSPC')
+    daemon.exitOnKill = false
+    vi.spyOn(store, 'update').mockImplementationOnce(() => { throw new Error('ENOSPC') })
+    await expect(service.create('zcode', [root])).rejects.toThrow('ENOSPC')
     expect(daemon.killed).toEqual([{ sessionId: 'pipe-1', force: true }])
     const conversationId = store.list()[0]!.id
     expect(readLaunches(conversationId)).toHaveLength(1)
@@ -283,14 +254,13 @@ describe('ZCode on a model provider', () => {
   })
 
   it('stops, once the daemon is back, an agent no conversation holds, however core lost track of it', async () => {
-    const { id: providerId } = await providers.save(glm())
     vi.spyOn(Reflect.get(service, 'chats'), 'open').mockRejectedValue(new Rejection('daemon-unavailable', 'daemon disconnected'))
     const request = daemon.request
     daemon.request = async (method, params) => {
       if (method === 'kill') throw new Rejection('daemon-unavailable', 'daemon disconnected')
       return request(method, params)
     }
-    await expect(service.create('zcode', [root], undefined, { modelProvider: providerId })).rejects.toThrow('daemon disconnected')
+    await expect(service.create('zcode', [root])).rejects.toThrow('daemon disconnected')
     daemon.request = request
     const conversationId = store.list()[0]!.id
     const owner = `conversation:${conversationId}`
@@ -302,8 +272,8 @@ describe('ZCode on a model provider', () => {
     expect(daemon.killed).toEqual([{ sessionId: 'pipe-1', force: true }])
     // Not one a conversation holds, nor one whose start is still under way, nor another's.
     daemon.killed.length = 0
-    vi.restoreAllMocks()
-    const running = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    vi.mocked(Reflect.get(service, 'chats').open).mockRestore()
+    const running = await service.create('zcode', [root])
     Reflect.get(service, 'launching').set(conversationId, 'zcode')
     await service.reconcile([
       { sessionId: running.sessionId!, exited: false, exitCode: null, io: 'pipe', agent: 'zcode', owner: `conversation:${running.id}` },
@@ -314,9 +284,8 @@ describe('ZCode on a model provider', () => {
   })
 
   it('stops a process whose stage could not be recorded', async () => {
-    const { id: providerId } = await providers.save(glm())
     vi.spyOn(store, 'attachStage').mockImplementation(() => { throw new Error('SQLITE_FULL') })
-    await expect(service.create('zcode', [root], undefined, { modelProvider: providerId })).rejects.toThrow('SQLITE_FULL')
+    await expect(service.create('zcode', [root])).rejects.toThrow('SQLITE_FULL')
     expect(daemon.killed).toEqual([{ sessionId: 'pipe-1', force: true }])
   })
 
@@ -329,8 +298,7 @@ describe('ZCode on a model provider', () => {
 
   it.skipIf(process.platform === 'win32')('tries again the folder of an exited process that would not go', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     const dir = launchOf(created.id, store.activeStage(created.id)!.id)
     service.inspectLaunches = async () => new Set()
     chmodSync(path.dirname(dir), 0o500)
@@ -346,8 +314,7 @@ describe('ZCode on a model provider', () => {
   })
 
   it('leaves alone a stage begun before the daemon listed its sessions but spawned after', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     const listedAt = Date.now() + 500
     Reflect.get(service, 'launches').get(created.sessionId).at = listedAt + 500
     await service.reconcile([], listedAt)
@@ -357,8 +324,7 @@ describe('ZCode on a model provider', () => {
   })
 
   it('removes the folder of a process the daemon says exited, however reopening its chat fails', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     vi.spyOn(Reflect.get(service, 'chats'), 'open').mockRejectedValue(new Error('ENOSPC'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     Reflect.get(service, 'launches').clear()
@@ -386,8 +352,7 @@ describe('ZCode on a model provider', () => {
   })
 
   it('takes the launch folder with the conversation', async () => {
-    const { id: providerId } = await providers.save(glm())
-    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId })
+    const created = await service.create('zcode', [root])
     await service.delete(created.id)
     await settle()
     expect(existsSync(path.join(sessions, created.id))).toBe(false)

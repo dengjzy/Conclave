@@ -10,7 +10,6 @@ import { CopyButton } from './CopyButton'
 import { AgentIcon, DownloadIcon, RefreshIcon } from './icons'
 import { Toggle } from './SettingsControls'
 import { agentReadinessText } from '../agent-readiness-text'
-import { useProviderProbes } from '../provider-probes'
 
 // Turning one off takes it out of every choice of agent for new work; the last one on stays on.
 function setEnabled(kind: AgentKind, enabled: boolean): void {
@@ -139,10 +138,8 @@ function CliMaintenance({ kind, check }: { kind: AgentKind; check: EnvironmentCh
 function AgentRow({ kind, check, enabled, last, smokeReport }: { kind: AgentKind; check: EnvironmentCheck; enabled: boolean; last: boolean; smokeReport?: AgentSmokeTestReport }) {
   const labelId = useId()
   const environment = useCore((s) => s.environment)
-  const providers = useCore((s) => s.modelProviders)
   const disabled = usePreferences((s) => s.disabledAgents)
-  const probes = useProviderProbes((s) => s.probes)
-  const readiness = agentReadiness(kind, environment, disabled, providers, probes)
+  const readiness = agentReadiness(kind, environment, disabled)
   const cliStatus = useCore((s) => s.agentCli[kind])
   const currentVersion = cliStatus?.currentVersion
   const version = currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)

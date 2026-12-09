@@ -135,17 +135,6 @@
   --ant-parcel-line: light-dark(#9e6c36, #5c4023);
 }
 
-/* Coding-plan vendors' own colours, for their marks in model-provider settings. A brand says which
-   vendor it is, like a file icon's colour, so it is the same in every palette. */
-:root {
-  --vendor-volcengine: #1664ff;
-  --vendor-zhipu: #6246ea;
-  --vendor-kimi: light-dark(#16191e, #f2f3f5);
-  --vendor-kimi-ink: light-dark(#ffffff, #16191e);
-  --vendor-minimax: #e8365d;
-  --vendor-bailian: #ff6a00;
-}
-
 /* Dark follows the system unless a theme is pinned in settings ([data-theme]). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) { color-scheme: dark; }
@@ -4855,33 +4844,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 /* Sessions run in a terminal, to import (Settings → 导入会话): by folder, newest first. */
 
-.provider-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
-.provider-preset { display: flex; flex-direction: column; min-width: 0; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); text-align: left; cursor: pointer; }
-/* A vendor's mark in its own colour, the one colour a preset card carries. */
-.provider-mark { flex-shrink: 0; display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-xs); background: var(--vendor); color: var(--vendor-ink, #ffffff); font-size: 11px; font-weight: 600; line-height: 1; }
-.provider-mark[data-vendor='volcengine'] { --vendor: var(--vendor-volcengine); }
-.provider-mark[data-vendor='zhipu'] { --vendor: var(--vendor-zhipu); }
-.provider-mark[data-vendor='kimi'] { --vendor: var(--vendor-kimi); --vendor-ink: var(--vendor-kimi-ink); }
-.provider-mark[data-vendor='minimax'] { --vendor: var(--vendor-minimax); }
-.provider-mark[data-vendor='bailian'] { --vendor: var(--vendor-bailian); }
-.provider-mark[data-vendor='custom'] { --vendor: transparent; --vendor-ink: var(--text-muted); border: 1px dashed var(--border-2); font-size: 12px; font-weight: 400; }
-.provider-preset:hover { border-color: var(--border-2); }
-.provider-preset[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.provider-preset-name { display: flex; align-items: center; gap: 6px; font-weight: 500; }
-/* One line: the form under the cards shows the whole address once a card is picked. */
-.provider-preset-host { overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.provider-badge { flex-shrink: 0; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 11px; font-weight: 400; }
-.provider-badge[data-verified='true'] { border-color: var(--status-done); color: var(--status-done); }
-.provider-model-pickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-.provider-endpoints { margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
-.provider-checks { margin: 0; padding: 4px 0 8px; list-style: none; font-size: 12px; line-height: 1.7; }
-.provider-check { overflow-wrap: anywhere; }
-.provider-link { color: var(--accent); text-decoration: none; }
-.chat-draft-agent-provider { color: var(--text-muted); font-size: 12px; }
-.provider-link:hover { text-decoration: underline; }
-.provider-check[data-ok='true'] > span:first-child { color: var(--status-done); }
-.provider-check[data-ok='false'] > span:first-child { color: var(--danger); }
-
 .chat-command-summary {
   flex: 1;
   min-width: 0;
@@ -8094,12 +8056,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-turn-head-effort { flex-shrink: 0; color: var(--text-3); white-space: nowrap; }
 .chat-turn-head-model::before,
 .chat-turn-head-effort::before { content: '·'; margin-right: 8px; }
-.chat-turn-head-provider { flex-shrink: 0; color: var(--text-3); white-space: nowrap; }
-.chat-turn-head-provider::before { content: '·'; margin-right: 8px; }
-.route-badge { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-muted); font-size: 12px; white-space: nowrap; }
-.route-badge svg { width: 12px; height: 12px; }
-.route-badge[data-reason='agent-unsupported'] { border-style: dashed; color: var(--text-3); }
-.route-badge[data-reason='unavailable'] { border-color: var(--warning); color: var(--warning); }
+.chat-turn-head-account { flex-shrink: 0; color: var(--text-3); white-space: nowrap; }
+.chat-turn-head-account::before { content: '·'; margin-right: 8px; }
 .chat-turn-head .chat-message-time { margin-left: 0; }
 .chat-turn-tokens { font-family: var(--mono); }
 

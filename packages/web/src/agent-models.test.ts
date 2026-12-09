@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentAccounts, Environment } from '@conclave/protocol'
 import { agentCatalogScope } from './agent-models'
-import { catalogKey } from './model-provider-choice'
 
 const environment = (overrides: Partial<Environment['checks'][number]> = {}): Environment => ({
   checks: [{
@@ -23,19 +22,19 @@ const accounts = (activeId: string, signedIn: boolean): AgentAccounts => ({
 })
 
 describe('agentCatalogScope', () => {
-  it('changes catalogKey when active account, sign-in state, or CLI version/path changes', () => {
-    const initial = catalogKey('antigravity', null, agentCatalogScope('antigravity', accounts('default', false), environment()))
-    const signedIn = catalogKey('antigravity', null, agentCatalogScope('antigravity', accounts('default', true), environment()))
-    const switchedAccount = catalogKey('antigravity', null, agentCatalogScope('antigravity', accounts('own', true), environment()))
-    const upgradedCli = catalogKey('antigravity', null, agentCatalogScope('antigravity', accounts('own', true), environment({ version: '1.6.0' })))
-    const movedCli = catalogKey('antigravity', null, agentCatalogScope('antigravity', accounts('own', true), environment({ path: '/usr/local/bin/agy' })))
+  it('changes the native catalog scope when active account, sign-in state, or CLI version/path changes', () => {
+    const initial = agentCatalogScope('antigravity', accounts('default', false), environment())
+    const signedIn = agentCatalogScope('antigravity', accounts('default', true), environment())
+    const switchedAccount = agentCatalogScope('antigravity', accounts('own', true), environment())
+    const upgradedCli = agentCatalogScope('antigravity', accounts('own', true), environment({ version: '1.6.0' }))
+    const movedCli = agentCatalogScope('antigravity', accounts('own', true), environment({ path: '/usr/local/bin/agy' }))
 
     expect(new Set([initial, signedIn, switchedAccount, upgradedCli, movedCli]).size).toBe(5)
   })
 
   it('uses environment check signedIn for default account when account list has not loaded', () => {
-    const before = catalogKey('antigravity', null, agentCatalogScope('antigravity', null, environment({ signedIn: false })))
-    const after = catalogKey('antigravity', null, agentCatalogScope('antigravity', null, environment({ signedIn: true })))
+    const before = agentCatalogScope('antigravity', null, environment({ signedIn: false }))
+    const after = agentCatalogScope('antigravity', null, environment({ signedIn: true }))
     expect(before).not.toBe(after)
   })
 })

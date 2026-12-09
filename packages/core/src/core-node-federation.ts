@@ -7,10 +7,18 @@ import { CoreNodeTunnelSupervisor } from './core-node-tunnel'
 import { FederatedRoutes, type FederatedRoute } from './federated-routes'
 import type { NodeRegistry } from './node-registry'
 import { Rejection } from './rejection'
+import { requireNativeModel } from './retired-rpc'
 import type { Connection } from './rpc-server'
 
 type Scope = { nodeId?: string; spaceId?: string }
 type TerminalChunk = { data: string; offset: number }
+// Older v19 peers may still accept these on a retired route.
+const nativeConversationMethods = new Set<RpcMethod>([
+  'conversations.continue', 'conversations.send', 'conversations.submit', 'conversations.fork',
+  'conversations.sendQueued', 'conversations.retryTurn', 'conversations.retryUsageLimit',
+  'conversations.respond', 'conversations.setOption', 'conversations.translate', 'git.commitMessage'
+])
+
 type PendingConversationRoutes = { requests: number; discoveries: Map<string, Conversation> }
 export { isCoreNode } from './core-node-endpoints'
 
@@ -148,11 +156,10 @@ export class CoreNodeFederation {
 
     const compatible = client.compatible
     const activeUrl = client.activeUrl
-    const [health, environment, checks, modelProviders] = await Promise.all([
+    const [health, environment, checks] = await Promise.all([
       client.health().catch(() => false),
       compatible ? client.call('system.environment', { refresh: true }).catch(() => null) : null,
-      compatible ? client.call('system.nodeHealth', {}).catch(() => null) : null,
-      compatible ? client.call('modelProviders.list', {}).catch(() => []) : []
+      compatible ? client.call('system.nodeHealth', {}).catch(() => null) : null
     ])
     if (this.clients.get(node.id) !== client) return this.describe(this.nodes.get(node.id))
     this.status(node, health && compatible && checks?.pty && environment ? 'online' : 'degraded')
@@ -162,7 +169,7 @@ export class CoreNodeFederation {
         serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, compatible, environment,
         ...(checks ?? { daemon: false, pty: false }),
         rustDaemon: checks?.rustDaemon ?? hello.features?.includes('rust-daemon'),
-        modelProviders, activeUrl
+        activeUrl
       }
     }
   }
@@ -187,6 +194,7 @@ export class CoreNodeFederation {
     const node = this.nodes.list().find(entry => entry.id === route.nodeId)
     if (!node || !isCoreNode(node)) throw new Rejection('node-offline')
     this.admit(node, route.spaceId)
+    if (route.kind === 'conversation' && nativeConversationMethods.has(method)) requireNativeModel(this.routes.conversation(route, false).modelProvider)
     return this.onNode(node, method, params)
   }
 

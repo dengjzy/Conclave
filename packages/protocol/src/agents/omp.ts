@@ -27,7 +27,7 @@ export const omp: AgentDescriptor = {
   defaultStartMode: 'acceptEdits',
   discussionMode: 'acceptEdits',
   readOnlyMode: 'acceptEdits',
-  capabilities: { readOnly: false, unattended: false, bypass: false, autoMode: false, pathMentions: true, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: [], accounts: false },
+  capabilities: { readOnly: false, unattended: false, bypass: false, autoMode: false, pathMentions: true, optionsWhileBusy: false, skills: false, userMcp: true, accounts: false },
   environment: {
     role: '聊天界面以 `omp acp` 运行它；没装也可以使用其他 Agent。',
     install: 'curl -fsSL https://omp.sh/install | sh',

@@ -7,7 +7,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { connectRpc } from '../../../../../packages/protocol/src/client.ts'
-import { startModelEndpoint } from './federation-model.mjs'
 
 const sandboxScript = fileURLToPath(new URL('../sandbox.mjs', import.meta.url))
 const exec = promisify(execFile)
@@ -106,7 +105,6 @@ export async function runWithFederation(evidence, run) {
   const sandboxFile = (name) => path.join(evidence, name, 'sandbox.json')
   const names = ['primary', 'secondary']
   const results = await Promise.allSettled(names.map((name) => sandbox('start', '--out', path.join(evidence, name), '--fake-pi', '--fake-agents', '--fixture-quota')))
-  let endpoint
   let externalProject
   let failed = false
   try {
@@ -121,11 +119,9 @@ export async function runWithFederation(evidence, run) {
     // SessionImports hides scratch-directory runs. Allocate the external project's cwd outside /tmp.
     externalProject = await mkdtemp(path.join(b.repoRoot, '.conclave-federation-project-'))
     await writeExternalSessions(b, externalProject)
-    endpoint = await startModelEndpoint()
     await run({
       a,
       b,
-      endpoint,
       externalProject,
       async resume(name) {
         return sandbox('resume-core', '--sandbox', sandboxFile(name))
@@ -139,12 +135,10 @@ export async function runWithFederation(evidence, run) {
     failed = true
     throw error
   } finally {
-    await endpoint?.close()
     if (externalProject) await rm(externalProject, { recursive: true, force: true })
     const cleanups = await Promise.allSettled(names.map(async (name, index) => {
       if (results[index].status === 'fulfilled') await sandbox('stop', '--sandbox', sandboxFile(name))
     }))
-    if (endpoint) await writeJson(path.join(evidence, 'provider-requests.json'), endpoint.requests)
     const failure = cleanups.find((result) => result.status === 'rejected')
     if (failure && !failed) throw failure.reason
     if (failure) console.error('Sandbox cleanup failed:', failure.reason.message)

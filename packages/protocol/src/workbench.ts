@@ -123,6 +123,7 @@ export const WorkbenchSpace = z.object({
   defaultAgent: AgentKind.nullable().default(null),
   // Per-agent account id override so different spaces can run separate accounts concurrently.
   agentAccounts: z.partialRecord(AgentKind, z.string().min(1).max(80)).default({}),
+  // Retired v19 default, accepted for compatibility but not used by Core.
   modelProvider: ModelProviderId.nullable().default(null),
   // Null follows all enabled global channels; [] hides external tracker tabs (local + triage + digest only); non-empty restricts to listed ids.
   sourceBindings: z.array(z.string().min(1).max(80)).max(50).nullable().default(null),

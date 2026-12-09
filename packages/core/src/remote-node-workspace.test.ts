@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
-import { ATTACHMENT_CHUNK_BYTES, connectRpc, DEFAULT_SPACE_ID, type GitTarget, type ModelProviderInput } from '@conclave/protocol'
+import { ATTACHMENT_CHUNK_BYTES, connectRpc, DEFAULT_SPACE_ID, type GitTarget } from '@conclave/protocol'
 import { readCoreEndpoint } from '@conclave/protocol/node'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AttachmentStore } from './attachment-store'
@@ -20,12 +20,6 @@ const { sandboxEnvironment }: { sandboxEnvironment(home: string): NodeJS.Process
   await import(new URL('sandbox-environment.mjs', fixtureUrl).href)
 const { daemonLaunch }: { daemonLaunch(root: string, env: NodeJS.ProcessEnv): { command: string; args: string[] } } =
   await import(new URL('scripts/daemon-launch.mjs', rootUrl).href)
-const { startModelEndpoint }: { startModelEndpoint(): Promise<{
-  provider: ModelProviderInput
-  requests: { prompt: string; model: string; stream: boolean }[]
-  close(): Promise<void>
-}> } = await import(new URL('federation-model.mjs', fixtureUrl).href)
-
 const closeProcesses: (() => Promise<void>)[] = []
 
 function startProcess(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -79,6 +73,14 @@ async function imageCapablePi(home: string) {
   if (shim === source) throw new Error('Expected fake Pi to initialize a selected model')
   await mkdir(bin, { recursive: true })
   await writeFile(join(bin, 'pi'), shim, { mode: 0o755 })
+  // A native quick command that only answers if it was given the peer's diff.
+  await writeFile(join(bin, 'claude'), `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.1.0'); process.exit(0) }
+if (process.argv.includes('stream-json')) process.exit(0)
+let prompt = ''
+for await (const chunk of process.stdin) prompt += chunk
+console.log(JSON.stringify({ result: prompt.includes('+peer commit-message marker') ? 'Update peer file' : 'Wrong workspace' }))
+`, { mode: 0o755 })
   const env = sandboxEnvironment(home)
   return { ...env, PATH: [bin, env.PATH ?? env.Path].filter(Boolean).join(delimiter) }
 }
@@ -192,7 +194,6 @@ describe('remote node workspace RPCs', () => {
   let peer: Awaited<ReturnType<typeof startCore>>
   let localRepo: Awaited<ReturnType<typeof createRepo>>
   let peerRepo: Awaited<ReturnType<typeof createRepo>>
-  let model: Awaited<ReturnType<typeof startModelEndpoint>>
   let localTarget: GitTarget
   let remoteTarget: GitTarget
   let peerTarget: GitTarget
@@ -213,8 +214,6 @@ describe('remote node workspace RPCs', () => {
     ])
     primary = primaryCore
     peer = peerCore
-    model = await startModelEndpoint()
-    const provider = await peer.client.call('modelProviders.save', model.provider)
     const spaces = await primary.client.call('workbenchesV2.list', {})
     const defaultSpace = spaces.find(({ id }) => id === DEFAULT_SPACE_ID)
     if (!defaultSpace) throw new Error('Expected the default space')
@@ -226,7 +225,7 @@ describe('remote node workspace RPCs', () => {
     await primary.client.call('nodes.save', { id: 'unpaired', label: 'Unpaired', transport })
     const localConversation = await primary.client.call('conversations.create', { agent: 'pi', deferStart: true, projectPaths: [localRepo.repo] })
     const remoteConversation = await primary.client.call('conversations.create', {
-      agent: 'pi', modelProvider: provider.id, deferStart: true, projectPaths: [peerRepo.repo], ...nodeScope
+      agent: 'pi', deferStart: true, projectPaths: [peerRepo.repo], ...nodeScope
     })
     if (!remoteConversation.remoteId) throw new Error('Expected a federated conversation')
     localTarget = { kind: 'conversation', id: localConversation.id, project: localRepo.repo }
@@ -238,7 +237,7 @@ describe('remote node workspace RPCs', () => {
     primary?.client.close()
     peer?.client.close()
     try {
-      await Promise.all([...closeProcesses.map(close => close()), model?.close()])
+      await Promise.all(closeProcesses.map(close => close()))
     } finally {
       if (scratch) await rm(scratch, { recursive: true, force: true })
     }
@@ -359,8 +358,8 @@ describe('remote node workspace RPCs', () => {
     const { file, text } = peerRepo
     await writeFile(file, 'peer commit-message marker\n')
     try {
-      await expect(primary.client.call('git.commitMessage', remoteTarget)).resolves.toEqual({ message: 'ok', model: model.provider.smallModel })
-      expect(model.requests).toEqual([{ model: model.provider.smallModel, prompt: expect.stringContaining('+peer commit-message marker'), stream: false }])
+      const native = await primary.client.call('conversations.create', { ...nodeScope, agent: 'claude', deferStart: true, projectPaths: [peerRepo.repo] })
+      await expect(primary.client.call('git.commitMessage', { ...remoteTarget, id: native.id, model: 'haiku' })).resolves.toEqual({ message: 'Update peer file', model: 'haiku' })
     } finally {
       await writeFile(file, text)
     }

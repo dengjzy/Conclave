@@ -33,7 +33,7 @@ export const antigravity: AgentDescriptor = {
   readOnlyMode: 'ask',
   // Signed in with a personal account, its file tools refuse anything outside its cwd.
   primaryOnlyFiles: true,
-  capabilities: { unattended: false, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: [], accounts: true },
+  capabilities: { unattended: false, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, accounts: true },
   environment: {
     role: '直接运行官方 `agy acp --stdio` CLI（跟随 `agy update` 自动获得最新模型与能力）。',
     install: '在 设置 → 外部智能体 安装 `agy` CLI（`>= 1.5.0`）',

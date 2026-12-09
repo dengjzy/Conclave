@@ -82,9 +82,8 @@ export async function sendToNewConversation(conversation: Conversation, text: st
   if (!canReuseConversation(conversation)) return false
   const configuration = await perform((rpc) => rpc.call('conversations.configuration', { id: conversation.id }))
   if (!configuration) return false
-  const { agent, projectPaths, modelProvider, model, effort } = configuration
-  // A start on a provider spends its plan, not the agent's own quota.
-  if (!conversation.nodeId && !modelProvider && !confirmQuota(agent)) return false
+  const { agent, projectPaths, model, effort } = configuration
+  if (!conversation.nodeId && !confirmQuota(agent)) return false
   const options = useCore.getState().rpc?.features.includes('chat-options') ?? false
   const mode = ChatPermissionMode.safeParse(configuration.permissionMode)
   const deferred = deferredStartSupported()
@@ -95,8 +94,7 @@ export async function sendToNewConversation(conversation: Conversation, text: st
     projectPaths,
     ...(deferred ? { deferStart: true } : {}),
     ...startOptions(),
-    ...(options ? { ...(mode.success ? { permissionMode: mode.data } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}),
-    ...(modelProvider ? { modelProvider } : {})
+    ...(options ? { ...(mode.success ? { permissionMode: mode.data } : {}), ...(configuration.modelProvider == null && model ? { model } : {}), ...(configuration.modelProvider == null && effort ? { effort } : {}) } : {})
   }))
   return created ? openWithFirstMessage(created, text, images, deferred, references) : false
 }

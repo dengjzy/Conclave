@@ -3,9 +3,7 @@ import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, type AgentK
 import { perform } from '../core-store'
 import { defaultStartMode, startModes } from '../start-permissions'
 import { useAgentCatalog } from '../agent-models'
-import { providerFor } from '../model-provider-choice'
 import { ChatModelPicker, ChatPicker, type PickerOption } from './ChatPicker'
-import { useNodeProviders } from '../workspace-nodes'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
@@ -84,9 +82,7 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
   const { id, agent, chatOptions: next } = conversation
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly)
   const running = conversation.sessionId !== null
-  const { providers } = useNodeProviders(conversation.nodeId)
-  const chosenProvider = providerFor(providers, conversation.modelProvider, agent)
-  const catalog = useAgentCatalog(agent, !conversation.nodeOffline, chosenProvider, conversation.nodeId)
+  const catalog = useAgentCatalog(agent, !conversation.nodeOffline, conversation.nodeId)
 
   // Verify if state belongs to this agent
   const stateMatchesAgent = Boolean(

@@ -24,7 +24,7 @@ export const dsh: AgentDescriptor = {
       { id: 'minimal', label: '极简模式', description: '仅提供持久化 Shell 的单工具极简模式' }
     ]
   },
-  capabilities: { unattended: true, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: ['openai-chat', 'openai-responses', 'anthropic'], accounts: false },
+  capabilities: { unattended: true, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, accounts: false },
   environment: {
     role: '通过 Conclave 专用 profile 运行；首次使用时准备随应用提供的运行时插件。',
     install: 'npm install -g @deepseek-ai/dsh@0.2.2-rc.1',

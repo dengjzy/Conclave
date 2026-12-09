@@ -1,4 +1,4 @@
-import type { ChatReference, ChatQueued, ChatDecision, ChatImage, ChatItem, ChatModel, ChatOption, ChatPermissionMode, ChatTurnActivity } from '@conclave/protocol'
+import type { ChatReference, ChatQueued, ChatDecision, ChatImage, ChatItem, ChatOption, ChatPermissionMode, ChatTurnActivity } from '@conclave/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
@@ -96,7 +96,6 @@ export type ChatStageOptions = {
   // The stage runs on a third-party model provider: its models, named as this agent takes them,
   // are the ones it offers in place of the agent's own, and what the agent reports it cost (at the
   // official list price) is not kept.
-  providerModels?: readonly ChatModel[]
 }
 
 export type ChatPreferences = { permissionMode?: string; model?: string; effort?: string; agentPreset?: string }

@@ -58,13 +58,13 @@ it("opens an empty draft without leaving a conversation row", () => {
 it('restores draft target and project without any legacy RPCs', () => {
   seedSpace()
   const { sent } = wire()
-  openConversationDraft(['/worktree'], null, node.id, 'pi', 'provider')
+  openConversationDraft(['/worktree'], null, node.id, 'pi')
   const key = state().conversationDraftKey
   const [saved] = WorkspaceTabs.parse(prefs().workspaceTabs[space.id]).tabs
-  expect(saved).toEqual({ kind: 'draft', id: key, paths: ['/worktree'], from: null, target: { nodeId: node.id, agent: 'pi', provider: 'provider' } })
+  expect(saved).toEqual({ kind: 'draft', id: key, paths: ['/worktree'], from: null, target: { nodeId: node.id, agent: 'pi' } })
   setSection('map')
   activateWorkTab(saved!)
-  expect(state().conversationDraftTarget).toEqual({ nodeId: node.id, agent: 'pi', provider: 'provider' })
+  expect(state().conversationDraftTarget).toEqual({ nodeId: node.id, agent: 'pi' })
   expect(sent).toEqual([])
 })
 

@@ -4,7 +4,6 @@ import { offeredCommand } from '../../agent-commands'
 import { ConclaveRequests } from '../../conclave-requests'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { addedPatch, editPatch } from '../../chat-diff'
-import { withoutCost } from '../../model-metering'
 import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
 import { ChatItems, clip } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
@@ -500,7 +499,6 @@ export class PiRpc implements ChatDriver {
       const error = response.error ?? `Pi 拒绝了 ${response.command}`
       if (id === HANDSHAKE.state || id === HANDSHAKE.models) { this.startError = `Pi ${response.command}: ${error}`; return }
       if (id === HANDSHAKE.commands) return
-      if (initial && request.type === 'set_model' && this.onProviderModel('model')) { this.startError = `Pi 没能切到服务商的模型：${error}`; return }
       if (initial) { this.items.notice('warning', `Pi 未采用保存的${request.type === 'set_model' ? '模型' : ' effort'}：${error}`, at); this.nextInitial(at); return }
       const mode = modeCommand(request)
       if (mode) {
@@ -596,8 +594,7 @@ export class PiRpc implements ChatDriver {
       return
     }
     const preferred = this.options.preferred ?? {}
-    // On a model provider it starts on one of the provider's models, whatever Pi's own default is.
-    const model = preferred.model ?? this.options.providerModels?.find((each) => each.isDefault)?.id ?? this.options.providerModels?.[0]?.id
+    const model = preferred.model
     this.initialChoices = [
       ...(model ? [{ option: 'model' as const, value: model }] : []),
       ...(preferred.effort ? [{ option: 'effort' as const, value: preferred.effort }] : [])
@@ -617,7 +614,6 @@ export class PiRpc implements ChatDriver {
         this.initial.set(id, this.change(choice.option, choice.value, id))
         return
       } catch {
-        if (this.onProviderModel(choice.option)) { this.startError = `Pi 没有提供服务商的模型 ${choice.value}`; return }
         this.items.notice('warning', `Pi 未采用保存的 ${choice.option === 'model' ? '模型' : 'effort'}: ${choice.value}`, at)
       }
     }
@@ -629,14 +625,8 @@ export class PiRpc implements ChatDriver {
     return ['ask', 'acceptEdits', 'plan', 'readOnly', ...(this.options.allowBypass ? ['bypass'] : [])]
   }
 
-  // The models it offers: a model provider's in place of Pi's own list, which has the user's too.
   private offered(): ChatModel[] {
-    return this.options.providerModels ? [...this.options.providerModels] : piModels(this.models, this.model ? piModelId(this.model) : null)
-  }
-
-  // A stage on a model provider never runs on another model: one it cannot take fails the start.
-  private onProviderModel(option: 'model' | 'effort'): boolean {
-    return option === 'model' && this.options.providerModels !== undefined
+    return piModels(this.models, this.model ? piModelId(this.model) : null)
   }
 
   private publishOptions(): void {
@@ -752,8 +742,7 @@ export class PiRpc implements ChatDriver {
     const cost = Math.round(models.reduce((sum, model) => sum + (model.costUsd ?? 0), 0) * 1e6) / 1e6
     return {
       usage: { input: models.reduce((sum, model) => sum + model.input, 0), output: models.reduce((sum, model) => sum + model.output, 0) },
-      // On a model provider, Pi's price is the model's list price, not what the provider charges.
-      metering: this.options.providerModels ? withoutCost({ models, calls: turn.calls, callsEstimated: false, reportedCostUsd: cost }) : { models, calls: turn.calls, callsEstimated: false, reportedCostUsd: cost }
+      metering: { models, calls: turn.calls, callsEstimated: false, reportedCostUsd: cost }
     }
   }
 

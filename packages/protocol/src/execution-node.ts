@@ -120,7 +120,8 @@ export const NodeCoreInspection = NodeRuntimeHealth.extend({
   compatible: z.boolean(),
   activeUrl: CoreNodeUrl.optional(),
   environment: Environment.nullable(),
-  modelProviders: z.array(ModelProvider)
+  // Older v19 peers can still include their retired route catalog.
+  modelProviders: z.array(ModelProvider).optional()
 })
 export const NodeInspection = Node.extend({ core: NodeCoreInspection.optional() })
 export type NodeInspection = z.infer<typeof NodeInspection>

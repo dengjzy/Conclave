@@ -3,7 +3,7 @@ import type { AgentKind, ChatPermissionMode } from '@conclave/protocol'
 
 // A conversation's handoff while the user sets it up in its composer: the agent picked to take the
 // work over, and the mode, model and effort it starts in. Nothing happens until the composer sends it.
-export type PendingHandoff = { agent: AgentKind; nodeId?: string; modelProvider?: string | null; permissionMode?: ChatPermissionMode; model?: string; effort?: string }
+export type PendingHandoff = { agent: AgentKind; nodeId?: string; permissionMode?: ChatPermissionMode; model?: string; effort?: string }
 
 export const useHandoffs = create<Record<string, PendingHandoff>>()(() => ({}))
 export const useHandoffReceipts = create<Record<string, string>>()(() => ({}))
@@ -12,7 +12,7 @@ export function recordHandoff(destination: string, source: string) {
   useHandoffReceipts.setState({ [destination]: source })
 }
 
-export function proposeHandoff(conversationId: string, agent: AgentKind, route?: Pick<PendingHandoff, 'nodeId' | 'modelProvider'>): void {
+export function proposeHandoff(conversationId: string, agent: AgentKind, route?: Pick<PendingHandoff, 'nodeId'>): void {
   useHandoffs.setState({ [conversationId]: { agent, ...route } })
 }
 

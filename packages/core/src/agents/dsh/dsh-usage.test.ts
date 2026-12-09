@@ -2,8 +2,6 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ModelProvider } from '@conclave/protocol'
-import type { ResolvedModelProvider } from '../../model-providers'
 import { parseDshBalance, readDshUsage } from './dsh-usage'
 
 const ENDPOINT = 'https://api.deepseek.com/user/balance'
@@ -13,17 +11,6 @@ const response = {
   balance_infos: [{ currency: 'CNY', total_balance: '465.46', granted_balance: '5.46', topped_up_balance: '460.00' }]
 }
 const source = { id: 'official', name: 'DeepSeek 工作账号' }
-const provider = (apiKey: string, changes: Partial<ModelProvider> = {}): ResolvedModelProvider => ({
-  apiKey,
-  provider: {
-    id: 'official', name: source.name, preset: 'custom', anthropic: null,
-    openai: { chatUrl: 'https://api.deepseek.com/v1', responsesUrl: null },
-    models: [{ id: 'deepseek-chat', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
-    defaultModel: 'deepseek-chat', smallModel: 'deepseek-chat', agents: ['dsh'],
-    hasKey: true, revision: 1, createdAt: 0, updatedAt: 0, ...changes
-  }
-})
-
 describe('DSH balance', () => {
   let home: string
   const fetch = vi.fn<typeof globalThis.fetch>()
@@ -84,47 +71,30 @@ describe('DSH balance', () => {
     expect(await readFile(file, 'utf8')).toBe(raw)
   })
 
-  it('reads official Conclave providers and deduplicates keys also configured in DSH', async () => {
-    await credentials(KEY)
-    const reading = await readDshUsage(undefined, [
-      provider(KEY),
-      provider(KEY, { id: 'duplicate', name: 'Same account' }),
-      provider('sk-second-fixture', { id: 'second', name: 'DeepSeek 个人账号', openai: null, anthropic: { baseUrl: 'https://api.deepseek.com/anthropic', auth: 'api_key', env: {} } })
-    ])
-    expect(reading).toMatchObject({ signedIn: true, windows: [], balances: [
-      { id: 'official:CNY', name: source.name, total: 465.46 },
-      { id: 'second:CNY', name: 'DeepSeek 个人账号', total: 465.46 }
-    ] })
-    expect(requestedKeys()).toEqual([`Bearer ${KEY}`, 'Bearer sk-second-fixture'])
-    for (const [url, init] of fetch.mock.calls) {
-      expect(url).toBe(ENDPOINT)
-      expect(init).toMatchObject({ redirect: 'error', signal: expect.any(AbortSignal) })
-      expect(new Headers(init?.headers).get('accept')).toBe('application/json')
-    }
-    expect(JSON.stringify(reading)).not.toContain('sk-')
+  it('queries only the official balance endpoint for native credentials', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', KEY)
+    expect(await readDshUsage()).toMatchObject({ signedIn: true, balances: [{ id: 'dsh:deepseek:CNY' }] })
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(ENDPOINT, expect.objectContaining({ redirect: 'error' }))
   })
 
-  it('recognizes an official Responses endpoint', async () => {
-    await readDshUsage(undefined, [provider(KEY, { openai: { chatUrl: null, responsesUrl: 'https://api.deepseek.com/v1' } })])
+  it('uses an explicit DSH home instead of the default home', async () => {
+    await writeFile(path.join(home, '.env'), 'DEEPSEEK_API_KEY=ignored')
+    const explicit = await mkdtemp(path.join(home, 'account-'))
+    await writeFile(path.join(explicit, '.env'), `DEEPSEEK_API_KEY=${KEY}\n`)
+    await readDshUsage(explicit)
     expect(requestedKeys()).toEqual([`Bearer ${KEY}`])
   })
 
-  it('does not return a partial snapshot as fresh when another provider fails', async () => {
-    fetch.mockResolvedValueOnce(Response.json(response)).mockResolvedValueOnce(new Response(null, { status: 401 }))
-    await expect(readDshUsage(undefined, [provider(KEY), provider('sk-second-fixture', { id: 'second' })])).rejects.toMatchObject({ code: 'api-key-rejected' })
-    expect(fetch).toHaveBeenCalledTimes(2)
+  it('rejects redirected responses instead of sending credentials to another host', async () => {
+    vi.stubEnv('DEEPSEEK_API_KEY', KEY)
+    fetch.mockResolvedValueOnce(Response.redirect('https://other.example'))
+    await expect(readDshUsage()).rejects.toMatchObject({ code: 'request-failed' })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    'https://api.deepseek.com.attacker.example/v1',
-    'https://proxy.example/api.deepseek.com',
-    'https://api.deepseek.com@attacker.example/v1',
-    'https://someone@api.deepseek.com/v1',
-    'http://api.deepseek.com/v1',
-    'https://api.deepseek.com:8443/v1',
-    'not-a-url'
-  ])('does not send a provider key to the balance endpoint for %s', async (chatUrl) => {
-    expect(await readDshUsage(undefined, [provider(KEY, { openai: { chatUrl, responsesUrl: null } })])).toEqual({ signedIn: false })
+  it.each(['CONCLAVE_MODEL_PROVIDER_KEY', 'DSH_PROVIDER_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'DEEPSEEK_TOKEN', 'DSH_KEY', 'API_KEY'])('does not substitute %s for the native key', async (variable) => {
+    vi.stubEnv(variable, KEY)
+    expect(await readDshUsage()).toEqual({ signedIn: false })
     expect(fetch).not.toHaveBeenCalled()
   })
 

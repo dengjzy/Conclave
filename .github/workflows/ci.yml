@@ -82,13 +82,11 @@ jobs:
             ${{ runner.temp }}/node-pack.log
             ${{ runner.temp }}/zero-gcc.log
             ${{ runner.temp }}/federation-rpc-evidence/rpc-result.json
-            ${{ runner.temp }}/federation-rpc-evidence/provider-requests.json
             ${{ runner.temp }}/federation-rpc-evidence/*/doctor.json
             ${{ runner.temp }}/federation-rpc-evidence/*/db-and-git-snapshot.json
             ${{ runner.temp }}/federation-web-evidence/browser-errors.json
             ${{ runner.temp }}/federation-web-evidence/browser-result.json
             ${{ runner.temp }}/federation-web-evidence/failure.txt
-            ${{ runner.temp }}/federation-web-evidence/provider-requests.json
             ${{ runner.temp }}/federation-web-evidence/readback.json
             ${{ runner.temp }}/federation-web-evidence/*/doctor.json
             ${{ runner.temp }}/federation-web-evidence/*/db-and-git-snapshot.json

@@ -14,9 +14,9 @@ it('keeps Nodes on rehydration', () => {
   expect(parse([terminal], 'terminal:pty-1', 'nodes')).toMatchObject({ page: 'nodes', active: 'terminal:pty-1' })
 })
 
-it('retains free draft project and target metadata', () => {
+it('retains draft projects and node while stripping the retired selection', () => {
   const saved = { ...draft, target: { nodeId: 'bench', agent: 'pi', provider: 'test' } }
-  expect(parse([saved]).tabs).toEqual([saved])
+  expect(parse([saved]).tabs).toEqual([{ ...draft, target: { nodeId: 'bench', agent: 'pi' } }])
 })
 
 it('discards an incomplete draft without resetting valid neighbors', () => {

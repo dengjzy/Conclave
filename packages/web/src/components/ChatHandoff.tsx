@@ -1,10 +1,9 @@
 import { t } from '../i18n'
 import {
   AGENT_KINDS, ChatPermissionMode, canReuseConversation, type ChatReference, type AgentKind, type ChatCatalog, type ChatModel, type Conversation,
-  type ModelProvider, type Node, type RpcParams
+  type Node, type RpcParams
 } from '@conclave/protocol'
 import { resolveModel, useAgentCatalog } from '../agent-models'
-import { providerFor } from '../model-provider-choice'
 import { cancelHandoff, chooseHandoffMode, chooseHandoffModel, proposeHandoff, recordHandoff, useHandoffs } from '../chat-handoff'
 import { activeSpaceSnapshot, perform, selectConversation, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -16,8 +15,7 @@ import { effortLabel, modeOptions, modeTone } from './ChatOptionsBar'
 import { defaultStartMode, startModes } from '../start-permissions'
 import { startOptions } from './ConversationActions'
 import { askConfirm } from '../confirm-dialog'
-import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeProviders } from '../workspace-nodes'
-import { ProviderPicker } from './ProviderPicker'
+import { localNodeLabel, useCoreNodes, useNodeInspection } from '../workspace-nodes'
 
 export type ComposerHandoff = {
   from: AgentKind
@@ -25,11 +23,8 @@ export type ComposerHandoff = {
   nodeId: string
   canRoute: boolean
   nodes: readonly Node[]
-  providers: ModelProvider[]
-  providerId: string | null
   pickNode: (nodeId: string) => void
   pickAgent: (agent: AgentKind) => void
-  pickProvider: (providerId: string | null) => void
   // Others installed here, to hand to; none, and the composer offers no switch.
   targets: readonly AgentKind[]
   target: {
@@ -68,20 +63,15 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
   const nodeId = pending?.nodeId ?? originNode
   const remote = nodeId !== 'local' ? nodeId : undefined
   const moving = nodeId !== originNode
-  const requestedProvider = pending?.modelProvider
-  const switchingProvider = requestedProvider !== undefined
   const { inspection } = useNodeInspection(commander ? remote : undefined)
   const environment = inspection?.core?.environment
   const installed = remote ? (environment ? AGENT_KINDS.filter(agent => environment.checks.some(check => check.tool === agent && check.status !== 'missing')) : AGENT_KINDS) : local
-  const targets = commander ? installed.filter(agent => moving || switchingProvider || agent !== from) : []
+  const targets = commander ? installed.filter(agent => moving || agent !== from) : []
   const choices = commander ? nodes : []
   const picked = pending && commander && (targets.includes(pending.agent) || moving) ? pending : null
   const targetAgent = picked ? installed.includes(picked.agent) ? picked.agent : installed[0] ?? null : null
-  const { providers } = useNodeProviders(commander ? remote : undefined)
-  const providerId = switchingProvider ? requestedProvider : moving ? null : conversation.modelProvider ?? null
-  const targetProvider = providerFor(providers, providerId, targetAgent)
   const online = !remote || choices.some(node => node.id === remote)
-  const catalog = useAgentCatalog(targetAgent, modelsSupported && online, targetProvider, remote)
+  const catalog = useAgentCatalog(targetAgent, modelsSupported && online, remote)
   const { model, modelId, effort } = resolveModel(catalog, picked ?? {})
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   const stopsRunning = conversation.sessionId !== null && turn !== 'idle'
@@ -101,12 +91,8 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
     else proposeHandoff(id, targetAgent ?? from, { nodeId: next })
   }
   const pickAgent = (agent: AgentKind) => {
-    if (agent === from && !moving && !switchingProvider) cancelHandoff(id)
-    else proposeHandoff(id, agent, { nodeId: pending?.nodeId, modelProvider: pending?.modelProvider })
-  }
-  const pickProvider = (provider: string | null) => {
-    if (!moving && (targetAgent ?? from) === from && provider === (conversation.modelProvider ?? null)) cancelHandoff(id)
-    else proposeHandoff(id, targetAgent ?? from, { nodeId: pending?.nodeId, modelProvider: provider })
+    if (agent === from && !moving ) cancelHandoff(id)
+    else proposeHandoff(id, agent, { nodeId: pending?.nodeId })
   }
   const send = async (note: string, references?: ChatReference[]) => {
     if (!target || blocker) return false
@@ -120,10 +106,10 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
       })
       if (!confirmed) return false
     }
-    if (!remote && !targetProvider && !confirmQuota(target.agent, modelText(target.model))) return false
+    if (!remote && !confirmQuota(target.agent, modelText(target.model))) return false
     const result = await perform(rpc => rpc.call('conversations.handoff', {
       id, agent: target.agent, note, ...(rpc.features.includes('chat-references') ? { references } : {}), stopRunning: stopsRunning, ...startOptions(), ...target.options,
-      ...(moving ? { nodeId } : {}), ...(switchingProvider ? { modelProvider: requestedProvider } : {})
+      ...(moving ? { nodeId } : {})
     }))
     if (result) {
       cancelHandoff(id)
@@ -135,16 +121,12 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
     }
     return result !== null
   }
-  return { from, originNode, nodeId, canRoute: commander, nodes: choices, providers, providerId, targets, target, blocker, stopsRunning, send, pickNode, pickAgent, pickProvider }
+  return { from, originNode, nodeId, canRoute: commander, nodes: choices, targets, target, blocker, stopsRunning, send, pickNode, pickAgent }
 }
 
 // Who the chat is with, and the switch to another agent; the picked one stands out until it is sent.
 export function HandoffAgentPicker({ handoff, disabled }: { handoff: ComposerHandoff; disabled: boolean }) {
   const { from, targets, target } = handoff
-  const { providers, providerId: chosen } = handoff
-  const name = providers.find((provider) => provider.id === chosen)?.name ?? null
-  // On a provider, where each agent would run once it takes over.
-  const runsOn = (agent: AgentKind) => (chosen && name ? (providerFor(providers, chosen, agent) ? t('ChatHandoff.keepsProvider', { value1: name }) : t('ChatHandoff.ownAccountInstead', { value1: name })) : null)
   return (
     <ChatPicker
       label="Agent"
@@ -152,7 +134,7 @@ export function HandoffAgentPicker({ handoff, disabled }: { handoff: ComposerHan
       placeholder={agentLabel(from)}
       options={[
         { value: from, label: agentLabel(from), icon: <AgentIcon agent={from} /> },
-        ...targets.filter(agent => agent !== from).map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} />, description: runsOn(agent) }))
+        ...targets.filter(agent => agent !== from).map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))
       ]}
       tone={target ? 'handoff' : undefined}
       disabled={disabled}
@@ -170,11 +152,6 @@ export function HandoffNodePicker({ handoff, disabled }: { handoff: ComposerHand
     {missing && <option value={handoff.nodeId} disabled>{handoff.nodeId}</option>}
     {nodes.map(node => <option key={node.id} value={node.id}>{node.label}</option>)}
   </select>
-}
-
-export function HandoffProviderPicker({ handoff, disabled }: { handoff: ComposerHandoff; disabled: boolean }) {
-  if (!handoff.canRoute || (handoff.nodeId === 'local' && !handoff.target)) return null
-  return <ProviderPicker agent={handoff.target?.agent ?? handoff.from} value={handoff.providerId} providers={handoff.providers} manage={false} disabled={disabled} onChange={handoff.pickProvider} />
 }
 
 // The permission mode the agent taking over starts in, where core takes it.

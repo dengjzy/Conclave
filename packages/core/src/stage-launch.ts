@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { Rejection } from './rejection'
 
 // What an agent's launch writes for one stage that must not outlive its process: a file only that
-// process reads, which may hold a secret (ZCode takes a model provider's key only from a file).
+// process reads, which may hold a secret.
 // Core keeps it in a folder of the stage's own, readable by the user alone, and removes the folder
 // once the stage's process is gone; an adapter only writes there.
 

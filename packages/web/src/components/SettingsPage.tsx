@@ -5,7 +5,7 @@ import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
 import { AGENT_KINDS, agentDescriptor, agentModeText, PROTOCOL_VERSION, quickModel, UNATTENDED_MODES, type AgentKind } from '@conclave/protocol'
 import packageJson from '../../package.json'
-import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useActiveSpace, useChatOptionsSupported, useChatCommandsSupported, useMcpServersSupported, useModelProvidersSupported, useAccountsSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
+import { perform, setAwakeMode, setChatSettings, setSettingsOpen, useAwakeSupported, useCore, useChatOptionsSupported, useChatCommandsSupported, useMcpServersSupported, useAccountsSupported, useSkillsSupported, useWireLogSupported } from '../core-store'
 import { setPreference, usePreferences } from '../preferences'
 import { UNATTENDED_LABEL } from '../schedules'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
@@ -27,7 +27,6 @@ import {
   GlobeIcon,
   InfoIcon,
   PlugIcon,
-  CloudIcon,
   PersonIcon,
   PuzzleIcon,
   SearchIcon,
@@ -41,13 +40,11 @@ import {
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
-import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { AboutLinks } from './SupportSettings'
 import { SECTION_CATEGORY } from '../assembly-navigation'
 import { awakeProblem } from '../awake-status'
-import { providerFor } from '../model-provider-choice'
 import { resolveStartMode, startModes } from '../start-permissions'
 import { AppearanceSettings } from './AppearanceSettings'
 import { SchedulesPanel } from './SchedulesPanel'
@@ -202,11 +199,8 @@ function AgentPermissionRow({ agent, globalDefault, override, onChange }: {
   agent: AgentKind; globalDefault: string; override?: string; onChange: (mode: string) => void
 }) {
   const locale = useLocale((s) => s.locale)
-  const { space } = useActiveSpace()
-  const providers = useCore((s) => s.modelProviders)
-  const provider = providerFor(providers, space.modelProvider, agent)
   const optionsSupported = useChatOptionsSupported()
-  const catalog = useAgentCatalog(agent, optionsSupported, provider)
+  const catalog = useAgentCatalog(agent, optionsSupported)
   const offered = startModes(agent, catalog?.models.find((model) => model.isDefault))
   const inheritedMode = resolveStartMode(agent, offered, globalDefault)
   const effectiveMode = resolveStartMode(agent, offered, globalDefault, override)
@@ -601,18 +595,6 @@ const ACCOUNTS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-// On a core that keeps them: third-party coding plans agents can run on; it follows 账号.
-const MODEL_PROVIDERS_SECTION: Section = localized(() => ({
-  id: 'model-providers',
-  group: 'Agent',
-  title: t('SettingsPage.modelProviders'),
-  description: t('SettingsPage.modelProvidersDescription'),
-  keywords: [t('SettingsPage.modelProviders'), 'provider', 'api key', 'key', t('ModelProviderSettings.plan'), 'coding plan', '火山', 'volcengine', 'ark', 'glm', '智谱', 'z.ai', 'kimi', 'minimax', 'anthropic', 'openai', ...AGENT_KINDS],
-  Icon: CloudIcon,
-  Body: ModelProviderSettings,
-  grouped: true
-}))
-
 // On a core that keeps a wire log: whether it does, and what it holds.
 const DEBUG_SECTION: Section = localized(() => ({
   id: 'debug',
@@ -635,7 +617,7 @@ const PLUGINS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-const PRIMARY_SECTIONS = new Set(['agents', 'accounts', 'model-providers', 'mcp', 'skills', 'plugins', 'appearance', 'shortcuts', 'usage', 'debug'])
+const PRIMARY_SECTIONS = new Set(['agents', 'accounts', 'mcp', 'skills', 'plugins', 'appearance', 'shortcuts', 'usage', 'debug'])
 
 function matches(section: Section, needle: string): boolean {
   return [section.title, section.description, ...section.keywords].some((text) => messageSearchText(text).toLowerCase().includes(needle))
@@ -648,7 +630,6 @@ export function SettingsPage() {
   const skills = useSkillsSupported()
   const mcp = useMcpServersSupported()
   const schedules = useCore((s) => s.rpc?.features.includes('schedules') ?? false)
-  const modelProviders = useModelProvidersSupported()
   const accounts = useAccountsSupported()
   const chatCommands = useChatCommandsSupported()
   const wireLog = useWireLogSupported()
@@ -659,11 +640,11 @@ export function SettingsPage() {
     if (section.id === 'agents') return [
       section, ...(run ? [RUN_SECTION] : []), PERMISSIONS_SECTION, CONVERSATION_SECTION,
       ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(accounts ? [ACCOUNTS_SECTION] : []),
-      ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []),
+      ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []),
       ...(plugins ? [PLUGINS_SECTION] : [])
     ]
     return [section]
-  }).concat(schedules ? [SCHEDULES_SECTION] : [], wireLog ? [DEBUG_SECTION] : []), [skills, mcp, schedules, accounts, modelProviders, chatCommands, wireLog, plugins, run, locale])
+  }).concat(schedules ? [SCHEDULES_SECTION] : [], wireLog ? [DEBUG_SECTION] : []), [skills, mcp, schedules, accounts, chatCommands, wireLog, plugins, run, locale])
   const requested = useCore(s => s.settingsSection)
   const activeId = requested === 'support' ? 'about' : requested ?? 'appearance'
   useEffect(() => {

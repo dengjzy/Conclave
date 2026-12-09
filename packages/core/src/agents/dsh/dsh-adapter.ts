@@ -2,7 +2,7 @@ import { DSH_MODES } from '@conclave/protocol'
 import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { dshDialect } from './dsh-dialect'
-import { dshCommand, dshProviderModels } from './dsh-command'
+import { dshCommand } from './dsh-command'
 import { detectDsh, dshCatalog, dshInstallation, prepareDsh } from './dsh-cli'
 import { readDshUsage } from './dsh-usage'
 import { dshTranscripts } from './dsh-transcripts'
@@ -13,7 +13,6 @@ export const dsh: AgentAdapter = {
   maintenance: { packageName: '@deepseek-ai/dsh' },
   createDriver: (stageId, options) => new AcpDriver(dshDialect, stageId, options),
   command: dshCommand,
-  providerModels: dshProviderModels,
   usage: readDshUsage,
   usageKind: 'balance',
   permissionModes: DSH_MODES,

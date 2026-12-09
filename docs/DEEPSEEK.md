@@ -6,20 +6,19 @@ Conclave 支持官方 DSH `0.2.1-rc.2`。设置 → 外部智能体 显示 CLI �
 npm install -g @deepseek-ai/dsh@0.2.1-rc.2
 ```
 
-DSH 可沿用自己的服务商配置，也能选择 Conclave 设置里的服务商。后者支持 Chat Completions、Responses 和 Anthropic 接口；模型和推理强度以实际目录为准，空闲时可切换。图片支持由 DSH 握手和所选模型决定。回复和思考使用官方 ACP 的已提交语义事件，不伪造逐 token 增量。仅记录实际报告的 token，没有可靠价格时不显示估算费用。
+DSH 沿用自己的模型配置；模型和推理强度以实际目录为准，空闲时可切换。图片支持由 DSH 握手和所选模型决定。回复和思考使用官方 ACP 的已提交语义事件，不伪造逐 token 增量。仅记录实际报告的 token，没有可靠价格时不显示估算费用。
 
 ## 底部余额
 
-底部状态栏显示 DeepSeek 官方 API 的剩余余额，悬停或点击可查看赠送与充值余额、最近更新时间并刷新。多个服务商和币种分别显示，不折算为百分比额度。设置 → 用量额度 可控制状态栏显示。
+底部状态栏显示 DeepSeek 官方 API 的剩余余额，悬停或点击可查看赠送与充值余额、最近更新时间并刷新。各币种分别显示，不折算为百分比额度。设置 → 用量额度 可控制状态栏显示。
 
 数据来自官方 [`GET /user/balance`](https://api-docs.deepseek.com/api/get-user-balance/)，与社区插件 [`GeekRicardo/dsh-balance`](https://github.com/GeekRicardo/dsh-balance) 的 DeepSeek 余额来源相同。该插件的界面依赖 DSH Web，Conclave 使用自己的状态栏展示，无需额外安装插件；不沿用插件按模型价格和固定汇率估算的会话花费。
 
 core 读取以下凭据，不向界面或日志发送 Key：
 
-- Conclave 服务商中对 DeepSeek Harness 启用、接口位于 `https://api.deepseek.com` 的服务商 Key。
-- DSH 默认 `DEEPSEEK_API_KEY` 引用：依次读取 `$DSH_HOME/.credentials.yaml` 的 `refs`、core 进程环境、`$DSH_HOME/.env`；同一 Key 只查询一次。`DSH_HOME` 默认 `~/.dsh`。
+- 余额查询依次从 `$DSH_HOME/.credentials.yaml` 的 `refs`、Core 进程环境、`$DSH_HOME/.env` 读取 `DEEPSEEK_API_KEY`。`DSH_HOME` 默认 `~/.dsh`。
 
-这是全局余额，不读取项目 `.env`、自定义凭据引用或执行 Cordis 配置。第三方中转、其他厂商套餐和 DSH 账号登录额度不在此接口的范围内。服务商使用自定义引用时，可将官方 API Key 添加到 Conclave 的服务商设置并启用 DeepSeek Harness。
+这是全局余额，不读取项目 `.env`、自定义凭据引用或执行 Cordis 配置。第三方中转、其他厂商套餐和 DSH 账号登录额度不在此接口的范围内。
 
 余额随用量服务每 15 分钟刷新，也在 Agent 退出或手动刷新时更新（两次全量刷新至少间隔 30 秒）。刷新失败时保留最近一次完整读数并标记过期；没有读数时不显示虚构余额。接口仅提供金额，不参与自动选择 Agent、百分比预警或额度重置预测。
 
@@ -31,7 +30,7 @@ core 读取以下凭据，不向界面或日志发送 Key：
 
 内容摘要与安装记录一致时复用已有插件；更新 Conclave 后按新摘要安装。并发准备合并为一次，失败不清理 profile，下一次操作可重试。其他 profile、凭据文件和用户的 DSH 默认模型设置不改动。用户对专用 profile 的额外自定义可能影响兼容性。
 
-core 为每个阶段在自己的会话目录写入启动覆盖层，注入技能路径和服务商元数据。Key 仅通过子进程环境交付，不写入参数、覆盖层或 wire 日志；DSH 的 MCP 启动器会过滤凭据形状的环境变量，Conclave 的 shell 提供者还显式清空服务商 Key。启用服务商时只允许选择该服务商的模型。
+Core 为每个阶段在自己的会话目录写入启动覆盖层，提供技能路径。模型与凭据由 DSH 自己读取。
 
 ## 权限与项目范围
 
@@ -70,4 +69,4 @@ node scripts/build-plugins.mjs
 pnpm test:dsh-runtime --dsh /absolute/path/to/@deepseek-ai/dsh/lib/bin.js
 ```
 
-检查覆盖三种服务商协议、MCP 共存和凭据隔离、多项目写入与命令、越界拒绝、提问、计划审批、取消及只读恢复。测试目录位于系统临时目录和仓库忽略的 `work/`，结束后清理；命令沙箱检查需要主机能启动 DSH 的原生沙箱。
+检查覆盖三种服务商协议、MCP 共存、多项目写入与命令、越界拒绝、提问、计划审批、取消及只读恢复。测试目录位于系统临时目录和仓库忽略的 `work/`，结束后清理；命令沙箱检查需要主机能启动 DSH 的原生沙箱。

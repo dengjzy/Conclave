@@ -26,7 +26,7 @@ Kimi 没有独立的只读工作模式或 Conclave 的「自由编辑」模式�
 
 Conclave 的 MCP 和用户选择的 MCP 随会话传入，不改写 Kimi 配置；设置 → MCP 也可导入 `~/.kimi-code/mcp.json`。额外项目通过 ACP additionalDirectories 传入，新建会话生效；恢复时 Kimi 忽略该字段，Conclave 仍在首条消息中告知额外项目路径。知识库规则沿用 ACP 公共启动说明。
 
-暂不注入 Conclave 技能库、不使用 Conclave 托管的模型服务商，也不支持多账号、外部历史导入或额度查询。Kimi 自己配置的技能和模型服务商照常生效。当前 CLI 返回真实上下文占用，不返回每轮计费 token 明细；Conclave 不用上下文占用代替每轮用量。
+暂不注入 Conclave 技能库，也不支持多账号、外部历史导入或额度查询。Kimi 自己配置的技能和模型服务商照常生效。当前 CLI 返回真实上下文占用，不返回每轮计费 token 明细；Conclave 不用上下文占用代替每轮用量。
 
 ## 参考与验证
 

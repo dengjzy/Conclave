@@ -181,31 +181,20 @@ describe('Pi over RPC', () => {
     expect(opened({ ...OPTIONS, resume: '/home/user/.pi/agent/sessions/--work-repo--/s.jsonl' }).providerSessionId()).toBe('/home/user/.pi/agent/sessions/--work-repo--/s.jsonl')
   })
 
-  it('on a model provider offers only its models, and starts on its default one', () => {
-    const providerModels = [{ id: 'conclave-glm/glm-5', label: 'GLM 5', description: null, efforts: ['high'], isDefault: true }]
-    const driver = opened({ ...OPTIONS, providerModels })
-    expect(state(driver)?.models).toEqual(providerModels)
-    expect(driver.ready()).toBe(false)
-    const [initial] = driver.due()
-    expect(initial).toEqual({ id: 'pi-initial-model', type: 'set_model', provider: 'conclave-glm', modelId: 'glm-5' })
-    driver.apply({ dir: 'out', at: 3, frame: initial })
-    receive(driver, { id: 'pi-initial-model', type: 'response', command: 'set_model', success: true, data: { ...MODEL, provider: 'conclave-glm', id: 'glm-5' } })
+  it('uses Pi’s default model and preserves reported native metering', () => {
+    const driver = opened()
     expect(driver.ready()).toBe(true)
-    expect(state(driver)?.model).toBe('conclave-glm/glm-5')
-    // Pi lists the user's own models too; none of them is offered.
-    expect(() => driver.setOption('model', 'openai-codex/gpt-5.5')).toThrow(/模型/)
+    expect(state(driver)?.models).toContainEqual(expect.objectContaining({ id: 'openai-codex/gpt-5.5', isDefault: true }))
     send(driver, 'hi')
     reply(driver, 'hello')
-    // Pi prices a turn at the model's list price, which is not what the provider charges.
-    expect(items(driver, 'turn').at(-1)).toMatchObject({ usage: { input: 150, output: 20 }, metering: { reportedCostUsd: null, models: [expect.objectContaining({ costUsd: null })] } })
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ usage: { input: 150, output: 20 } })
   })
 
-  it('fails the start on a model provider whose model Pi will not take, rather than run on another', () => {
-    const driver = opened({ ...OPTIONS, providerModels: [{ id: 'conclave-glm/glm-5', label: 'GLM 5', description: null, efforts: [], isDefault: true }] })
-    driver.due().forEach((frame) => driver.apply({ dir: 'out', at: 3, frame }))
-    receive(driver, { id: 'pi-initial-model', type: 'response', command: 'set_model', success: false, error: 'Model not found: conclave-glm/glm-5' })
-    expect(driver.ready()).toBe(false)
-    expect(driver.failure()).toMatch(/服务商的模型/)
+  it('ignores a remembered model no longer in Pi’s native catalog', () => {
+    const driver = opened({ ...OPTIONS, preferred: { model: 'unavailable/model' } })
+    expect(driver.ready()).toBe(true)
+    expect(state(driver)?.model).toBe('openai-codex/gpt-5.5')
+    expect(items(driver, 'notice').some((item) => item.text.includes('unavailable/model'))).toBe(true)
   })
 
   it('shows an item another record brought, as an imported session does', () => {

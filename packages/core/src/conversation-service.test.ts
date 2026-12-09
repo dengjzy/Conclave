@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { historicalStageRoute, markHistoricallyRouted, retiredProviderId, retiredProviderReason } from '../test/historical-provider-rows'
 import { ConversationService, type ConversationEvent } from './conversation-service'
 import { HistoricalConversationStore as ConversationStore } from '../test/legacy-conversation-fixture'
 import { AttachmentStore } from './attachment-store'
@@ -12,10 +13,8 @@ import { pngBytes } from './image-fixtures'
 import { ProjectRegistry } from './project-registry'
 import { NodeRegistry } from './node-registry'
 import { CoreDatabase } from './core-database'
-import { CredentialStore } from './credential-store'
-import { ModelProviderStore } from './model-providers'
 import { SpaceStore } from './space-store'
-import { WorkflowSpaceInput, type ModelProviderInput } from '@conclave/protocol'
+import { WorkflowSpaceInput } from '@conclave/protocol'
 import { adapterOf } from './agents'
 
 // The store an image a message names is looked up in; made on the way in.
@@ -1326,130 +1325,65 @@ describe('ConversationService', () => {
     expect(service.messages(created.id)[0]?.text).toBe('see\n\n（附了 1 张图片）')
   })
 
-  describe('on a model provider', () => {
-    const KEY = 'sk-gateway-secret-77'
-    let providers: ModelProviderStore
-    const gateway = (changes: Partial<ModelProviderInput> = {}): ModelProviderInput => ({
-      id: null, name: 'Gateway', preset: 'custom', agents: ['claude'], apiKey: KEY,
-      anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: {} }, openai: null,
-      models: [{ id: 'gw-big', label: 'GW Big', contextWindow: null, maxOutput: null, efforts: [] }, { id: 'gw-small', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
-      defaultModel: 'gw-big', smallModel: 'gw-small', ...changes
-    })
-    beforeEach(async () => {
-      const credentials = new CredentialStore(path.join(root, 'credentials.json'))
-      await credentials.load()
-      providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
-      await providers.load()
-      service.setModelProviders(providers)
-    })
-    const lastSpawn = () => daemon.spawns.at(-1)!
+  describe('retired model routes', () => {
+    async function historical(running = false) {
+      const line = await service.create('claude', [], false, { deferStart: !running })
+      markHistoricallyRouted(tasks.database(), line.id)
+      return line
+    }
 
-    it('starts the agent on the provider, keeps the route with the stage, and resumes on the same route', async () => {
-      const { id: providerId } = await providers.save(gateway())
-      const created = await service.create('claude', [root], undefined, { modelProvider: providerId })
-      expect(created).toMatchObject({ modelProvider: providerId, route: { providerId, name: 'Gateway', reason: 'served' } })
-      expect(lastSpawn().env).toMatchObject({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:4000', ANTHROPIC_AUTH_TOKEN: KEY })
-      expect(lastSpawn().args.join(' ')).not.toContain(KEY)
-      expect(lastSpawn().args).toEqual(expect.arrayContaining(['--model', 'gw-big']))
-      const [first] = service.stages(created.id)
-      expect(first?.route).toMatchObject({ providerId, wire: 'anthropic', models: [{ id: 'gw-big' }, { id: 'gw-small' }] })
-      expect(JSON.stringify(first?.route)).not.toContain(KEY)
-      await service.send(created.id, 'hello')
+    it('refuses explicit provider selection before opening a process', async () => {
+      await expect(service.create('claude', [], false, { modelProvider: retiredProviderId })).rejects.toMatchObject({ reason: retiredProviderReason })
+      expect(store.list()).toEqual([])
+      expect(daemon.spawns).toEqual([])
+    })
+
+    it('does not inherit the old provider default from persisted spaces', async () => {
+      workspace()
+      tasks.database().prepare(`UPDATE workbench_spaces_v2 SET data_json = json_set(data_json, '$.modelProvider', ?) WHERE id = 'studio'`).run(retiredProviderId)
+      const line = await service.create('claude', [], false, { spaceId: 'studio' })
+      expect(line).toMatchObject({ modelProvider: null, spaceId: 'studio' })
+      expect(service.stages(line.id)).toMatchObject([{ route: null }])
+    })
+
+    it('rejects the first message before durably accepting it', async () => {
+      const line = await historical()
+      await expect(service.submit(line.id, { ref: 'first', text: 'hello' })).rejects.toMatchObject({ reason: retiredProviderReason })
+      expect(store.get(line.id)?.initialMessage).toBeUndefined()
+    })
+
+    it('does not forward a message to a daemon session already running', async () => {
+      const line = await historical(true)
+      const before = daemon.written(line.sessionId!)
+      await expect(service.send(line.id, 'continue')).rejects.toMatchObject({ reason: retiredProviderReason })
+      expect(daemon.written(line.sessionId!)).toEqual(before)
+    })
+
+    it('stops a surviving routed process during reconciliation without clearing historical ids', async () => {
+      const line = await historical(true)
+      service = serve()
+      await service.reconcile((await daemon.request('list', {})).sessions)
+      expect(store.get(line.id)).toMatchObject({ sessionId: null, modelProvider: retiredProviderId })
+      expect(daemon.killed).toEqual([{ sessionId: line.sessionId, force: false }])
+    })
+
+    it('will not fork from an old routed Line', async () => {
+      const line = await historical()
+      await expect(service.fork(line.id, 'old-stage', 'old-turn')).rejects.toMatchObject({ reason: retiredProviderReason })
+      expect(store.list()).toHaveLength(1)
+      expect(daemon.spawns).toEqual([])
+    })
+
+    it('never resumes a historical route even when only the stage holds the route', async () => {
+      const line = await service.create('claude', [])
+      await service.send(line.id, 'record')
       await settle()
-      await service.stop(created.id)
-      await service.continue(created.id)
-      expect(lastSpawn().args).toEqual(expect.arrayContaining(['--resume', first!.providerSessionId]))
-      expect(service.configuration(created.id).modelProvider).toBe(providerId)
-    })
-
-    it('hands off to an agent the provider does not serve on its own account, and back onto the provider', async () => {
-      const { id: providerId } = await providers.save(gateway())
-      const created = await service.create('claude', [root], undefined, { modelProvider: providerId })
-      const [first] = service.stages(created.id)
-      await service.send(created.id, 'Build an API')
-      await settle()
-      const codex = await codexOpens(service.handoff(created.id, 'codex', '', true))
-      expect(codex.route).toMatchObject({ providerId, reason: 'agent-unsupported' })
-      expect(service.stages(created.id).at(-1)?.route).toBeNull()
-      expect(Object.values(lastSpawn().env ?? {})).not.toContain(KEY)
-      const back = await service.handoff(created.id, 'claude', '', true)
-      expect(back.route).toMatchObject({ reason: 'served' })
-      expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: KEY })
-      expect(lastSpawn().args).toEqual(expect.arrayContaining(['--resume', first!.providerSessionId]))
-    })
-
-    it('starts afresh from a handoff once the provider\'s address changed, and not at all once it is gone', async () => {
-      const saved = await providers.save(gateway())
-      const created = await service.create('claude', [root], undefined, { modelProvider: saved.id })
-      await service.send(created.id, 'Fix the build')
-      await settle()
-      await service.stop(created.id)
-      await providers.save(gateway({ id: saved.id, apiKey: null, anthropic: { baseUrl: 'http://127.0.0.1:4001', auth: 'auth_token', env: {} } }))
-      const moved = await service.continue(created.id)
-      expect(lastSpawn().args).not.toContain('--resume')
-      expect(handoffFile(moved.sessionId!)).toContain('Fix the build')
-      await service.stop(created.id)
-      await providers.remove(saved.id)
-      expect(service.get(created.id).route).toMatchObject({ reason: 'unavailable', name: 'Gateway' })
-      await expect(service.continue(created.id)).rejects.toMatchObject({ reason: 'model-provider-unavailable' })
-    })
-
-    it('starts on the provider\'s default model, saying so, once the model it last ran is no longer served', async () => {
-      const saved = await providers.save(gateway())
-      const created = await service.create('claude', [root], undefined, { modelProvider: saved.id, model: 'gw-small' })
-      expect(lastSpawn().args).toEqual(expect.arrayContaining(['--model', 'gw-small']))
-      await service.stop(created.id)
-      await providers.save(gateway({ id: saved.id, apiKey: null, models: [{ id: 'gw-big', label: 'GW Big', contextWindow: null, maxOutput: null, efforts: [] }], smallModel: 'gw-big' }))
-      await service.continue(created.id)
-      expect(lastSpawn().args).toEqual(expect.arrayContaining(['--model', 'gw-big']))
-      expect(lastSpawn().args).not.toContain('gw-small')
-      const notices = service.chatPage(created.id).items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
-      expect(notices).toContain('服务商不再提供上次用的模型 gw-small，这次改用它的默认模型 GW Big')
-    })
-
-    it('refuses a provider that does not serve the agent, and offers each agent the provider\'s models', async () => {
-      const { id: providerId } = await providers.save(gateway())
-      await expect(service.create('codex', [root], undefined, { modelProvider: providerId })).rejects.toMatchObject({ reason: 'model-provider-agent-unsupported' })
-      await expect(service.create('claude', [root], undefined, { modelProvider: 'nobody' })).rejects.toMatchObject({ reason: 'model-provider-unavailable' })
-      expect((await service.chatCatalog('claude', providerId))?.models.map((model) => [model.id, model.isDefault])).toEqual([['gw-big', true], ['gw-small', false]])
-      expect(await service.chatCatalog('codex', providerId)).toBeNull()
-      await expect(service.create('claude', [root], undefined, { modelProvider: providerId, model: 'sonnet' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
-    })
-
-    it('forks onto the same provider, taking the session over only on its route', async () => {
-      const { id: providerId } = await providers.save(gateway())
-      const source = await service.create('claude', [], undefined, { modelProvider: providerId })
-      await service.send(source.id, 'first')
-      await settle()
-      const stage = service.stages(source.id).at(-1)!
-      const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant')!
-      const fork = await service.fork(source.id, stage.id, reply.id)
-      expect(fork).toMatchObject({ modelProvider: providerId, route: { reason: 'served' } })
-      expect(lastSpawn().args).toEqual(expect.arrayContaining(['--resume', stage.providerSessionId, '--fork-session']))
-      expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: KEY })
-      expect(service.stages(fork.id).every((each) => each.route?.providerId === providerId)).toBe(true)
-    })
-
-    it("forks by a record of its own work when the session cannot be taken over", async () => {
-      const { id: providerId } = await providers.save(gateway())
-      const source = await service.create('claude', [], undefined, { modelProvider: providerId })
-      await service.send(source.id, 'first')
-      await settle()
-      const stage = service.stages(source.id).at(-1)!
-      const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant')!
-      // The gateway moved: the session was opened on another address, so it cannot be taken over.
-      await providers.save(gateway({ id: providerId, apiKey: null, anthropic: { baseUrl: 'http://127.0.0.1:4001', auth: 'auth_token', env: {} } }))
-      const fork = await service.fork(source.id, stage.id, reply.id)
-      expect(lastSpawn().args).not.toContain('--resume')
-      const written = JSON.stringify(daemon.written(service.get(fork.id).sessionId ?? ''))
-      expect(written).toContain('请先阅读 Conclave 分叉记录')
-      expect(written).not.toContain('移交')
-      const directory = path.join(root, 'sessions', fork.id, 'handoffs')
-      const record = readdirSync(directory).map((name) => readFileSync(path.join(directory, name), 'utf8')).at(-1) ?? ''
-      expect(record).toContain('# Conclave 会话分叉')
-      expect(record).not.toContain('移交：')
-      // The record was written by Conclave, not said: only the copied chat is the fork's own.
-      expect(service.messages(fork.id).filter((message) => message.role === 'user').map((message) => message.text)).toEqual(['first'])
+      const first = service.stages(line.id)[0]!
+      await service.stop(line.id)
+      tasks.database().prepare('UPDATE conversation_stages SET provider_route = ? WHERE id = ?').run(JSON.stringify(historicalStageRoute), first.id)
+      await service.continue(line.id)
+      expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+      expect(service.stages(line.id)).toMatchObject([{ id: first.id, route: historicalStageRoute }, { route: null }])
     })
   })
 

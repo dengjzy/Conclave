@@ -16,7 +16,7 @@ import { AcpDriver } from '../acp/acp-driver'
 import { probeChatCatalog } from '../../chat-catalog'
 import type { AgentDetection, AgentStage } from '../agent-adapter'
 import { dshDialect } from './dsh-dialect'
-import { DSH_PROVIDER_ENV, dshCommand } from './dsh-command'
+import { dshCommand } from './dsh-command'
 
 const execute = promisify(execFile)
 export const DSH_MIN_VERSION = '0.2.1-rc.2'
@@ -135,9 +135,6 @@ export async function prepareDshProfile(command: string, bundle = bundledDsh(), 
 export const DSH_OVERLAY = `- id: skill-filesystem
   config:
     customSkillDirs: !!js JSON.parse(process.env.${DSH_CONFIG_ENV} || '{}').skills || []
-- id: llm-pi-ai
-  config:
-    providers: !!js "(() => { const providers = JSON.parse(process.env.${DSH_PROVIDER_ENV} || '{}'); for (const provider of Object.values(providers)) { if (provider.headers?.authorization) provider.headers.authorization = 'Bearer ' + (process.env.CONCLAVE_MODEL_PROVIDER_KEY || ''); } return providers; })()"
 `
 
 export async function prepareDsh(stage: AgentStage): Promise<{ command: string; args: string[] }> {

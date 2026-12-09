@@ -39,6 +39,6 @@ Google OAuth 账号读取 `oauth_creds.json`，用 Code Assist 的 `loadCodeAssi
 
 - 当前 CLI 的 shell 调用可能不返回输出文本，工具仍会显示执行状态，见 [#29930](https://github.com/google-gemini/gemini-cli/issues/29930)。
 - 真实 Google 账号的额度响应未做实账号验证；额度测试采用服务端结构的模拟响应。
-- 首版不提供 Conclave 托管模型服务商、多账号、技能库注入、外部历史导入或一次性小任务；Gemini 自身配置仍由 Gemini 读取。
+- 首版不提供 多账号、技能库注入、外部历史导入或一次性小任务；Gemini 自身配置仍由 Gemini 读取。
 
 参考：[官方 ACP 文档](https://geminicli.com/docs/ide-integration/)；[官方源代码](https://github.com/google-gemini/gemini-cli/tree/v0.66.0/packages/cli/src/acp)。

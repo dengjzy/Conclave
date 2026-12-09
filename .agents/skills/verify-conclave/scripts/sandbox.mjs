@@ -425,7 +425,8 @@ async function cmdDoctor(flags) {
     checks.missingFeatures = REQUIRED_FEATURES.filter((feature) => !checks.features.includes(feature))
     checks.nativeCapabilities = (!sandbox.daemonBackend || checks.features.includes('rust-daemon') === (sandbox.daemonBackend === 'rust'))
       && (sandbox.nativeIo === undefined || checks.features.includes('native-io') === sandbox.nativeIo)
-    checks.wsHello = hello.protocolVersion === expectedProtocol && checks.missingFeatures.length === 0 && checks.nativeCapabilities
+    checks.retiredProvidersAbsent = !checks.features.includes('model-providers')
+    checks.wsHello = checks.retiredProvidersAbsent && hello.protocolVersion === expectedProtocol && checks.missingFeatures.length === 0 && checks.nativeCapabilities
   } catch (err) {
     checks.wsError = err instanceof Error ? err.message : String(err)
   }

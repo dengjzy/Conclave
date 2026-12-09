@@ -381,7 +381,7 @@ export class ZCodeAppServer implements ChatDriver {
   }
 
   private preferredModel(): { provider: string; model: string } | null {
-    const chosen = this.options.preferred?.model ?? this.options.providerModels?.find((model) => model.isDefault)?.id ?? this.options.providerModels?.[0]?.id
+    const chosen = this.options.preferred?.model
     if (!chosen) return null
     const [provider, ...rest] = chosen.split('/')
     return provider && rest.length ? { provider, model: rest.join('/') } : null
@@ -414,13 +414,12 @@ export class ZCodeAppServer implements ChatDriver {
     return { step: 'model', frame: this.command('switchModelConfig', { provider, model: rest.join('/'), thought }, { baseRevision: this.session.revision ?? 0 }, 'zcode-initial-model') }
   }
 
-  // The model the conversation chose, where the stage offers it; none chosen, the one it runs; on a
-  // model provider, else the provider's default.
+  // The model the conversation chose, or the agent's current model.
   private intendedModel(): ChatModel | null {
     const preferred = this.preferredModel()
     const offered = this.offered()
     const wanted = preferred ? modelId(preferred.provider, preferred.model) : this.currentModelId()
-    return offered.find((model) => model.id === wanted) ?? (this.options.providerModels ? offered.find((model) => model.isDefault) ?? offered[0] ?? null : null)
+    return offered.find((model) => model.id === wanted) ?? null
   }
 
   private intendedEffort(model: ChatModel | null): string | null {
@@ -429,8 +428,7 @@ export class ZCodeAppServer implements ChatDriver {
   }
 
   // Ready, once the session runs as chosen: in the chosen mode, as a stage may not run freer than
-  // its user asked; and a stage on a model provider on the chosen one of its models, as ZCode falls
-  // back to another (or to none) where the provider's will not load.
+  // its user asked.
   private settle(): void {
     this.initialSettled = true
     if (this.catalogOnly) return
@@ -438,12 +436,7 @@ export class ZCodeAppServer implements ChatDriver {
     const mode = conclaveMode(config, this.readOnlyChosen)
     if (mode !== this.startMode()) {
       this.startError = `ZCode 没能切到所选的权限模式（现在是 ${mode ?? config.mode ?? '未知'}）`
-      return
     }
-    if (!this.options.providerModels) return
-    const current = this.currentModelId()
-    const intended = this.intendedModel()
-    if (!intended || intended.id !== current) this.startError = `ZCode 没有用上服务商的模型 ${intended?.id ?? ''}（现在是 ${current ?? '无'}），请检查服务商的地址和 Key`
   }
 
   private sentFrame(raw: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): false | void {
@@ -586,7 +579,6 @@ export class ZCodeAppServer implements ChatDriver {
       // Nothing changed, so no newer revision comes: what follows need not wait for one.
       if (refused || ack?.status === 'noop' || ack?.status === 'duplicate') this.initialRevision = null
       if (refused && id === 'zcode-initial-model') {
-        if (this.options.providerModels) { this.startError = `ZCode 没能切到服务商的模型：${reason}`; return }
         this.items.notice('warning', `ZCode 未采用保存的模型：${reason}`, at)
       }
       return
@@ -893,7 +885,7 @@ export class ZCodeAppServer implements ChatDriver {
       durationMs: header?.activeMs ?? (header?.endedAt && header.startedAt ? header.endedAt - header.startedAt : at - turn.began),
       ...(metered ? {
         usage: { input: input + cacheRead + cacheWrite, output },
-        // ZCode prices nothing; on a model provider or its own plan alike, only tokens are known.
+        // ZCode reports tokens but no price.
         metering: { models: [{ model: turn.model, input: input + cacheRead + cacheWrite, output, cacheRead, cacheWrite, cacheWrite1h: null, costUsd: null }], calls: null, callsEstimated: false, reportedCostUsd: null }
       } : {}),
       ...(turn.resumed ? { resumed: true } : {})
@@ -938,9 +930,7 @@ export class ZCodeAppServer implements ChatDriver {
     return model ? { images: Boolean(model.properties?.inputFormat?.supportsImage) } : null
   }
 
-  // The models it offers: a model provider's in place of ZCode's own, which has the user's too.
   private offered(): ChatModel[] {
-    if (this.options.providerModels) return [...this.options.providerModels]
     const current = this.currentModelId()
     return (this.settings?.model?.available ?? []).map((model) => {
       const id = modelId(model.ref.providerId, model.ref.modelId)

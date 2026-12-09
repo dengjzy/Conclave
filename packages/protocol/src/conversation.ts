@@ -128,8 +128,7 @@ export const Conversation = z.object({
   workspaceReadOnly: z.boolean().optional(),
   // The issue it was opened to look into, from the inbox. Older cores leave it out.
   source: TaskSource.nullable().optional(),
-  // The model provider it was started on, fixed for good; null on the agents' own accounts. route:
-  // what its agent's next stage runs on. Older cores leave both out.
+  // Retired v19 routing fields; a non-null selection identifies a historical conversation.
   modelProvider: ModelProviderId.nullable().optional(),
   route: ConversationRoute.nullable().optional(),
   // Workbench space this conversation belongs to; absent on older cores, which reads as 'default'.

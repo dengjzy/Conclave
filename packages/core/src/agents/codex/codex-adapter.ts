@@ -4,7 +4,6 @@ import type { AgentAdapter } from '../agent-adapter'
 import { CODEX_MODES, CodexAppServer } from './codex-app-server'
 import { codexAccounts, codexDefaultHome } from './codex-account'
 import { codexCommand } from './codex-command'
-import { codexProviderModels } from './codex-provider'
 import { codexTranscripts } from './codex-transcripts'
 import { codexNativeSessions } from './codex-native-sessions'
 import { hasCodexCredentials, readCodexUsage, useCodexResetCredit } from './codex-usage'
@@ -16,7 +15,6 @@ export const codex: AgentAdapter = {
   maintenance: { packageName: '@openai/codex', brew: { name: 'codex', cask: true }, native: { roots: { darwin: ['.local/share/codex', '.codex'], linux: ['.local/share/codex', '.codex'], win32: ['AppData/Local/OpenAI/Codex', '.codex'] }, args: ['update'], latestUrl: 'https://registry.npmjs.org/@openai/codex/latest' } },
   createDriver: (stageId, options) => new CodexAppServer(stageId, options),
   command: codexCommand,
-  providerModels: codexProviderModels,
   permissionModes: Object.keys(CODEX_MODES),
   // A thread is Codex's own, wherever the conversation's folder moved.
   session: { preassignedId: false, folderBound: false, nativeFork: 'any' },

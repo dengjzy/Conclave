@@ -5,7 +5,6 @@ export const DSH_MODES = ['ask', 'acceptEdits', 'plan', 'readOnly', 'bypass'] as
 export const DshMode = z.enum(DSH_MODES)
 export type DshMode = z.infer<typeof DshMode>
 export const DSH_CONFIG_ENV = 'CONCLAVE_DSH'
-export const DSH_PROVIDER_KEY_ENV = 'CONCLAVE_MODEL_PROVIDER_KEY'
 export const DSH_MODE_ENV = 'CONCLAVE_DSH_MODE'
 
 export const DshRuntimeConfig = z.object({
@@ -16,7 +15,6 @@ export const DshRuntimeConfig = z.object({
   noEdit: z.array(z.string()).default([]),
   readTools: z.array(z.string()).default([]),
   skills: z.array(z.string()).default([]),
-  agentPreset: z.string().nullable().default(null),
-  initialModel: z.object({ provider: z.string(), model: z.string() }).optional()
+  agentPreset: z.string().nullable().default(null)
 })
 export type DshRuntimeConfig = z.infer<typeof DshRuntimeConfig>

@@ -1,6 +1,6 @@
 # 05 · Settings, usage and automation
 
-Open **Settings** from the gear or ⌘, / Ctrl+,; press **Esc** to return without losing the current Line. **General** contains **Shortcuts**, **Notifications** (when available), and **About** (versions, share, repository and feedback). **Local Agents** contains **Local Agents**, **Run**, **Permissions**, **Conversations** and **Chat commands**, gated where required. **Usage quota** links to **History**. Accounts, Model Providers, MCP, Skills, Plugins, Appearance and Debug retain their own entries.
+Open **Settings** from the gear or ⌘, / Ctrl+,; press **Esc** to return without losing the current Line. **General** contains **Shortcuts**, **Notifications** (when available), and **About** (versions, share, repository and feedback). **Local Agents** contains **Local Agents**, **Run**, **Permissions**, **Conversations** and **Chat commands**, gated where required. **Usage quota** links to **History**. Accounts, MCP, Skills, Plugins, Appearance and Debug retain their own entries.
 
 **Scheduled sends and auto-resumes** has no permanent navigation tab. Open it via the footer clock, a chat queue, an automatic-resume quota card, or Settings search on a Core with `schedules`. A load failure must be distinguishable from an empty queue. Missing target Lines cannot be opened. Old task and routine records are history only. Confirm before clearing settled history; waiting runs are not cancelled. The Run and schedule views show host keep-awake problems. Permissions displays the new draft's usable default for the agent's default model, and scheduled-send permissions do not change a plain quota resume.
 
@@ -8,7 +8,7 @@ Open **Settings** from the gear or ⌘, / Ctrl+,; press **Esc** to return withou
 
 Pin a local folder so it appears in the Lines sidebar. Open the configuration icon on the local project row or the project group heading when grouped by project; it is available on Cores with `project-config-edit`. The form edits only files to copy and the setup command. A nonempty save preserves an existing legacy `check`; deleting an empty config closes the dialog only if the Core write succeeds. Verify that a registered local project appears in the Chat commands scope picker and that `/schedule` cannot be saved as a custom command.
 
-Build and run the isolated Chromium journey; it verifies the entry points, reads back the actual source deletion and project file, and reloads Chat commands to confirm persistence:
+Build and run the isolated Chromium journey; it verifies the entry points, confirms Settings and Node runtime checks omit the retired controls, reads back the actual source deletion and project file, and reloads Chat commands to confirm persistence:
 
 ```sh
 pnpm build

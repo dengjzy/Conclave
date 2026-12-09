@@ -22,8 +22,7 @@ import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
 import { stripTrailingEmptyListItem } from './chat-list-continuation'
 import { ChatOptionsBar } from './ChatOptionsBar'
-import { RouteBadge } from './RouteBadge'
-import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, HandoffNodePicker, HandoffProviderPicker, useComposerHandoff } from './ChatHandoff'
+import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, HandoffNodePicker, useComposerHandoff } from './ChatHandoff'
 import { ChevronDownIcon, ClockIcon, CloseIcon, EnterIcon, PencilIcon, StopIcon } from './icons'
 import { ScheduleSendButton } from './ScheduleSendButton'
 import { ChatMessageRelay } from './chat-message-relay'
@@ -507,8 +506,6 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
         {imagesSupported && <ChatAddMenu disabled={starting} onAdd={attached.add} />}
         {!compact && <HandoffNodePicker handoff={handoff} disabled={busy || starting || offline} />}
         {!compact && (handoff.targets.length > 0 || handoff.target) && <HandoffAgentPicker handoff={handoff} disabled={busy || starting || offline} />}
-        {!compact && <HandoffProviderPicker handoff={handoff} disabled={busy || starting || offline} />}
-        {!compact && !remote && !handoff.target && <RouteBadge conversation={conversation} locked />}
         {handingOff ? (
           <>
             <HandoffModePicker conversationId={id} handoff={handoff} />

@@ -202,32 +202,18 @@ describe('ZCode over its app-server', () => {
     expect(driver.due()).toEqual([expect.objectContaining({ id: 'zcode-initial-model', params: expect.objectContaining({ payload: { provider: 'zai', model: 'glm-5.3', thought: 'disabled' } }) })])
   })
 
-  it('starts a stage on a model provider on its models alone, and refuses one ZCode left elsewhere', () => {
-    const providerModels = [{ id: 'conclave-glm/glm-5.3', label: 'glm-5.3', description: null, efforts: [], isDefault: true, autoMode: true }]
-    const onProvider = { ...OPTIONS, providerModels }
-    const driver = new ZCodeAppServer('stage', onProvider)
-    expect(driver.due()[0]).toMatchObject({ params: { payload: { config: { provider: 'conclave-glm', model: 'glm-5.3' } } } })
-    const started = (config: object, options: ChatStageOptions = onProvider) => {
-      const stage = new ZCodeAppServer('stage', options)
-      out(stage, stage.due()[0])
-      receive(stage, { id: 'zcode-create', result: { status: 'accepted', result: { sessionId: 'sess_p' } } })
-      for (const frame of stage.due()) out(stage, frame)
-      receive(stage, snapshot('sess_p', [], config))
-      receive(stage, { id: 'zcode-read', result: { settings: { model: { available: [], current: null } } } })
-      return stage
-    }
-    const good = started({ provider: 'conclave-glm', model: 'glm-5.3', mode: 'build', planEnabled: false })
-    expect(good.ready()).toBe(true)
-    expect(state(good)?.models.map((model) => model.id)).toEqual(['conclave-glm/glm-5.3'])
-    const elsewhere = started({ provider: 'zai', model: 'glm-5.3', mode: 'build', planEnabled: false })
-    expect(elsewhere.ready()).toBe(false)
-    expect(elsewhere.failure()).toMatch(/没有用上服务商的模型 conclave-glm\/glm-5.3（现在是 zai\/glm-5.3）/)
-    const none = started({ mode: 'build', planEnabled: false })
-    expect(none.failure()).toMatch(/现在是 无/)
-    // Another of the provider's models than the one chosen will not do either.
-    const two = { ...onProvider, providerModels: [...providerModels, { ...providerModels[0]!, id: 'conclave-glm/glm-5.3-flash', isDefault: false }], preferred: { model: 'conclave-glm/glm-5.3-flash' } }
-    expect(started({ provider: 'conclave-glm', model: 'glm-5.3', mode: 'build', planEnabled: false }, two).failure()).toMatch(/没有用上服务商的模型 conclave-glm\/glm-5.3-flash（现在是 conclave-glm\/glm-5.3）/)
-    expect(started({ provider: 'conclave-glm', model: 'glm-5.3-flash', mode: 'build', planEnabled: false }, two).ready()).toBe(true)
+  it('uses the ZCode native default without specifying a connection in createSession', () => {
+    const driver = new ZCodeAppServer('stage', OPTIONS)
+    const [create] = driver.due()
+    expect(create).not.toHaveProperty('params.payload.config.provider')
+    expect(create).not.toHaveProperty('params.payload.config.model')
+    out(driver, create)
+    receive(driver, { id: 'zcode-create', result: { status: 'accepted', result: { sessionId: 'sess_native' } } })
+    for (const frame of driver.due()) out(driver, frame)
+    receive(driver, snapshot('sess_native', [], { provider: 'zai', model: 'glm-5.3', mode: 'build', planEnabled: false }))
+    receive(driver, { id: 'zcode-read', result: { settings } })
+    expect(driver.ready()).toBe(true)
+    expect(state(driver)?.model).toBe('zai/glm-5.3')
   })
 
   it('makes a session in the chosen mode, with its folders and MCP servers named', () => {

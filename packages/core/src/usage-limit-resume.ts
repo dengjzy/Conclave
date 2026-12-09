@@ -105,9 +105,9 @@ export class UsageLimitResumes {
   }
 
   // When the window holding the agent back lifts, by core's latest reading of its usage. A
-  // conversation on a model provider is held back by the provider's limit, which that says nothing of.
-  private resetFromUsage({ agent, route }: Pick<Conversation, 'agent' | 'route'>): number | null {
-    if (route?.reason === 'served') return null
+  // historical routed conversation has no applicable native quota.
+  private resetFromUsage({ agent, modelProvider }: Pick<Conversation, 'agent' | 'modelProvider'>): number | null {
+    if (modelProvider != null) return null
     const verdict = quotaVerdict(this.usage.list().find((usage) => usage.agent === agent), this.now())
     return verdict.state === 'exhausted' ? (verdict.window?.resetsAt ?? null) : null
   }

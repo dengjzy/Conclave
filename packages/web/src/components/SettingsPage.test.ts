@@ -15,7 +15,7 @@ it('keeps supported global preferences reachable without offering assembly or en
   })
   const html = render(SettingsPage, {})
   expect(html).toContain('<h1>Settings</h1>')
-  for (const section of ['agents', 'accounts', 'model-providers', 'mcp', 'skills', 'plugins', 'usage', 'appearance', 'debug', 'shortcuts']) {
+  for (const section of ['agents', 'accounts', 'mcp', 'skills', 'plugins', 'usage', 'appearance', 'debug', 'shortcuts']) {
     expect(html).toContain(`data-testid="settings-${section}"`)
   }
   const options = (markup: string) => Array.from(markup.matchAll(/data-testid="settings-option-([^"]+)"/g), match => match[1])
@@ -23,7 +23,7 @@ it('keeps supported global preferences reachable without offering assembly or en
   expect(html).toContain('Start a new Line draft')
   expect(html).toContain('Ctrl+`')
   expect(html).toContain('<kbd>Esc</kbd>')
-  for (const section of ['nodes', 'resources', 'workflows', 'runtime', 'assembly', 'delivery', 'toolkits', 'tools', 'schedules', 'session-import', 'projects', 'support']) expect(html).not.toContain(`data-testid="settings-${section}"`)
+  for (const section of ['model-providers', 'nodes', 'resources', 'workflows', 'runtime', 'assembly', 'delivery', 'toolkits', 'tools', 'schedules', 'session-import', 'projects', 'support']) expect(html).not.toContain(`data-testid="settings-${section}"`)
   useCore.setState({ settingsSection: 'permissions' })
   expect(options(render(SettingsPage, {}))).toEqual(['agents', 'run', 'permissions', 'conversation', 'chat-commands'])
   useCore.setState({ settingsSection: 'usage' })
@@ -68,5 +68,5 @@ it.each([true, false])('advises on a newer CLI without blocking launch (server c
   expect(html.match(/Newer unverified/g)).toHaveLength(1)
   expect(html).toContain('Run pnpm agent:compat to check compatibility.')
   expect(currentInstalledAgents()).toContain(check.tool)
-  expect(agentReadiness(check.tool, environment, [], [], {}).state).toBe('ready')
+  expect(agentReadiness(check.tool, environment, []).state).toBe('ready')
 })

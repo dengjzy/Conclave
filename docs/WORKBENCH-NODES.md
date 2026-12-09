@@ -42,24 +42,6 @@ ssh "${CONCLAVE_SSH_OPTS[@]}" -o ExitOnForwardFailure=yes -fN \
 
 也可以在「节点」选择 **Conclave Core** 并填写同一个隧道地址和 Token。需要在注销后保持用户服务时，在 Ubuntu 验证 `loginctl show-user swrd -p Linger`，并按主机管理方式启用 linger。
 
-### 配置 Pi 的 DeepSeek 或 Strata 路线
+### 在副 Core 上使用 Pi
 
-确保节点自检能找到 Pi。若需安装且 Ubuntu 已有 npm，可在 Ubuntu 上运行 `npm install --ignore-scripts --prefix "$HOME/.local" -g @earendil-works/pi-coding-agent`。装好后可从节点视图重新自检。
-
-在主节点上把 DeepSeek 的实际模型 ID 和 API Key 文件路径填到 `DEEPSEEK_MODEL_ID` 和 `DEEPSEEK_KEY_FILE`，再运行保存与探测命令。命令从标准输入读取密钥，副节点为模型请求保存它。探测通过后，在节点视图用 `ubuntu-build` 开新会话并选择 **Pi → DeepSeek**，发送 `Reply with only READY.` 验证实际对话。
-
-```bash
-node ./bin/conclave.mjs node-pi-provider ubuntu-build DeepSeek \
-  https://api.deepseek.com "${DEEPSEEK_MODEL_ID:?填入账号可用的模型 ID}" \
-  < "${DEEPSEEK_KEY_FILE:?填入 API Key 文件路径}"
-```
-
-若节点只对某个非默认空间开放，在模型参数后加 `--space <空间 ID>`。
-
-Strata 路线使用 Ubuntu 自己的环回地址和手册记录的模型 ID。将 `STRATA_KEY_FILE` 指向对应 API Key 文件。
-
-```bash
-node ./bin/conclave.mjs node-pi-provider ubuntu-build Strata \
-  http://127.0.0.1:8080/v1 qwen3.8-flash-next-iq3_s-abliterated \
-  < "${STRATA_KEY_FILE:?填入 API Key 文件路径}"
-```
+确保节点自检能找到 Pi。在 Ubuntu 上安装 Pi 后，使用 Pi 自己的登录命令或本机配置设好模型。保持副 Core 以同一用户运行，再从节点视图打开新会话，选择 **Pi** 并发送测试消息。

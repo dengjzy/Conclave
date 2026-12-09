@@ -6,7 +6,6 @@ import path from 'node:path'
 import { connectRpc } from '../../../../packages/protocol/src/client.ts'
 import { PROTOCOL_VERSION } from '../../../../packages/protocol/src/rpc.ts'
 import { runAgentCli } from '../../../../scripts/agent-cli.mjs'
-import { modelNames, providerKey, providerName } from './fixtures/federation-model.mjs'
 import {
   appendExternalTurn, externalSession, nodeInput, otherSpace, remoteNode, runWithFederation, saveOtherSpace, until, unusedLoopbackUrl, writeJson
 } from './fixtures/federation-sandbox.mjs'
@@ -47,7 +46,7 @@ async function readyTurn(client, id, reply) {
 }
 
 let evidenceIds
-await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resume, refresh }) => {
+await runWithFederation(evidence, async ({ a, b, externalProject, resume, refresh }) => {
   let primary = await connectRpc(a.wsUrl)
   let secondary = await connectRpc(b.wsUrl)
   try {
@@ -95,18 +94,10 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     assert.ok(!(await read(path.join(a.home, 'credentials.json'))).includes(token))
     assert.equal((await primary.call('nodes.save', { ...node, transport: fallbackTransport, token })).hasCredential, true)
 
-    const providerSaved = await rawCall(a.wsUrl, 'modelProviders.save', { ...endpoint.provider, ...byNode })
-    assert.equal(providerSaved.error, undefined)
-    assert.ok(!JSON.stringify(providerSaved).includes(providerKey))
-    const provider = providerSaved.result
-    assert.equal(provider.hasKey, true)
-    assert.equal(provider.name, providerName)
-    const scratchProvider = await primary.call('modelProviders.save', { ...endpoint.provider, name: 'Disposable fixture route', ...byNode })
-    assert.equal((await primary.call('modelProviders.remove', { id: scratchProvider.id, ...byNode })).ok, true)
-    for (const method of ['nodes.get', 'nodes.list', 'nodes.inspect', 'modelProviders.list']) {
+    for (const method of ['nodes.get', 'nodes.list', 'nodes.inspect']) {
       const reply = await rawCall(a.wsUrl, method, { id: remoteNode, ...byNode })
       assert.equal(reply.error, undefined, method)
-      for (const secret of [b.token, providerKey]) assert.ok(!JSON.stringify(reply).includes(secret), method)
+      assert.ok(!JSON.stringify(reply).includes(b.token), method)
     }
     const inspected = await primary.call('nodes.inspect', { id: remoteNode })
     assert.equal(inspected.status, 'online')
@@ -129,18 +120,9 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       nodeId, agents: environment.checks.map(({ tool }) => tool)
     }))
     assert.deepEqual(peerInventory, peerTargets.map(({ nodeId, agent }) => ({ nodeId, agents: [agent] })))
-    assert.deepEqual(inspected.core.modelProviders.map(({ id }) => id), [provider.id])
-    assert.deepEqual(await primary.call('modelProviders.list', {}), [])
-    const probe = await primary.call('modelProviders.probe', { id: provider.id, ...byNode })
-    assert.equal(probe.ok, true)
-    assert.deepEqual(probe.checks.map((result) => result.model).sort(), [...modelNames].sort())
-    for (const [node, expectedSecret, unexpectedSecret] of [[a, b.token, providerKey], [b, providerKey, b.token]]) {
-      const credentialFile = path.join(node.home, 'credentials.json')
-      assert.equal((await stat(credentialFile)).mode & 0o777, 0o600)
-      const content = await read(credentialFile)
-      assert.ok(content.includes(expectedSecret))
-      assert.ok(!content.includes(unexpectedSecret))
-    }
+    const credentialFile = path.join(a.home, 'credentials.json')
+    assert.equal((await stat(credentialFile)).mode & 0o777, 0o600)
+    assert.ok((await read(credentialFile)).includes(b.token))
 
     const sessions = await primary.call('sessionImports.list', byNode)
     assert.ok(sessions.sessions.some((session) => session.sessionId === externalSession.id && session.status === 'new' && session.cwd === externalProject))
@@ -184,7 +166,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
 
     const peerOrigin = { source: 'conclave://line', externalId: imported.id, label: imported.title, nodeId: remoteNode }
     const conversation = await primary.call('conversations.create', {
-      ...byNode, agent: 'pi', modelProvider: provider.id, deferStart: true, projectPaths: [b.sampleRepo],
+      ...byNode, agent: 'pi', deferStart: true, projectPaths: [b.sampleRepo],
       origin: peerOrigin, peerCliEnabled: false, peerCliTargets: peerTargets
     })
     assert.equal(conversation.nodeId, remoteNode)
@@ -205,14 +187,14 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     primary.on('conversations.chatItems', (event) => { if (event.conversationId === id) subscribers.push(...event.items) })
     await primary.call('conversations.watchChat', { id })
     await primary.call('conversations.submit', { id, text: 'federation first turn', ref: randomUUID() })
-    await until(() => subscribers.some(assistant('Remote Pi: federation first turn')), 'streamed assistant completion')
+    await until(() => subscribers.some(assistant('Pi: federation first turn')), 'streamed assistant completion')
     assert.ok(deltas.some((event) => event.append === 'federation first turn'))
-    await readyTurn(primary, id, 'Remote Pi: federation first turn')
-    const newModel = `conclave-${provider.id}/${modelNames[1]}`
+    await readyTurn(primary, id, 'Pi: federation first turn')
+    const newModel = 'fixture/alternate'
     await primary.call('conversations.setOption', { id, option: 'model', value: newModel })
     await primary.call('conversations.send', { id, text: 'federation second turn' })
-    await readyTurn(primary, id, 'Remote Pi: federation second turn')
-    assert.ok(endpoint.requests.some((request) => request.stream && request.model === modelNames[1] && request.prompt === 'federation second turn'))
+    await readyTurn(primary, id, 'Pi: federation second turn')
+    assert.equal((await secondary.call('conversations.get', { id: conversation.remoteId })).chatOptions.model, newModel)
     assert.ok((await secondary.call('conversations.get', { id: conversation.remoteId })).sessionId)
     assert.ok((await primary.call('conversations.list', byNode)).some((entry) => entry.id === id))
     assert.ok(!(await primary.call('conversations.list', { spaceId: otherSpace.id })).some((entry) => entry.id === id))
@@ -225,7 +207,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       return node?.status === 'offline' && node
     }, 'offline node status')
     assert.equal((await primary.call('conversations.get', { id })).nodeOffline, true)
-    assert.ok((await primary.call('conversations.watchChat', { id })).items.some(assistant('Remote Pi: federation second turn')))
+    assert.ok((await primary.call('conversations.watchChat', { id })).items.some(assistant('Pi: federation second turn')))
     assert.ok((await primary.call('terminals.list', byNode)).some((item) => item.id === terminal.id && item.nodeOffline))
     await assert.rejects(primary.call('sessions.write', { ...sessionRef, data: 'echo blocked\r' }))
     await assert.rejects(primary.call('conversations.send', { id, text: 'offline message is blocked' }))
@@ -268,7 +250,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
     await primary.call('sessions.write', { ...sessionRef, data: "printf 'REATTACHED-%s\\n' $((6*7))\r" })
     await until(() => output.join('').includes('REATTACHED-42'), 'live I/O after primary and secondary restart')
     await primary.call('conversations.send', { id, text: 'federation after reconnect' })
-    await readyTurn(primary, id, 'Remote Pi: federation after reconnect')
+    await readyTurn(primary, id, 'Pi: federation after reconnect')
 
     const handedOff = await primary.call('conversations.handoff', {
       id, nodeId: 'local', agent: 'pi', note: 'Please resume across nodes', stopRunning: false, projectPaths: [a.sampleRepo]
@@ -295,7 +277,7 @@ await runWithFederation(evidence, async ({ a, b, endpoint, externalProject, resu
       terminal: { id: live.id, remoteId: live.remoteId, remoteSession: liveRemote.sessionId }, handoff: handedOff.id
     }
     await writeJson(path.join(evidence, 'rpc-result.json'), {
-      ...evidenceIds, inspected, probe, offline, output, exits, deltas, handoffEvidence, peerInventory, peerSettings: updatedPeerSettings,
+      ...evidenceIds, inspected, offline, output, exits, deltas, handoffEvidence, peerInventory, peerSettings: updatedPeerSettings,
       endpoints: { failedOver, revoked, externalTunnel, recoveredEndpoint }
     })
   } finally {
@@ -317,4 +299,4 @@ assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === 
 assert.ok(secondary.database.tables.session_imports.rows.some((row) => row.conversation_id === evidenceIds.imported.remoteId))
 assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === evidenceIds.handoff))
 assert.ok(secondary.daemonSessions.sessions.some((session) => session.sessionId === evidenceIds.terminal.remoteSession && session.io === 'pty'))
-console.log('federation-rpc: passed · authenticated pairing · endpoint failover and credential changes · existing tunnel recovery · scoped providers and imports · live PTY · Pi streaming · peer CLI inventory and settings · restart both cores · handoff · SQLite and daemon · ' + evidence)
+console.log('federation-rpc: passed · authenticated pairing · endpoint failover and credential changes · existing tunnel recovery · scoped session imports · live PTY · Pi streaming · peer CLI inventory and settings · restart both cores · handoff · SQLite and daemon · ' + evidence)

@@ -28,13 +28,13 @@ export class SpaceStore {
     const space = this.space(id ?? DEFAULT_SPACE_ID)
     const selected = agent ?? space.defaultAgent
     return { spaceId: space.id, preferredAccount: selected ? space.agentAccounts[selected] ?? null : null,
-      modelProvider: space.modelProvider, mcpServers: space.mcpServers }
+      mcpServers: space.mcpServers }
   }
 
   save(input: RpcParsedParams<'workbenchesV2.save'>) {
     const now = Date.now()
     const previous = this.db.prepare('SELECT created_at FROM workbench_spaces_v2 WHERE id=?').get(input.id)
-    const space = WorkbenchSpaceV2.parse({ ...input, createdAt: previous?.created_at ?? now, updatedAt: now })
+    const space = WorkbenchSpaceV2.parse({ ...input, modelProvider: null, createdAt: previous?.created_at ?? now, updatedAt: now })
     const node = this.nodes.get(space.defaultNodeId)
     if (node.allowedSpaces && !node.allowedSpaces.includes(space.id)) throw new Rejection('node-space-forbidden')
     runInTransaction(this.db, () => {

@@ -116,6 +116,7 @@ async function main() {
     const { call } = socket
     const hello = await call('system.hello', { protocolVersion: PROTOCOL_VERSION })
     if (hello.protocolVersion !== PROTOCOL_VERSION) throw new Error(`protocol ${hello.protocolVersion}, expected ${PROTOCOL_VERSION}`)
+    assert.ok(!hello.features.includes('model-providers'))
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
     if (hello.features.includes('rust-daemon') !== rust) throw new Error('unexpected rust-daemon feature')
@@ -143,6 +144,7 @@ async function main() {
     const space = (await call('workbenchesV2.list', {})).find(row => row.id === 'default')
     assert.equal(space.id, 'default')
     for (const [method, params, reason] of [
+      ['modelProviders.list', {}, 'model-providers-retired'],
       ['savedViews.list', { spaceId: space.id }, 'saved-views-retired'],
       ['workspace.paneState', { spaceId: space.id, tabId: 'smoke' }, 'workspace-panes-retired'],
       ['toolkits.list', { spaceId: space.id, tabId: 'smoke' }, 'workspace-toolkits-retired'],

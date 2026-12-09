@@ -1,7 +1,6 @@
 import { RESERVED_MCP_SERVER_NAME } from '@conclave/protocol'
 import { conclaveReadTools, type AgentCommand } from '../../agent-command'
 import type { AgentLaunch } from '../agent-adapter'
-import { claudeModelId, claudeProviderEnv } from './claude-provider'
 import { CLAUDE_MODE_NAMES } from './claude-stream'
 
 // Claude splits these lists on commas, so a path with one in it is left out rather than garbled.
@@ -34,7 +33,7 @@ export const GIT_READ_TOOLS = ['Bash(git log:*)', 'Bash(git diff:*)', 'Bash(git 
 
 // Claude Code in print mode, speaking stream-json both ways.
 export function claudeCommand(launch: AgentLaunch): AgentCommand {
-  const { providerSessionId, resume, handoffPath, extraProjects, preferred = {}, planOnly, readOnly, readable = [], references = [], mcp, userMcp = [], forkAt, skills, provider } = launch
+  const { providerSessionId, resume, handoffPath, extraProjects, preferred = {}, planOnly, readOnly, readable = [], references = [], mcp, userMcp = [], forkAt, skills } = launch
   // Folders it may read but never edit: a plan-only stage's, or a read-only worker's.
   const fenced = planOnly ?? readOnly
   const allowBypass = (launch.allowBypass ?? false) && !fenced
@@ -62,11 +61,8 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     ...(mcp ? { [RESERVED_MCP_SERVER_NAME]: { type: 'stdio', command: mcp.command, args: mcp.args, ...(mcp.env ? { env: mcp.env } : {}) } } : {}),
     ...Object.fromEntries(userMcp.map((server) => [server.name, server.type === 'stdio' ? { type: 'stdio', command: server.command, args: server.args, ...(server.env ? { env: server.env } : {}) } : { type: 'http', url: server.url }]))
   }
-  // On a provider its default is named outright: Claude Code's own would be one of Anthropic's.
-  const providerDefault = provider?.models.find((model) => model.id === provider.defaultModel)
-  const model = preferred.model ?? (providerDefault ? claudeModelId(providerDefault) : undefined)
-  // A provider is reached with a key, not an account: it takes the place of one.
-  const env = provider ? claudeProviderEnv(provider) : launch.account?.env
+  const model = preferred.model
+  const env = launch.account?.env
   return { command: 'claude', ...(env ? { env } : {}), args: [
     '-p', '--verbose', '--output-format', 'stream-json', '--input-format', 'stream-json',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio',

@@ -47,7 +47,7 @@
 | `packages/daemon` | 进程宿主，独立进程：Agent 跑在 stdio 管道上，终端面板的 shell 跑在 PTY 里；缓存最近输出，供重新连接时回放 |
 | `packages/web` | Vite、React、CodeMirror 和 xterm.js。通过 WebSocket 渲染空间看板、事项执行记录和会话，保留工具抽屉与设置。 |
 
-运行时数据在 `~/.conclave/`（可用 `CONCLAVE_HOME` 覆盖）：`conclave.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`、`sessions/`、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（服务商、节点及 MCP 服务器的凭据，权限 0600）。
+运行时数据在 `~/.conclave/`（可用 `CONCLAVE_HOME` 覆盖）：`conclave.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`、`sessions/`、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（节点及 MCP 服务器等凭据，权限 0600）。
 
 ### 进程边界
 
@@ -66,7 +66,7 @@
 
 core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自身的网络请求读取代理配置：优先使用 `HTTPS_PROXY`／`HTTP_PROXY` 和 `NO_PROXY`；未设置时，Windows 读取注册表 Internet Settings 的 `ProxyEnable`、`ProxyServer` 和 `ProxyOverride`，macOS 读取 `scutil --proxy`。配置每 30 秒刷新，开关系统代理后无需重启 core。回环地址及配置中的例外直连；系统设置仅有 SOCKS 或 PAC 时不自动解析，按直连处理。
 
-这只影响 core 自己的请求，例如插件下载、服务商和 MCP over HTTP，不修改 Agent 子进程的环境。`network-failure.ts` 为失败请求补充地址、是否经代理及具体原因（超时、中断、证书校验失败等），便于排查浏览器可访问而 core 请求失败的情况。
+这只影响 core 自己的请求，例如插件下载和 MCP over HTTP，不修改 Agent 子进程的环境。`network-failure.ts` 为失败请求补充地址、是否经代理及具体原因（超时、中断、证书校验失败等），便于排查浏览器可访问而 core 请求失败的情况。
 
 插件先解压到临时目录再改名到位。Windows 的杀毒软件可能暂时占用刚写入的文件，`patient-rename.ts` 对 EPERM、EACCES、EBUSY 最多重试 10 秒；其他平台直接报告失败。
 
@@ -74,7 +74,7 @@ core 启动时通过 `system-proxy.ts` 安装全局 undici dispatcher，让自�
 
 Web 默认进入 **Lines**；Branch Map 显示主线和 Off-main，Nodes 用于配对、检查和浏览项目会话。Quick Search 可切换空间。侧栏、未发送草稿、已选 Line 和活动标签随空间隔离；终端仍由 daemon 持有，刷新不结束进程。
 
-`workbenchesV2.*` 保留为轻量空间配置接口。`SpaceStore` 读取已有 `workbench_spaces_v2`，保留默认节点、目录、Agent、账号、模型及 MCP 偏好，但不构建工作流或初始化视图。`NodeRegistry` 与 `CoreNodeFederation` 独立提供节点注册、`nodes.testConnection` 和远程路由。`nodes.inspect` 同时检查 Core、daemon、PTY、Agent CLI 和模型路线。
+`workbenchesV2.*` 保留为轻量空间配置接口。`SpaceStore` 读取已有 `workbench_spaces_v2`，保留默认节点、目录、Agent、账号及 MCP 偏好，但不构建工作流或初始化视图。`NodeRegistry` 与 `CoreNodeFederation` 独立提供节点注册、`nodes.testConnection` 和远程路由。`nodes.inspect` 同时检查 Core、daemon、PTY 和 Agent CLI。
 
 ### v19 兼容与历史数据库
 
@@ -302,7 +302,7 @@ Claude 和 Codex 扫描会话文件头并缓存摘要；其他格式由各 adapt
 
 `agents/agent-registry.test.ts` 检查每个 adapter 提供的权限模式和 descriptor 里写的完全一致，并检查声明的 hooks 都有对应实现。
 
-DeepSeek Harness 使用同一 ACP driver；`packages/dsh-runtime` 在官方导出的 ACP `apply` 上接入消息 stream，保留官方会话、模型、MCP 和取消实现，补充权限模式、提问及计划审批。服务商和技能作为启动覆盖层，文件与命令提供者按当前模式和项目范围实施限制；恢复会话先重设权限再交给 driver。插件随构建打包成 tarball，首次使用时准备 DSH 的专用 `conclave` profile，按内容摘要更新，不修改其他 profile。安装和兼容边界见 [DeepSeek Harness](DEEPSEEK.md)。
+DeepSeek Harness 使用同一 ACP driver；`packages/dsh-runtime` 在官方导出的 ACP `apply` 上接入消息 stream，保留官方会话、模型、MCP 和取消实现，补充权限模式、提问及计划审批。技能作为启动覆盖层，文件与命令提供者按当前模式和项目范围实施限制；恢复会话先重设权限再交给 driver。插件随构建打包成 tarball，首次使用时准备 DSH 的专用 `conclave` profile，按内容摘要更新，不修改其他 profile。安装和兼容边界见 [DeepSeek Harness](DEEPSEEK.md)。
 
 Antigravity 也只是一份 dialect（`agents/antigravity/`）：Conclave 直接调用官方 `agy acp --stdio`（`>= 1.5.0`），终端执行 `agy update` 后即可自动跟进最新模型、斜杠命令与原生能力；详见 [Antigravity](ANTIGRAVITY.md)。ACP 恢复优先使用已声明的 `loadSession`，仅声明 `resume` 时使用 `session/resume`。
 
@@ -352,36 +352,13 @@ Freehand 0.1.3 不支持 ACP。daemon 持有 `agents/freehand/freehand-stdio-bri
 - **只读过滤**：交给只读阶段的每个服务器都走启动器（没有密钥的远程地址也是），加 `--read-only`（`mcp-read-only-filter.ts`）：`tools/list` 只留服务器标了 `readOnlyHint: true` 的工具，调用别的工具由启动器直接回错误，不到服务器。没标注的算会改东西的。
 - **导入**（`mcp-import.ts`）：读 `~/.claude.json`、`~/.cursor/mcp.json` 和 `codex mcp list --json`（跳过 ChatGPT 应用和 Codex 插件自带的、已停用的），列表只给键名；导入时 core 重读一遍连同值一起存，默认不再交给它原来所在的 Agent，免得启动两份。SSE 和 Codex 从环境变量取令牌的不能导入。
 
-### 服务商
+### 阶段的启动目录
 
-服务商（model provider）是第三方编程套餐的接口和 Key，比如火山方舟 Agent Plan、智谱 GLM Coding Plan。设置 → Agent → 服务商（`model-providers.ts`）维护列表：预设（火山 Agent Plan / Coding Plan、智谱、Z.ai、Kimi Code、MiniMax 国内和海外、阿里云百炼 Token Plan，`protocol/src/model-provider-presets.ts`）或自定义。预设的地址不存，每次用时从预设表取，发版修了地址就自动生效；模型列表也一样：保存时和预设的列表（按名字和顺序）一样就不存，默认模型、小模型和预设相同的也不存，用时从预设表取，发版加了或下线了模型，已有的服务商跟着变；改过的列表照存，设置里可以一键恢复成预设的（`ModelProvider.modelsFromPreset` 告诉客户端是不是在跟随）。跟随的列表里没了用户选的默认或小模型时，改用预设的。自定义的地址只接受 https（http 只能连本机），不许带账号密码、`?` 和 `#`。Key 存进 `credentials.json`（`model-provider/<id>.<revision>`），每次换 Key 都是新记录：先写新 Key，再写列表，最后删旧 Key，启动时清掉没人引用的。客户端只看得到 `hasKey`。
-
-和技能库、MCP 一样，**每次启动 Agent 时注入，不改 Agent 自己的配置**，Key 只进子进程的环境变量（唯一的例外是 ZCode，见表里那一行）：
-
-| Agent | 协议 | 怎么注入 |
-|---|---|---|
-| Claude Code | Anthropic | 全走 env：`ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN`（Kimi 用 `ANTHROPIC_API_KEY`，另一个置空），加 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`，否则用户 settings.json 里的 `env` 会盖过进程环境（2.1.288 实测）。Bedrock/Vertex 等路由开关、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_MODEL` 置空（daemon 删不掉继承的变量）。opus/sonnet/haiku 别名映射到服务商的模型；≥1M 上下文的模型 id 加 `[1m]`，其余用 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`。不设 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`：它会把权限模式强制改回 default，而 Bash 工具本来就拿不到这两个 Key。 |
-| Codex | Responses | `-c model_providers.conclave-<id>={…, env_key="CONCLAVE_MODEL_PROVIDER_KEY"}` 加 `model_provider`、`model`、`model_context_window`；名字固定，恢复 thread 时找得到。Codex 的 shell 会继承整个环境，所以再加 `shell_environment_policy.set.CONCLAVE_MODEL_PROVIDER_KEY=""`。 |
-| OpenCode | Chat（优先）/ Responses / Anthropic | `OPENCODE_CONFIG_CONTENT` 里加一个 `provider`，`apiKey: "{env:CONCLAVE_MODEL_PROVIDER_KEY}"`，配置文本里没有 Key；`small_model` 是服务商的小模型。它的 shell 能读到这个变量，没有配置能挡。 |
-| Pi | Chat（优先）/ Responses / Anthropic | Conclave 的扩展用 `pi.registerProvider` 注册 `conclave-<id>`（`CONCLAVE_PI` 里的配置不含 Key），Key 从 `CONCLAVE_MODEL_PROVIDER_KEY` 读出后立刻从环境里删掉，所以 Pi 的 bash 和它启动的 MCP 服务都读不到（百炼实测）。Anthropic 去掉地址末尾的 `/v1`（Pi 自己加 `/v1/messages`），要 Bearer 的服务商另加 `authorization` 头。服务商没给的上下文长度和输出上限按 128K / 16K 填，推理强度只保留 Pi 有的档位。握手后用 `set_model` 切到服务商的模型，切不过去就拒绝启动。 |
-| ZCode | Anthropic（优先）/ Chat / Responses | ZCode 只从它的服务商文件读 Key：没有变量或参数能交 Key，文件里写 `${VAR}` 会原样发出去（3.16.2 实测）。所以阶段在自己的启动目录（见下）里放一份 ZCode 数据目录，`.zcode/v2/provider_config.json` 只含这一个服务商 `conclave-<id>`，用 `ZCODE_DATA_BASE_DIR`、`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`、`ZCODE_CLI_CREDENTIALS_FILE` 指过去，同时挡住用户自己的服务商和 Z.ai 登录；会话、设置、日志照旧在用户的 `~/.zcode/cli`。ZCode 监听这个文件，删了就丢模型，所以它留到进程退出。Anthropic 去掉末尾的 `/v1`（ZCode 自己加 `/v1/messages`，Bearer 和 x-api-key 都带）。新建或恢复后不在服务商的模型上，拒绝启动。 |
-| Cursor | — | 不支持，只用自己的账号。 |
-
-谁能用什么协议写在描述符的 `capabilities.modelProviders` 里，适配器的 `providerModels` 给出这个 Agent 叫服务商模型的名字（OpenCode、Pi 和 ZCode 都是 `conclave-<id>/<model>`）。
-
-**阶段的启动目录**（`stage-launch.ts`）：适配器启动前要写、又不能比进程活得久的文件（ZCode 的服务商文件），放在 `sessions/<会话>/launch/<阶段>/` 里。`launch.prepare` 拿到这次的 `AgentLaunch`，可以返回要加的环境变量。目录只给当前用户：POSIX 上 0700、属于当前用户、不能是链接，文件用 `wx` 新建、0600；Windows 上关掉继承、只给当前用户的 SID 完全控制，再用 icacls 读回核对，做不到就拒绝启动。目录归 core 管，适配器只往里写。有确证时直接删：daemon 报告这个阶段的进程退出了（`handleExit`，或重连时列表里标着已退出），或者 daemon 明确拒绝了启动。其余没有会话认领的目录（正在准备或运行的阶段不算）一律走同一条路（`settleLaunches`）：能看到别的进程环境变量的平台上（macOS 用 `ps -E`，Linux 读 `/proc/*/environ`），没有进程的环境变量指着它才删；Windows 看不到，就从这个目录第一次被发现没人认领时起等 30 秒，找不到阶段记录、且 daemon 还跑着没人认领的 Agent 进程（可能是应答丢失的那次启动）时一直留着。还留着的目录（包括这次没删掉的，比如 Windows 上文件被占用）每 30 秒按 daemon 当时的列表再看一次，直到全部清掉。重连对账只管向 daemon 要列表之前就已启动的阶段，之后才启动的不受这份旧列表影响；daemon 报告已退出的，即使接回聊天失败也照删。重连对账、删会话都走这条路，所以删会话不会从还在跑的进程脚下删掉文件；daemon 重启后旧进程不在新列表里、可能还在退出的，也由它把关。daemon 在会话列表里报告每个管道进程启动时的归属（`CONCLAVE_OWNER`）：重连对账时，归属某个会话、却没有会话认领、也不在启动途中的进程（启动失败而停进程的请求没送到，或启动的应答随断线丢了），core 会停掉它，core 重启过也一样。驱动在服务商上只列服务商的模型、只许切到它们，CLI 报的费用（按官方价）丢掉、token 照记。
-
-**路由**（`conversation-route.ts`）：会话创建时定下服务商（`conversations.model_provider`），之后不改；fork 跟着来源（fork 可以用 `agent` 换一个 Agent 接着跑，此时它按可见记录开始，不走原生 session）。每个阶段记一份不含 Key 的路由快照（`conversation_stages.provider_route`：服务商、协议、地址、模型列表），重放和重启后接回运行中的进程只读快照。下一阶段怎么走只在 `decideRoute` 一处算：服务商服务这个 Agent 就用它；不服务就用 Agent 自己的账号（移交到 Cursor 时就是这样）；这个 Agent 在会话里跑过的，按跑过的方式继续——服务商被删、没 Key 或不再服务它时拒绝启动（`model-provider-unavailable`），不悄悄回到官方账号。会话上次用的模型服务商不再提供时（列表改了或预设下线了它），阶段改用服务商的默认模型启动，并在聊天里提示一句（`rememberedOnProvider`）；推理强度只在默认模型也有时保留。仍然只在这个服务商的模型里换，不换到别处。原生 session 只在同一条路由（服务商 + 协议 + 地址，`providerRouteKey`）上恢复或 fork，换了就按移交重开。`Conversation.route` 告诉客户端下一阶段走哪：标题栏、每轮开头、输入框里的小标，移交菜单里每个 Agent 是沿用还是用自己的账号。任务用 `TaskLaunchOptions.modelProvider`（不传沿用，`null` 是官方账号），任务一有会话就以会话为准（`model-provider-fixed`）。
-
-**周边**：标题、翻译、提交说明、分支名在服务商会话里直接对服务商发一个请求（`provider-request.ts`，和测试连接共用），用它的小模型，不走 Agent 的 CLI；记成「未计价」，只记 token，不算费用和节省。服务商阶段的用量上报不算 Agent 官方账号的，定时任务和用量上限后的自动续跑也不看官方额度。用户 MCP 服务器经启动器启动时，进程带 `CONCLAVE_MODEL_PROVIDER` 标记就去掉 Key 变量，以及指向 ZCode 服务商文件的那几个变量。
-
-- **测试连接**（`modelProviders.probe`，`model-provider-probe.ts`）：每个接口、默认模型和小模型各发一个最短的请求，30 秒超时，不跟随重定向，返回服务端原话（截断、去掉 Key）。
-- **预设是否「已验证」**：用真 Key 在 Conclave 里把支持它的 Agent 都跑过才标，记下 CLI 版本；现在都还是未验证。额度不在 Conclave 里显示，只给控制台链接。
-- **mock 端到端**：Claude Code、Codex、OpenCode 的注入都用一个本地模拟服务（三种协议、记录请求）实跑过，包括 settings.json 里指向别处的地址和工具能否读到 Key。改了注入方式或升级 CLI 后要重跑。Pi 没走模拟服务，而是用百炼的真实接口（OpenAI 兼容和 Anthropic 两种，后者走 Bearer）当自定义服务商跑过：模型切到服务商的、bash 和 MCP 服务读不到 Key、命令行和日志里没有 Key、花费不计。
+`stage-launch.ts` 清理阶段运行文件（`sessions/<会话>/launch/<阶段>/`）：进程退出后删除；daemon 失联时先保留，Core 重连后核对进程再清理。历史会话和阶段的路由快照仍可读取；原会话不会自动改用 Agent 自己的账号，需新建会话或显式移交。
 
 ### 账号
 
-Claude Code 和 Codex 可以登录多个账号（描述符的 `capabilities.accounts`，适配器的 `accounts`），设置 → Agent → 账号（`agent-accounts.ts`）维护。和服务商走同一条路：**每次启动注入环境变量，不改 Agent 自己的配置**——每个账号一个配置目录，进程带 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 指向它。只作用于 Agent 自己的路由；走服务商的阶段不看账号。
+Claude Code 和 Codex 可以登录多个账号（描述符的 `capabilities.accounts`，适配器的 `accounts`），设置 → Agent → 账号（`agent-accounts.ts`）维护。**每次启动注入环境变量，不改 Agent 自己的配置**——每个账号一个配置目录，进程带 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` 指向它。只作用于 Agent 自己的路由；走服务商的阶段不看账号。
 
 - **本机账号**（id `default`）就是用户自己的目录（`$CLAUDE_CONFIG_DIR` 或 `~/.claude`，`$CODEX_HOME` 或 `~/.codex`），不注入任何变量，删不掉。其它账号在 `<CONCLAVE_HOME>/agent-accounts/<agent>/<id>/`，路径创建后不变：Claude Code 2.1 起在 macOS 钥匙串里按 `CLAUDE_CONFIG_DIR` 的原文起名（`Claude Code-credentials-<sha256(NFC(路径)) 前 8 位>`），换个写法就找不到登录。列表、当前账号和自动换号开关存在 `agent-accounts.json`；登录凭据由 CLI 自己存（钥匙串或目录里的文件），Conclave 只读、从不刷新 token。
 - **共享**（`agent-account-home.ts`）：账号目录里的条目是指向本机目录的软链（Windows 上目录用 junction），所以会话历史只有一份，换号后原生 session 原样恢复，不走移交。Claude 链 `projects`、`file-history`、`todos`、`plans`、`shell-snapshots`、`session-env`、`paste-cache`、`tasks`、`transcripts`、`history.jsonl`（本机没有就先建）和 `skills`、`plugins`、`agents`、`commands`、`output-styles`（有才链）；不链 `sessions/`（CLI 自己的运行进程登记）。`settings.json` 每次启动前复制一份（CLI 写它是写新文件再改名，软链会被换成普通文件），`CLAUDE.md` 是一行 `@<本机目录>/CLAUDE.md`，`.claude.json` 合进本机的 `mcpServers` 和各项目的 MCP、信任设置，`oauthAccount` 等账号自己的键不动。Codex 除 `auth.json` 和数据库的 `-wal`/`-shm`/`-journal` 外，本机目录顶层每一项都链过去（`sessions`、`archived_sessions`、`history.jsonl` 本机没有就先建）。链之前账号目录里已有的同名目录，里面的东西先挪进本机目录。
@@ -499,7 +476,7 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 ### Core 联邦节点
 
-`core-node-federation` 在协议 19 上附加 `core` 传输及节点作用域。主 Core 的 `CoreNodeClient` 通过 Bearer 认证访问副 Core 的 WebSocket 和 `/health`。`nodes.inspect` 同时核对协议、CLI 环境、daemon 和实起 PTY，以及副节点的模型路线。配对 Token 保存在主节点的 `credentials.json`，模型 API Key 由副节点自己的凭据库落盘。节点 RPC 仅返回凭据配置状态。
+`core-node-federation` 在协议 19 上附加 `core` 传输及节点作用域。主 Core 的 `CoreNodeClient` 通过 Bearer 认证访问副 Core 的 WebSocket 和 `/health`。`nodes.inspect` 同时核对协议、CLI 环境、daemon 和实起 PTY。配对 Token 保存在主节点的 `credentials.json`。节点 RPC 仅返回凭据配置状态。
 
 `core-node-endpoints` 在同一协议版本上增加可选的 `fallbackUrls`。连接优先重试上次成功的地址，再按配置顺序尝试其余地址，并通过 `activeUrl` 报告当前连接。配对 Token 绑定到规范化的地址集合。`nodes.save` 必须附带新 Token 或显式传入 `keepCredential: true` 才能将凭据绑定到此前未获授权的地址。
 
