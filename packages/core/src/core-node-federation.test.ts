@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEFAULT_SPACE_ID, initialAgentCliStatus, rpcNotifications, RpcFrame, type AgentCliStatus, type Conversation, type UsageWindow } from '@conclave/protocol'
+import { DEFAULT_SPACE_ID, initialAgentCliStatus, NodeInspection, PROTOCOL_VERSION, rpcNotifications, RpcFrame, type AgentCliStatus, type Conversation, type UsageWindow } from '@conclave/protocol'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WebSocket, type ClientOptions } from 'ws'
 import { EnvironmentService } from './environment-check'
@@ -52,6 +52,10 @@ beforeEach(async () => {
   hubProject = join(root, 'hub-project')
   peerProject = join(root, 'peer-project')
   await Promise.all([mkdir(hubHome), mkdir(peerHome), mkdir(hubProject), mkdir(peerProject)])
+  process.env.CONCLAVE_BUILD_INFO = join(root, 'build-info.json')
+  await writeFile(process.env.CONCLAVE_BUILD_INFO, JSON.stringify({
+    version: '0.2.0', commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z'
+  }))
   const usage = new UsageService({ claude: async () => ({ signedIn: true, windows: [monthly], plan: null }) }, () => {})
   const imports = (projects: string) => ({ store, conversations, home }: CoreFixtureServices) =>
     new SessionImports(store, conversations, home, [{ agent: 'claude', transcripts: claudeTranscripts(() => projects) }], [])
@@ -67,6 +71,7 @@ afterEach(async () => {
   } finally {
     vi.restoreAllMocks()
     transports.clear()
+    delete process.env.CONCLAVE_BUILD_INFO
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -116,6 +121,23 @@ async function writeSession(projects: string, cwd: string, sessionId: string) {
   await writeFile(file, `${lines.map(line => JSON.stringify(line)).join('\n')}\n`)
   return file
 }
+
+it('reports the paired Core build identity and reads an older node without one', async () => {
+  await pair(null)
+  const hello = await hub.rpc('system.hello', { protocolVersion: PROTOCOL_VERSION })
+  expect(hello).toMatchObject({ commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z' })
+  const inspection = await hub.rpc('nodes.testConnection', { id: nodeId })
+  expect(inspection.core).toMatchObject({
+    commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z', daemonSha256: null, pendingRestart: false
+  })
+  if (!inspection.core) throw new Error('Expected the paired Core inspection')
+  const legacy = NodeInspection.parse({
+    ...inspection,
+    core: { ...inspection.core, commit: undefined, builtAt: undefined, daemonSha256: undefined, pendingRestart: undefined }
+  })
+  expect(legacy.core?.commit).toBeUndefined()
+  expect(legacy.core?.pendingRestart).toBeUndefined()
+})
 
 it('forwards deleting an external session to the core that holds it', async () => {
   const remoteSession = randomUUID()

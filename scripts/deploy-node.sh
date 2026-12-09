@@ -2,12 +2,28 @@
 set -eu
 
 if [ "$#" -lt 2 ] || [ ! -f "$1" ]; then
-  echo 'Usage: scripts/deploy-node.sh ARCHIVE USER@HOST [SSH_OPTION ...]' >&2
+  echo 'Usage: scripts/deploy-node.sh ARCHIVE USER@HOST [--upgrade [--force]] [SSH_OPTION ...]' >&2
   exit 2
 fi
 archive=$1
 target=$2
 shift 2
+
+upgrade=0
+force=0
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --upgrade) upgrade=1 ;;
+    --force) force=1 ;;
+    *) break ;;
+  esac
+  shift
+done
+
+if [ "$force" -eq 1 ] && [ "$upgrade" -eq 0 ]; then
+  echo '--force only applies to --upgrade.' >&2
+  exit 2
+fi
 
 upload=$(ssh -o StrictHostKeyChecking=yes "$@" -- "$target" 'mktemp /tmp/conclave-upload.XXXXXXXXXX')
 suffix=${upload#/tmp/conclave-upload.}
@@ -23,6 +39,32 @@ remove_upload() {
 }
 trap 'remove_upload "$@" >/dev/null 2>&1 || true' EXIT
 scp -o StrictHostKeyChecking=yes "$@" -- "$archive" "$target:$upload"
+
+if [ "$upgrade" -eq 1 ]; then
+  force_arg=
+  if [ "$force" -eq 1 ]; then force_arg=--force; fi
+  ssh -o StrictHostKeyChecking=yes "$@" -- "$target" "sh -s -- $upload upgrade $force_arg" <<'REMOTE'
+set -eu
+umask 077
+archive=$1
+mode=$2
+shift 2
+[ "$mode" = upgrade ] || { echo 'Unknown deployment mode.' >&2; exit 2; }
+install_root="$HOME/.local/opt"
+staging=
+cleanup() {
+  rm -f -- "$archive"
+  if [ -n "$staging" ]; then rm -rf -- "$staging"; fi
+}
+trap cleanup EXIT
+mkdir -p "$install_root"
+staging=$(mktemp -d "$install_root/.conclave-upgrade-script.XXXXXXXXXX")
+tar -xzf "$archive" -C "$staging" conclave-node/upgrade-node.sh
+sh "$staging/conclave-node/upgrade-node.sh" "$archive" "$@"
+REMOTE
+  trap - EXIT
+  exit 0
+fi
 
 ssh -o StrictHostKeyChecking=yes "$@" -- "$target" "sh -s -- $upload" <<'REMOTE'
 set -eu

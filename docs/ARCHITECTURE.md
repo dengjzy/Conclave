@@ -480,6 +480,8 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 `core-node-federation` 在协议 19 上附加 `core` 传输及节点作用域。主 Core 的 `CoreNodeClient` 通过 Bearer 认证访问副 Core 的 WebSocket 和 `/health`。`nodes.inspect` 同时核对协议、CLI 环境、daemon 和实起 PTY。配对 Token 保存在主节点的 `credentials.json`。节点 RPC 仅返回凭据配置状态。
 
+`node-build-info` 在协议 19 上增加可选的构建信息。打包时 `build-info.json` 记录版本、7 位 commit、构建时间和 `runtime/conclave-daemon` 的 sha256；源码运行时从 `.git/HEAD` 与 `packed-refs` 直接读取短 SHA，不 fork git。`system.hello`、`system.nodeHealth` 和 `nodes.inspect` 的 `core` 都带有这些字段，旧节点缺字段时照常工作。节点页显示 `Core <version> (<commit>) · 协议 19`，与主 Core 的 commit 不同时只显示柔和的「版本不同」标签。受 systemd 监管的 Core 每五分钟比对磁盘构建信息，commit 变化时置 `pendingRestart`，并且只在没有运行中回合和存活用户终端时退出，交给 `Restart=always` 拉起；`CONCLAVE_SELF_RELOAD_MS=0` 可关闭，非受监管进程只标记不退出。`deploy-node.sh --upgrade` 原子切换安装目录，daemon 未变时只重启 Core，变了则先检查活跃会话，除非 `--force` 否则拒绝中断 Agent 与 PTY。
+
 `core-node-endpoints` 在同一协议版本上增加可选的 `fallbackUrls`。连接优先重试上次成功的地址，再按配置顺序尝试其余地址，并通过 `activeUrl` 报告当前连接。配对 Token 绑定到规范化的地址集合。`nodes.save` 必须附带新 Token 或显式传入 `keepCredential: true` 才能将凭据绑定到此前未获授权的地址。
 
 副 Core 可绑定环回地址，通过 SSH 本地转发提供入口。启用 `sshTarget.manageTunnel` 后，主 Core 针对首个环回端点管理 `ssh -N -L`，并绑定本地 `127.0.0.1`。远端端口由 `sshTarget.remotePort` 配置，默认 43551。如果本地端口已接受连接，主 Core 复用该监听器。监听器中断后，主 Core 可自行建立转发，SSH 失败后按退避间隔重试。`activeUrl`、`tunnelState` 和 `tunnelError` 由运行时计算，重启时使用已保存的传输配置恢复。Web 节点页显示当前地址、是否使用备用地址以及隧道状态。节点配置表单留空配对令牌时用 `keepCredential` 保留已配对节点的凭据。顶部节点切换器保存当前工作台的默认节点，未指定目标的新会话草稿使用具备 Agent 能力的默认 Core，否则使用本机。

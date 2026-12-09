@@ -30,7 +30,9 @@ function NodeDot({ node }: { node: Node }) {
 
 function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspection }) {
   const localEnvironment = useCore(s => s.environment)
+  const localCommit = useCore(s => s.rpc?.commit)
   const runtime = inspection?.core
+  const versionDiffers = Boolean(runtime?.commit && localCommit && runtime.commit !== localCommit)
   const environment = runtime?.environment ?? (node.id === 'local' ? localEnvironment : null)
   const daemon = runtime?.rustDaemon ? 'Rust Daemon' : 'Daemon'
   const checks = environment?.checks.filter(check => check.status !== 'missing')
@@ -56,7 +58,11 @@ function NodeChecks({ node, inspection }: { node: Node; inspection?: NodeInspect
       <div className="node-check">
         <span>{t('Nodes.runtime')}</span>
         {runtime ? <>
-          <strong>{t(runtime.compatible ? 'Nodes.coreVersion' : 'Nodes.incompatible', { version: runtime.serverVersion, protocol: runtime.protocolVersion })}</strong>
+          <strong>{t(runtime.compatible
+            ? runtime.commit ? 'Nodes.coreVersionWithCommit' : 'Nodes.coreVersion'
+            : 'Nodes.incompatible', { version: runtime.serverVersion, commit: runtime.commit, protocol: runtime.protocolVersion })}</strong>
+          {runtime.compatible && versionDiffers && <span className="node-badge">{t('Nodes.versionDiffers')}</span>}
+          {runtime.pendingRestart && <span className="node-badge">{t('Nodes.pendingRestart')}</span>}
           <small>
             {runtime.daemonVersion && runtime.daemonProtocolVersion !== undefined
               ? t('Nodes.daemonVersion', { daemon, version: runtime.daemonVersion, protocol: runtime.daemonProtocolVersion })

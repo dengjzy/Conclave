@@ -22,6 +22,14 @@ The browser checks `core-node-endpoints` through **Edit** in the node detail. En
 
 The same RPC journey checks the `core-node-endpoints` capability. Edit the configured Core URL to a refused loopback endpoint and pass the working URL in `fallbackUrls` together with `keepCredential: true`. Observe an automatic connection and the working `activeUrl` in `nodes.get` and `nodes.inspect`. Edit the URL again without the flag and verify the token is revoked. Re-pair and enable `sshTarget.manageTunnel` with `remotePort` while the loopback listener is already open. Restart the primary Core and check that its saved endpoints reconnect and report `tunnelState: active`. See `endpoints` in `rpc-result.json` and the primary SQLite snapshot. The `core-node-tunnel` Vitest suite covers SSH retries, error reporting, and takeover after an external listener drops.
 
+The paired node's **Node runtime checks** card shows `Core <version> (<commit>) · 协议 19` when the node reports build info; an older v19 node keeps `Core <version> · 协议 19` without a parse error. A commit different from this Core's adds the soft `Version differs` badge, and `pendingRestart` adds `Restart pending`. Both are informational; no action is blocked.
+
+Pack an archive and read `build-info.json` from its root: it holds `version`, the 7-character `commit`, `builtAt` and `daemonSha256`. The source checkout reports its short SHA from `.git` without running git.
+
+For an upgrade, build an archive that changes only Core and run `scripts/deploy-node.sh ARCHIVE '<user>@<remote-host>' --upgrade`: the installed directory is replaced atomically, `conclave-node.previous` is kept, only `conclave-node-core.service` restarts, and `/health` must answer. A running agent's PTY PID must stay the same. Then build an archive whose `runtime/conclave-daemon` differs and run the same command while a session is active: it must print the active count and exit non-zero without touching the installation. Repeat with `--force` and verify the daemon and Core restart and the previous directory is removed. A failed health wait must leave `.previous` and print the rollback command.
+
+The idle self-reload check compares the running commit with `build-info.json` every five minutes (`CONCLAVE_SELF_RELOAD_MS`, `0` disables). Under systemd (`INVOCATION_ID`) an idle Core exits and is started again by `Restart=always`; with a running turn or a live user terminal it only reports `pendingRestart: true` in `system.nodeHealth`.
+
 The Linux x86-64 archive self-check uses its bundled Node runtime and a real PTY in a compiler-free PATH. See [Workbenches and nodes](../../../../docs/WORKBENCH-NODES.md).
 
 Use `CONCLAVE_REQUIRE_RUST=1` for the native journey and `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` for the source fallback. Check `doctor.json` on both nodes. The native archive's `zero-gcc` check requires `rust-daemon` in the wire response and exercises a real PTY with `test -t 0`.

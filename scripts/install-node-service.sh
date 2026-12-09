@@ -33,7 +33,8 @@ Environment=CONCLAVE_HOME=%h/.local/state/conclave-node
 Environment=PATH=%h/.local/opt/conclave-node/runtime:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=%h/.local/opt/conclave-node
 ExecStart=%h/.local/opt/conclave-node/conclave start --no-daemon --host 127.0.0.1 --port 43551
-Restart=on-failure
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=default.target

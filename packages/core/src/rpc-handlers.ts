@@ -3,6 +3,7 @@ import type { NodeRegistry } from './node-registry'
 import type { SpaceStore } from './space-store'
 import { requireNativeModel, retiredRpcHandlers } from './retired-rpc'
 import { isCoreNode, type CoreNodeFederation } from './core-node-federation'
+import { buildInfo } from './build-info'
 import { checkNodeHealth } from './node-health'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
@@ -396,7 +397,12 @@ export function createRpcHandlers(
         'native-io': Boolean(resolveNativeBinary('conclave-io'))
       }
       const features = CORE_FEATURES.filter(feature => (native[feature] ?? optionalFeatures[feature]) !== false)
-      return { protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features }
+      const build = buildInfo()
+      return {
+        protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, features,
+        ...(build.commit ? { commit: build.commit } : {}),
+        ...(build.builtAt ? { builtAt: build.builtAt } : {})
+      }
     },
     'lines.create': createLine,
     'lines.index': lineIndex,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Node, NodeTransport } from './execution-node'
 import { initialAgentCliStatus } from './agent-cli'
-import { PROTOCOL_VERSION, rpcNotifications, rpcSchemas } from './rpc'
+import { CORE_FEATURES, PROTOCOL_VERSION, rpcNotifications, rpcSchemas } from './rpc'
 
 describe('Core node federation wire', () => {
   it('loads legacy node transports and negotiates on protocol 19', () => {
@@ -46,6 +46,31 @@ describe('Core node federation wire', () => {
     expect(output).not.toHaveProperty('keepCredential')
     expect(Node.parse({ ...output, tunnelState: 'error', tunnelError: 'Permission denied' }))
       .toMatchObject({ tunnelState: 'error', tunnelError: 'Permission denied' })
+  })
+
+
+  it('accepts optional build identity and tolerates a v19 peer without one', () => {
+    const hello = { protocolVersion: PROTOCOL_VERSION, serverVersion: '0.2.0' }
+    expect(rpcSchemas['system.hello'].result.parse(hello)).not.toHaveProperty('commit')
+    expect(rpcSchemas['system.hello'].result.parse({
+      ...hello, commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z'
+    })).toMatchObject({ commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z' })
+
+    const health = { daemon: true, pty: true }
+    expect(rpcSchemas['system.nodeHealth'].result.parse(health)).not.toHaveProperty('daemonSha256')
+    expect(rpcSchemas['system.nodeHealth'].result.parse({
+      ...health, commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z', daemonSha256: null, pendingRestart: true
+    })).toMatchObject({ commit: 'abc1234', daemonSha256: null, pendingRestart: true })
+
+    const core = { ...health, serverVersion: '0.2.0', protocolVersion: PROTOCOL_VERSION, compatible: true, environment: null }
+    const node = { id: 'builder', label: 'Builder', transport: { kind: 'core', url: 'http://builder:43551' } }
+    expect(rpcSchemas['nodes.inspect'].result.parse({ ...node, core }).core).not.toHaveProperty('commit')
+    expect(rpcSchemas['nodes.inspect'].result.parse({
+      ...node, core: { ...core, commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z', daemonSha256: 'f'.repeat(64), pendingRestart: true }
+    }).core).toMatchObject({ commit: 'abc1234', pendingRestart: true })
+
+    expect(CORE_FEATURES).toContain('node-build-info')
+    expect(PROTOCOL_VERSION).toBe(19)
   })
 
   it('bounds fallback URLs, tunnel ports and tunnel errors', () => {

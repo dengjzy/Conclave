@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { constants, existsSync } from 'node:fs'
 import { access, chmod, copyFile, cp, mkdir, mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -92,6 +93,16 @@ async function compile(staging) {
   await writeFile(path.join(staging, 'THIRD-PARTY-LICENSES.txt'), notices.join('\n\n'))
 }
 
+async function writeBuildInfo(staging) {
+  const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+  const override = process.env.CONCLAVE_COMMIT?.trim()
+  const commit = override || execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+  const daemon = await readFile(path.join(staging, 'runtime/conclave-daemon'))
+  const daemonSha256 = createHash('sha256').update(daemon).digest('hex')
+  await writeFile(path.join(staging, 'build-info.json'),
+    `${JSON.stringify({ version, commit, builtAt: new Date().toISOString(), daemonSha256 }, null, 2)}\n`)
+}
+
 export async function packNode(args = process.argv.slice(2)) {
   if (args.length && (args.length !== 2 || args[0] !== '--out' || !args[1])) {
     throw new Error('Usage: node ./bin/conclave.mjs node-pack [--out FILE]')
@@ -126,11 +137,16 @@ export async function packNode(args = process.argv.slice(2)) {
     await mkdir(path.dirname(runtimeAsset), { recursive: true })
     await copyFile(path.join(root, dsh), runtimeAsset)
     await copyFile(path.join(root, 'packages/core/src/acp-account-login.mjs'), path.join(staging, 'packages/core/acp-account-login.mjs'))
-    for (const [source, name] of [['bin/conclave-node.sh', 'conclave'], ['scripts/install-node-service.sh', 'install-service']]) {
+    for (const [source, name] of [
+      ['bin/conclave-node.sh', 'conclave'],
+      ['scripts/install-node-service.sh', 'install-service'],
+      ['scripts/upgrade-node.sh', 'upgrade-node.sh']
+    ]) {
       const target = path.join(staging, name)
       await copyFile(path.join(root, source), target)
       await chmod(target, 0o755)
     }
+    await writeBuildInfo(staging)
 
     const pending = path.join(output, 'node.tar.gz')
     execFileSync('tar', ['-czf', pending, '-C', scratch, 'conclave-node'], { stdio: 'inherit' })

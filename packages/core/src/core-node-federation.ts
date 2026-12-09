@@ -166,12 +166,18 @@ export class CoreNodeFederation {
     ])
     if (this.clients.get(node.id) !== client) return this.describe(this.nodes.get(node.id))
     this.status(node, health && compatible && checks?.pty && environment ? 'online' : 'degraded')
+    const commit = checks?.commit ?? hello.commit
+    const builtAt = checks?.builtAt ?? hello.builtAt
     return {
       ...this.describe(this.nodes.get(node.id)),
       core: {
         serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, compatible, environment,
         ...(checks ?? { daemon: false, pty: false }),
         rustDaemon: checks?.rustDaemon ?? hello.features?.includes('rust-daemon'),
+        ...(commit ? { commit } : {}),
+        ...(builtAt ? { builtAt } : {}),
+        ...(checks?.daemonSha256 !== undefined ? { daemonSha256: checks.daemonSha256 } : {}),
+        ...(checks?.pendingRestart !== undefined ? { pendingRestart: checks.pendingRestart } : {}),
         activeUrl
       }
     }

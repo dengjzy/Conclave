@@ -26,7 +26,15 @@ CONCLAVE_SSH_TARGET='<user>@<remote-host>'
 ./scripts/deploy-node.sh out/conclave-node-linux-x64.tar.gz "$CONCLAVE_SSH_TARGET" "${CONCLAVE_SSH_OPTS[@]}"
 ```
 
-脚本先验证临时解包，再安装到 `~/.local/opt/conclave-node`，并等待 Core 的健康检查通过。重复运行同一归档会复用安装与正在运行的服务。换包升级涉及重启 Daemon 时，选在当前 PTY 和 Agent 会话结束后操作。
+脚本先验证临时解包，再安装到 `~/.local/opt/conclave-node`，并等待 Core 的健康检查通过。重复运行同一归档会复用安装与正在运行的服务。
+
+更新已有节点时使用 `--upgrade`。它解包到临时目录并运行 `zero-gcc` 校验，再原子切换安装目录（旧目录保留为 `conclave-node.previous`，便于回滚）：
+
+```bash
+./scripts/deploy-node.sh out/conclave-node-linux-x64.tar.gz '<user>@<remote-host>' --upgrade "${CONCLAVE_SSH_OPTS[@]}"
+```
+
+`runtime/conclave-daemon` 与已安装版本相同时只重启 `conclave-node-core.service`，正在运行的 Agent 和 PTY 不受影响。daemon 变化时，脚本先用 `conclave ls --json` 统计活跃会话；有会话会打印数量并以非零状态退出，确认可以中断后再加 `--force`。任一步失败都会保留 `.previous` 并打印回滚命令。安装的服务由 systemd 监管，Core 在空闲时检测到新构建会自行退出，再由 `Restart=always` 拉起。
 
 配对前保持主 Core 运行。若尚未启动，在单独终端运行 `pnpm start`。若主 Core 使用另一个数据目录，启动和后续 CLI 命令需指定同一个 `CONCLAVE_HOME`。
 

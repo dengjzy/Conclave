@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { Node, type Terminal } from '@conclave/protocol'
-import { beginRender, control, dispatch } from '../../test/workbench-events'
+import { beginRender, control, dispatch, mountEffect } from '../../test/workbench-events'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
@@ -182,4 +182,52 @@ it('validates fallbacks inline and saves Core settings with the existing pairing
   client.respond('nodes.list', [buildNode])
   client.respond('terminals.list', [])
   await vi.waitFor(() => expect(view()).not.toContain('data-testid="node-form"'))
+})
+
+async function inspectionHtml(options: { remoteCommit?: string; localCommit?: string; pendingRestart?: boolean }) {
+  seedSpace()
+  const client = wire(['core-node-federation', 'node-connection-test'])
+  useCore.setState({
+    rpc: { ...client.rpc, commit: options.localCommit },
+    nodes: [buildNode], selectedNodeId: buildNode.id
+  })
+  beginRender()
+  render(NodesHubView, {})
+  mountEffect(deps => deps[1] === buildNode.id)
+  client.respond('nodes.inspect', {
+    ...buildNode,
+    core: {
+      daemon: true, pty: true, serverVersion: '0.2.0', protocolVersion: 19, compatible: true, environment: null,
+      ...(options.remoteCommit ? { commit: options.remoteCommit } : {}),
+      ...(options.pendingRestart ? { pendingRestart: true } : {})
+    }
+  })
+  let html = ''
+  await vi.waitFor(() => {
+    html = render(NodesHubView, {})
+    expect(html).toContain('Core 0.2.0')
+  })
+  return html
+}
+
+it('shows the node commit and a soft difference when it is behind this core', async () => {
+  const html = await inspectionHtml({ remoteCommit: 'def5678', localCommit: 'abc1234' })
+  expect(html).toContain('Core 0.2.0 (def5678) · Protocol 19')
+  expect(html).toContain('Version differs')
+  expect(html).not.toContain('Incompatible Core protocol')
+})
+
+it('keeps the version line quiet when the node commit matches this core', async () => {
+  const html = await inspectionHtml({ remoteCommit: 'abc1234', localCommit: 'abc1234' })
+  expect(html).toContain('Core 0.2.0 (abc1234) · Protocol 19')
+  expect(html).not.toContain('Version differs')
+})
+
+it('shows a pending restart and keeps the old version line for a node without a commit', async () => {
+  const pending = await inspectionHtml({ remoteCommit: 'abc1234', pendingRestart: true })
+  expect(pending).toContain('Restart pending')
+  const legacy = await inspectionHtml({ pendingRestart: false })
+  expect(legacy).toContain('Core 0.2.0 · Protocol 19')
+  expect(legacy).not.toContain('Version differs')
+  expect(legacy).not.toContain('Restart pending')
 })

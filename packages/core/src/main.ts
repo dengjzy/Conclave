@@ -12,6 +12,8 @@ import { AGENT_KINDS, DEFAULT_SPACE_ID, agentDescriptor, isAgentKind, PROTOCOL_V
 import packageJson from '../package.json' with { type: 'json' }
 import { readCoreEndpoint, removeCoreEndpoint, conclavePaths, writeCoreEndpoint } from '@conclave/protocol/node'
 import { adapterOf } from './agents'
+import { buildInfo, resolveBuildInfo } from './build-info'
+import { decideSelfReload, markPendingRestart, selfReloadInterval, selfReloadSupervised } from './self-reload'
 import { pathEnvKey, resolveAugmentedRuntimePath } from './runtime-path'
 import { EnvironmentService } from './environment-check'
 import { AgentRunStore } from './agent-run-store'
@@ -68,6 +70,7 @@ import { useSystemProxy } from './system-proxy'
 
 timestampConsole()
 await useSystemProxy()
+const runningBuild = buildInfo()
 const paths = conclavePaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
 await mkdir(paths.worktrees, { recursive: true })
@@ -494,6 +497,11 @@ setInterval(() => void conversations.releaseIdle(), 60_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
 setInterval(() => wire.prune(), 6 * 60 * 60_000).unref()
+// A supervised core may hand over to a newer build once nothing is running on it.
+const selfReloadEvery = selfReloadInterval()
+if (selfReloadEvery > 0) {
+  setInterval(() => void checkSelfReload(), selfReloadEvery).unref()
+}
 const lan = (await import('./rpc-server')).getLanIp()
 console.log(`[conclave-core] listening on ${targetHost}:${server.port} (home ${paths.home})`)
 console.log(`[conclave-core] Local:   http://127.0.0.1:${server.port}/conclave`)
@@ -501,6 +509,27 @@ if (lan && (targetHost === '0.0.0.0' || targetHost === lan)) {
   console.log(`[conclave-core] Network: http://${lan}:${server.port}/conclave`)
 }
 console.log(`[conclave-core] Dev UI:  http://127.0.0.1:5173/?port=${server.port}`)
+
+let selfReloading = false
+async function checkSelfReload(): Promise<void> {
+  if (selfReloading) return
+  const disk = resolveBuildInfo()
+  const decision = decideSelfReload({
+    runningCommit: runningBuild.commit,
+    diskCommit: disk.commit,
+    supervised: selfReloadSupervised(),
+    activeSessions: conversations.listAll().filter(conversation => conversation.starting === true ||
+      (conversation.chat?.turn ?? 'idle') !== 'idle' ||
+      ['accepted', 'starting', 'sending'].includes(conversation.initialMessage?.phase ?? '')).length,
+    activeTerminals: terminals.list().filter(terminal => !terminal.exited && !terminal.maintenance).length
+  })
+  if (!decision.pendingRestart) return
+  markPendingRestart()
+  if (!decision.exit) return
+  selfReloading = true
+  console.log(`[conclave-core] build ${disk.commit} is installed and nothing is running; handing over to it`)
+  await shutdown()
+}
 
 let shuttingDown = false
 async function shutdown(): Promise<void> {

@@ -111,7 +111,11 @@ export const NodeRuntimeHealth = z.object({
   pty: z.boolean(),
   daemonVersion: z.string().optional(),
   daemonProtocolVersion: z.number().int().optional(),
-  rustDaemon: z.boolean().optional()
+  rustDaemon: z.boolean().optional(),
+  commit: z.string().optional(),
+  builtAt: z.string().optional(),
+  daemonSha256: z.string().nullable().optional(),
+  pendingRestart: z.boolean().optional()
 })
 
 export const NodeCoreInspection = NodeRuntimeHealth.extend({

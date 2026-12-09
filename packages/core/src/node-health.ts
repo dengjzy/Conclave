@@ -1,13 +1,22 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { DAEMON_PROTOCOL_VERSION } from '@conclave/protocol/node'
+import { buildInfo } from './build-info'
 import type { SessionHost } from './daemon-client'
+import { isPendingRestart } from './self-reload'
 
 export async function checkNodeHealth(sessions: SessionHost) {
+  const build = buildInfo()
+  const identity = {
+    ...(build.commit ? { commit: build.commit } : {}),
+    ...(build.builtAt ? { builtAt: build.builtAt } : {}),
+    daemonSha256: build.daemonSha256,
+    pendingRestart: isPendingRestart()
+  }
   const daemon = await sessions.request('info', {}).catch(() => null)
-  if (!daemon) return { daemon: false, pty: false }
+  if (!daemon) return { daemon: false, pty: false, ...identity }
   const runtime = {
     daemon: true, daemonVersion: daemon.version, daemonProtocolVersion: DAEMON_PROTOCOL_VERSION,
-    rustDaemon: daemon.features?.includes('rust-daemon') ?? false
+    rustDaemon: daemon.features?.includes('rust-daemon') ?? false, ...identity
   }
   const probe = await sessions.request('spawn', {
     command: process.execPath,

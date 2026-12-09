@@ -72,7 +72,7 @@ export const CORE_FEATURES = [
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
   'mcp-servers', 'node-connection-test', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace',
-  'session-retention'
+  'session-retention', 'node-build-info'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation
@@ -120,6 +120,8 @@ export const rpcMethods = {
     result: z.object({
       protocolVersion: z.number().int(),
       serverVersion: z.string(),
+      commit: z.string().optional(),
+      builtAt: z.string().optional(),
       features: z.array(z.string()).optional()
     })
   },
