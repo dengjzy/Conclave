@@ -1,34 +1,85 @@
-import { expect, it } from 'vitest'
-import { AGENT_KINDS, CHAT_COMMAND_ARGUMENTS } from '@conclave/protocol'
-import { expandPrompt, typedConclaveCommand } from './chat-commands'
-import { agentLabel } from './labels'
-import { buildPeerPrompt, peerCommandEntry } from './peer-command'
+import { createElement } from 'react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { beginRender, controls, dispatch } from '../test/workbench-events'
+import { chat, id, render, seedSpace, wire } from '../test/workbench-fixture'
+import { ChatComposer } from './components/ChatComposer'
+import { MentionField } from './components/ChatMentionField'
+import { ConversationDraft } from './components/ConversationDraft'
+import { ChatSurfaceContext, conversationSurface } from './components/chat-surface'
+import { useCore } from './core-store'
 
-const scope = { localAgents: AGENT_KINDS, onlineNodes: [{ id: 'dell', label: 'Dell' }, { id: 'ubuntu', label: 'Ubuntu Build' }] }
+const conversation = { ...chat, peerCliEnabled: true, peerCliTargets: [{ nodeId: 'local', agent: chat.agent }] }
 
-it('offers an editable Conclave slash expansion with the CLI instructions and unrestricted scope', () => {
-  const entry = peerCommandEntry({ ...scope, targets: null, locale: 'en' })
-  expect(entry).toMatchObject({ source: 'conclave', name: 'peer', argumentHint: expect.any(String) })
-  const typed = typedConclaveCommand('/peer Review the release', [entry])
-  expect(typed?.command).toMatchObject({ id: 'builtin:peer', projectPath: null, description: entry.description })
-  if (!typed) throw new Error('Expected a /peer expansion')
-  const { prompt } = typed.command
-  const [instructions = '', argumentsLine] = prompt.split('\n\n')
-  expect(argumentsLine).toBe(CHAT_COMMAND_ARGUMENTS)
-  expect(instructions.split('\n')).toHaveLength(3)
-  for (const text of [
-    'PATH', 'CONCLAVE_HOME', 'conclave agents --all-nodes',
-    'conclave ask --agent <agent> [--node <nodeId>] --dir <path> --progress -- "<task>"',
-    'conclave wait <id>', 'conclave read <id>', 'conclave handoff <id> --to <agent>',
-    'Dell (dell)', 'Ubuntu Build (ubuntu)', ...scope.localAgents.map(agentLabel)
-  ]) expect(instructions).toContain(text)
-  expect(expandPrompt(prompt, typed.args)).toBe(`${instructions}\n\nReview the release`)
-})
+function ActiveComposer() {
+  return createElement(ChatSurfaceContext.Provider, { value: conversationSurface(conversation) },
+    createElement(ChatComposer, { conversation, state: null }))
+}
 
-it('lists only the configured node-agent pairs and distinguishes an empty allowlist', () => {
-  const restricted = buildPeerPrompt({ ...scope, targets: [{ nodeId: 'dell', agent: 'pi' }], locale: 'zh-CN' })
-  expect(restricted.split('\n')[2]).toBe('仅允许以下目标（nodeId:agent）：dell:pi')
-  expect(restricted).not.toMatch(/Dell|Ubuntu Build|Claude/)
-  const empty = buildPeerPrompt({ ...scope, targets: [], locale: 'en' })
-  expect(empty.split('\n')[2]).toBe('Allowed targets only (nodeId:agent): none')
+function composerInput() {
+  const input = controls().find(({ type }) => type === MentionField)
+  if (!input) throw new Error('Missing composer input')
+  return input.props
+}
+
+function enterText(text: string) {
+  dispatch(composerInput(), 'setValue', { text, mentions: [] })
+}
+
+function press(key: string) {
+  dispatch(composerInput(), 'onKeyDownCapture', { key, nativeEvent: { isComposing: false }, preventDefault() {} })
+}
+
+describe.each([
+  { name: 'ChatComposer', component: ActiveComposer },
+  { name: 'ConversationDraft', component: ConversationDraft }
+])('$name slash menu', ({ component }) => {
+  beforeEach(() => {
+    seedSpace()
+    wire(['schedules'])
+    useCore.setState({
+      conversationDraftTarget: { nodeId: 'local', agent: chat.agent },
+      chatCommands: [{ id: id(11), name: 'review', description: 'Review the change', prompt: 'Review $ARGUMENTS', projectPath: null, createdAt: 1 }]
+    })
+  })
+
+  function view() {
+    beginRender()
+    return render(component, {})
+  }
+
+  it('omits the built-in /peer and keeps /schedule available', () => {
+    view()
+    enterText('/')
+    const menu = view()
+    expect(menu).toContain('>/schedule</span>')
+    expect(menu).toContain('>/review</span>')
+    expect(menu).not.toContain('>/peer</span>')
+
+    enterText('/peer')
+    expect(view()).not.toContain('aria-label="Slash commands"')
+    expect(composerInput().value).toMatchObject({ text: '/peer' })
+
+    enterText('/sch')
+    view()
+    press('Tab')
+    view()
+    expect(composerInput().value).toMatchObject({ text: '/schedule ' })
+    press('Enter')
+    expect(view()).toContain('role="dialog" aria-label="Schedule message"')
+  })
+
+  it('expands a saved command with arguments into editable text', () => {
+    view()
+    enterText('/rev')
+    expect(view()).toContain('>/review</span>')
+    press('Enter')
+    view()
+    expect(composerInput().value).toMatchObject({ text: '/review ' })
+
+    enterText('/review the release')
+    view()
+    press('Enter')
+    expect(view()).not.toContain('aria-label="Slash commands"')
+    expect(composerInput().value).toMatchObject({ text: 'Review the release' })
+  })
 })

@@ -21,6 +21,7 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
   const secondary = await connectRpc(b.wsUrl)
   try {
     await saveOtherSpace(primary)
+    await primary.call('chatCommands.save', { name: 'pairing-check', description: '', prompt: 'Check the pairing', projectPath: null })
     // Fixture setup stays on the secondary. The browser pairs it and only connects to the primary.
     await writeJson(path.join(b.home, 'exits.json'), { actions: [
       { id: 'fixture', label: 'Remote fixture exit', kind: 'command', command: [process.execPath, '-e', 'console.log("Remote exit ran")'] }

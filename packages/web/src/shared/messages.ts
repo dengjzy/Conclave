@@ -85,7 +85,7 @@ export const MESSAGES = {
   'LineMap.loading': { zh: '正在读取分支…', en: 'Reading branches…' },
   'LineMap.unavailable': { zh: '分支暂不可用', en: 'Branch unavailable' },
   'LineBridge.peer': { zh: 'Agent 自由互通', en: 'Agent peer CLI' },
-  'LineBridge.peerHint': { zh: '从下次启动起向 Agent 提供 CONCLAVE_HOME 与 CONCLAVE_CONVERSATION_ID', en: 'Pass CONCLAVE_HOME and CONCLAVE_CONVERSATION_ID on the next Agent launch' },
+  'LineBridge.peerHint': { zh: '启用后，Agent 可以调用其他 Agent', en: 'When enabled, this Agent can call other Agents' },
   'LineBridge.peerNextLaunch': { zh: '设置将在 Agent 下次启动时生效。', en: 'Changes take effect on the next Agent launch.' },
   'LineBridge.peerApplyNow': { zh: '立即应用', en: 'Apply now' },
   'LineBridge.peerScopeAll': { zh: '全部可用', en: 'All available' },
@@ -1433,12 +1433,6 @@ export const MESSAGES = {
     "zh": "{value1} 段引用",
     "en": "{value1} {value1, plural, one {quote} other {quotes}}"
   },
-  "ChatComposer.peerCommand": {"zh": "使用 Conclave CLI 与其他 Agent 协作", "en": "Work with other agents via the Conclave CLI"},
-  "peerCommand.environment": {"zh": "可使用 Conclave CLI 委派任务：conclave 已在 PATH 中，CONCLAVE_HOME 已配置。", "en": "Use the Conclave CLI to delegate work: conclave is already on PATH and CONCLAVE_HOME is configured."},
-  "peerCommand.commands": {"zh": "常用命令：{commands}", "en": "Core commands: {commands}"},
-  "peerCommand.restricted": {"zh": "仅允许以下目标（nodeId:agent）：{targets}", "en": "Allowed targets only (nodeId:agent): {targets}"},
-  "peerCommand.unrestricted": {"zh": "本机 Agent：{agents}；在线联邦节点：{nodes}", "en": "Local agents: {agents}; online federated nodes: {nodes}"},
-  "peerCommand.none": {"zh": "无", "en": "none"},
   "ChatComposer.scheduleMessage": {
     "zh": "预约发送",
     "en": "Schedule message"

@@ -264,7 +264,7 @@ Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer �
 
 `bin/conclave.mjs` 的 `agents`、`ls`、`ask`、`send`、`wait`、`read`、`handoff` 和 `stop ID` 命令由 `scripts/agent-cli.mjs` 实现。CLI 用 `scripts/local-core-rpc.mjs` 读取 `CONCLAVE_HOME`（默认 `~/.conclave`）下的 `core.json`，通过 WebSocket 调用已启动的 Core。指定 `--node ID` 时，主 Core 按现有联邦路由访问对应节点。后续命令使用 Core 返回的会话 ID。跨节点移交、指定 `--dir` 或指定 `--provider` 都会返回新 ID。单独运行 `conclave stop` 停止本地 Core。
 
-普通会话默认启用 Agent CLI 互通。Line 入口和 `origin.source` 为 `conclave://line` 的会话需要显式启用。`conversations.setPeerCli` 持久化此设置，在下次启动 Agent 时生效。启用后 Core 提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`，找到 CLI 入口时还会提供 `CONCLAVE_BIN` 并把专用启动器目录追加到 `PATH`。启动参数和用户消息保持原样。Web 输入框内置 `/peer`，在新草稿和启用互通的普通会话中将 CLI 用法、可用目标与任务展开为可编辑的消息，不自动发送，也不安装 Skill。
+普通会话默认启用 Agent CLI 互通。Line 入口和 `origin.source` 为 `conclave://line` 的会话需要显式启用。`conversations.setPeerCli` 持久化此设置，在下次启动 Agent 时生效。启用后 Core 提供 `CONCLAVE_HOME` 和 `CONCLAVE_CONVERSATION_ID`，找到 CLI 入口时还会提供 `CONCLAVE_BIN` 并把专用启动器目录追加到 `PATH`。Core 在 Agent 启动时通过 `roleInstructions` 提供 CLI 用法。用户直接描述任务即可；输入框不会插入 CLI 说明，用户消息保持原样。
 
 `conversations.create` 的 `peerCliTargets` 和 `conversations.setPeerCli` 的 `targets` 支持 `{ nodeId, agent }` 列表。限制通过 `CONCLAVE_PEER_TARGETS` 传给 Agent CLI，作用于 `agents`、`ask` 和 `handoff`。传入 `null` 允许所有目标，空数组拒绝所有目标，更新时省略 `targets` 保留原设置。`agents --all-nodes` 枚举本机及在线 Core 节点。Agent 调用 `ask` 时，新会话的 `origin` 保存调用者的会话 ID，以及可读取的标题和节点 ID。
 

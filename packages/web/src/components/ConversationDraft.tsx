@@ -9,7 +9,6 @@ import { defaultAgent } from '../default-agent'
 import { useInstalledAgents, useNodeAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { conclaveEntries, SCHEDULE_COMMAND_NAME, type CommandEntry } from '../chat-commands'
-import { peerCommandEntry } from '../peer-command'
 import { AgentQuotaHint, confirmQuota, modelText, quotaText, RecommendedMark, useRecommendation } from './AgentQuota'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
@@ -167,12 +166,10 @@ export function ConversationDraft() {
     argumentHint: null,
     command: { id: 'builtin:schedule', createdAt: 0, name: SCHEDULE_COMMAND_NAME, prompt: '', description: '', projectPath: null }
   }) : null, [canSchedule, getLocale()])
-  const onlineNodes = useCoreNodes(true)
   const locale = getLocale()
-  const peerCommand = useMemo(() => peerCommandEntry({ localAgents, onlineNodes, locale }), [localAgents, onlineNodes, locale])
   const commandEntries = useMemo(
-    () => [...(scheduleCommand ? [scheduleCommand] : []), peerCommand, ...conclaveEntries(chatCommands, projectPaths)],
-    [scheduleCommand, peerCommand, chatCommands, projectPaths, locale]
+    () => [...(scheduleCommand ? [scheduleCommand] : []), ...conclaveEntries(chatCommands, projectPaths)],
+    [scheduleCommand, chatCommands, projectPaths, locale]
   )
   const commandMenu = useChatCommandMenu({
     text,

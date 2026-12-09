@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
   <title id="title">Conclave architecture</title>
-  <desc id="desc">The Web and CLI workbench connects to local and remote Agents through Core and the Rust Daemon. A thin Entry, Context, and Exit contract keeps the external Bridge independent. Agents read and write the workspace and Git. Upstream CLI versions are checked against a verified baseline without blocking launch.</desc>
+  <desc id="desc">The Web and CLI workbench connects to local and remote Agents through Core and the Rust Daemon. When peer CLI is enabled, Core supplies instructions at Agent launch without changing chat input. A thin Entry, Context, and Exit contract keeps the external Bridge independent. Agents read and write the workspace and Git. Upstream CLI versions are checked against a verified baseline without blocking launch.</desc>
   <defs>
     <marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#4678bc"/></marker>
     <marker id="purple" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#8164b4"/></marker>
@@ -36,7 +36,7 @@
     <rect class="edge" x="104" y="34" width="466" height="84" rx="14" fill="#eaf3ff" stroke="#84a7d4"/>
     <text class="kicker" x="125" y="57" fill="#395f96">WORKBENCH</text>
     <text class="heading" x="125" y="82">Conclave Web &amp; CLI</text>
-    <text class="sub" x="125" y="102">Lines · Live Grid · Tabs · Branch Map · Nodes · /peer · conclave CLI</text>
+    <text class="sub" x="125" y="102">Lines · Live Grid · Branch Map · Nodes</text>
 
     <rect class="edge" x="104" y="180" width="466" height="82" rx="14" fill="#f2edfc" stroke="#a28bcb"/>
     <text class="kicker" x="125" y="202" fill="#684991">EXECUTION &amp; ROUTING</text>
@@ -44,6 +44,7 @@
     <text class="sub" x="125" y="246">PTY / Process Host · Multi-Node Federation · SSH Tunnel &amp; Failover</text>
 
     <rect class="edge" x="104" y="328" width="466" height="108" rx="14" fill="#f5f7fa" stroke="#65748a"/>
+    <text class="sub" x="348" y="285">Peer CLI instructions at launch</text>
     <text class="heading" x="125" y="358">Agents &amp; Nodes</text>
     <text class="sub" x="125" y="378">Local · Remote Nodes (SSH / LAN / VPN)</text>
     <g fill="#ffffff" stroke="#c8d2df">
@@ -97,7 +98,7 @@
     <rect x="576" y="66" width="88" height="24" rx="12" fill="#eaf8f2" stroke="#79ad9e"/>
     <rect x="576" y="358" width="88" height="24" rx="12" fill="#eaf8f2" stroke="#79ad9e"/>
     <g class="pill">
-      <text x="50" y="300">Direct Line</text><text x="336" y="153">Agent Peer CLI</text>
+      <text x="50" y="300">Direct Line</text><text x="336" y="153">WebSocket RPC</text>
       <text x="336" y="463">read / write</text><text x="620" y="82">Lines · Indexes</text><text x="620" y="374">read / update</text>
     </g>
   </g>

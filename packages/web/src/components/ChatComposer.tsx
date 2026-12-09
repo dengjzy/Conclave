@@ -1,6 +1,6 @@
 import { getLocale, t, tr } from '../i18n'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, peerCliActive, spaceIdOf, type ChatImage, type ChatItem, type ChatQueued, type Conversation } from '@conclave/protocol'
+import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, spaceIdOf, type ChatImage, type ChatItem, type ChatQueued, type Conversation } from '@conclave/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { localizeChatImages } from '../attachment-images'
 import { agentEntries, conclaveEntries, SCHEDULE_COMMAND_NAME, type CommandEntry } from '../chat-commands'
@@ -10,9 +10,6 @@ import { messageReferences, shiftMentions, readMentionedText, writeMentionedText
 import { saidText, usePlans } from '../chat-state'
 import { QuoteCards } from './ChatQuoteCards'
 import { agentLabel } from '../labels'
-import { useInstalledAgents } from '../installed-agents'
-import { peerCommandEntry } from '../peer-command'
-import { useCoreNodes } from '../workspace-nodes'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { workingPlaceholder } from '../composer-placeholder'
 import { useChatSurface } from './chat-surface'
@@ -265,22 +262,15 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     argumentHint: null,
     command: { id: 'builtin:schedule', createdAt: 0, name: SCHEDULE_COMMAND_NAME, prompt: '', description: '', projectPath: null }
   }) : null, [canSchedule, getLocale()])
-  const canPeer = !handingOff && !conversation.helperOf && !conversation.routineId && peerCliActive(conversation)
-  const localAgents = useInstalledAgents()
-  const onlineNodes = useCoreNodes(true)
   const locale = getLocale()
-  const targets = conversation.peerCliTargets
-  const peerCommand = useMemo(() => canPeer ? peerCommandEntry({ localAgents, onlineNodes, targets, locale }) : null,
-    [canPeer, localAgents, onlineNodes, targets, locale])
   const chatCommands = useCore((s) => s.chatCommands)
   const commandEntries = useMemo(
     () => [
       ...(scheduleCommand ? [scheduleCommand] : []),
-      ...(peerCommand ? [peerCommand] : []),
       ...conclaveEntries(chatCommands, conversation.projectPaths),
       ...agentEntries(state?.commands ?? [])
     ],
-    [scheduleCommand, peerCommand, chatCommands, conversation.projectPaths, state?.commands, locale]
+    [scheduleCommand, chatCommands, conversation.projectPaths, state?.commands, locale]
   )
   const commandMenu = useChatCommandMenu({
     text,
