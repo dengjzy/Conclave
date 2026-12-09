@@ -16,8 +16,8 @@ describe('Core node federation wire', () => {
   })
 
   it('accepts core pairing metadata and drops the input secret from reads', () => {
-    const transport = { kind: 'core', url: 'http://127.0.0.1:9701', sshTarget: { host: 'ubuntu-build.local', remoteHome: '/srv/conclave' } }
-    const input = rpcSchemas['nodes.save'].params.parse({ id: 'ubuntu-build', label: 'Ubuntu', transport, token: 'private-token' })
+    const transport = { kind: 'core', url: 'http://127.0.0.1:9701', sshTarget: { host: 'build-host.example', remoteHome: '/srv/conclave' } }
+    const input = rpcSchemas['nodes.save'].params.parse({ id: 'build-node', label: 'Ubuntu', transport, token: 'private-token' })
     expect(input.token).toBe('private-token')
     expect(rpcSchemas['nodes.get'].result.parse({ ...input, hasCredential: true })).toMatchObject({ transport, hasCredential: true })
     expect(rpcSchemas['nodes.get'].result.parse(input)).not.toHaveProperty('token')
@@ -63,12 +63,12 @@ describe('Core node federation wire', () => {
   it('preserves original requests and accepts optional node and space scopes', () => {
     expect(rpcSchemas['terminals.open'].params.parse({ cwd: '/work' })).toEqual({ cwd: '/work' })
     expect(rpcSchemas['modelProviders.list'].params.parse({})).toEqual({})
-    expect(rpcSchemas['sessionImports.list'].params.parse({ nodeId: 'ubuntu-build', spaceId: 'work' }))
-      .toEqual({ nodeId: 'ubuntu-build', spaceId: 'work' })
+    expect(rpcSchemas['sessionImports.list'].params.parse({ nodeId: 'build-node', spaceId: 'work' }))
+      .toEqual({ nodeId: 'build-node', spaceId: 'work' })
     expect(rpcSchemas['sessionImports.delete'].params.parse({ agent: 'claude', sessionId: 'session-1' }))
       .toEqual({ agent: 'claude', sessionId: 'session-1' })
-    expect(rpcSchemas['sessionImports.delete'].params.parse({ nodeId: 'ubuntu-build', spaceId: 'work', agent: 'claude', sessionId: 'session-1' }))
-      .toEqual({ nodeId: 'ubuntu-build', spaceId: 'work', agent: 'claude', sessionId: 'session-1' })
+    expect(rpcSchemas['sessionImports.delete'].params.parse({ nodeId: 'build-node', spaceId: 'work', agent: 'claude', sessionId: 'session-1' }))
+      .toEqual({ nodeId: 'build-node', spaceId: 'work', agent: 'claude', sessionId: 'session-1' })
   })
 
   it.each([
@@ -79,13 +79,13 @@ describe('Core node federation wire', () => {
     ['system.cancelAgentCliUpgrade', { agent: 'opencode' }],
     ['system.installAgentCli', { agent: 'opencode' }]
   ] as const)('accepts local and node-scoped %s requests', (method, params) => {
-    const scope = { nodeId: 'ubuntu-build', spaceId: 'work' }
+    const scope = { nodeId: 'build-node', spaceId: 'work' }
     expect(rpcSchemas[method].params.parse(params)).toEqual(params)
     expect(rpcSchemas[method].params.parse({ ...params, ...scope })).toEqual({ ...params, ...scope })
   })
 
   it('keeps local notifications readable and preserves the remote source', () => {
-    const nodeId = 'ubuntu-build'
+    const nodeId = 'build-node'
     const status = initialAgentCliStatus('opencode')
     const environment = { checks: [], searchPath: [], checkedAt: 0 }
     expect(rpcNotifications['system.agentCliChanged'].parse({ status })).toEqual({ status })

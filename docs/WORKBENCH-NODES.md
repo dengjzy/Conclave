@@ -18,29 +18,29 @@ node ./bin/conclave.mjs zero-gcc out/conclave-node-linux-x64.tar.gz
 
 验证命令在临时目录解包，用只含归档运行时的 `PATH` 启动 Core 和 daemon。从 daemon 的 `info.features` 确认 `rust-daemon`，检查归档没有 `node-pty`，并经 Core 的终端 RPC 运行 `test -t 0` 及 `gcc`、`make`、`clang` 缺失检查。验证同时访问认证后的 `/health` 与 Web 入口。在目标机解包后也可运行 `./conclave zero-gcc`。
 
-VM 100 开机后，在笔记本执行下面的 Bash 命令。脚本沿用手册中的 SSH 身份与已核对的主机密钥，安装相互独立的 Core 和 Daemon 用户服务。节点数据写到 `~/.local/state/conclave-node`。Pi 等 Agent CLI 由目标上的 `~/.local/bin` 或系统 `PATH` 提供。
+在管理机上执行下面的 Bash 命令。将 `<user>@<remote-host>` 换成目标 Ubuntu 节点的 SSH 用户名和主机地址，按需修改私钥路径，并确保目标主机密钥已核对并加入 `known_hosts`。脚本安装相互独立的 Core 和 Daemon 用户服务。节点数据写到 `~/.local/state/conclave-node`。Pi 等 Agent CLI 由目标上的 `~/.local/bin` 或系统 `PATH` 提供。
 
 ```bash
-CONCLAVE_SSH_OPTS=(-i "$HOME/.ssh/id_ed25519_dell" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=ubuntu-build.local -o ConnectTimeout=6)
-CONCLAVE_SSH_TARGET=swrd@ubuntu-build.local
+CONCLAVE_SSH_OPTS=(-i "$HOME/.ssh/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=6)
+CONCLAVE_SSH_TARGET='<user>@<remote-host>'
 ./scripts/deploy-node.sh out/conclave-node-linux-x64.tar.gz "$CONCLAVE_SSH_TARGET" "${CONCLAVE_SSH_OPTS[@]}"
 ```
 
 脚本先验证临时解包，再安装到 `~/.local/opt/conclave-node`，并等待 Core 的健康检查通过。重复运行同一归档会复用安装与正在运行的服务。换包升级涉及重启 Daemon 时，选在当前 PTY 和 Agent 会话结束后操作。
 
-配对前保持笔记本上的主 Core 运行。若尚未启动，在单独终端运行 `pnpm start`。若主 Core 使用另一个数据目录，启动和后续 CLI 命令需指定同一个 `CONCLAVE_HOME`。
+配对前保持主 Core 运行。若尚未启动，在单独终端运行 `pnpm start`。若主 Core 使用另一个数据目录，启动和后续 CLI 命令需指定同一个 `CONCLAVE_HOME`。
 
-副 Core 在 Ubuntu 上监听 `127.0.0.1:43551`。在主 Core 所在机器建立 SSH 本地转发，将 Ubuntu 的 Token 直接通过管道送入配对命令。已有可用隧道时，直接执行配对管道即可。重连可复用同一个 `127.0.0.1:43552` 隧道地址。
+副 Core 在 Ubuntu 上监听 `127.0.0.1:43551`。在主 Core 所在机器上复用上述 SSH 变量，建立本地转发，并将副 Core 的 Token 直接通过管道送入配对命令。将 `<node-id>` 替换为唯一的节点 ID，`Build node` 可改为所需的显示名称。已有可用隧道时，直接执行配对管道即可。重连可复用同一个 `127.0.0.1:43552` 隧道地址。
 
 ```bash
 set -o pipefail
 ssh "${CONCLAVE_SSH_OPTS[@]}" -o ExitOnForwardFailure=yes -fN \
   -L 127.0.0.1:43552:127.0.0.1:43551 "$CONCLAVE_SSH_TARGET" &&
   ssh "${CONCLAVE_SSH_OPTS[@]}" "$CONCLAVE_SSH_TARGET" 'cat ~/.local/state/conclave-node/token' |
-    node ./bin/conclave.mjs node-pair ubuntu-build ubuntu-build http://127.0.0.1:43552
+    node ./bin/conclave.mjs node-pair '<node-id>' 'Build node' http://127.0.0.1:43552
 ```
 
-也可以在「节点」选择 **Conclave Core** 并填写同一个隧道地址和 Token。需要在注销后保持用户服务时，在 Ubuntu 验证 `loginctl show-user swrd -p Linger`，并按主机管理方式启用 linger。
+也可以在「节点」选择 **Conclave Core** 并填写同一个隧道地址和 Token。需要在注销后保持用户服务时，在目标 Ubuntu 节点以服务用户身份执行 `loginctl show-user "$USER" -p Linger`，并按主机管理方式启用 linger。
 
 ### 在副 Core 上使用 Pi
 

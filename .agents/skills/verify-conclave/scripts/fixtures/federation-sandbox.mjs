@@ -10,7 +10,7 @@ import { connectRpc } from '../../../../../packages/protocol/src/client.ts'
 
 const sandboxScript = fileURLToPath(new URL('../sandbox.mjs', import.meta.url))
 const exec = promisify(execFile)
-export const remoteNode = 'ubuntu-build'
+export const remoteNode = 'build-node'
 export const otherSpace = { id: 'federation-second', name: 'Federation second workbench' }
 export const externalSession = {
   id: '6bb3a361-7ccb-47a3-9a50-74f5c435d3c0',

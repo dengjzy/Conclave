@@ -158,7 +158,7 @@ it('renders a legacy duplicated native command only once and omits up-to-date co
 it('switches Agent inventory and scopes refresh and upgrade to the selected node and space', async () => {
   seedSpace()
   const client = wire(['environment', 'agent-cli-maintenance', 'core-node-federation', 'node-agent-cli-maintenance'])
-  const remote = Node.parse({ id: 'ubuntu-build', label: 'Ubuntu Build', transport: { kind: 'core', url: 'http://builder/' }, allowedSpaces: [space.id], status: 'online' })
+  const remote = Node.parse({ id: 'build-node', label: 'Build node', transport: { kind: 'core', url: 'http://builder/' }, allowedSpaces: [space.id], status: 'online' })
   const status = { ...initialAgentCliStatus('opencode'), canUpgrade: true, availability: 'available' as const, currentVersion: '2.0.30', latestVersion: '2.0.31' }
   useCore.setState({ settingsSection: 'agents', nodes: [remote], environment: localScan })
   const local = render(SettingsPage, {})

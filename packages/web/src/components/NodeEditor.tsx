@@ -208,7 +208,7 @@ function CoreNodeFields({ transport, hasCredential }: { transport: CoreTransport
         <div className="node-field-grid">
           <label>{t('Nodes.coreSshHost')}
             <input className="input" name="sshHost" data-testid="node-core-ssh-host" value={host} maxLength={255}
-              placeholder="swrd-netbird / 100.65.115.153" onChange={e => setHost(e.target.value)} />
+              placeholder="build-host / 192.0.2.10" onChange={e => setHost(e.target.value)} />
           </label>
           <label>{t('Nodes.coreSshUser')}
             <input className="input" name="sshUser" defaultValue={target?.user} maxLength={120} />

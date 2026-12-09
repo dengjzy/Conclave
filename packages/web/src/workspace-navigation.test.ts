@@ -291,7 +291,7 @@ it('records an upgrade terminal without opening the drawer or leaving Settings',
 
 it('does not send a remote upgrade to a primary that cannot honor the node scope', async () => {
   const client = wire(['core-node-federation', 'agent-cli-maintenance'])
-  await upgradeAgentCli('opencode', 'ubuntu-build')
+  await upgradeAgentCli('opencode', 'build-node')
   expect(client.sent).toEqual([])
   expect(state().error).toContain('unavailable for Agent management')
 })
