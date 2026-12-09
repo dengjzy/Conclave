@@ -59,6 +59,10 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/line-workbench-web.py --out "$RUNNER_TEMP/lines-evidence"'
       - name: Verify Settings navigation, search, and local project actions
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/settings-browser.py --out "$RUNNER_TEMP/settings-evidence"'
+      - name: Verify node build identity and idle self reload
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/node-build-info-browser.py --out "$RUNNER_TEMP/node-build-info-evidence"'
+      - name: Verify the per-stage context receipt and its persisted inspector
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/context-receipt-browser.py --out "$RUNNER_TEMP/context-receipt-evidence"'
       - name: Stream and resume a Freehand chat in the browser
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/freehand-web.py --out "$RUNNER_TEMP/freehand-evidence"'
       - name: Exercise pairing, remote PTY and Pi, project imports, context receipts and space isolation
@@ -82,6 +86,14 @@ jobs:
             ${{ runner.temp }}/settings-evidence/settings-readback.json
             ${{ runner.temp }}/settings-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/settings-evidence/*.png
+            ${{ runner.temp }}/node-build-info-evidence/result.json
+            ${{ runner.temp }}/node-build-info-evidence/*/doctor.json
+            ${{ runner.temp }}/node-build-info-evidence/*/db-and-git-snapshot.json
+            ${{ runner.temp }}/node-build-info-evidence/*.png
+            ${{ runner.temp }}/context-receipt-evidence/result.json
+            ${{ runner.temp }}/context-receipt-evidence/doctor.json
+            ${{ runner.temp }}/context-receipt-evidence/db-and-git-snapshot.json
+            ${{ runner.temp }}/context-receipt-evidence/*.png
             ${{ runner.temp }}/freehand-evidence/doctor.json
             ${{ runner.temp }}/freehand-evidence/browser-errors.json
             ${{ runner.temp }}/freehand-evidence/db-and-git-snapshot.json

@@ -33,3 +33,11 @@ The idle self-reload check compares the running commit with `build-info.json` ev
 The Linux x86-64 archive self-check uses its bundled Node runtime and a real PTY in a compiler-free PATH. See [Workbenches and nodes](../../../../docs/WORKBENCH-NODES.md).
 
 Use `CONCLAVE_REQUIRE_RUST=1` for the native journey and `CONCLAVE_DAEMON_BACKEND=typescript CONCLAVE_IO_BACKEND=typescript` for the source fallback. Check `doctor.json` on both nodes. The native archive's `zero-gcc` check requires `rust-daemon` in the wire response and exercises a real PTY with `test -t 0`.
+
+The node build identity and idle handover are also exercised on one node by `packages/web/test/node-build-info-browser.py` (wired into PR checks). It reads the source checkout's short SHA from `system.hello`, `system.nodeHealth` and `nodes.inspect`, checks the card shows `Core 0.2.0 (<sha>) · 协议 19`, then simulates a newer `build-info.json` while a user terminal holds the Core open: `pendingRestart` and the **Restart pending** badge appear and the process stays alive, and it exits once the terminal closes.
+
+```sh
+python packages/web/test/node-build-info-browser.py --out /tmp/conclave-node-build-info
+```
+
+`result.json` records the source commit, the simulated commit, whether the Core held while busy and whether it exited when idle; `node-build-info.png` and `restart-pending.png` show both card states.

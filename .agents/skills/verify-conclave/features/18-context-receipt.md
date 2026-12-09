@@ -10,3 +10,11 @@ pnpm vitest run packages/core/src/context-receipt.test.ts packages/core/src/conv
 ```
 
 Inspect `local-context-receipt*.png`, `remote-context-receipt*.png`, `browser-errors.json`, `readback.json`, and each node’s `db-and-git-snapshot.json`. `readback.json` records the receipts checked against the owner nodes’ SQLite rows. The focused tests cover metadata redaction, stage deletion on spawn failure, database reopen, migration, and the typed WebSocket query for recent and explicit stages.
+
+The single-node journey `packages/web/test/context-receipt-browser.py` (wired into PR checks) starts an isolated sandbox with a fake Claude, commits an `AGENTS.md`, sends one Line, and asserts the receipt over RPC, its SQLite row, the **Context** tab before and after reload, and zero browser errors. Run it with a Playwright Python:
+
+```sh
+python packages/web/test/context-receipt-browser.py --out /tmp/conclave-context-receipt
+```
+
+Read `result.json` for the sources it observed and `context-receipt.png` / `context-receipt-reloaded.png` for the tab. The receipt in the sandbox reports `workspace` and `project-instructions`; a plain conversation has no `role-instructions` item because it has no profile or peer instructions.
