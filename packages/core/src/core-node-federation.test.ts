@@ -139,6 +139,18 @@ it('reports the paired Core build identity and reads an older node without one',
   expect(legacy.core?.pendingRestart).toBeUndefined()
 })
 
+it('refuses a worktree request before forwarding a create to an unsupported node', async () => {
+  await pair(null)
+  expect((await peer.rpc('system.hello', { protocolVersion: PROTOCOL_VERSION })).features).not.toContain('conversation-worktrees')
+  const start = { agent: 'claude' as const, projectPaths: [peerProject], deferStart: true, nodeId }
+  await expect(hub.frame('conversations.create', { ...start, worktree: true })).resolves.toMatchObject({
+    error: { message: expect.stringContaining('Upgrade the remote Core'), data: { reason: 'worktree-unavailable' } }
+  })
+  expect(await peer.rpc('conversations.list', {})).toEqual([])
+  const created = await hub.rpc('conversations.create', start)
+  expect(created).toMatchObject({ nodeId, workspacePath: peerProject })
+})
+
 it('reads a stage receipt over the routed conversation ID and leaves the receipt on its owner', async () => {
   await pair(null)
   expect((await hub.rpc('system.hello', { protocolVersion: 19 })).features).toContain('context-receipt')

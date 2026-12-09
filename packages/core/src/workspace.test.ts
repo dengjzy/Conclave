@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -197,6 +197,36 @@ describe('conversation and workflow worktrees', () => {
     expect(git(tree!.dir, 'rev-parse', 'HEAD')).toBe(retained)
     expect(git(tree!.dir, 'branch', '--show-current')).toBe(branch)
     expect(git(source, 'branch', '--show-current')).toBe('main')
+  })
+
+  it('refuses a destination that aliases the main working directory', async () => {
+    const source = repo()
+    const root = tempDir()
+    const parent = path.join(root, id.slice(0, 8))
+    const dir = path.join(parent, path.basename(source))
+    mkdirSync(parent)
+    symlinkSync(source, dir, process.platform === 'win32' ? 'junction' : 'dir')
+    writeFileSync(path.join(source, 'notes'), 'uncommitted user work')
+    const status = git(source, 'status', '--porcelain=v2', '--branch')
+    await expect(prepareConversationWorktrees(id, [source], root)).rejects.toMatchObject({
+      reason: 'worktree-failed', message: expect.stringContaining('not a linked worktree')
+    })
+    expect(realpathSync(dir)).toBe(source)
+    expect(git(source, 'status', '--porcelain=v2', '--branch')).toBe(status)
+    expect(readdirSync(parent)).toEqual([path.basename(source)])
+  })
+
+  it('keeps a newly created checkout when a later repository cannot be isolated', async () => {
+    const source = repo()
+    const other = repo()
+    const root = tempDir()
+    git(other, 'checkout', '-qb', branch)
+    await expect(prepareConversationWorktrees(id, [source, other], root)).rejects.toMatchObject({ reason: 'worktree-failed' })
+    const parent = path.join(root, id.slice(0, 8))
+    expect(readdirSync(parent)).toEqual([path.basename(source)])
+    const dir = path.join(parent, path.basename(source))
+    expect(git(source, 'worktree', 'list', '--porcelain')).toContain(dir)
+    expect(git(dir, 'branch', '--show-current')).toBe(branch)
   })
 
   it('preserves a prior checkout during a failed multi-project retry', async () => {

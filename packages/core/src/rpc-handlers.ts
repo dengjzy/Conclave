@@ -255,6 +255,7 @@ export function createRpcHandlers(
     return result
   }
   const optionalFeatures: Partial<Record<(typeof CORE_FEATURES)[number], boolean>> = {
+    'conversation-worktrees': conversations.supportsWorktrees,
     'node-connection-test': Boolean(topology),
     'session-retention': Boolean(sessionImports),
     'core-node-federation': Boolean(federation),
@@ -659,7 +660,17 @@ export function createRpcHandlers(
       if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
       return federation.withConversationRoutes(node.id, async () => {
-        const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options, modelProvider: null })
+        const required = options.worktree ? {
+          feature: 'conversation-worktrees',
+          rejection: new Rejection('worktree-unavailable', 'This node does not support worktree isolation. Upgrade the remote Core, choose another node, or turn off isolation.')
+        } : undefined
+        const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options, modelProvider: null }, required).catch((error: unknown) => {
+          if (options.worktree && error instanceof Rejection) {
+            if (error.reason === 'worktree-not-git') throw new Rejection(error.reason, 'Choose a Git checkout on the remote node or turn off worktree isolation.')
+            if (error.reason === 'worktree-failed') throw new Rejection(error.reason, 'Check the remote repository and worktree directory, or choose another project and retry.')
+          }
+          throw error
+        })
         return federation.saveConversation(node.id, spaceId, remote)
       })
     },

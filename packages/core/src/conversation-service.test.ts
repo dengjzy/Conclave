@@ -16,6 +16,8 @@ import { CoreDatabase } from './core-database'
 import { SpaceStore } from './space-store'
 import { WorkflowSpaceInput } from '@conclave/protocol'
 import { adapterOf } from './agents'
+import { GitFavoriteStore } from './git-favorite-store'
+import { GitService } from './git-service'
 
 // The store an image a message names is looked up in; made on the way in.
 function attachmentsAt(root: string): AttachmentStore {
@@ -32,8 +34,8 @@ describe('ConversationService', () => {
   let daemon: ReturnType<typeof fakeChatDaemon>
   let service: ConversationService
 
-  function serve(emit: (event: ConversationEvent) => void = () => {}): ConversationService {
-    const next = new ConversationService(store, daemon, path.join(root, 'sessions'), emit, projects, attachmentsAt(root), null, path.join(root, 'worktrees'))
+  function serve(emit: (event: ConversationEvent) => void = () => {}, worktrees: string | null = path.join(root, 'worktrees')): ConversationService {
+    const next = new ConversationService(store, daemon, path.join(root, 'sessions'), emit, projects, attachmentsAt(root), null, worktrees)
     daemon.deliver = (event) => {
       if (event.event === 'data') next.handleData(event)
       else if (event.event === 'exit') next.handleExit(event.sessionId, event.exitCode)
@@ -680,10 +682,61 @@ describe('ConversationService', () => {
   it('lays no worktree out unless every project is a git repo', async () => {
     const plain = path.join(root, 'plain')
     mkdirSync(plain)
-    await expect(service.create('claude', [plain], undefined, { worktree: true })).rejects.toMatchObject({ reason: 'worktree-not-git' })
+    writeFileSync(path.join(plain, 'notes'), 'user work')
+    await expect(service.create('claude', [plain], undefined, { worktree: true })).rejects.toMatchObject({ reason: 'worktree-not-git', message: expect.stringContaining('Choose a Git checkout') })
     await expect(service.create('claude', [], undefined, { worktree: true })).rejects.toMatchObject({ reason: 'missing-repo' })
     expect(existsSync(path.join(root, 'worktrees'))).toBe(false)
     expect(service.list()).toEqual([])
+    expect(daemon.spawns).toEqual([])
+    expect(readdirSync(plain)).toEqual(['notes'])
+  })
+
+  it('rejects failed Git worktree creation before changing or starting in the main checkout', async () => {
+    const app = path.join(root, 'unborn')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    writeFileSync(path.join(app, 'notes'), 'user work')
+    const status = () => execFileSync('git', ['-C', app, 'status', '--porcelain=v2', '--branch'], { encoding: 'utf8' })
+    const before = status()
+    const id = randomUUID()
+    await expect(service.create('claude', [app], undefined, { worktree: true }, id)).rejects.toMatchObject({
+      reason: 'worktree-failed', message: expect.stringContaining('choose another project and retry')
+    })
+    expect(status()).toBe(before)
+    expect(readFileSync(path.join(app, 'notes'), 'utf8')).toBe('user work')
+    expect(readdirSync(path.join(root, 'worktrees'))).toEqual([])
+    expect(service.list()).toEqual([])
+    expect(daemon.spawns).toEqual([])
+  })
+
+  it('refuses worktree isolation when this Core cannot lay it out', async () => {
+    service = serve(undefined, null)
+    await expect(service.create('claude', [root], undefined, { worktree: true })).rejects.toMatchObject({
+      reason: 'worktree-unavailable', message: expect.stringContaining('Choose a node')
+    })
+    expect(service.list()).toEqual([])
+    expect(daemon.spawns).toEqual([])
+  })
+
+  it('keeps the same-checkout Git lock for in-place starts and sends', async () => {
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    const favorites = new GitFavoriteStore(path.join(root, 'conclave.db'))
+    try {
+      const git = new GitService({ branches: () => [], inUse: () => false }, service, favorites)
+      service.setGitGuard((dirs) => git.guardAgent(dirs))
+      service.setGitPreparation((dirs, run) => git.withRepositories(dirs, run))
+      const created = await service.create('claude', [app], undefined, { deferStart: true })
+      await git.withRepositoryLock([app], async () => {
+        await expect(service.continue(created.id)).rejects.toMatchObject({ reason: 'git-busy' })
+        expect(daemon.spawns).toEqual([])
+      })
+      const running = await service.continue(created.id)
+      expect(daemon.spawns[0]?.cwd).toBe(realpathSync(app))
+      await git.withRepositoryLock([app], async () => {
+        await expect(service.send(running.id, 'write in place')).rejects.toMatchObject({ reason: 'git-busy' })
+      })
+      expect(service.messages(running.id)).toEqual([])
+    } finally { favorites.close() }
   })
 
   it('adds its projects to the recent list tasks pick from, but not the managed workspace', async () => {

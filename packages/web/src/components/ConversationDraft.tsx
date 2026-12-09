@@ -139,7 +139,6 @@ export function ConversationDraft() {
   const sessionImportSupported = useSessionImportSupported()
   const externalSessions = useExternalSessionsWhen(sessionImportSupported && (!remote || node?.status === 'online'), remote)
   const worktreesSupported = useConversationWorktreesSupported()
-  const inWorktree = !remote && worktree && worktreesSupported && projectPaths.length > 0
   // The primary project's branch: where its worktree starts, or what it is switched to; null keeps
   // the one checked out. Picked again for each primary.
   const startBranchSupported = useStartBranchSupported(remote)
@@ -239,7 +238,7 @@ export function ConversationDraft() {
     ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(pick.model ? { model: pick.model } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {})
   }
   const quotaAllows = (kind: AgentKind) => Boolean(remote) || confirmQuota(kind, modelFor(kind))
-  const where = { spaceId: space.id, projectPaths, ...(remote ? { nodeId: remote } : {}), ...(inWorktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
+  const where = { spaceId: space.id, projectPaths, ...(remote ? { nodeId: remote } : {}), ...(worktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
   // The page is how a chat start begins, as settings choose; a terminal start has its dialog.
   const create = (allowSchedule = false) => {
     if (!agent || (!allowSchedule && !quotaAllows(agent))) return Promise.resolve(null)
@@ -357,13 +356,13 @@ export function ConversationDraft() {
                 <DraftBranchPicker
                   options={branches.options}
                   picked={branch}
-                  worktree={inWorktree}
+                  worktree={worktree}
                   locked={busy}
                   onOpen={branches.refresh}
                   onPick={setBranch}
                 />
               )}
-              {!remote && projectPaths.length > 0 && worktreesSupported && (
+              {(worktree || (!remote && projectPaths.length > 0 && worktreesSupported)) && (
                 <label
                   className="chat-draft-worktree"
                   data-tooltip-side="top"
@@ -453,7 +452,7 @@ export function ConversationDraft() {
                     references={writtenMessage.references}
                     images={attached.images.map((img) => img.id)}
                     disabledReason={
-                      busy && agent ? (inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) }))
+                      busy && agent ? (worktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) }))
                         : attached.uploading > 0 ? t('ChatComposer.imagesAreStillUploading')
                         : attached.images.length > 0 && !scheduleImagesSupported ? t('ChatComposer.thisCoreCannotScheduleMessagesWithImagesYet')
                         : null
@@ -467,7 +466,7 @@ export function ConversationDraft() {
                   type="button"
                   className="chat-input-button" data-tooltip-side="top-end"
                   aria-label={t('ChatComposer.sendEnter')}
-                  data-tooltip={busy && agent ? (inWorktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : t('ChatComposer.sendEnter')}
+                  data-tooltip={busy && agent ? (worktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : t('ChatComposer.sendEnter')}
                   disabled={!canSend}
                   onClick={() => void send()}
                 >

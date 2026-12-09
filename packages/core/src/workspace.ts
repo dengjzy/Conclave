@@ -1,9 +1,10 @@
-import { mkdir, rmdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rmdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { worktreeOwnerPrefix } from '@conclave/protocol'
 import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
+import { repositoryKey } from './git-repository'
 
 
 export function normalizeRepoPath(input: string): string {
@@ -14,11 +15,12 @@ export function normalizeRepoPath(input: string): string {
   return path.normalize(expanded)
 }
 
-async function isDirectory(dir: string): Promise<boolean> {
+async function entry(dir: string) {
   try {
-    return (await stat(dir)).isDirectory()
-  } catch {
-    return false
+    return await lstat(dir)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+    throw error
   }
 }
 
@@ -94,26 +96,20 @@ function uniqueName(base: string, taken: Set<string>): string {
   return name
 }
 
-async function worktreeGit(dir: string, args: readonly string[]): Promise<void> {
-  try {
-    await execFileAsync('git', ['-C', dir, ...args])
-  } catch (error) {
-    const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
-    throw new Rejection('worktree-failed', stderr || `git ${args.join(' ')} failed`)
-  }
+async function isLinkedCheckout(topLevel: string, dir: string): Promise<boolean> {
+  const canonical = await realpath(dir)
+  if (await gitTopLevel(canonical) !== canonical) return false
+  const { stdout } = await execFileAsync('git', ['-C', topLevel, 'worktree', 'list', '--porcelain', '-z'])
+  const listed = stdout.split('\0\0').slice(1).some((record) => record.split('\0', 1)[0] === `worktree ${canonical}`)
+  if (!listed) return false
+  const repo = await repositoryKey(topLevel)
+  return repo !== null && repo === await repositoryKey(canonical)
 }
 
-// `args` add the worktree at `worktreePath`.
-async function addWorktree(topLevel: string, worktreePath: string, args: readonly string[]): Promise<void> {
-  await mkdir(path.dirname(worktreePath), { recursive: true })
-  // A folder deleted by hand leaves git's record of it, which refuses the path. Only that record
-  // goes, not every lost one as prune would, and without force, so a locked worktree stays.
-  try {
-    await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', worktreePath])
-  } catch {
-    // Never recorded, or locked: adding says why if it still cannot.
-  }
-  await worktreeGit(topLevel, ['worktree', 'add', ...args])
+async function addWorktree(topLevel: string, dir: string, args: readonly string[]): Promise<void> {
+  // A checkout deleted by hand can leave a registration. Never remove an existing directory.
+  if (!await entry(dir)) await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', dir]).catch(() => {})
+  await execFileAsync('git', ['-C', topLevel, 'worktree', 'add', ...args])
 }
 
 // A conversation started in worktrees: each project's repo gets one under the conversation's
@@ -129,34 +125,38 @@ export async function prepareConversationWorktrees(conversationId: string, proje
   const topLevels: string[] = []
   for (const project of projects) {
     const topLevel = await gitTopLevel(project)
-    if (!topLevel) throw new Rejection('worktree-not-git', `not a git repo: ${project}`)
+    if (!topLevel) throw new Rejection('worktree-not-git', `Cannot isolate ${project}: it is not a Git working tree. Choose a Git checkout or turn off worktree isolation.`)
     if (topLevels.includes(topLevel)) throw new Rejection('repo-duplicate', 'two entries point into the same git repo')
     topLevels.push(topLevel)
   }
   const taken = new Set<string>()
-  const made: { topLevel: string; dir: string; branched: boolean; created: boolean }[] = []
-  try {
-    for (const topLevel of topLevels) {
-      const dir = path.join(worktreesRoot, shortId, uniqueName(path.basename(topLevel), taken))
-      if (await isDirectory(dir)) {
-        made.push({ topLevel, dir, branched: false, created: false })
+  const made: ConversationWorktree[] = []
+  const ownerDir = path.join(worktreesRoot, shortId)
+  for (const topLevel of topLevels) {
+    const dir = path.join(ownerDir, uniqueName(path.basename(topLevel), taken))
+    try {
+      await mkdir(ownerDir, { recursive: true })
+      if (!(await entry(ownerDir))?.isDirectory()) throw new Error(`Not a worktree allocation directory: ${ownerDir}`)
+      const existing = await entry(dir)
+      if (existing) {
+        if (!existing.isDirectory() || !await isLinkedCheckout(topLevel, dir)) {
+          throw new Error(`The destination is occupied and is not a linked worktree of this repository: ${dir}`)
+        }
+        made.push({ topLevel, dir, created: false })
         continue
       }
       const branched = !(await branchExists(topLevel, branch))
       // --no-track: the branch is the conversation's own, not a copy of the one it started from.
       const base = topLevel === topLevels[0] && primaryStart ? primaryStart : 'HEAD'
       await addWorktree(topLevel, dir, branched ? ['--quiet', '--no-track', '-b', branch, dir, base] : ['--quiet', dir, branch])
-      made.push({ topLevel, dir, branched, created: true })
+      made.push({ topLevel, dir, created: true })
+    } catch (error) {
+      // Earlier checkouts may already contain work (for example from a Git hook).
+      if ((await entry(ownerDir).catch(() => null))?.isDirectory()) await rmdir(ownerDir).catch(() => {})
+      const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
+      const detail = stderr || (error instanceof Error ? error.message : String(error))
+      throw new Rejection('worktree-failed', `Cannot isolate ${topLevel}: ${detail}. Fix the checkout or choose another project and retry.`)
     }
-  } catch (error) {
-    // What this start laid out holds nothing yet, and goes without force; a leftover it picked up stays.
-    for (const { topLevel, dir, branched } of made) {
-      if (!branched) continue
-      await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', dir]).catch(() => {})
-      await execFileAsync('git', ['-C', topLevel, 'branch', '-d', branch]).catch(() => {})
-    }
-    await rmdir(path.join(worktreesRoot, shortId)).catch(() => {})
-    throw error
   }
-  return made.map(({ dir, topLevel, created }) => ({ dir, topLevel, created }))
+  return made
 }

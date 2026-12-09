@@ -125,6 +125,8 @@ async function main() {
     const dir = path.join(home, 'line-workspace')
     const entryFile = 'entry.md'
     await mkdir(dir)
+    await assert.rejects(call('conversations.create', { agent: 'claude', projectPaths: [dir], worktree: true, deferStart: true }), /Choose a Git checkout.*\(worktree-not-git\)$/)
+    assert.deepEqual(await call('conversations.list'), [])
     await writeFile(path.join(dir, entryFile), '# Smoke entry\n')
     const entry = { dir, entryFile, origin: { source: 'smoke', externalId: 'line-smoke' } }
     const url = `http://127.0.0.1:${endpoint.port}/api/lines`

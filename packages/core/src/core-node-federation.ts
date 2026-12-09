@@ -192,11 +192,11 @@ export class CoreNodeFederation {
     return node
   }
 
-  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown): Promise<RpcResult<M>> {
+  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown, required?: { feature: string; rejection: Rejection }): Promise<RpcResult<M>> {
     const client = this.client(node)
     if (!client) throw new Rejection('node-credential-unavailable')
     if (!client.compatible && node.transport.sshTarget?.manageTunnel) await this.tunnels.ensure(node)
-    return client.call(method, params)
+    return client.call(method, params, required)
   }
 
   async onRoute<M extends RpcMethod>(route: FederatedRoute, method: M, params: unknown): Promise<RpcResult<M>> {

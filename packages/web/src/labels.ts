@@ -68,7 +68,6 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'repo-reference': t('labels.aReferenceProjectHasNoStartingPoint'),
   'task-active': t('labels.taskIsNotCompletedOrCancelled'),
   'conversation-open': t('labels.conversationStillExistsDeleteItBeforeCleaningIts'),
-  'worktree-not-git': t('labels.eachProjectMustBeAGitRepositoryTo'),
   'worktree-locked': t('labels.lockedWithGitWorktreeLock'),
   'worktree-unreadable': t('labels.cannotReadItsGitStatus'),
   'worktree-dirty': t('labels.hasUncommittedChanges'),
@@ -90,7 +89,6 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'start-not-found': t('labels.selectedStartingBranchNotFoundChooseAnotherIn'),
   blocked: t('labels.dependenciesAreNotCompletedAndAcceptedYet'),
   'dependency-cycle': t('labels.dependencyCyclesAreNotAllowed'),
-  'worktree-failed': t('labels.failedToCreateGitWorktree'),
   'daemon-unavailable': t('labels.terminalDaemonIsNotRunningPnpmDevDaemon'),
   'port-process-changed': t('labels.serviceStoppedOrPortOwnershipChangedRefreshAnd'),
   'port-process-protected': t('PortsPanel.thisIsAnAgentProcessAndCannotBe'),
@@ -223,6 +221,8 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'git-branch-changed': t('labels.notPushed'),
   'git-push-rejected': t('labels.pushRejected'),
   'git-operation-failed': t('labels.gitOperationFailed'),
+  'worktree-not-git': t('labels.eachProjectMustBeAGitRepositoryTo'),
+  'worktree-failed': t('labels.failedToCreateGitWorktree'),
   // Which file and what is wrong with it.
   'project-config-invalid': t('labels.invalidProjectConfigurationConclaveProjectJson')
 }))

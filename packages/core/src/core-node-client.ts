@@ -121,9 +121,10 @@ export class CoreNodeClient {
     }
   }
 
-  async call<M extends RpcMethod>(method: M, params: unknown): Promise<RpcResult<M>> {
-    await this.connect()
+  async call<M extends RpcMethod>(method: M, params: unknown, required?: { feature: string; rejection: Rejection }): Promise<RpcResult<M>> {
+    const hello = await this.connect()
     if (!this.compatible) throw new Rejection('node-protocol-incompatible')
+    if (required && !hello.features?.includes(required.feature)) throw required.rejection
     if (!this.socket) throw new Rejection('node-offline')
     const callTimeout = method === 'sessions.write' ? timeoutMs : method === 'git.commitMessage' ? 125_000 : 45_000
     return this.request(this.socket, method, params, callTimeout)

@@ -597,6 +597,8 @@ export class ConversationService {
     }
   }
 
+  get supportsWorktrees(): boolean { return this.worktreesRoot !== null }
+
   async create(
     agent: AgentKind,
     projectPaths: readonly string[],
@@ -639,7 +641,8 @@ export class ConversationService {
     const readOnly = Boolean(start.readOnly)
     this.checkReadOnly(agent, readOnly)
     const worktreesRoot = worktree ? this.worktreesRoot : null
-    if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
+    if (worktree && !worktreesRoot) throw new Rejection('worktree-unavailable', 'This node cannot create worktrees. Choose a node that supports worktrees or turn off isolation.')
+    if (worktree && projectPaths.length === 0) throw new Rejection('missing-repo', 'Choose a Git project to use worktree isolation.')
     if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     await this.validateStartOptions(agent, { permissionMode, model, effort })
     const resolved = await resolveProjects(projectPaths)
