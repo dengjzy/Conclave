@@ -32,25 +32,49 @@ it('keeps supported global preferences reachable without offering assembly or en
   vi.stubGlobal('Notification', undefined)
 })
 
-it('keeps General sub-tabs labeled without repeating visible headings except in search', () => {
+it.each([
+  ['appearance', 'Appearance'], ['accounts', 'Accounts'], ['skills', 'Skills'],
+  ['mcp', 'MCP'], ['plugins', 'Plugins'], ['debug', 'Debug']
+])('uses the sidebar label instead of a visible heading for %s', (id, title) => {
+  wire(['agent-accounts', 'skills-library', 'mcp-servers', 'plugins', 'wire-log'])
+  useCore.setState({ settingsSection: id })
+  beginRender()
+  const html = render(SettingsPage, {})
+  expect(control('button', 'data-testid', `settings-${id}`)['aria-current']).toBe('page')
+  expect(html).not.toContain('settings-related')
+  expect(html).not.toContain('settings-section-header')
+  expect(html).toContain(`<section aria-labelledby="settings-${id}"><h2 id="settings-${id}" class="visually-hidden">${title}</h2>`)
+})
+
+it.each([
+  ['shortcuts', 'Shortcuts', 'shortcuts'], ['notifications', 'Notifications', 'shortcuts'], ['about', 'About', 'shortcuts'],
+  ['usage', 'Usage quota', 'usage'], ['history', 'Usage history', 'usage'],
+  ['agents', 'Local Agents', 'agents'], ['run', 'Run', 'agents'], ['permissions', 'Permissions', 'agents'],
+  ['conversation', 'Conversations', 'agents'], ['chat-commands', 'Chat commands', 'agents']
+])('uses the selected sub-tab instead of a visible heading for %s', (id, title, category) => {
   const notification = globalThis.Notification
   vi.stubGlobal('Notification', { permission: 'default' })
   try {
-    useCore.setState({ settingsSection: 'shortcuts' })
-    const view = () => { beginRender(); return render(SettingsPage, {}) }
-    for (const [id, title] of [['shortcuts', 'Shortcuts'], ['notifications', 'Notifications'], ['about', 'About']]) {
-      view()
-      dispatch(control('button', 'data-testid', `settings-option-${id}`), 'onClick')
-      const html = view()
-      expect(html).not.toContain('settings-section-header')
-      expect(html).toContain(`<section aria-labelledby="settings-${id}"><h2 id="settings-${id}" class="visually-hidden">${title}</h2>`)
-      expect(control('button', 'data-testid', `settings-option-${id}`)['aria-current']).toBe('page')
-    }
-    dispatch(control('input', 'type', 'search'), 'onChange', { target: { value: 'about' } })
-    const search = view()
-    expect(search).not.toContain('settings-related')
-    expect(search).toContain('<header class="settings-section-header"><h2 id="settings-about">About</h2>')
+    wire(['chat-commands'])
+    useCore.setState({ settingsSection: category, chatSettings: { promptSuggestions: true, maxConcurrentAgents: 4 } })
+    render(SettingsPage, {})
+    dispatch(control('button', 'data-testid', `settings-option-${id}`), 'onClick')
+    beginRender({ fresh: true })
+    const html = render(SettingsPage, {})
+    expect(html).not.toContain('settings-section-header')
+    expect(html).toContain(`<section aria-labelledby="settings-${id}"><h2 id="settings-${id}" class="visually-hidden">${title}</h2>`)
+    expect(control('button', 'data-testid', `settings-option-${id}`)['aria-current']).toBe('page')
   } finally { vi.stubGlobal('Notification', notification) }
+})
+
+it.each([['about', 'About'], ['appearance', 'Appearance']])('keeps the %s heading visible in search results', (id, title) => {
+  useCore.setState({ settingsSection: 'shortcuts' })
+  render(SettingsPage, {})
+  dispatch(control('input', 'type', 'search'), 'onChange', { target: { value: id } })
+  beginRender()
+  const html = render(SettingsPage, {})
+  expect(html).not.toContain('settings-related')
+  expect(html).toContain(`<section aria-labelledby="settings-${id}"><header class="settings-section-header"><h2 id="settings-${id}">${title}</h2>`)
 })
 
 it('opens schedules directly only with the schedules capability', () => {
@@ -59,6 +83,7 @@ it('opens schedules directly only with the schedules capability', () => {
   wire(['schedules'])
   const html = render(SettingsPage, {})
   expect(html).toContain('data-section="schedules"')
+  expect(html).toContain('<section aria-labelledby="settings-schedules"><header class="settings-section-header"><h2 id="settings-schedules">Scheduled queue</h2>')
   expect(html).not.toContain('data-testid="settings-schedules"')
   expect(html).not.toContain('data-testid="settings-option-schedules"')
 })

@@ -4805,10 +4805,6 @@ export const MESSAGES = {
     "zh": "应用",
     "en": "App"
   },
-  "InstalledAgentsSettings.agentsOnThisComputer": {
-    "zh": "这台电脑上的外部智能体",
-    "en": "External agents on this computer"
-  },
   "InstalledAgentsSettings.scanAgainAfterInstallingOrSigningIn": {
     "zh": "装好或登录后，重新查一遍",
     "en": "Scan again after installing or signing in"

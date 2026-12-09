@@ -94,7 +94,7 @@
 .settings ::selection { background: var(--accent-bg); color: var(--text); }
 .settings input { caret-color: var(--accent); }
 
-.appearance-sections { margin-bottom: 24px; }
+.appearance-sections, .settings-skill-tabs { margin-block-end: var(--space-4); }
 .appearance-sections .segmented { display: flex; width: fit-content; max-width: 100%; }
 .appearance-sections .segmented > button { min-width: 64px; min-height: 36px; }
 .appearance-layout { display: grid; grid-template-columns: minmax(0, 1fr) 304px; gap: 32px; align-items: start; }
@@ -234,6 +234,7 @@
 
 .settings-list-toolbar, .settings-inline-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .settings-list-toolbar { justify-content: space-between; gap: 12px; margin: 20px 0 12px; }
+.settings-inner > section > .settings-list-toolbar:first-of-type { margin-block-start: 0; }
 .settings-list-toolbar > .input { flex: 1; min-width: 160px; max-width: 400px; }
 .settings-list-count { margin: 0 0 12px; font-size: 12px; color: var(--text-muted); }
 .settings-list-toolbar > .settings-list-count { margin: 0; }
@@ -253,7 +254,6 @@
 .command-starter:hover { background: var(--fill); }
 .command-starter > :first-child { width: 112px; flex-shrink: 0; font-size: 14px; font-weight: 500; }
 .command-starter > :last-child { margin-left: auto; color: var(--text-muted); font-size: 12px; }
-.skills-library .settings-skill-tabs { padding-top: 0; margin-bottom: 16px; }
 .skills-library .settings-skill-tabs .segmented { max-width: 100%; flex-wrap: wrap; }
 .skills-library .settings-skill-repo { padding: 20px 0; }
 .skill-library-overview > .button { flex-shrink: 0; }

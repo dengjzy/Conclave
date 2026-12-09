@@ -4801,7 +4801,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .settings-skill-chip { padding: 1px 8px; border-radius: 999px; background: var(--fill-2); font-size: 12px; font-family: var(--mono); }
 .settings-skill-chip.problem { color: var(--text-muted); text-decoration: line-through; }
 .settings-skill-readme { margin: 0 0 12px; padding: 12px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--fill-2); font-size: 12px; white-space: pre-wrap; }
-.settings-skill-tabs { padding: 12px 0 4px; }
 .settings-skill-install { display: flex; gap: 8px; padding: 8px 0 4px; }
 .settings-skill-install .input { flex: 1; min-width: 0; }
 .skill-repo-details > summary { display: flex; align-items: center; gap: 12px; padding: 16px 0 8px; font-weight: 500; cursor: pointer; }
@@ -8353,8 +8352,7 @@ button.schedule-title:hover { text-decoration: underline; }
 
 /* Settings › 外部智能体: every agent in one place, grouped by what Conclave can do with it. */
 .agent-list { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.agent-list-head { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
-.agent-list-title { font-weight: 600; }
+.agent-list-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-1); }
 .agent-list-count {
   padding: 0 8px;
   border-radius: 999px;
@@ -8363,7 +8361,6 @@ button.schedule-title:hover { text-decoration: underline; }
   font-size: 11px;
   line-height: 18px;
 }
-.agent-list-refresh { margin-left: auto; }
 .agent-list-refresh svg { width: 14px; height: 14px; }
 .agent-group { margin-top: 12px; }
 .agent-group-head { display: flex; align-items: center; gap: 8px; padding-bottom: 2px; }
@@ -9516,12 +9513,6 @@ button.squad-member-main { cursor: pointer; }
 }
 
 /* Agent Doctor & Smoke Test Styles */
-.agent-list-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .agent-list-doctor {
   font-size: 12px;
   height: 28px;

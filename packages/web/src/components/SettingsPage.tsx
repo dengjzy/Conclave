@@ -660,7 +660,7 @@ export function SettingsPage() {
   const navigation = needle ? visible : sections.filter(section => PRIMARY_SECTIONS.has(section.id))
   const categories = [...new Set(navigation.map(section => section.group))]
   const related = needle ? [] : sections.filter(section => SECTION_CATEGORY[section.id] === category)
-  const generalSubTabs = related.length > 1 && category === 'shortcuts'
+  const hideSectionHeader = Boolean(active && !needle && (related.length > 1 || PRIMARY_SECTIONS.has(active.id)))
   const choose = (id: string) => { useCore.setState({ settingsSection: id }); setQuery('') }
   useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [active?.id])
 
@@ -715,7 +715,7 @@ export function SettingsPage() {
           </nav>}
           {active ? (
             <section aria-labelledby={`settings-${active.id}`}>
-              {generalSubTabs ? <h2 id={`settings-${active.id}`} className="visually-hidden">{active.title}</h2> : (
+              {hideSectionHeader ? <h2 id={`settings-${active.id}`} className="visually-hidden">{active.title}</h2> : (
                 <header className="settings-section-header">
                   <h2 id={`settings-${active.id}`}>{active.title}</h2>
                   {active.description ? <p>{active.description}</p> : null}

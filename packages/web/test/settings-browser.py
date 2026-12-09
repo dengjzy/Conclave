@@ -50,6 +50,18 @@ def seed_sources(info, repo):
     return files
 
 
+def section_without_visible_header(settings, section_id, name):
+    section = settings.get_by_role("region", name=name, exact=True)
+    expect(section).to_be_visible()
+    expect(section).to_have_attribute("aria-labelledby", f"settings-{section_id}")
+    heading = section.get_by_role("heading", level=2, name=name, exact=True)
+    expect(heading).to_have_attribute("id", f"settings-{section_id}")
+    expect(heading).to_have_class("visually-hidden")
+    expect(heading).to_have_css("clip-path", "inset(50%)")
+    expect(section.locator(".settings-section-header")).to_have_count(0)
+    return section
+
+
 def drive(page, info, out, repo):
     sources = seed_sources(info, repo)
     config = Path(repo, ".conclave/project.json")
@@ -66,31 +78,68 @@ def drive(page, info, out, repo):
     expect(settings.locator("[data-testid^=settings-option-]")).to_have_text(["Shortcuts", "Notifications", "About"])
     expect(settings.get_by_test_id("settings-model-providers")).to_have_count(0)
     sub_tabs = settings.locator(".settings-related")
-    for tab, name in [("shortcuts", "Shortcuts"), ("notifications", "Notifications"), ("about", "About")]:
-        sub_tabs.get_by_test_id(f"settings-option-{tab}").click()
-        expect(sub_tabs.get_by_role("button")).to_have_text(["Shortcuts", "Notifications", "About"])
-        expect(sub_tabs.locator('[aria-current="page"]')).to_have_text(name)
-        section = settings.get_by_role("region", name=name, exact=True)
-        expect(section.get_by_role("heading", name=name, exact=True)).to_have_class("visually-hidden")
-        expect(section).to_have_attribute("aria-labelledby", f"settings-{tab}")
-        expect(section.locator(".settings-section-header")).to_have_count(0)
-        card = section.locator(".settings-card").first
-        assert card.bounding_box()["y"] > sub_tabs.bounding_box()["y"] + sub_tabs.bounding_box()["height"]
-    page.screenshot(path=out / "general-about.png")
-    search = settings.get_by_role("searchbox")
-    search.fill("about")
-    expect(sub_tabs).to_have_count(0)
-    expect(settings.locator(".settings-section-header").get_by_role("heading", name="About", exact=True)).to_be_visible()
-    page.screenshot(path=out / "general-search.png")
-    search.clear()
-    settings.get_by_test_id("settings-agents").click()
-    expect(settings.locator("[data-testid^=settings-option-]")).to_have_text(["Local Agents", "Run", "Permissions", "Conversations", "Chat commands"])
+    tab_groups = [
+        ("shortcuts", [("shortcuts", "Shortcuts"), ("notifications", "Notifications"), ("about", "About")]),
+        ("usage", [("usage", "Usage quota"), ("history", "Usage history")]),
+        ("agents", [("agents", "Local Agents"), ("run", "Run"), ("permissions", "Permissions"),
+                    ("conversation", "Conversations"), ("chat-commands", "Chat commands")]),
+    ]
+    for category, tabs in tab_groups:
+        nav_item = settings.get_by_test_id(f"settings-{category}")
+        nav_item.click()
+        for tab, name in tabs:
+            sub_tabs.get_by_test_id(f"settings-option-{tab}").click()
+            expect(nav_item).to_have_attribute("aria-current", "page")
+            expect(sub_tabs.get_by_role("button")).to_have_text([label for _, label in tabs])
+            expect(sub_tabs.locator('[aria-current="page"]')).to_have_text(name)
+            section = section_without_visible_header(settings, tab, name)
+            tabs_box = sub_tabs.bounding_box()
+            assert section.bounding_box()["y"] > tabs_box["y"] + tabs_box["height"]
+            if tab == "about":
+                page.screenshot(path=out / "general-about.png")
+            elif tab == "usage":
+                expect(section.get_by_role("heading", level=3, name="Display", exact=True)).to_be_visible()
+                page.screenshot(path=out / "settings-usage.png")
+            elif tab == "agents":
+                expect(section.get_by_text("External agents on this computer", exact=True)).to_have_count(0)
+                page.screenshot(path=out / "settings-agents.png")
+            elif tab == "permissions":
+                expect(section.get_by_role("heading", level=3, name="Per-agent overrides", exact=True)).to_be_visible()
+
+    section_top = None
+    for tab, name in [("appearance", "Appearance"), ("accounts", "Accounts"), ("skills", "Skills"),
+                      ("mcp", "MCP"), ("plugins", "Plugins"), ("debug", "Debug")]:
+        nav_item = settings.get_by_test_id(f"settings-{tab}")
+        nav_item.click()
+        expect(nav_item).to_have_attribute("aria-current", "page")
+        expect(sub_tabs).to_have_count(0)
+        section = section_without_visible_header(settings, tab, name)
+        top = section.bounding_box()["y"]
+        if tab == "appearance":
+            section_top = top
+            expect(section.get_by_role("heading", level=3, name="Colors", exact=True)).to_be_visible()
+            page.screenshot(path=out / "settings-appearance.png")
+        else:
+            assert top == section_top, (tab, top, section_top)
+
+    search = settings.get_by_role("searchbox", name="Search settings")
+    header = settings.locator(".settings-section-header")
+    for query, title in [("about", "About"), ("appearance", "Appearance")]:
+        search.fill(query)
+        expect(sub_tabs).to_have_count(0)
+        expect(header.get_by_role("heading", name=title, exact=True)).to_be_visible()
+        if query == "about":
+            page.screenshot(path=out / "general-search.png")
     search.fill("scheduled queue")
+    schedule_heading = header.get_by_role("heading", name="Scheduled queue", exact=True)
     settings.get_by_test_id("settings-schedules").click()
-    expect(settings.locator("[data-section=schedules]")).to_be_visible()
+    expect(search).to_have_value("")
     expect(settings.get_by_test_id("settings-schedules")).to_have_count(0)
+    expect(sub_tabs).to_have_count(0)
+    expect(schedule_heading).to_be_visible()
     page.reload()
     expect(settings.locator("[data-section=schedules]")).to_be_visible()
+    expect(schedule_heading).to_be_visible()
     page.screenshot(path=out / "schedule-search.png")
     page.keyboard.press("Escape")
     expect(settings).to_have_count(0)
@@ -166,7 +215,7 @@ def main():
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    sandbox("start", "--out", out, "--fake-agents", "--fake-pi")
+    sandbox("start", "--out", out, "--fake-agents", "--fake-pi", "--fixture-quota")
     descriptor = out / "sandbox.json"
     errors = []
     try:

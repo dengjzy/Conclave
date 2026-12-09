@@ -430,23 +430,20 @@ export function InstalledAgentsSettings() {
   }
   return (
     <div className="agent-list">
-      <div className="agent-list-head">
-        <span className="agent-list-title">{t('InstalledAgentsSettings.agentsOnThisComputer')}</span>
-        <div className="agent-list-actions">
-          <button
-            type="button"
-            className="button secondary agent-list-doctor"
-            onClick={() => void onRunDoctor()}
-            disabled={doctorRunning}
-            title={t('InstalledAgentsSettings.smokeTest')}
-          >
-            {doctorRunning ? t('InstalledAgentsSettings.testingSmoke') : t('InstalledAgentsSettings.smokeTest')}
-          </button>
-          <button type="button" className="button ghost agent-list-refresh" onClick={() => void recheck()} disabled={checking} title={t('InstalledAgentsSettings.scanAgainAfterInstallingOrSigningIn')}>
-            <RefreshIcon />
-            {checking ? t('InstalledAgentsSettings.scanning') : t('InstalledAgentsSettings.scanAgain')}
-          </button>
-        </div>
+      <div className="agent-list-actions">
+        <button
+          type="button"
+          className="button secondary agent-list-doctor"
+          onClick={() => void onRunDoctor()}
+          disabled={doctorRunning}
+          title={t('InstalledAgentsSettings.smokeTest')}
+        >
+          {doctorRunning ? t('InstalledAgentsSettings.testingSmoke') : t('InstalledAgentsSettings.smokeTest')}
+        </button>
+        <button type="button" className="button ghost agent-list-refresh" onClick={() => void recheck()} disabled={checking} title={t('InstalledAgentsSettings.scanAgainAfterInstallingOrSigningIn')}>
+          <RefreshIcon />
+          {checking ? t('InstalledAgentsSettings.scanning') : t('InstalledAgentsSettings.scanAgain')}
+        </button>
       </div>
       {!environment && <p className="settings-row-description agent-list-note">{t('InstalledAgentsSettings.notScannedYet')}</p>}
       {maintenanceSupported && found.some(({ kind }) => cliBackendOutdated(cliStatuses[kind]?.error ?? null)) && (
