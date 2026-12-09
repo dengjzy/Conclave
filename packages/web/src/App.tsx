@@ -1,5 +1,5 @@
 import type { UtilityPanelKind } from './utility-panel-order'
-import { conversationDraftVisible, openConversationDraft, selectTabIndex, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleLiveGrid, toggleTerminalPanel, useCore, useOpenTabs } from './core-store'
+import { conversationDraftVisible, openConversationDraft, setFileQuickOpen, setSettingsOpen, toggleFilesPanel, toggleLiveGrid, toggleTerminalPanel, useCore } from './core-store'
 import { useLocale } from './i18n'
 import { useEffect, useState } from 'react'
 import { SettingsPage } from './components/SettingsPage'
@@ -9,7 +9,6 @@ import { ConversationList } from './components/ConversationList'
 import { Sidebar } from './components/Sidebar'
 import { ConversationView } from './components/ConversationView'
 import { LineMonitorGrid } from './components/LineMonitorGrid'
-import { LineTabBar } from './components/LineTabBar'
 import { ConversationDrafts } from './components/ConversationDrafts'
 import { StatusFooter } from './components/StatusBar'
 import { hasPrimaryModifier } from './shortcut-keys'
@@ -47,7 +46,6 @@ export function App() {
   const activeSpaceId = usePreferences(s => s.activeSpaceId)
   const section = useCore(s => s.section)
   const selectedConversationId = useCore(s => s.selectedConversationId)
-  const openTabs = useOpenTabs()
   const liveGridOpen = useCore(s => s.liveGridOpen)
   const showingDraft = useCore(conversationDraftVisible)
   const error = useCore(s => s.error)
@@ -111,9 +109,6 @@ export function App() {
         event.preventDefault()
         event.stopPropagation()
         setSettingsOpen(!useCore.getState().settingsOpen)
-      } else if (plain && inLines && event.key >= '1' && event.key <= '9' && event.key.length === 1 && selectTabIndex(Number(event.key) - 1)) {
-        event.preventDefault()
-        event.stopPropagation()
       } else if (plain && event.key === '\\' && inLines) {
         event.preventDefault()
         event.stopPropagation()
@@ -179,7 +174,6 @@ export function App() {
           </Sidebar>
         )}
         {showingLines ? <div className="line-workspace">
-          {!liveGridOpen && (openTabs.length > 0 || sidebarHidden) && <LineTabBar tabs={openTabs} />}
           {content}
         </div> : content}
         {(portsPanelOpen || terminalPanelOpen || filesPanelOpen) && (

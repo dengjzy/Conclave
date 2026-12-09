@@ -13,6 +13,7 @@ import { ArchiveIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, StopIcon, Tras
 import { appendDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from '../installed-agents'
+import { peerChildrenOf } from '../peer-child-lines'
 import { askConfirm } from '../confirm-dialog'
 import { localizeChatImages } from '../attachment-images'
 
@@ -143,9 +144,15 @@ export function archiveConversation(id: string, archived: boolean) {
 export async function deleteConversation(conversation: Conversation): Promise<boolean> {
   if (conversation.deletion?.state === 'running') return false
   if (conversation.deletion) return retryConversationDeletion(conversation.id)
+  const { conversations, rpc } = useCore.getState()
+  const children = peerChildrenOf(conversation.id, conversations)
+  const cleanup = rpc?.features.includes('conversation-session-cleanup')
+  const message = children.length > 0
+    ? t(cleanup ? 'ConversationDeletion.confirmChildrenWithCleanup' : 'ConversationDeletion.confirmChildren', { count: children.length })
+    : t(cleanup ? 'ConversationDeletion.confirm' : 'ConversationActions.deleteThisConversationAndItsChatHistoryProject')
   const confirmed = await askConfirm({
     title: t('ConversationActions.deleteConversation'),
-    message: t(useCore.getState().rpc?.features.includes('conversation-session-cleanup') ? 'ConversationDeletion.confirm' : 'ConversationActions.deleteThisConversationAndItsChatHistoryProject'),
+    message,
     confirmLabel: t('ConversationActions.deleteConversation'),
     cancelLabel: t('ConfirmDialog.cancel'),
     danger: true,

@@ -4,11 +4,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, type Conversation, type ConversationConfiguration, type RpcConnection } from '@conclave/protocol'
 import { useCore } from '../core-store'
+import { useConfirmDialog } from '../confirm-dialog'
+import { setLocale } from '../i18n'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { useInitialMessages } from '../initial-messages'
 import { useChat } from '../chat-state'
 import { buildTurnStops, ChatTurnRail } from './ChatTurnRail'
-import { conversationSessionId, newConversationFrom, sendToNewConversation } from './ConversationActions'
+import { conversationSessionId, deleteConversation, newConversationFrom, sendToNewConversation } from './ConversationActions'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
 
@@ -46,6 +48,8 @@ beforeEach(() => {
   useChat.setState({}, true)
 })
 afterEach(() => {
+  useConfirmDialog.getState().current?.answer(false)
+  setLocale('zh-CN')
   useInitialMessages.setState({}, true)
   saveComposerDraft(source.id, EMPTY_DRAFT)
   saveComposerDraft(null, EMPTY_DRAFT)
@@ -245,5 +249,42 @@ describe('conversation navigation', () => {
     expect(railHtml).toContain('aria-label="对话轮次导航"')
     expect(railHtml).toContain('第 1 / 2 轮：Inspect architecture')
     expect(railHtml).toContain('第 2 / 2 轮：Update agenda channels')
+  })
+})
+
+describe('delete confirmation', () => {
+  it.each([
+    { locale: 'en', cleanup: true, copy: 'This deletes this Line, its 2 child lines, and their agent session records. Project files will not be deleted.' },
+    { locale: 'en', cleanup: false, copy: 'This deletes this Line and its 2 child lines. Project files will not be deleted.' },
+    { locale: 'zh-CN', cleanup: true, copy: '将同时删除此工作线及其 2 条子线，并清理对应的 Agent 会话记录。项目里的代码和文件不会被删除。' },
+    { locale: 'zh-CN', cleanup: false, copy: '将同时删除此工作线及其 2 条子线。项目里的代码和文件不会被删除。' }
+  ] as const)('shows the child count with cleanup=$cleanup in $locale', async ({ locale, cleanup, copy }) => {
+    setLocale(locale)
+    const { sent } = connect(cleanup ? ['conversation-session-cleanup'] : [])
+    const child = { ...source, id: '22222222-2222-4222-8222-222222222222', origin: { source: 'conclave://line', externalId: source.id } }
+    const grandchild = { ...child, id: '33333333-3333-4333-8333-333333333333', origin: { ...child.origin, externalId: child.id } }
+    const outside = { ...child, id: '44444444-4444-4444-8444-444444444444', spaceId: 'outside' }
+    useCore.setState({ conversations: Object.fromEntries([source, child, grandchild, outside].map(line => [line.id, line])) })
+    const deleting = deleteConversation(source)
+    const confirmation = useConfirmDialog.getState().current
+    expect(confirmation).toMatchObject({ message: copy, danger: true })
+    confirmation?.answer(false)
+    expect(await deleting).toBe(false)
+    expect(sent).toEqual([])
+  })
+
+  it.each([
+    { cleanup: true, copy: 'Delete this conversation, its delegated conversations, and their external agent history? Project files and working directories will be kept.' },
+    { cleanup: false, copy: 'Delete this conversation and its chat history? Project and Conclave-managed directories and their files will be kept.' }
+  ])('keeps the normal confirmation when there are no children (cleanup=$cleanup)', async ({ cleanup, copy }) => {
+    setLocale('en')
+    const { rpc, sent } = connect(cleanup ? ['conversation-session-cleanup'] : [])
+    const deleting = deleteConversation(source)
+    const confirmation = useConfirmDialog.getState().current
+    expect(confirmation).toMatchObject({ message: copy, danger: true })
+    confirmation?.answer(true)
+    await vi.waitFor(() => expect(sent).toMatchObject([{ method: 'conversations.delete', params: { id: source.id } }]))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ok: true } }))
+    expect(await deleting).toBe(true)
   })
 })

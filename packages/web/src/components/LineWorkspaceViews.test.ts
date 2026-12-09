@@ -1,12 +1,13 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { AgentUsage, Node, USAGE_WINDOW_KINDS, type Conversation } from '@conclave/protocol'
 import { isValidElement } from 'react'
 import { beginRender, control, controls, dispatch } from '../../test/workbench-events'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
+import { App } from '../App'
 import { saveCachedNodeAgents } from '../agent-detection-cache'
 import { arrangeHistory, conversationHistory, statusBucket } from '../conversation-history'
-import { loadNodeUsage, markAllConversationsRead, openConversationDraft, openTabs, selectConversation, selectTabIndex, setLiveGridOpen, switchSpace, useCore } from '../core-store'
-import { loadOpenTabs, loadUnseen } from '../line-workspace-storage'
+import { loadNodeUsage, markAllConversationsRead, openConversationDraft, selectConversation, setLiveGridOpen, useCore } from '../core-store'
+import { loadUnseen } from '../line-workspace-storage'
 import { usePreferences } from '../preferences'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationList } from './ConversationList'
@@ -14,12 +15,15 @@ import { ConversationView } from './ConversationView'
 import { setLocale } from '../i18n'
 import { setChatPage, useChat } from '../chat-state'
 import { LineMonitorGrid } from './LineMonitorGrid'
-import { LineTabBar } from './LineTabBar'
 import { UsageBar } from './UsageBar'
 
 vi.mock('react-dom', async (importOriginal) => {
   const dom = await importOriginal<typeof import('react-dom')>()
   return { ...dom, createPortal: (children: unknown) => children }
+})
+
+beforeEach(() => {
+  if (typeof window === 'undefined') vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
 })
 
 const running: Conversation = { ...chat, id: id(11), title: 'Working Line', updatedAt: 20, nodeId: node.id,
@@ -168,7 +172,6 @@ it('lists only the parent, rolls up child status and finds the parent by child t
   const waitingSidebar = sidebar()
   expect(waitingSidebar).toContain('aria-label="Unread"')
   expect(waitingSidebar).toContain('data-status="awaiting"')
-  expect(render(LineTabBar, { tabs: [idle.id] })).toContain('data-status="awaiting"')
   vi.stubGlobal('document', { activeElement: null, body: {} })
   try {
     openCustomize()
@@ -191,7 +194,7 @@ it('lists only the parent, rolls up child status and finds the parent by child t
   }
 })
 
-it('keeps a parent with a running child in Active, stops the child, and opens it without a tab of its own', () => {
+it('keeps a parent with a running child in Active, stops the child, and opens it inside the parent', () => {
   seedSpace()
   const { sent, respond } = wire()
   const child = { ...running, origin, projectPaths: ['/child-project'] }
@@ -218,7 +221,7 @@ it('keeps a parent with a running child in Active, stops the child, and opens it
   expect(stopPropagation).toHaveBeenCalledTimes(2)
   expect(useCore.getState()).toMatchObject({ liveGridOpen: false, selectedConversationId: idle.id,
     selectedChildByParent: { [idle.id]: child.id }, conversationInspectorOpen: false, unseen: {} })
-  expect(openTabs(space.id)).toEqual([idle.id])
+  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${idle.id}`)
 })
 
 it('opens the chat inside the parent, switches children, and keeps the parent inspector separate', () => {
@@ -252,7 +255,7 @@ it('opens the chat inside the parent, switches children, and keeps the parent in
     expect(switched).toContain('Bench')
     expect(control('button', 'data-child-line', child.id)['aria-current']).toBe(true)
     expect(useCore.getState().selectedChildByParent[idle.id]).toBe(child.id)
-    expect(openTabs(space.id)).toEqual([idle.id])
+    expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${idle.id}`)
     dispatch(control('button', 'aria-label', 'Inspector'), 'onClick')
     expect(view()).not.toContain('data-child-panel')
     expect(useCore.getState().selectedChildByParent[idle.id]).toBeNull()
@@ -554,49 +557,38 @@ it('filters the status-grouped sidebar from Advanced and clears unread markers o
   } finally { vi.unstubAllGlobals() }
 })
 
-it('keeps tab order through a draft, switching, closing by button or middle click, and storage reload', () => {
+it('closes the active Line without selecting another or remembering it as active', () => {
   seedSpace()
-  storage()
-  try {
-    useCore.setState({ conversations: list(idle, running, waiting) })
-    selectConversation(idle.id)
-    selectConversation(running.id)
-    selectConversation(waiting.id)
-    const tabs = () => openTabs(space.id)
-    expect(tabs()).toEqual([idle.id, running.id, waiting.id])
-    expect(loadOpenTabs()).toEqual({ [space.id]: tabs() })
-    const bar = () => { beginRender(); return render(LineTabBar, { tabs: tabs() }) }
-    const html = bar()
-    expect(html).toContain('data-status="awaiting"')
-    expect(html).toContain('data-testid="line-tab-new"')
-    beginRender()
-    render(ConversationList, {})
-    dispatch(control('button', 'data-testid', 'sidebar-new-conversation'), 'onClick')
-    expect(useCore.getState().conversationDraft).toBe(true)
-    expect(selectTabIndex(1)).toBe(true)
-    expect(useCore.getState().selectedConversationId).toBe(running.id)
-    bar()
-    dispatch(control('button', 'aria-label', 'Close tab: Working Line'), 'onClick')
-    expect(useCore.getState().selectedConversationId).toBe(idle.id)
-    bar()
-    dispatch(control('div', 'data-active', true), 'onAuxClick', { button: 1, preventDefault() {} })
-    expect(useCore.getState().selectedConversationId).toBe(waiting.id)
-    expect(loadOpenTabs()).toEqual({ [space.id]: [waiting.id] })
-    const other = { ...idle, id: id(60), spaceId: 'other' }
-    useCore.setState(s => ({ spaces: [...s.spaces, { ...space, id: 'other' }], conversations: list(idle, running, waiting, other) }))
-    switchSpace('other')
-    selectConversation(other.id)
-    expect(loadOpenTabs()).toEqual({ [space.id]: [waiting.id], other: [other.id] })
-    switchSpace(space.id)
-    useCore.setState({ conversations: list(idle, { ...waiting, archivedAt: 5 }, other) })
-    selectConversation(idle.id)
-    expect(loadOpenTabs()).toEqual({ [space.id]: [idle.id], other: [other.id] })
-    bar()
-    dispatch(control('button', 'aria-label', 'Close tab: Idle Line'), 'onClick')
-    expect(useCore.getState().selectedConversationId).toBeNull()
-    expect(tabs()).toEqual([])
-    expect(bar()).toContain('data-testid="line-tab-new"')
-    dispatch(control('button', 'data-testid', 'line-tab-new'), 'onClick')
-    expect(useCore.getState().conversationDraft).toBe(true)
-  } finally { vi.unstubAllGlobals() }
+  useCore.setState({ conversations: list(idle, waiting) })
+  selectConversation(waiting.id)
+  selectConversation(idle.id)
+  beginRender()
+  expect(render(App, {})).toMatch(/class="[^"]*conversation-title"[^>]*>Idle Line/)
+  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${idle.id}`)
+  dispatch(control('button', 'aria-label', 'Close'), 'onClick')
+  expect(useCore.getState()).toMatchObject({ selectedConversationId: null, conversationDraft: false, conversations: list(idle, waiting) })
+  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBeNull()
+})
+
+it('renders Lines without a tab bar and moves New conversation to the TopBar only with the sidebar collapsed', () => {
+  seedSpace()
+  selectConversation(chat.id)
+  const app = () => { beginRender({ fresh: true }); return render(App, {}) }
+  const expanded = app()
+  expect(expanded).toContain('data-testid="sidebar-new-conversation"')
+  expect(expanded).not.toMatch(/line-tab-bar|topbar-new-conversation/)
+  usePreferences.setState({ sidebarHidden: true })
+  const collapsed = app()
+  expect(collapsed).not.toContain('line-tab-bar')
+  expect(collapsed).toContain('data-testid="topbar-new-conversation"')
+  const add = control('button', 'data-testid', 'topbar-new-conversation')
+  expect(add).toMatchObject({ className: 'icon-button', 'aria-label': 'New conversation' })
+  expect(add.title).toMatch(/^New conversation \((⌘|Ctrl\+)N\)$/)
+  dispatch(add, 'onClick')
+  expect(useCore.getState()).toMatchObject({ selectedConversationId: null, conversationDraft: true })
+  expect(app()).toContain('aria-label="First message"')
+  for (const patch of [{ section: 'map' as const }, { section: 'nodes' as const }, { section: 'conversations' as const, settingsOpen: true }]) {
+    useCore.setState(patch)
+    expect(app()).not.toMatch(/topbar-new-conversation|sidebar-new-conversation/)
+  }
 })

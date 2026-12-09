@@ -18,7 +18,7 @@ const WorkTab = z.discriminatedUnion('kind', [
 ])
 export type WorkTab = z.infer<typeof WorkTab>
 
-// Drop retired matter and coauthor tabs without losing unrelated Line tabs on upgrade.
+// Drop retired matter and coauthor tabs without losing the saved Line or draft on upgrade.
 const legacyTab = z.object({ matter: z.unknown().optional(), matterId: z.string().optional(), label: z.string().optional() })
 export const WorkspaceTabs = z.object({
   page: GlobalPage.catch('conversations'),

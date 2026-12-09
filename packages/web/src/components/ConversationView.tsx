@@ -2,7 +2,7 @@ import type { ConversationPane } from './conversation-pane'
 import { t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useChat, usePlans } from '../chat-state'
-import { closeConversationTab, selectConversation, setConversationInspectorOpen, setSelectedChild, useCore, useWireLogShown } from '../core-store'
+import { selectConversation, setConversationInspectorOpen, setSelectedChild, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { primaryProjectName } from './ProjectPicker'
@@ -163,7 +163,7 @@ export function ConversationView({ id, pane, onClose }: { id: string; onClose?: 
         <span className="toolbar-separator" aria-hidden="true" />
         {pane
           ? <button type="button" className="tool-button" aria-label={t('ConversationView.closeThisPane')} data-tooltip={t('ConversationView.closeThisPane')} onClick={pane.onClose}><CloseIcon /></button>
-          : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => closeConversationTab(id))}><CloseIcon /></button>}
+          : <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={onClose ?? (() => selectConversation(null))}><CloseIcon /></button>}
       </div>
     </header>
     {conversation.nodeOffline && <div className="node-conversation-offline" role="status">{t('Nodes.offlineHistory')}</div>}

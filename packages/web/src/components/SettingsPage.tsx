@@ -426,7 +426,7 @@ function ShortcutsSettings() {
   const shortcuts = [
     ['SettingsPage.newLineShortcut', `${PRIMARY_KEY_LABEL}N`], ['Shell.command', `${PRIMARY_KEY_LABEL}K`],
     ['SettingsPage.quickOpenShortcut', `${PRIMARY_KEY_LABEL}P`], ['SettingsPage.liveGridShortcut', `${PRIMARY_KEY_LABEL}\\`],
-    ['SettingsPage.switchTabShortcut', `${PRIMARY_KEY_LABEL}1–9`], ['SettingsPage.sidebarShortcut', `${PRIMARY_KEY_LABEL}B`],
+    ['SettingsPage.sidebarShortcut', `${PRIMARY_KEY_LABEL}B`],
     ['SettingsPage.filesShortcut', `${PRIMARY_KEY_LABEL}${PRIMARY_KEY_LABEL === '⌘' ? '⇧' : 'Shift+'}E`],
     ['SettingsPage.terminalShortcut', 'Ctrl+`'], ['LineShell.settings', `${PRIMARY_KEY_LABEL},`], ['SettingsPage.closeSettingsShortcut', 'Esc']
   ] as const

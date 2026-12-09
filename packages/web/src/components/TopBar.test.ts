@@ -4,6 +4,7 @@ import { chat, id, node, render, seedSpace, wire } from '../../test/workbench-fi
 import { App } from '../App'
 import { selectConversation, setSection, setSettingsOpen, useCore } from '../core-store'
 import { setLocale } from '../i18n'
+import { usePreferences } from '../preferences'
 import { TopBar } from './TopBar'
 
 function header(drawerOpen = false, onToggleDrawer = () => {}) {
@@ -34,7 +35,7 @@ it('shows only admitted nodes and keeps legacy destinations out of the shell', (
   expect(menu).not.toContain('data-node-id="private"')
 })
 
-it('opens quick search and leaves conversation creation and Settings outside the TopBar', () => {
+it('opens quick search and keeps creation in the expanded sidebar and Settings in the footer', () => {
   seedSpace()
   const html = header()
   expect(html).not.toMatch(/topbar-new-conversation|open-settings/)
@@ -87,16 +88,16 @@ it('localizes Lines, Branch Map and Nodes, including with the mobile sidebar ope
   }
 })
 
-it('moves the desktop Lines footer to the corner and shows the tab-bar creation button when the sidebar collapses', () => {
+it('moves the desktop Lines footer to the corner and shows the TopBar creation button when the sidebar collapses', () => {
   seedSpace()
   const expanded = app()
   expect(expanded).toMatch(/<div class="sidebar"[^>]*>.*<footer class="statusbar" data-variant="sidebar"/)
   expectFooter(expanded, 'sidebar')
-  expect(expanded).not.toContain('data-testid="line-tab-new"')
+  expect(expanded).not.toContain('data-testid="topbar-new-conversation"')
   dispatch(control('button', 'className', 'icon-button topbar-sidebar-toggle'), 'onClick')
   const collapsed = app()
   expectFooter(collapsed, 'corner')
-  expect(collapsed).toContain('data-testid="line-tab-new"')
+  expect(collapsed).toContain('data-testid="topbar-new-conversation"')
   dispatch(control('button', 'className', 'icon-button topbar-sidebar-toggle'), 'onClick')
   expectFooter(app(), 'sidebar')
 })
@@ -108,6 +109,13 @@ it.each(['map', 'nodes', 'settings'] as const)('renders one corner footer on %s'
   const html = app()
   expect(html).not.toContain('data-testid="sidebar-new-conversation"')
   expectFooter(html, 'corner')
+})
+
+it('shows only the sidebar creation button when the mobile Lines drawer opens', () => {
+  seedSpace()
+  usePreferences.setState({ sidebarHidden: true })
+  expect(header()).toContain('data-testid="topbar-new-conversation"')
+  expect(header(true)).not.toContain('data-testid="topbar-new-conversation"')
 })
 
 it('places the footer inside the mobile Lines drawer when opened', () => {

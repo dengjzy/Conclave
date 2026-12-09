@@ -2,10 +2,11 @@ import { beforeEach, expect, it } from 'vitest'
 import { Conversation } from '@conclave/protocol'
 import { chat, id, seedSpace, space } from '../test/workbench-fixture'
 import { arrangeHistory, conversationHistory, historyByStatus, historyMatches } from './conversation-history'
-import { openTabs, openEmbeddedChild, selectConversation, setSelectedChild, useCore } from './core-store'
+import { openEmbeddedChild, removeDeletedConversation, selectConversation, setSelectedChild, useCore } from './core-store'
 import {
   aggregateLineStatus, aggregateStatusBucket, isEmbeddedPeerChild, peerChildCounts, peerChildrenOf, peerParentId, rootPeerParentId
 } from './peer-child-lines'
+import { usePreferences } from './preferences'
 
 const PEER = 'conclave://line'
 
@@ -149,19 +150,19 @@ it('finds a parent Line by a peer child title or project', () => {
   expect(historyMatches(entry, 'repo', all)).toBe(true)
 })
 
-it('opens a peer child inside its parent instead of a tab of its own', () => {
+it('opens a peer child and remembers its parent as the active Line', () => {
   const parent = line(80)
   const child = line(81, { origin: peerOf(parent.id) })
-  useCore.setState({ conversations: index(parent, child), unseen: { [child.id]: true }, openTabsBySpace: {} })
+  useCore.setState({ conversations: index(parent, child), unseen: { [child.id]: true } })
   selectConversation(child.id)
   const state = useCore.getState()
   expect(state.selectedConversationId).toBe(parent.id)
   expect(state.selectedChildByParent[parent.id]).toBe(child.id)
   expect(state.unseen[child.id]).toBeUndefined()
-  expect(openTabs(space.id)).toEqual([parent.id])
+  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${parent.id}`)
   selectConversation(parent.id)
   expect(useCore.getState().selectedConversationId).toBe(parent.id)
-  expect(openTabs(space.id)).toEqual([parent.id])
+  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(`conversation:${parent.id}`)
 })
 
 it('validates the child when opening and switching inside a parent Line', () => {
@@ -183,14 +184,21 @@ it('validates the child when opening and switching inside a parent Line', () => 
   expect(useCore.getState().selectedConversationId).toBe(parent.id)
 })
 
-it('migrates tabs saved with peer child ids into their parent without duplicates', () => {
+it.each(['parent', 'child'] as const)('clears the child panel selection when its %s is deleted', (which) => {
   const parent = line(100)
-  const first = line(101, { origin: peerOf(parent.id) })
-  const second = line(102, { origin: peerOf(parent.id) })
-  const other = line(103)
-  useCore.setState({
-    conversations: index(parent, first, second, other),
-    openTabsBySpace: { [space.id]: [first.id, second.id, parent.id, other.id, first.id] }
-  })
-  expect(openTabs(space.id)).toEqual([parent.id, other.id])
+  const child = line(101, { origin: peerOf(parent.id) })
+  const otherParent = line(102)
+  const otherChild = line(103, { origin: peerOf(otherParent.id) })
+  useCore.setState({ conversations: index(parent, child, otherParent, otherChild) })
+  openEmbeddedChild(otherParent.id, otherChild.id)
+  openEmbeddedChild(parent.id, child.id)
+  const deleted = which === 'parent' ? parent : child
+  useCore.setState({ unseen: { [deleted.id]: true } })
+
+  removeDeletedConversation(deleted.id)
+  expect(useCore.getState().selectedChildByParent).toEqual({ [otherParent.id]: otherChild.id })
+  expect(useCore.getState().conversations[deleted.id]).toBeUndefined()
+  expect(useCore.getState().unseen[deleted.id]).toBeUndefined()
+  expect(useCore.getState().selectedConversationId).toBe(which === 'parent' ? null : parent.id)
+  expect(usePreferences.getState().workspaceTabs[space.id]?.active).toBe(which === 'parent' ? null : `conversation:${parent.id}`)
 })

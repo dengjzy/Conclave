@@ -9621,6 +9621,7 @@ button.squad-member-main { cursor: pointer; }
 }
 
 .topbar-space,
+.topbar-sidebar-controls,
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -9717,13 +9718,13 @@ button.squad-member-main { cursor: pointer; }
     grid-template:
       'sidebar actions actions' auto
       'nav     nav     search' auto
-      / var(--space-8) minmax(0, 1fr) max-content;
+      / max-content minmax(0, 1fr) max-content;
     height: auto;
     flex-basis: auto;
     padding-block: var(--space-1);
   }
   .topbar-space { display: contents; }
-  .topbar .mobile-nav-bar { grid-area: sidebar; }
+  .topbar-sidebar-controls { grid-area: sidebar; gap: var(--space-1); }
   .topbar .workspace-nav { grid-area: nav; flex-wrap: wrap; }
   .topbar .workspace-nav button { padding-inline: var(--space-2); }
   .topbar-actions { grid-area: actions; max-width: 100%; gap: var(--space-1); }
