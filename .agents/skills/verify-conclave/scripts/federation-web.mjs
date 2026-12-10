@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, unlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,9 +24,9 @@ function checkWorkspaceReceipt(receipt, cwd) {
   assert.ok(!JSON.stringify(receipt).includes(cwd))
 }
 
-await runWithFederation(evidence, async ({ a, b, externalProject }) => {
+await runWithFederation(evidence, async ({ a, b, externalProject, resume, refresh }) => {
   const primary = await connectRpc(a.wsUrl)
-  const secondary = await connectRpc(b.wsUrl)
+  let secondary = await connectRpc(b.wsUrl)
   try {
     await saveOtherSpace(primary)
     await primary.call('chatCommands.save', { name: 'pairing-check', description: '', prompt: 'Check the pairing', projectPath: null })
@@ -39,7 +39,8 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
     const config = {
       url: a.url, primaryPort: a.port, otherSpaceId: otherSpace.id, remoteNode, externalSession, externalProject, refusedUrl,
       remote: { url: new URL(b.url).origin, token: b.token }, terminalProof, prompt, followup, handoff,
-      externalTranscript: externalFile(b, 'fixture')
+      externalTranscript: externalFile(b, 'fixture'),
+      remoteCatalogFile: path.join(b.home, 'profile', '.opencode', 'bin', 'catalog.json')
     }
     await new Promise((resolve, reject) => {
       const process = spawn(python, [driver, '--out', evidence], { stdio: ['pipe', 'inherit', 'inherit'] })
@@ -107,6 +108,16 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
       nodeId: paired.id, importedId: imported.remoteId, chatId: draft.remoteId,
       terminalId: remoteTerminal.id, terminalSession: remoteTerminal.sessionId, handoffId: local.id, remoteUpgradeId: peerCli.terminalId
     }
+    const savedCatalog = await secondary.call('conversations.chatCatalog', { agent: 'opencode' })
+    assert.ok(savedCatalog?.models.some(model => model.id === 'fixture/recovered'))
+    await unlink(config.remoteCatalogFile)
+    process.kill(b.corePid, 'SIGTERM')
+    await secondary.closed
+    await resume('secondary')
+    secondary = await refresh('secondary')
+    assert.deepEqual(await secondary.call('conversations.chatCatalog', { agent: 'opencode' }), savedCatalog)
+    assert.equal(await secondary.call('conversations.chatCatalog', { agent: 'opencode', refresh: true }), null)
+    assert.deepEqual(await secondary.call('conversations.chatCatalog', { agent: 'opencode' }), savedCatalog)
   } finally {
     primary.close()
     secondary.close()
@@ -115,6 +126,9 @@ await runWithFederation(evidence, async ({ a, b, externalProject }) => {
 
 const primary = await json(path.join(evidence, 'primary', 'db-and-git-snapshot.json'))
 const secondary = await json(path.join(evidence, 'secondary', 'db-and-git-snapshot.json'))
+const persistedCatalog = secondary.database.tables.agent_catalogs.rows.find(row => row.agent === 'opencode' && row.account === 'default')
+assert.deepEqual(JSON.parse(persistedCatalog.data).models.map(model => model.id), ['fixture/recovered'])
+assert.equal(secondary.database.version, 82)
 assert.ok(primary.database.tables.federated_routes.rows.some((row) => JSON.stringify(row).includes(ids.chatId)))
 assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === ids.handoffId))
 assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === ids.chatId))

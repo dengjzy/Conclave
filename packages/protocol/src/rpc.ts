@@ -274,7 +274,7 @@ export const rpcMethods = {
   },
   // What the agent offers a new chat: the models its latest chat stage listed, or, when it never
   // ran one, what it lists when asked. The retired v19 selection only serves param validation.
-  'conversations.chatCatalog': { params: NodeScope.extend({ agent: AgentKind, modelProvider: ModelProviderId.optional() }), result: ChatCatalog.nullable() },
+  'conversations.chatCatalog': { params: NodeScope.extend({ agent: AgentKind, modelProvider: ModelProviderId.optional(), refresh: z.boolean().optional() }), result: ChatCatalog.nullable() },
   // A reply of the conversation's put into another language by its own agent, on the smallest model
   // it has, in a one-off request with no tools that is kept nowhere. Needs translate.
   // model: the one the user picked for translating with this agent; without it, quickModel's.
@@ -581,6 +581,7 @@ export const rpcNotifications = {
   // The whole list (schedules.list) whenever a run in it changes.
   'schedules.changed': z.object({ runs: ScheduledRunList }),
   'conversations.changed': z.object({ conversation: Conversation }),
+  'conversations.chatCatalogChanged': z.object({ agent: AgentKind, catalog: ChatCatalog, nodeId: z.string().optional() }),
   'conversations.deleted': ConversationRef,
   // Items added or changed, newest revision each; only to connections watching the conversation.
   'conversations.chatReplay': ChatPage.extend({ conversationId: z.string() }),

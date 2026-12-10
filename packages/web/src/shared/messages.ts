@@ -1049,6 +1049,10 @@ export const MESSAGES = {
     "zh": "正在读取模型…",
     "en": "Loading models…"
   },
+  "AgentModelPicker.retryDefaultModel": {
+    "zh": "默认模型 · 重试",
+    "en": "Default model · Retry"
+  },
   "AgentModelPicker.agentDefaultModel": {
     "zh": "Agent 默认模型",
     "en": "Agent default model"

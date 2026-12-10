@@ -56,6 +56,7 @@ export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
   | { type: 'deleted'; id: string }
   | { type: 'gitChanged' }
+  | { type: 'catalogChanged'; agent: AgentKind; catalog: ChatCatalog }
   | { type: 'chatItems'; conversationId: string; items: ChatItem[] }
   | { type: 'prompt'; conversationId: string; stageId: string; ref: string }
   | { type: 'chatDelta'; conversationId: string; stageId: string; itemId: string; append: string }
@@ -63,6 +64,15 @@ export type ConversationEvent =
   | { type: 'usage'; agent: AgentKind; account: string; report: UsageReport }
 
 export type ChatStageRef = { conversationId: string; taskId: string | null; stageId: string; agent: AgentKind; ended: boolean }
+
+type AccountCatalog = {
+  agent: AgentKind
+  account: string
+  catalog?: ChatCatalog | null
+  stale: boolean
+  revision: number
+  inFlight?: Promise<ChatCatalog | null>
+}
 
 type PreparedSkills = { bundle: Pick<SkillBundle, 'dir' | 'skills'> | null; omitted?: readonly SkillRef[] }
 
@@ -218,8 +228,11 @@ export class ConversationService {
   private maxConcurrentAgents = 20
   private agentConcurrency: Partial<Record<AgentKind, number>> = {}
   private capacityReleased: (() => void) | null = null
-  private readonly freshCatalogs = new Set<AgentKind>()
-  private readonly catalogs = new Map<AgentKind, Promise<ChatCatalog | null>>()
+  private readonly catalogs = new Map<string, AccountCatalog>()
+  private readonly visibleCatalogs = new Map<AgentKind, ChatCatalog>()
+  private readonly warmQueue = new Set<AccountCatalog>()
+  private readonly warming = new Set<AccountCatalog>()
+  private catalogsClosed = false
   private readonly chats: ChatHost
   private readonly titles: ConversationTitles
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
@@ -289,8 +302,12 @@ export class ConversationService {
       },
       removeStopped: (id) => this.removeStoppedConversation(id),
       stopProbe: async (sessionId) => {
-        if ((await this.daemon.request('list', {})).sessions.some((session) => session.sessionId === sessionId && !session.exited)) await this.stopAgent(sessionId)
-        if ((await this.daemon.request('list', {})).sessions.some((session) => session.sessionId === sessionId && !session.exited)) throw new Error('临时智能体仍未退出')
+        const running = async () => (await this.daemon.request('list', {})).sessions.some((session) => session.sessionId === sessionId && !session.exited)
+        if (!await running()) return
+        // The runner may release the exited process between list and kill.
+        let stopError: unknown
+        try { await this.stopAgent(sessionId) } catch (error) { stopError = error }
+        if (await running()) throw stopError ?? new Error('临时智能体仍未退出')
       },
       changed: (ids) => { for (const id of ids) { const current = this.store.get(id); if (current) this.changed(current) } }
     }, sessionsRoot)
@@ -1491,56 +1508,154 @@ export class ConversationService {
     this.changed(conversation)
   }
 
-  invalidateCli(agent: AgentKind): void { this.catalogs.delete(agent); this.freshCatalogs.add(agent) }
+  invalidateCli(agent: AgentKind): void {
+    for (const entry of this.catalogs.values()) {
+      if (entry.agent !== agent) continue
+      entry.stale = true
+      entry.revision++
+    }
+  }
 
-  // What a new chat can pick from before its agent starts: the models the agent listed last,
-  // kept as each chat stage reports them, read back from the newest stage after a restart, and
-  // asked of the CLI only when it never ran a chat.
-  chatCatalog(agent: AgentKind): Promise<ChatCatalog | null> {
-    const known = this.catalogs.get(agent)
+  private accountCatalog(agent: AgentKind, account = this.accounts?.activeOf(agent) ?? DEFAULT_ACCOUNT): AccountCatalog {
+    const key = `${agent}:${account}`
+    const known = this.catalogs.get(key)
     if (known) return known
-    const found = this.freshCatalogs.has(agent) ? null : this.catalogFromStages(agent)
+    const entry: AccountCatalog = { agent, account, stale: true, revision: 0 }
+    this.catalogs.set(key, entry)
+    return entry
+  }
+
+  private hydrateCatalog(entry: AccountCatalog, readStages: boolean): void {
+    if (entry.catalog !== undefined) return
+    entry.catalog = this.store.savedChatCatalog(entry.agent, entry.account)?.catalog ?? null
+    if (!entry.catalog && readStages) {
+      entry.catalog = this.catalogFromStages(entry.agent, entry.account)
+      if (entry.catalog) this.persistCatalog(entry, entry.catalog)
+    }
+  }
+
+  async chatCatalog(agent: AgentKind, options?: { refresh?: boolean }): Promise<ChatCatalog | null> {
+    if (this.catalogsClosed) return null
+    const entry = this.accountCatalog(agent)
+    this.hydrateCatalog(entry, true)
+    if (entry.catalog) this.publishCatalog(entry, entry.catalog)
+    if (options?.refresh || !entry.catalog) return this.refreshCatalog(entry)
+    if (entry.stale) void this.refreshCatalog(entry)
+    return entry.catalog
+  }
+
+  private refreshCatalog(entry: AccountCatalog): Promise<ChatCatalog | null> {
+    return entry.inFlight ??= Promise.resolve().then(async () => {
+      // A CLI change during probing needs another read. A newer live stage already supplies it.
+      while (!this.catalogsClosed && this.accountCatalog(entry.agent) === entry) {
+        const revision = entry.revision
+        const catalog = await this.probeCatalog(entry).catch((error: unknown) => {
+          console.warn('[conclave-core] chat catalog probe failed', entry.agent, error)
+          return null
+        })
+        if (this.catalogsClosed || this.accountCatalog(entry.agent) !== entry) return null
+        if (revision !== entry.revision) {
+          if (!entry.stale) return entry.catalog ?? null
+          continue
+        }
+        if (catalog) this.saveCatalog(entry, catalog)
+        else entry.stale = true
+        return catalog
+      }
+      return null
+    }).finally(() => { entry.inFlight = undefined })
+  }
+
+  private async probeCatalog({ agent, account }: AccountCatalog): Promise<ChatCatalog> {
     const adapter = adapterOf(agent)
-    const catalog = found ? Promise.resolve(found) : agentCliAccess.use(agent, async () => {
-      if (!adapter.catalog) return this.probeCatalog(agent)
-      const account = adapter.accounts ? await this.accounts?.launch(agent) : null
-      return adapter.catalog(this.sessionsRoot, this.nativeDeletion?.executor, account?.env ?? undefined)
-    }).catch(() => null)
-    this.catalogs.set(agent, catalog)
-    // A probe that failed is tried again next time rather than remembered.
-    void catalog.then((result) => {
-      if (this.catalogs.get(agent) !== catalog) return
-      if (result) this.freshCatalogs.delete(agent)
-      else this.catalogs.delete(agent)
+    const launch = adapter.accounts ? await this.accounts?.launch(agent, account) : null
+    const catalog = await agentCliAccess.use(agent, () => {
+      if (launch) this.accounts?.validateLaunch?.(agent, launch.id)
+      if (adapter.catalog) return adapter.catalog(this.sessionsRoot, this.nativeDeletion?.executor, launch?.env ?? undefined)
+      return probeChatCatalog(
+        adapter.createDriver('catalog', { cwd: this.sessionsRoot, extraDirs: [], resume: null }),
+        chatCommand(agent, null, false, null, [], launch?.env ? { account: { id: launch.id, env: launch.env } } : {}),
+        this.sessionsRoot
+      )
     })
+    if (!catalog?.models.length) throw new Error('agent returned no models')
     return catalog
   }
 
-  // On the agent's active account: the user's own may not be signed in.
-  private async probeCatalog(agent: AgentKind): Promise<ChatCatalog | null> {
-    const account = await this.accounts?.launch(agent).catch(() => null)
-    return probeChatCatalog(
-      adapterOf(agent).createDriver('catalog', { cwd: this.sessionsRoot, extraDirs: [], resume: null }),
-      chatCommand(agent, null, false, null, [], account?.env ? { account: { id: account.id, env: account.env } } : {}),
-      this.sessionsRoot
-    )
+  private publishCatalog(entry: AccountCatalog, catalog: ChatCatalog): void {
+    // Peers only know the node and agent. Switching back to a cached account changes their picker.
+    const previous = this.visibleCatalogs.get(entry.agent) ?? entry.catalog
+    entry.catalog = catalog
+    if (entry !== this.accountCatalog(entry.agent)) return
+    this.visibleCatalogs.set(entry.agent, catalog)
+    if (!isDeepStrictEqual(previous, catalog)) this.emit({ type: 'catalogChanged', agent: entry.agent, catalog })
   }
 
-  private catalogFromStages(agent: AgentKind): ChatCatalog | null {
-    const stage = this.store.latestChatStage(agent, this.accounts?.activeOf(agent) ?? DEFAULT_ACCOUNT)
-    const conversation = stage ? this.store.get(stage.conversationId) : null
-    if (!stage || !conversation) return null
-    const items = this.chats.items(this.chatStage(this.withChat(conversation), stage))
-    if (adapterOf(agent).validStageCatalog?.(items) === false) return null
-    return catalogOf(items)
+  private saveCatalog(entry: AccountCatalog, catalog: ChatCatalog): void {
+    entry.stale = false
+    this.persistCatalog(entry, catalog)
+    this.publishCatalog(entry, catalog)
   }
 
-  // Only keep models for the active account. An old stage can keep running after a switch.
+  private persistCatalog(entry: AccountCatalog, catalog: ChatCatalog): void {
+    try {
+      this.store.saveChatCatalog(entry.agent, entry.account, catalog)
+    } catch (error) {
+      console.warn('[conclave-core] cannot persist chat catalog', entry.agent, error)
+    }
+  }
+
+  private catalogFromStages(agent: AgentKind, account: string): ChatCatalog | null {
+    for (const stage of this.store.recentChatStages(agent, account)) {
+      const conversation = this.store.get(stage.conversationId)
+      if (!conversation) continue
+      const items = this.chats.items(this.chatStage(this.withChat(conversation), stage))
+      if (adapterOf(agent).validStageCatalog?.(items) === false) continue
+      const catalog = catalogOf(items)
+      if (catalog) return catalog
+    }
+    return null
+  }
+
   private rememberCatalog(conversationId: string, items: readonly ChatItem[]): void {
-    const stage = this.store.activeStage(conversationId)
-    if (!stage || stage.route || (stage.account ?? DEFAULT_ACCOUNT) !== (this.accounts?.activeOf(stage.agent) ?? DEFAULT_ACCOUNT)) return
     const catalog = catalogOf(items)
-    if (catalog) this.catalogs.set(stage.agent, Promise.resolve(catalog))
+    if (!catalog || this.catalogsClosed) return
+    const stage = this.store.activeStage(conversationId)
+    if (!stage || stage.route || adapterOf(stage.agent).validStageCatalog?.(items) === false) return
+    const entry = this.accountCatalog(stage.agent, stage.account ?? DEFAULT_ACCOUNT)
+    this.hydrateCatalog(entry, false)
+    entry.revision++
+    this.saveCatalog(entry, catalog)
+  }
+
+  warmCatalogs(agents: readonly AgentKind[]): void {
+    if (this.catalogsClosed) return
+    for (const agent of agents) {
+      const entry = this.accountCatalog(agent)
+      if (entry.stale && !this.warming.has(entry)) this.warmQueue.add(entry)
+    }
+    this.warmNextCatalogs()
+  }
+
+  private warmNextCatalogs(): void {
+    for (const entry of this.warmQueue) {
+      if (this.warming.size >= 2) break
+      this.warmQueue.delete(entry)
+      this.warming.add(entry)
+      void Promise.resolve().then(async () => {
+        if (this.catalogsClosed || !entry.stale || this.accountCatalog(entry.agent) !== entry) return
+        await this.chatCatalog(entry.agent, { refresh: true })
+      }).catch((error: unknown) => console.warn('[conclave-core] cannot warm chat catalog', entry.agent, error))
+        .finally(() => {
+          this.warming.delete(entry)
+          this.warmNextCatalogs()
+        })
+    }
+  }
+
+  closeCatalogs(): void {
+    this.catalogsClosed = true
+    this.warmQueue.clear()
   }
 
   // An idle chat agent goes after a while, so the ones open all day do not pile up; the next
@@ -2047,13 +2162,16 @@ export class ConversationService {
     if (cancelStop) return cancelStop
     const exited = new Promise<void>((resolve) => this.exitWaiters.set(sessionId, resolve))
     this.stopping.add(sessionId)
-    await this.daemon.request('kill', { sessionId })
-    if (!(await settles(exited, STOP_GRACE_MS))) {
-      await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
-      await settles(exited, KILL_GRACE_MS)
+    try {
+      await this.daemon.request('kill', { sessionId })
+      if (!(await settles(exited, STOP_GRACE_MS))) {
+        await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
+        await settles(exited, KILL_GRACE_MS)
+      }
+    } finally {
+      this.exitWaiters.delete(sessionId)
+      this.stopping.delete(sessionId)
     }
-    this.exitWaiters.delete(sessionId)
-    this.stopping.delete(sessionId)
   }
 
   // The cancel has already been written. Give the agent its grace to obey it, then terminate the

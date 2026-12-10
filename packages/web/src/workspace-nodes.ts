@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentUsage, Node, NodeInspection, RpcConnection, RpcResult, WorkbenchSpaceV2 } from '@conclave/protocol'
-import { loadNodeUsage, refreshUsage, saveWorkbench, useActiveSpace, useCore } from './core-store'
+import { loadNodeUsage, receiveEnvironment, refreshUsage, saveWorkbench, useActiveSpace, useCore } from './core-store'
 import { t } from './i18n'
 
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]'])
@@ -121,7 +121,10 @@ function inspectNode(rpc: RpcConnection, nodeId: string, status: Node['status'] 
   const pending = requests.get(nodeId)
   if (pending && pending.status === status) return pending.promise
   const request = rpc.call('nodes.inspect', { id: nodeId }).then(inspection => {
-    if (requests.get(nodeId)?.promise === request) results.set(nodeId, inspection)
+    if (requests.get(nodeId)?.promise === request) {
+      results.set(nodeId, inspection)
+      if (inspection.core?.environment && useCore.getState().rpc === rpc) receiveEnvironment(inspection.core.environment, nodeId)
+    }
     return inspection
   }).finally(() => {
     if (requests.get(nodeId)?.promise === request) requests.delete(nodeId)

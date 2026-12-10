@@ -6,6 +6,11 @@ type Notification = Extract<RpcFrame, { method: string; params: unknown; id?: ne
 type Pending = { resolve: (data: unknown) => void; reject: (error: Rejection) => void }
 type Endpoint = { url: string; http: URL; ws: URL }
 const timeoutMs = 5_000
+const callTimeouts: Partial<Record<RpcMethod, number>> = {
+  'sessions.write': timeoutMs,
+  'conversations.chatCatalog': 60_000,
+  'git.commitMessage': 125_000
+}
 
 function endpoint(url: string): Endpoint {
   const http = new URL(url)
@@ -126,8 +131,7 @@ export class CoreNodeClient {
     if (!this.compatible) throw new Rejection('node-protocol-incompatible')
     if (required && !hello.features?.includes(required.feature)) throw required.rejection
     if (!this.socket) throw new Rejection('node-offline')
-    const callTimeout = method === 'sessions.write' ? timeoutMs : method === 'git.commitMessage' ? 125_000 : 45_000
-    return this.request(this.socket, method, params, callTimeout)
+    return this.request(this.socket, method, params, callTimeouts[method] ?? 45_000)
   }
 
   close(): void {

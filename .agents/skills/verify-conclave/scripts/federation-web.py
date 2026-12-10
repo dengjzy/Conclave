@@ -35,6 +35,36 @@ def append_external_turn(config):
     os.utime(path, (timestamp, timestamp))
 
 
+def verify_remote_catalog(page, node_id, catalog_file, requests, evidence):
+    agent = page.locator(".chat-draft-agent").filter(has_text="OpenCode")
+    agent.click()
+    retry = page.get_by_role("button", name="默认模型 · 重试", exact=True)
+    expect(retry).to_be_enabled()
+    page.screenshot(path=evidence / "remote-catalog-unavailable.png")
+    Path(catalog_file).write_text(json.dumps({"data": [
+        {"providerID": "fixture", "id": "recovered", "name": "Recovered", "enabled": True}
+    ]}))
+    retry.click()
+    picker = page.locator(".chat-picker[aria-haspopup='menu']").filter(has_text="默认模型")
+    picker.click()
+    recovered = page.get_by_role("menuitemradio", name="fixture/Recovered")
+    expect(recovered).to_be_visible()
+    assert any(frame.get("method") == "conversations.chatCatalog" and
+               frame["params"].get("nodeId") == node_id and frame["params"].get("refresh") is True
+               for frame in requests)
+    recovered.click()
+    page.screenshot(path=evidence / "remote-catalog-recovered.png")
+    page.reload(wait_until="networkidle")
+    expect(page.get_by_test_id("draft-node")).to_have_value(node_id)
+    agent.click()
+    cached = page.evaluate("id => JSON.parse(localStorage.getItem('conclave.agentCatalogsByNode'))[id]", node_id + ":opencode")
+    assert [model["id"] for model in cached["models"]] == ["fixture/recovered"]
+    page.locator(".chat-picker[aria-haspopup='menu']").filter(has_text="默认模型").click()
+    expect(recovered).to_be_visible()
+    page.screenshot(path=evidence / "remote-catalog-restored.png")
+    page.keyboard.press("Escape")
+
+
 def verify_composer_commands(page, field):
     commands = page.get_by_role("listbox", name="斜杠命令")
     saved = commands.get_by_role("option").get_by_text("/pairing-check", exact=True)
@@ -359,6 +389,7 @@ def drive(page, config, evidence, terminal_output, requests):
     expect(target).to_have_value(node_id)
     field = page.get_by_role("textbox", name="第一条消息")
     expect(field).to_be_visible()
+    verify_remote_catalog(page, node_id, config["remoteCatalogFile"], requests, evidence)
     page.locator(".chat-draft-agent").filter(has_text="Pi").click()
     page.screenshot(path=evidence / "remote-draft.png")
     field.fill(config["prompt"])
@@ -470,6 +501,7 @@ def main():
     config = json.load(sys.stdin)
     errors = {"console": [], "page": [], "requests": [], "http": [], "nonPrimaryWebSocket": []}
     terminal_output = []
+    catalog_changes = []
     socket_ports = []
     leaked_secrets = []
 
@@ -479,6 +511,10 @@ def main():
         if config["remote"]["token"] in payload:
             leaked_secrets.append("secondary credential returned on primary WebSocket")
         frame = json.loads(payload)
+        if frame.get("method") == "conversations.chatCatalogChanged":
+            change = frame["params"]
+            if change["agent"] == "opencode" and change.get("nodeId"):
+                catalog_changes.append({"nodeId": change["nodeId"], "models": [model["id"] for model in change["catalog"]["models"]]})
         if frame.get("method") == "sessions.data":
             terminal_output.append(frame["params"]["data"])
         result = frame.get("result")
@@ -508,7 +544,11 @@ def main():
             page.goto(config["url"], wait_until="networkidle")
             node_id, imported_id = drive(page, config, evidence, terminal_output, requests)
             assert socket_ports and not leaked_secrets and not any(errors.values()), (errors, leaked_secrets)
-            (evidence / "browser-result.json").write_text(json.dumps({"ok": True, "nodeId": node_id, "importedId": imported_id, "sockets": socket_ports}, indent=2))
+            assert {"nodeId": node_id, "models": ["fixture/recovered"]} in catalog_changes
+            (evidence / "browser-result.json").write_text(json.dumps({
+                "ok": True, "nodeId": node_id, "importedId": imported_id,
+                "sockets": socket_ports, "catalogChanges": catalog_changes
+            }, indent=2))
         except BaseException:
             page.screenshot(path=evidence / "failure.png")
             (evidence / "failure.txt").write_text(page.locator("body").inner_text())

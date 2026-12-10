@@ -6,7 +6,7 @@ import { ProjectGitAnchor } from './project-git-anchor'
 import { runInTransaction } from './sqlite-transaction'
 import { ConversationDeletionJob } from './conversation-deletion'
 import { peerLineParentId } from './peer-line-origin'
-import { ToolSelection, AgentKind, AgentProfile, Conversation, ContextReceipt, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
+import { ToolSelection, AgentKind, AgentProfile, ChatCatalog, Conversation, ContextReceipt, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
@@ -335,11 +335,27 @@ export class ConversationStore {
     return row ? stage(row) : null
   }
 
-  // Null account on an older stage means it ran on the local login.
   latestChatStage(agent: AgentKind, account: string): ConversationStage | null {
-    const row = this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL AND COALESCE(account, 'default') = ?
-      ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(agent, account)
-    return row ? stage(row) : null
+    return this.recentChatStages(agent, account, 1)[0] ?? null
+  }
+
+  // Null account on an older stage means it ran on the local login.
+  recentChatStages(agent: AgentKind, account: string, limit = 10): ConversationStage[] {
+    return this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL AND COALESCE(account, 'default') = ?
+      ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(agent, account, limit).map(stage)
+  }
+
+  savedChatCatalog(agent: AgentKind, account: string): { catalog: ChatCatalog; updatedAt: number } | null {
+    const row = this.db.prepare('SELECT data, updated_at FROM agent_catalogs WHERE agent = ? AND account = ?').get(agent, account)
+    if (!row || typeof row.updated_at !== 'number') return null
+    const catalog = parsedJson(row.data, ChatCatalog)
+    return catalog?.models.length ? { catalog, updatedAt: row.updated_at } : null
+  }
+
+  saveChatCatalog(agent: AgentKind, account: string, catalog: ChatCatalog): void {
+    this.db.prepare(`INSERT INTO agent_catalogs (agent, account, data, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(agent, account) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`)
+      .run(agent, account, JSON.stringify(catalog), this.now())
   }
 
   stage(id: string): ConversationStage | null {

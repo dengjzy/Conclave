@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import * as runtimePath from '../../runtime-path'
 import {
+  antigravityCatalogLaunch,
   antigravityCliAuthStateFile,
   antigravityCliTokenFile,
   antigravityHomeSignedIn,
@@ -16,25 +18,26 @@ import {
 } from './antigravity-runtime'
 
 const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
+afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
 async function home() {
   const root = await mkdtemp(path.join(tmpdir(), 'conclave-antigravity-'))
   roots.push(root)
   return root
 }
 
-async function writeFakeAgy(dir: string, versionOutput: string, helpOutput: string): Promise<string> {
+async function writeFakeAgy(dir: string, versionOutput: string, helpOutput: string, acpHelp = ''): Promise<string> {
   if (process.platform === 'win32') {
     const file = path.join(dir, 'agy.cmd')
     const versionCmd = versionOutput ? `echo ${versionOutput}` : 'rem'
     const helpCmd = helpOutput ? `echo ${helpOutput}` : 'rem'
-    await writeFile(file, `@echo off\r\nif "%~1"=="--version" (${versionCmd})\r\nif "%~1"=="--help" (${helpCmd})\r\n`)
+    const acpHelpCmd = acpHelp ? `echo ${acpHelp}` : 'rem'
+    await writeFile(file, `@echo off\r\nif "%~1"=="--version" (${versionCmd})\r\nif "%~1"=="--help" (${helpCmd})\r\nif "%~1"=="acp" (\r\necho probe>>"%~dp0acp-probes"\r\n${acpHelpCmd}\r\n)\r\n`)
     return file
   }
   const file = path.join(dir, 'agy')
   await writeFile(
     file,
-    `#!/bin/sh\nif [ "$1" = "--help" ]; then\n  printf '%b' "${helpOutput}"\nelif [ "$1" = "--version" ]; then\n  printf '%b' "${versionOutput}"\nfi\n`
+    `#!/bin/sh\nif [ "$1" = "--help" ]; then\n  printf '%b' "${helpOutput}"\nelif [ "$1" = "--version" ]; then\n  printf '%b' "${versionOutput}"\nelif [ "$1 $2" = "acp --help" ]; then\n  echo probe >> "${dir}/acp-probes"\n  printf '%b' "${acpHelp}"\nfi\n`
   )
   await chmod(file, 0o755)
   return file
@@ -109,6 +112,28 @@ describe('Antigravity runtime', () => {
 
     const authState = antigravityCliAuthStateFile(path.join(gemini, 'other'))
     expect(await antigravityHomeSignedIn(path.dirname(path.dirname(authState)))).toBe(false)
+  })
+
+  it.each([false, true])('shares the ACP flag probe across concurrent launches and detection (flag supported=%s)', async (supported) => {
+    const root = await home()
+    const file = await writeFakeAgy(root, supported ? 'agy 1.5.6' : 'agy 1.5.0', '  acp   Start ACP', supported ? '  --include-default-customizations  Include defaults' : '  --stdio')
+    const host = { platform: process.platform, arch: process.arch, home: root, pathEnv: root }
+    const [catalog, detection, required] = await Promise.all([antigravityCatalogLaunch(host), detectAntigravity(root, host.platform, host), requireAntigravity(host)])
+    expect(catalog).toEqual({ command: file, args: supported ? ['--include-default-customizations=false'] : [] })
+    expect(detection.path).toBe(file)
+    expect(required).toBe(file)
+    expect(await antigravityCatalogLaunch(host)).toEqual(catalog)
+    expect((await readFile(path.join(root, 'acp-probes'), 'utf8')).trim().split(/\r?\n/)).toEqual(['probe'])
+  })
+
+  it('uses the environment detector PATH for launches and honors an explicitly isolated host', async () => {
+    const root = await home()
+    const file = await writeFakeAgy(root, 'agy 1.5.0', '  acp   Start ACP')
+    const augmented = vi.spyOn(runtimePath, 'resolveAugmentedRuntimePath').mockResolvedValue({ [runtimePath.pathEnvKey(process.env)]: root })
+    await expect(requireAntigravity({ platform: process.platform, arch: process.arch, home: root })).rejects.toMatchObject({ reason: 'antigravity-missing' })
+    expect(augmented).not.toHaveBeenCalled()
+    expect(await requireAntigravity()).toBe(file)
+    expect(augmented).toHaveBeenCalledOnce()
   })
 
   it('decodes go-keyring secrets and reads default-home credentials on macOS and Linux keyrings', async () => {

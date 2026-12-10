@@ -114,6 +114,8 @@ const conversations: ConversationService = new ConversationService(
       server?.broadcast('conversations.changed', { conversation: event.conversation })
       schedules.conversationChanged(event.conversation)
       refreshAwake()
+    } else if (event.type === 'catalogChanged') {
+      server?.broadcast('conversations.chatCatalogChanged', { agent: event.agent, catalog: event.catalog })
     } else if (event.type === 'gitChanged') {
       server?.broadcast('git.changed', {})
     } else if (event.type === 'deleted') {
@@ -255,12 +257,28 @@ const environment = new EnvironmentService({
   pathEnv: async () => (await resolveAugmentedRuntimePath())[pathEnvKey(process.env)] ?? '',
   platform: process.platform,
   signedIn,
-  changed: (environment) => server?.broadcast('system.environmentChanged', { environment })
+  changed: (environment, previous) => {
+    server?.broadcast('system.environmentChanged', { environment })
+    const installed: AgentKind[] = []
+    for (const check of environment.checks) {
+      if (!isAgentKind(check.tool)) continue
+      const last = previous?.checks.find(entry => entry.tool === check.tool)
+      if (last && (check.path !== last.path || check.version !== last.version || check.signedIn !== last.signedIn || check.status !== last.status)) {
+        conversations.invalidateCli(check.tool)
+      }
+      if (check.status !== 'missing') installed.push(check.tool)
+    }
+    conversations.warmCatalogs(installed)
+  }
 })
+function invalidateCli(agent: AgentKind): void {
+  conversations.invalidateCli(agent)
+  if (environment.cached()?.checks.some(check => check.tool === agent && check.status !== 'missing')) conversations.warmCatalogs([agent])
+}
 const cliMaintenance = new AgentCliMaintenance(paths.database, {
   environment, daemon, terminals,
   changed: (status) => server?.broadcast('system.agentCliChanged', { status }),
-  invalidate: async (agent) => { conversations.invalidateCli(agent); await accounts.refresh(agent) }
+  invalidate: async (agent) => { invalidateCli(agent); await accounts.refresh(agent) }
 })
 
 terminals.onBeforeCloseUpgrade(() => cliMaintenance.reconcile())
@@ -270,7 +288,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   waitForExit: (id) => terminals.waitForExit(id),
   processes: async () => (await daemon.request('list', {})).sessions,
   accountChanged: (agent, id, removed) => {
-    conversations.invalidateCli(agent)
+    invalidateCli(agent)
     if (removed) usage.forget(agent, id)
     else void usage.readAccount(agent, id)
     void environment.check(true).catch(() => {})
@@ -539,6 +557,8 @@ async function shutdown(): Promise<void> {
     return
   }
   shuttingDown = true
+  environment.stop()
+  conversations.closeCatalogs()
   clearInterval(lineInboxTimer)
   await lineInboxScan
   conversations.closeInitialMessages()

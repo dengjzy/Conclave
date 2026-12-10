@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { createLineDecoder, type DaemonEvent } from '@conclave/protocol/node'
-import type { AgentKind, ChatCatalog } from '@conclave/protocol'
+import { ChatCatalog, type AgentKind } from '@conclave/protocol'
 import type { ChatDriver } from './chat-driver'
 import { catalogOf } from './chat-catalog'
 import type { AgentCommand } from './agent-command'
@@ -24,11 +24,9 @@ export class NativeSessionRpcError extends Error {
 export class NativeSessionRunner implements NativeSessionExecutor {
   constructor(private readonly daemon: SessionHost, private readonly timeoutMs = 30_000, private readonly stopGraceMs = 2_000, private readonly cleanupSession?: (agent: AgentKind, session: NativeSession) => Promise<void>, private readonly registerSession?: (agent: AgentKind, session: NativeSession, daemonSessionId: string) => Promise<void>) {}
 
-  async catalog(driver: ChatDriver, command: AgentCommand, cwd: string, onSession?: (id: string, daemonSessionId: string) => Promise<void>): Promise<ChatCatalog | null> {
+  async catalog(driver: ChatDriver, command: AgentCommand, cwd: string, onSession?: (id: string, daemonSessionId: string) => Promise<void>, timeoutMs?: number): Promise<ChatCatalog | null> {
     if (!this.cleanupSession || !this.registerSession) return null
-    const result = await this.run(command, cwd, null, driver, onSession)
-    const parsed = z.object({ models: z.array(z.unknown()) }).safeParse(result)
-    return parsed.success ? catalogOf(driver.items.list()) : null
+    return ChatCatalog.parse(await this.run(command, cwd, null, driver, onSession, timeoutMs))
   }
 
   register(agent: AgentKind, session: NativeSession, daemonSessionId: string): Promise<void> {
@@ -49,10 +47,11 @@ export class NativeSessionRunner implements NativeSessionExecutor {
     return this.run(command, cwd, { method, params })
   }
 
-  private async run(command: AgentCommand, cwd: string, rpc: { method: string; params: Record<string, unknown> } | null, driver?: ChatDriver, onSession?: (id: string, daemonSessionId: string) => Promise<void>): Promise<unknown> {
+  private async run(command: AgentCommand, cwd: string, rpc: { method: string; params: Record<string, unknown> } | null, driver?: ChatDriver, onSession?: (id: string, daemonSessionId: string) => Promise<void>, timeoutMs = this.timeoutMs): Promise<unknown> {
     const { sessionId } = await this.daemon.request('spawnPipe', { command: command.command, args: command.args, cwd, env: command.env ?? {} })
     let output = '', stderr = '', offset = 0, attached = false, exited = false, settled = false
     let persisting = false, registered: string | null = null
+    let catalogReady = false
     let ready = false, resolveExit: (() => void) | undefined
     const exit = new Promise<void>((resolve) => { resolveExit = resolve })
     const queued: DaemonEvent[] = []
@@ -73,8 +72,14 @@ export class NativeSessionRunner implements NativeSessionExecutor {
         if (request?.method && request.id !== undefined) pending.add(String(request.id))
         void this.daemon.request('write', { sessionId, data: `${JSON.stringify(frame)}\n` }).catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))))
       }
+      const failure = driver.failure()
+      if (failure) { fail(new Rejection('native-session-command-failed', failure)); return }
       const catalog = catalogOf(driver.items.list())
-      if (catalog && pending.size === 0) succeed(catalog)
+      // ACP readiness includes the dialect's model details; unrelated requests may still be open.
+      if (catalog && (driver.ready() || pending.size === 0) && (!onSession || registered)) {
+        catalogReady = true
+        succeed(catalog)
+      }
     }
     const send = (id: string, method: string, params: unknown) => {
       void this.daemon.request('write', { sessionId, data: `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n` }).catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))))
@@ -134,7 +139,29 @@ export class NativeSessionRunner implements NativeSessionExecutor {
       }
     }
     const unsubscribe = this.daemon.onEvent(receive)
-    const timer = setTimeout(() => fail(new Rejection('native-session-timeout', 'Agent 会话清理超时，请重试')), this.timeoutMs)
+    const timer = setTimeout(() => fail(new Rejection('native-session-timeout', 'Agent 会话清理超时，请重试')), timeoutMs)
+    const waitForExit = async () => {
+      let stopTimer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([exit, new Promise<void>((resolve) => { stopTimer = setTimeout(resolve, this.stopGraceMs) })])
+      clearTimeout(stopTimer)
+    }
+    const stop = async () => {
+      try {
+        if (!exited) {
+          await this.daemon.request('kill', { sessionId }).catch(() => {})
+          await waitForExit()
+          if (!exited) {
+            await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
+            await waitForExit()
+            const snapshot = await this.daemon.request('attach', { sessionId }).catch(() => null)
+            exited ||= snapshot?.exited === true
+          }
+        }
+        if (!exited) throw new Rejection('native-session-stop-failed', 'Agent 清理进程仍未停止，请稍后重试')
+        const release = this.daemon.request('release', { sessionId })
+        await (catalogReady ? release : release.catch(() => {}))
+      } finally { unsubscribe() }
+    }
     try {
       const snapshot = await this.daemon.request('attach', { sessionId })
       attached = true
@@ -151,20 +178,8 @@ export class NativeSessionRunner implements NativeSessionExecutor {
       return await result
     } finally {
       clearTimeout(timer)
-      if (!exited) {
-        await this.daemon.request('kill', { sessionId }).catch(() => {})
-        let stopTimer: ReturnType<typeof setTimeout> | undefined
-        await Promise.race([exit, new Promise<void>((resolve) => { stopTimer = setTimeout(resolve, this.stopGraceMs) })])
-        clearTimeout(stopTimer)
-        if (!exited) {
-          await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
-          const snapshot = await this.daemon.request('attach', { sessionId }).catch(() => null)
-          exited = snapshot?.exited ?? false
-        }
-      }
-      unsubscribe()
-      if (!exited) throw new Rejection('native-session-stop-failed', 'Agent 清理进程仍未停止，请稍后重试')
-      if (exited) await this.daemon.request('release', { sessionId }).catch(() => {})
+      if (catalogReady) void stop().catch((error: unknown) => console.warn('[conclave-core] catalog process cleanup failed', error))
+      else await stop()
     }
   }
 }

@@ -52,7 +52,7 @@ const opened = {
 const Request = z.looseObject({ id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), params: z.unknown().optional() })
 const items = <K extends ChatItem['kind']>(driver: AcpDriver, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
 
-function start(options: Partial<ChatStageOptions> = {}) {
+function start(options: Partial<ChatStageOptions> = {}, session = opened) {
   const driver = new AcpDriver(antigravityDialect, 'stage', { cwd: '/project', extraDirs: [], resume: null, ...options })
   const records: ChatRecord[] = []
   const apply = (record: ChatRecord) => { records.push(record); driver.apply(record) }
@@ -63,7 +63,7 @@ function start(options: Partial<ChatStageOptions> = {}) {
   sent.push(...due())
   receive({ id: 'antigravity-auth', result: {} })
   sent.push(...due())
-  receive({ id: 'antigravity-session', result: opened })
+  receive({ id: 'antigravity-session', result: session })
   sent.push(...due())
   return { driver, apply, receive, due, sent }
 }
@@ -93,6 +93,23 @@ describe('Antigravity ACP', () => {
     due()
     expect(driver.ready()).toBe(true)
     expect(items(driver, 'state').at(-1)?.permissionMode).toBe('acceptEdits')
+  })
+
+  it('only recognizes known or advertised thought levels in model ID suffixes', () => {
+    const session = structuredClone(opened)
+    const model = session.configOptions.find((entry) => entry.id === 'model')
+    const thought = session.configOptions.find((entry) => entry.id === 'thought_level')
+    model?.options.push({ value: 'gemini-pro-orchestrator', name: 'Orchestrator' })
+    thought?.options.push({ value: 'adaptive', name: 'Adaptive' })
+    session.models.availableModels.push(
+      { modelId: 'gemini-pro-orchestrator-neon', name: 'Neon' },
+      { modelId: 'gemini-pro-orchestrator-argon', name: 'Argon' },
+      { modelId: 'gemini-3-flash-adaptive', name: 'Flash adaptive' }
+    )
+    const { driver } = start({}, session)
+    const models = items(driver, 'state').at(-1)?.models
+    expect(models?.find((entry) => entry.id === 'gemini-pro-orchestrator')?.efforts).toEqual([])
+    expect(models?.find((entry) => entry.id === 'gemini-3-flash')?.efforts).toEqual(['minimal', 'high', 'adaptive'])
   })
 
   it('starts a stage that must stay read-only in plan mode', () => {

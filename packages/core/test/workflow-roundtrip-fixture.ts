@@ -24,7 +24,7 @@ export function reopenCatalog<T>(
     handle = new CoreDatabase(file)
     const restored = read(new HistoricalWorkbenchRows(handle.database()), saved)
     expect(restored).toEqual(saved)
-    expect(handle.database().prepare('PRAGMA user_version').get()?.user_version).toBe(81)
+    expect(handle.database().prepare('PRAGMA user_version').get()?.user_version).toBe(82)
     return restored
   } finally {
     handle.close()

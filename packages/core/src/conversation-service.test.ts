@@ -14,7 +14,7 @@ import { ProjectRegistry } from './project-registry'
 import { NodeRegistry } from './node-registry'
 import { CoreDatabase } from './core-database'
 import { SpaceStore } from './space-store'
-import { WorkflowSpaceInput } from '@conclave/protocol'
+import { WorkflowSpaceInput, type AgentKind } from '@conclave/protocol'
 import { adapterOf } from './agents'
 import { GitFavoriteStore } from './git-favorite-store'
 import { CheckpointStore } from './checkpoint-store'
@@ -1316,7 +1316,14 @@ describe('ConversationService', () => {
     expect(await ids()).toEqual(['sonnet', 'haiku'])
     await service.stop(created.id)
     service = serve()
+    const probe = vi.fn(async (_agent: AgentKind, account?: string) => {
+      if (account) throw new Error('test CLI offline')
+      return null
+    })
+    service.setAccounts({ activeOf: () => 'default', launch: probe })
     expect(await ids()).toEqual(['sonnet', 'haiku'])
+    expect(probe).toHaveBeenCalledWith('claude', 'default')
+    expect(store.savedChatCatalog('claude', 'default')?.catalog.models.map(model => model.id)).toEqual(['sonnet', 'haiku'])
     await service.create('claude', [], false, { model: 'haiku' })
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'haiku']))
     // An effort alone goes with the default model, Sonnet here.
@@ -1324,6 +1331,80 @@ describe('ConversationService', () => {
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--effort', 'high']))
     await expect(service.create('claude', [], false, { model: 'opus' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
     await expect(service.create('claude', [], false, { model: 'haiku', effort: 'low' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+  })
+
+  it('recovers a pre-cache catalog from an older stage when the newest stage has no models', async () => {
+    const conversation = await service.create('claude', [])
+    await service.stop(conversation.id)
+    tasks.database().exec('DELETE FROM agent_catalogs')
+    const empty = store.startStage(conversation.id, 'claude', null, 0)
+    store.endStage(empty.id, 0)
+    expect(store.latestChatStage('claude', 'default')?.id).toBe(empty.id)
+    service = serve()
+    const probe = vi.fn().mockRejectedValue(new Error('test CLI offline'))
+    service.setAccounts({ activeOf: () => 'default', launch: probe })
+    const history = service.chatCatalog('claude')
+    await expect(service.chatCatalog('claude', { refresh: true })).resolves.toBeNull()
+    expect((await history)?.models.map(model => model.id)).toEqual(['sonnet', 'haiku'])
+    expect(store.savedChatCatalog('claude', 'default')?.catalog.models.map(model => model.id)).toEqual(['sonnet', 'haiku'])
+    expect(probe).toHaveBeenCalledOnce()
+  })
+
+  it('persists a preferred-account stage without publishing it as the selected account', async () => {
+    const emit = vi.fn<(event: ConversationEvent) => void>()
+    service = serve(emit)
+    service.setAccounts({ activeOf: () => 'default', launch: async (_agent, id = 'default') => ({ id, env: null }) })
+    const draft = await service.create('claude', [], false, { deferStart: true })
+    store.setSpace(draft.id, 'default', 'work')
+    await service.continue(draft.id)
+    expect(store.savedChatCatalog('claude', 'work')?.catalog.models.map(model => model.id)).toEqual(['sonnet', 'haiku'])
+    expect(store.savedChatCatalog('claude', 'default')).toBeNull()
+    expect(emit.mock.calls.flat().filter(event => event.type === 'catalogChanged')).toEqual([])
+  })
+
+  it.each([true, false])('confirms the catalog probe has stopped before durable cleanup (released during kill: %s)', async (released) => {
+    const remove = vi.fn().mockResolvedValue(undefined)
+    service.setNativeDeletion({
+      adapter: () => ({ resolve: async () => null, children: async () => [], remove }),
+      executor: { command: async () => '', acp: async () => null },
+      home: () => undefined
+    }, async () => {})
+    const session = { id: 'catalog-session', root, locator: path.join(root, 'catalog-session'), cwd: root }
+    const processId = 'catalog-process'
+    daemon.sessions.set(processId, { io: 'pipe', output: '', stderr: '', exitCode: null })
+    await service.registerNative('antigravity', session, processId)
+    const request = daemon.request
+    const kill = vi.fn(() => {
+      if (released) daemon.sessions.delete(processId)
+      throw new Error(released ? 'session-not-found' : 'kill-refused')
+    })
+    daemon.request = async (method, params) => method === 'kill' ? kill() : request(method, params)
+    const cleanup = service.cleanupNative('antigravity', session)
+    if (released) {
+      await cleanup
+    } else {
+      await expect(cleanup).rejects.toMatchObject({ reason: 'conversation-cleanup-failed' })
+      expect(remove).not.toHaveBeenCalled()
+      expect(store.deletions()).toMatchObject([{ processSessionId: processId, state: 'failed', error: 'kill-refused' }])
+      daemon.sessions.delete(processId)
+      await service.cleanupNative('antigravity', session)
+    }
+    expect(kill).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledOnce()
+    expect(store.deletions()).toEqual([])
+  })
+
+  it('preserves a rejected conversation stop and records a subsequent unexpected process exit', async () => {
+    const running = await service.create('claude', [])
+    const request = daemon.request
+    daemon.request = async (method, params) => {
+      if (method === 'kill') throw new Error('kill-refused')
+      return request(method, params)
+    }
+    await expect(service.stop(running.id)).rejects.toThrow('kill-refused')
+    expect(service.get(running.id).sessionId).toBe(running.sessionId)
+    daemon.exit(running.sessionId!, 7)
+    expect(store.latestStage(running.id, 'claude')?.exitCode).toBe(7)
   })
 
   it('hands off to the model and effort picked, refusing one the agent does not list before stopping anything', async () => {

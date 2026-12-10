@@ -4,8 +4,9 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { AgentCliInstallation } from '@conclave/protocol'
-import { conclaveHome, launchFile } from '@conclave/protocol/node'
+import { launchFile } from '@conclave/protocol/node'
 import { Rejection } from '../../rejection'
+import { pathEnvKey, resolveAugmentedRuntimePath } from '../../runtime-path'
 import type { AgentDetection } from '../agent-adapter'
 
 const execute = promisify(execFile)
@@ -51,16 +52,14 @@ export async function readAntigravityKeyringToken(
 
 export type Host = { platform: NodeJS.Platform; arch: string; home: string; pathEnv?: string }
 
-function defaultPathEnv(platform: NodeJS.Platform = process.platform, userHome = homedir()): string {
+function defaultPathEnv(current = process.env.PATH ?? ''): string {
+  const platform = process.platform, userHome = homedir()
   const delimiter = platform === 'win32' ? ';' : ':'
-  const current = process.env.PATH ?? ''
   const extra = platform === 'win32'
     ? [path.join(process.env.LOCALAPPDATA ?? path.join(userHome, 'AppData', 'Local'), 'agy', 'bin')]
     : [path.join(userHome, '.local', 'bin'), '/usr/local/bin']
   return [current, ...extra].filter(Boolean).join(delimiter)
 }
-
-const thisHost = (): Host => ({ platform: process.platform, arch: process.arch, home: conclaveHome(), pathEnv: defaultPathEnv() })
 
 function parseVersion(raw: string): readonly [number, number, number] | null {
   const match = raw.match(/(\d+)\.(\d+)\.(\d+)/)
@@ -80,11 +79,11 @@ function versionAtLeast(version: string, minimum: string): boolean {
 }
 
 type CachedCliProbe = {
-  acpSupported: boolean
+  supportsCustomizationsFlag: boolean
   version: string | null
   compatible: boolean
 }
-const cliProbeCache = new Map<string, CachedCliProbe>()
+const cliProbeCache = new Map<string, Promise<CachedCliProbe>>()
 
 async function runReadOnly(file: string, args: readonly string[]): Promise<string> {
   try {
@@ -108,8 +107,19 @@ async function runReadOnly(file: string, args: readonly string[]): Promise<strin
 
 type ProbeResult =
   | { status: 'missing' }
-  | { status: 'ok'; file: string; version: string | null }
+  | { status: 'ok'; file: string; version: string | null; supportsCustomizationsFlag: boolean }
   | { status: 'incompatible'; file: string; version: string | null }
+
+async function inspectAgyCli(file: string): Promise<CachedCliProbe> {
+  const [help, versionText, acpHelp] = await Promise.all([
+    runReadOnly(file, ['--help']), runReadOnly(file, ['--version']), runReadOnly(file, ['acp', '--help'])
+  ])
+  const version = /\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/.exec(versionText)?.[0] ?? null
+  return {
+    version, compatible: /^\s+acp\s+/m.test(help) && (!version || versionAtLeast(version, AGY_MINIMUM_VERSION)),
+    supportsCustomizationsFlag: /^\s*--include-default-customizations(?:[=\s]|$)/m.test(acpHelp)
+  }
+}
 
 export async function probeAgyCli(pathEnv: string | undefined, platform: NodeJS.Platform = process.platform): Promise<ProbeResult> {
   if (!pathEnv?.trim()) return { status: 'missing' }
@@ -130,17 +140,13 @@ export async function probeAgyCli(pathEnv: string | undefined, platform: NodeJS.
       const executable = await access(candidate, mode).then(() => true, () => false)
       if (!executable) continue
       const cacheKey = `${candidate}:${Math.trunc(info.mtimeMs)}:${info.size}`
-      let probed = cliProbeCache.get(cacheKey)
-      if (!probed) {
-        const help = await runReadOnly(candidate, ['--help'])
-        const acpSupported = /^\s+acp\s+/m.test(help)
-        const versionText = await runReadOnly(candidate, ['--version'])
-        const version = /\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/.exec(versionText)?.[0] ?? null
-        const compatible = acpSupported && (!version || versionAtLeast(version, AGY_MINIMUM_VERSION))
-        probed = { acpSupported, version, compatible }
-        cliProbeCache.set(cacheKey, probed)
+      let probe = cliProbeCache.get(cacheKey)
+      if (!probe) {
+        probe = inspectAgyCli(candidate)
+        cliProbeCache.set(cacheKey, probe)
       }
-      if (probed.compatible) return { status: 'ok', file: candidate, version: probed.version }
+      const probed = await probe
+      if (probed.compatible) return { status: 'ok', file: candidate, version: probed.version, supportsCustomizationsFlag: probed.supportsCustomizationsFlag }
       if (!incompatible && probed.version) {
         incompatible = { status: 'incompatible', file: candidate, version: probed.version }
       }
@@ -201,13 +207,23 @@ export async function detectAntigravity(pathEnv?: string, platform: NodeJS.Platf
   return { status: 'missing', version: null, path: null, signedIn: null }
 }
 
-export async function requireAntigravity(host: Host = thisHost()): Promise<string> {
-  const probe = await probeAgyCli(host.pathEnv ?? '', host.platform)
-  if (probe.status === 'ok') return probe.file
+async function requireAgyCli(host?: Host) {
+  const pathEnv = host ? host.pathEnv : defaultPathEnv((await resolveAugmentedRuntimePath())[pathEnvKey(process.env)])
+  const probe = await probeAgyCli(pathEnv, host?.platform)
+  if (probe.status === 'ok') return probe
   if (probe.status === 'incompatible') {
     throw new Rejection('antigravity-incompatible', `agy CLI 版本过低（当前 ${probe.version ?? '未知'}，需要 >= ${AGY_MINIMUM_VERSION}），请运行 agy update 升级`)
   }
   throw new Rejection('antigravity-missing', '未安装 agy CLI（>= 1.5.0），请先安装 agy 或在 设置 → 外部智能体 里安装')
+}
+
+export async function requireAntigravity(host?: Host): Promise<string> {
+  return (await requireAgyCli(host)).file
+}
+
+export async function antigravityCatalogLaunch(host?: Host): Promise<{ command: string; args: string[] }> {
+  const probe = await requireAgyCli(host)
+  return { command: probe.file, args: probe.supportsCustomizationsFlag ? ['--include-default-customizations=false'] : [] }
 }
 
 export type AntigravityOAuthClient = { clientId: string; clientSecret: string }
@@ -228,7 +244,7 @@ export function extractOAuthClientsFromBinary(rawLatin1: string): readonly Antig
 
 // Read the public desktop OAuth client embedded in the locally installed agy binary, matching
 // readGeminiOAuthClient so no client identifiers or secrets live in Conclave's repository.
-export async function readAntigravityOAuthClients(host: Host = thisHost()): Promise<readonly AntigravityOAuthClient[]> {
+export async function readAntigravityOAuthClients(host?: Host): Promise<readonly AntigravityOAuthClient[]> {
   const command = await requireAntigravity(host)
   const resolved = await realpath(command).catch(() => command)
   const info = await stat(resolved)

@@ -49,7 +49,7 @@ type Options = {
   signedIn: Partial<Record<EnvironmentTool, () => Promise<boolean>>>
   applicationDirs?: string[]
   now?: () => number
-  changed?: (environment: Environment) => void
+  changed?: (environment: Environment, previous: Environment | null) => void
 }
 
 // The first of the directories holding an executable of that name; null when none does.
@@ -205,7 +205,7 @@ export class EnvironmentService {
     const cliInstallations = agentCliInstallations({ checks, detectedAgents }, platform)
     this.last = { checks, detectedAgents, cliInstallations, searchPath: pathEnv.split(delimiter).filter(Boolean), checkedAt: this.now() }
     if (!previous || JSON.stringify({ checks: previous.checks, detectedAgents: previous.detectedAgents, searchPath: previous.searchPath }) !==
-      JSON.stringify({ checks, detectedAgents, searchPath: this.last.searchPath })) this.options.changed?.(this.last)
+      JSON.stringify({ checks, detectedAgents, searchPath: this.last.searchPath })) this.options.changed?.(this.last, previous)
     return this.last
   }
 

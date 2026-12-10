@@ -63,6 +63,8 @@ jobs:
           node ./bin/conclave.mjs zero-gcc "$archive" 2>&1 | tee "$RUNNER_TEMP/zero-gcc.log"
       - name: Verify federation over real Core and Daemon processes
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs "$RUNNER_TEMP/federation-rpc-evidence"
+      - name: Verify Antigravity catalog delivery and native session cleanup
+        run: node --import tsx .agents/skills/verify-conclave/scripts/antigravity-catalog-rpc.mjs "$RUNNER_TEMP/antigravity-catalog-evidence"
       - name: Round-trip real Bridge intake and a persisted exit receipt
         run: node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs "$RUNNER_TEMP/bridge-evidence"
       - name: Install Playwright Chromium
@@ -97,6 +99,9 @@ jobs:
           name: line-evidence-${{ matrix.backend }}
           path: |
             ${{ runner.temp }}/bridge-evidence/bridge-result.json
+            ${{ runner.temp }}/antigravity-catalog-evidence/catalog-result.json
+            ${{ runner.temp }}/antigravity-catalog-evidence/doctor.json
+            ${{ runner.temp }}/antigravity-catalog-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/lines-evidence/doctor.json
             ${{ runner.temp }}/lines-evidence/result.json
             ${{ runner.temp }}/lines-evidence/browser-errors.json

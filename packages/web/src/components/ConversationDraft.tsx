@@ -1,6 +1,6 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { agentDescriptor, ChatPermissionMode, quotaVerdict, usageLevel, type AgentUsage, type ExternalSession, type AgentKind, type ChatCatalog } from '@conclave/protocol'
+import { agentDescriptor, ChatPermissionMode, quotaVerdict, usageLevel, type AgentUsage, type ExternalSession, type AgentKind } from '@conclave/protocol'
 import { closeConversationDraft, completeConversationDraft, perform, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
 import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
 import { OtherProjectsHint } from './OtherProjectsHint'
@@ -30,9 +30,10 @@ import { ProjectPicker } from './ProjectPicker'
 import { FolderBrowserModal } from './FolderBrowserModal'
 import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
-import { agentCatalogScope } from '../agent-models'
+import { agentCatalogKey } from '../agent-catalog-cache'
+import { resolveModel, useAgentCatalogState } from '../agent-models'
 import { useNow } from '../usage-format'
-import { localNodeLabel, useCoreNodes, useNodeInspection, useNodeUsage } from '../workspace-nodes'
+import { localNodeLabel, useCoreNodes, useNodeUsage } from '../workspace-nodes'
 
 const skeletonCards = [0, 1, 2, 3, 4]
 
@@ -79,8 +80,6 @@ export function ConversationDraft() {
   const [nodeId, setNodeId] = useState(initialNodeId)
   const remote = nodeId === 'local' ? undefined : nodeId
   const node = nodes.find(entry => entry.id === nodeId)
-  const { inspection } = useNodeInspection(remote)
-  const remoteEnvironment = inspection?.core?.environment
   const { agents: installed, loading: agentsLoading } = useNodeAgents(nodeId)
   const { usage } = useNodeUsage(nodeId)
   const recommendation = useRecommendation(localAgents)
@@ -124,14 +123,6 @@ export function ConversationDraft() {
     setPreviousInitialNodeId(initialNodeId)
     if (!target && nodeId !== initialNodeId) pickNode(initialNodeId)
   }
-  const accounts = useCore((s) => s.accounts)
-  const environment = useCore((s) => s.environment)
-  const keyFor = (kind: AgentKind) => {
-    return `${nodeId}:${kind}:${agentCatalogScope(kind, remote ? null : accounts, remote ? remoteEnvironment ?? null : environment)}`
-  }
-  // Each agent's models asked for once it is picked; absent
-  // while asking, null when core cannot say.
-  const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const rpc = useCore((s) => s.rpc)
   const deferStart = rpc?.features.includes('deferred-conversation-start') ?? false
   const optionsSupported = useChatOptionsSupported()
@@ -199,44 +190,32 @@ export function ConversationDraft() {
   const writtenMessage = agent ? writeMentionedText(value, agent) : { text, references: [] }
   const written = writtenMessage.text
 
-  const key = agent ? keyFor(agent) : null
-  useEffect(() => {
-    if (!agent || !key || !rpc || !optionsSupported || key in catalogs || (remote && node?.status !== 'online')) return
-    let current = true
-    const settle = (catalog: ChatCatalog | null) => current && setCatalogs((known) => ({ ...known, [key]: catalog }))
-    // Not through perform: an older core without the method just offers no models.
-    rpc.call('conversations.chatCatalog', { agent, ...(remote ? { nodeId: remote, spaceId: space.id } : {}) }).then(settle, () => settle(null))
-    return () => { current = false }
-  }, [agent, key, rpc, optionsSupported, catalogs, remote, node?.status, space.id])
-
-  const catalog = key ? catalogs[key] : null
+  const catalogEnabled = optionsSupported && (!remote || node?.status === 'online')
+  const { catalog, loading, unavailable, refresh } = useAgentCatalogState(agent, catalogEnabled, nodeId)
+  const catalogs = useCore(s => s.agentCatalogs)
   const pick = (agent ? picks[agent] : undefined) ?? {}
-  const modelId = pick.model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
-  const model = catalog?.models.find((each) => each.id === modelId)
-  const efforts = model?.efforts ?? []
+  const { model, modelId: pickedModelId, effort } = resolveModel(catalog, pick)
   // A mode the model or settings no longer allow falls back to that agent's available default.
   const offeredModes = agent ? startModes(agent, model) : []
   const chosenMode = agent ? modes[agent] : undefined
   // Looking into an issue starts where the agent only reads, as a group chat member does.
   const mode = agent ? (chosenMode && offeredModes.includes(chosenMode) ? chosenMode : defaultStartMode(agent, offeredModes)) : null
-  const effort = pick.effort && (!catalog || efforts.includes(pick.effort)) ? pick.effort : null
   const agentPresets = agent ? agentDescriptor(agent).agentPresets : undefined
   const chosenPreset = agent ? presets[agent] : undefined
   const preset = agentPresets ? (chosenPreset && agentPresets.options.some((opt) => opt.id === chosenPreset) ? chosenPreset : agentPresets.defaultPreset) : null
-  const settingsLoading = Boolean(initial && agent && optionsSupported && catalog === undefined)
+  const settingsLoading = Boolean(initial && !catalog && loading)
   const canSend = !busy && !agentsLoading && !settingsLoading && (!remote || node?.status === 'online') && attached.uploading === 0 && agent !== null && (text.trim() !== '' || (imagesSupported && attached.images.length > 0))
   // The model a start would run, as quota windows name models; unknown until its catalog is in.
   const modelFor = (kind: AgentKind) => {
-    const models = catalogs[keyFor(kind)]?.models ?? []
-    const id = picks[kind]?.model ?? models.find((each) => each.isDefault)?.id
-    return modelText(models.find((each) => each.id === id))
+    const known = kind === agent ? catalog : catalogs[agentCatalogKey(nodeId, kind)]
+    return modelText(resolveModel(known, picks[kind] ?? {}).model)
   }
   const choose = (next: { model?: string; effort?: string }) => {
     if (agent) setPicks({ ...picks, [agent]: next })
   }
 
   const chosen = {
-    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(pick.model ? { model: pick.model } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {})
+    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(pickedModelId ? { model: pickedModelId } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {})
   }
   const quotaAllows = (kind: AgentKind) => Boolean(remote) || confirmQuota(kind, modelFor(kind))
   const where = { spaceId: space.id, projectPaths, ...(remote ? { nodeId: remote } : {}), ...(worktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
@@ -431,12 +410,17 @@ export function ConversationDraft() {
                       />
                     )}
                     <span className="chat-dock-spacer" />
-                    {catalog === undefined && <span className="chat-options-note muted">{t('AgentModelPicker.loadingModels')}</span>}
+                    {!catalog && loading && <span className="chat-options-note muted">{t('AgentModelPicker.loadingModels')}</span>}
+                    {!catalog && unavailable && (
+                      <button type="button" className="chat-picker" onClick={refresh} disabled={busy || !catalogEnabled}>
+                        {t('AgentModelPicker.retryDefaultModel')}
+                      </button>
+                    )}
                     {catalog && (
                       <ChatModelPicker
                         models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
-                        model={modelId}
-                        effort={effort}
+                        model={model?.id ?? null}
+                        effort={effort ?? null}
                         disabled={busy}
                         onModel={(value) => {
                           const next = catalog.models.find((each) => each.id === value)

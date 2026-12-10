@@ -234,6 +234,30 @@ it('routes maintenance and publishes a node-tagged status with the routed upgrad
   } finally { socket.terminate() }
 })
 
+it('routes catalog refreshes and tags changes from the paired Core once', async () => {
+  await pair(null)
+  const scope = { agent: 'pi', nodeId, spaceId: DEFAULT_SPACE_ID } as const
+  const catalog = { models: [{ id: 'remote', label: 'Remote', isDefault: true, efforts: [], description: null }] }
+  const lookup = vi.spyOn(peer.conversations, 'chatCatalog').mockResolvedValue(catalog)
+  const socket = new WebSocket(`ws://localhost/?token=${coreFixtureToken}`, { createConnection: () => memoryConnection(hub.http) })
+  const changes: unknown[] = []
+  socket.on('message', bytes => {
+    const frame = RpcFrame.parse(JSON.parse(String(bytes)))
+    if ('method' in frame && frame.method === 'conversations.chatCatalogChanged') changes.push(frame.params)
+  })
+  try {
+    await once(socket, 'open')
+    await expect(hub.rpc('conversations.chatCatalog', { ...scope, refresh: false })).resolves.toEqual(catalog)
+    expect(lookup).toHaveBeenLastCalledWith('pi', { refresh: undefined })
+    await expect(hub.rpc('conversations.chatCatalog', { ...scope, refresh: true })).resolves.toEqual(catalog)
+    expect(lookup).toHaveBeenLastCalledWith('pi', { refresh: true })
+    peer.broadcast('conversations.chatCatalogChanged', { agent: 'pi', catalog, nodeId: 'nested' })
+    peer.broadcast('conversations.chatCatalogChanged', { agent: 'pi', catalog })
+    await flushPeer()
+    await vi.waitFor(() => expect(changes).toEqual([{ agent: 'pi', catalog, nodeId }]))
+  } finally { socket.terminate() }
+})
+
 it('installs a missing CLI using the paired Core terminal and leaves the hub untouched', async () => {
   await addHubSpace(otherSpace)
   await pair([otherSpace])

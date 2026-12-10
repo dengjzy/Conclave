@@ -488,7 +488,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 81): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 82): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -562,6 +562,14 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 81): void {
     CREATE INDEX conversation_anchor_commit ON conversation_project_anchors
       (json_extract(data, '$.repositoryPath'), json_extract(data, '$.anchorCommit'));
     PRAGMA user_version = 81`)
+    if (target >= 82 && version < 82) db.exec(`CREATE TABLE IF NOT EXISTS agent_catalogs (
+      agent TEXT NOT NULL,
+      account TEXT NOT NULL,
+      data TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (agent, account)
+    );
+    PRAGMA user_version = 82`)
   })
 }
 

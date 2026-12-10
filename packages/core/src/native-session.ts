@@ -39,7 +39,7 @@ export function mergeNativeSessions(previous: NativeSession, current: NativeSess
 
 // Cleanup processes belong to the daemon, just like chat processes.
 export interface NativeSessionExecutor {
-  catalog?(driver: ChatDriver, command: AgentCommand, cwd: string, onSession?: (id: string, daemonSessionId: string) => Promise<void>): Promise<ChatCatalog | null>
+  catalog?(driver: ChatDriver, command: AgentCommand, cwd: string, onSession?: (id: string, daemonSessionId: string) => Promise<void>, timeoutMs?: number): Promise<ChatCatalog | null>
   register?(agent: AgentKind, session: NativeSession, daemonSessionId: string): Promise<void>
   cleanup?(agent: AgentKind, session: NativeSession): Promise<void>
   command(command: AgentCommand, cwd: string): Promise<string>

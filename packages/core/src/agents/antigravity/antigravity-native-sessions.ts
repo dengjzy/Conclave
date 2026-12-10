@@ -131,6 +131,7 @@ export function antigravityNativeSessions(brain: () => string = acpBrainRoot, im
         if (!await storedSessionExists(file)) continue
         const db = new DatabaseSync(file)
         try {
+          db.exec('PRAGMA busy_timeout = 5000')
           const available = tables(db)
           if (available.has('conversation_summaries')) db.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(session.id)
           if (available.has('conversations_fts')) db.prepare('DELETE FROM conversations_fts WHERE conversation_id = ?').run(session.id)

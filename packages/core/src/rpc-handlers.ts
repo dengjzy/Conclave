@@ -674,12 +674,12 @@ export function createRpcHandlers(
         return federation.saveConversation(node.id, spaceId, remote)
       })
     },
-    'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId }, connection) => {
+    'conversations.chatCatalog': ({ agent, modelProvider, nodeId, spaceId, refresh }, connection) => {
       requireNativeModel(modelProvider)
       const node = target({ nodeId, spaceId }, connection)
       return node && federation
-        ? federation.onNode(node, 'conversations.chatCatalog', { agent })
-        : conversations.chatCatalog(agent)
+        ? federation.onNode(node, 'conversations.chatCatalog', { agent, ...(refresh ? { refresh: true } : {}) })
+        : conversations.chatCatalog(agent, { refresh })
     },
     'conversations.translate': (input, connection) => routed('conversations.translate', input, connection, () => {
       const { id, text, to, model } = input

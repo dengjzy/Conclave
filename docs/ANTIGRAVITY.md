@@ -8,6 +8,8 @@ Conclave 直接通过官方 `agy` CLI（`>= 1.5.0`，内置 `agy acp --stdio`）
 - 启动时直接以 `agy acp --stdio` 运行；用户只需在终端执行 `agy update`（或在 设置 → 外部智能体 点击升级），新模型、思考档位、权限模式与斜杠命令即通过 ACP 握手自动生效。
 - 未安装或版本低于 `1.5.0` 时，设置 → 外部智能体 会提供官方安装命令（macOS/Linux：`curl -fsSL https://antigravity.google/cli/install.sh | bash`；Windows PowerShell：`irm https://antigravity.google/cli/install.ps1 | iex`）。
 
+查询模型目录时，Core 根据当前 CLI 的 `agy acp --help` 决定是否传入 `--include-default-customizations=false`。支持该参数的版本会跳过默认插件、MCP 和规则的加载。ACP 探测的超时为 45 秒。收到模型并登记临时会话后即可返回，进程退出与原生记录清理由后台完成。
+
 ## 登录与多账号隔离
 
 Conclave 用 `oauth-personal`（Google 账号）认证：

@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, openSync } from 'node:fs'
-import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -223,9 +223,13 @@ async function waitFor(fn, timeoutMs, label) {
   throw new Error(`${label} timed out after ${timeoutMs}ms${lastError ? `: ${lastError.message}` : ''}`)
 }
 
-function processEnvironment({ home, scratchDir, fakeAgents, fakePi, fixtureAgentUpgrade }) {
+function processEnvironment({ home, scratchDir, fakeAgents, fakePi, fakeAgy, fixtureAgentUpgrade }) {
   const env = sandboxEnvironment(home)
-  if (fakeAgents || fakePi) env.PATH = path.join(scratchDir, 'bin') + path.delimiter + (env.PATH ?? '')
+  if (fakeAgents || fakePi || fakeAgy) env.PATH = path.join(scratchDir, 'bin') + path.delimiter + (env.PATH ?? '')
+  if (fakeAgy) {
+    env.GEMINI_HOME = path.join(scratchDir, 'agy-profile')
+    if (process.platform !== 'win32') env.PATH = [path.join(scratchDir, 'bin'), '/usr/bin', '/bin'].join(path.delimiter)
+  }
   if (fixtureAgentUpgrade) env.PATH = path.join(env.HOME, '.opencode', 'bin') + path.delimiter + (env.PATH ?? '')
   if (fakeAgents) env.CLAUDE_CONFIG_DIR = path.join(scratchDir, 'claude-config')
   return env
@@ -266,12 +270,13 @@ async function startCore(sandbox, outDir, env = processEnvironment(sandbox)) {
 async function cmdStart(flags) {
   const outArg = flags.out
   if (typeof outArg !== 'string' || !outArg) {
-    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi] [--fixture-agent-drift] [--fixture-agent-upgrade]')
+    throw new Error('Usage: sandbox.mjs start --out <evidence-dir> [--fake-agents] [--fake-pi] [--fake-agy] [--fixture-agent-drift] [--fixture-agent-upgrade]')
   }
   const repoRoot = typeof flags.repo === 'string' ? path.resolve(flags.repo) : DEFAULT_REPO_ROOT
   const outDir = path.resolve(outArg)
   const fakeAgents = Boolean(flags['fake-agents'])
   const fakePi = Boolean(flags['fake-pi'])
+  const fakeAgy = Boolean(flags['fake-agy'])
   const fixtureQuota = Boolean(flags['fixture-quota'])
   const fixtureAgentUpgrade = Boolean(flags['fixture-agent-upgrade'])
 
@@ -293,13 +298,26 @@ async function cmdStart(flags) {
   }
   await initSampleRepo(sampleRepo)
 
-  const env = processEnvironment({ home, scratchDir, fakeAgents, fakePi, fixtureAgentUpgrade })
+  const env = processEnvironment({ home, scratchDir, fakeAgents, fakePi, fakeAgy, fixtureAgentUpgrade })
   await mkdir(env.HOME, { recursive: true, mode: 0o700 })
   if (fakeAgents) await writeFakeClaudeShim(scratchDir, flags['fixture-agent-drift'] ? '2.1.999' : '2.1.282')
   if (fakePi) {
     const binDir = path.join(scratchDir, 'bin')
     await mkdir(binDir, { recursive: true })
     await writeFile(path.join(binDir, 'pi'), await readFile(new URL('./fixtures/fake-pi.mjs', import.meta.url)), { mode: 0o755 })
+  }
+  if (fakeAgy) {
+    const binDir = path.join(scratchDir, 'bin')
+    await mkdir(binDir, { recursive: true })
+    if (process.platform !== 'win32') {
+      await symlink(process.execPath, path.join(binDir, 'node'))
+      // The initial environment check also asks other adapters about their OS keyrings.
+      for (const name of ['security', 'secret-tool']) await writeFile(path.join(binDir, name), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    }
+    await writeFile(path.join(binDir, 'agy'), await readFile(new URL('./fixtures/fake-agy.mjs', import.meta.url)), { mode: 0o755 })
+    const cache = path.join(env.GEMINI_HOME, 'antigravity-cli', 'cache')
+    await mkdir(cache, { recursive: true })
+    await writeFile(path.join(cache, 'acp-auth-state.json'), JSON.stringify({ methodId: 'oauth-personal' }))
   }
 
   if (fixtureAgentUpgrade) {
@@ -352,6 +370,7 @@ async function cmdStart(flags) {
       corePid,
       fakeAgents,
       fakePi,
+      fakeAgy,
       fixtureQuota,
       fixtureAgentUpgrade,
       repoRoot,

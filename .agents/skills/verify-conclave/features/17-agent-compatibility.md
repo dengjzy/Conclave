@@ -16,3 +16,10 @@ Run the [Freehand chat journey](14-freehand-chat.md) to exercise Wire Log displa
 The [Line workbench journey](16-line-workbench.md) uses a newer version of the fake Claude CLI. Confirm Settings → Local Agents shows the advisory with the verified baseline and `pnpm agent:compat` tooltip (`agent-compatibility.png`). The same CLI must still start and finish a real sandbox Line.
 
 For ACP restore, a provider response naming a missing session permits a fresh start. Authentication, cancellation, timeout, and MCP errors remain visible without discarding the saved session ID. A startup failure with no new ID does not update the provider session.
+
+The Antigravity catalog journey runs a fixture CLI against an isolated Gemini profile through a real Core and daemon. It reads the delivered model and active cleanup job from SQLite while the daemon still owns the live probe. It then verifies release and removal of the native summary, files and cleanup job after graceful termination and forced termination. `catalog-result.json` records delivery and exit times for both cases.
+
+```sh
+pnpm build
+node --import tsx .agents/skills/verify-conclave/scripts/antigravity-catalog-rpc.mjs /tmp/conclave-antigravity-catalog
+```

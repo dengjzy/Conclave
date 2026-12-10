@@ -8,7 +8,9 @@ import { antigravityAccounts, antigravityDefaultHome, antigravityLaunchArgs, mar
 import { readAntigravityUsage } from './antigravity-usage'
 import { antigravityTranscripts } from './antigravity-transcripts'
 import { antigravityNativeSessions } from './antigravity-native-sessions'
-import { antigravityHomeSignedIn, antigravityInstallation, detectAntigravity, requireAntigravity } from './antigravity-runtime'
+import { antigravityCatalogLaunch, antigravityHomeSignedIn, antigravityInstallation, detectAntigravity, requireAntigravity } from './antigravity-runtime'
+
+const CATALOG_TIMEOUT_MS = 45_000
 
 const command = (env?: Record<string, string>): AgentCommand => ({
   command: 'agy',
@@ -16,12 +18,17 @@ const command = (env?: Record<string, string>): AgentCommand => ({
   env: { ...env }
 })
 
-async function prepareServerLaunch(geminiHome?: string): Promise<{ command: string; args: string[] }> {
-  const server = await requireAntigravity()
+async function prepareServerLaunch(geminiHome?: string, catalog = false): Promise<{ command: string; args: string[] }> {
+  const launch = catalog ? await antigravityCatalogLaunch() : { command: await requireAntigravity(), args: [] }
   if (geminiHome && geminiHome !== antigravityDefaultHome()) {
     await markAntigravityKeyringBypass(geminiHome)
   }
-  return { command: server, args: antigravityLaunchArgs(geminiHome) }
+  return { command: launch.command, args: [...antigravityLaunchArgs(geminiHome), ...launch.args] }
+}
+
+async function cleanupCatalogSession(executor: NativeSessionExecutor, session: NativeSession): Promise<void> {
+  try { await executor.cleanup?.('antigravity', session) }
+  catch (error) { console.warn('[conclave-core] Antigravity catalog session cleanup failed', error) }
 }
 
 // Its models come only with a session, which needs its Google sign-in: signed out, a probe would
@@ -30,9 +37,10 @@ async function antigravityCatalog(cwd: string, executor?: NativeSessionExecutor,
   if (!executor?.catalog || !executor.register || !executor.cleanup || !await antigravityHomeSignedIn(env?.GEMINI_HOME)) return null
   const native = antigravityNativeSessions()
   const captured: { session: NativeSession | null } = { session: null }
-  const resolved = await prepareServerLaunch(env?.GEMINI_HOME)
+  const resolved = await prepareServerLaunch(env?.GEMINI_HOME, true)
+  let catalog: ChatCatalog | null = null
   try {
-    return await executor.catalog(
+    catalog = await executor.catalog(
       new AcpDriver(antigravityDialect, 'catalog', { cwd, extraDirs: [], resume: null }),
       { ...command(env), ...resolved },
       cwd,
@@ -40,10 +48,15 @@ async function antigravityCatalog(cwd: string, executor?: NativeSessionExecutor,
         const initial = { providerSessionId: id, cwd, home: env?.GEMINI_HOME }
         captured.session = await native.resolve(native.capture?.(initial) ?? initial)
         if (captured.session) await executor.register?.('antigravity', captured.session, processSessionId)
-      }
+      },
+      CATALOG_TIMEOUT_MS
     )
+    return catalog
   } finally {
-    if (captured.session) await executor.cleanup('antigravity', captured.session)
+    if (captured.session) {
+      const cleanup = cleanupCatalogSession(executor, captured.session)
+      if (!catalog) await cleanup
+    }
   }
 }
 

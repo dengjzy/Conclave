@@ -85,7 +85,7 @@ export async function saveOtherSpace(client) {
   return client.call('workbenchesV2.save', { ...spaces.find((space) => space.id === 'default'), ...otherSpace })
 }
 
-function sandbox(...flags) {
+export function sandbox(...flags) {
   return exec(process.execPath, [sandboxScript, ...flags], { timeout: 75_000 }).then(({ stdout }) => JSON.parse(stdout))
 }
 

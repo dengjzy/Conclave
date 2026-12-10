@@ -10,6 +10,9 @@ switch (process.argv[2]) {
   case '--help':
     console.log('Commands: upgrade')
     break
+  case 'api':
+    console.log(await readFile(new URL('./catalog.json', import.meta.url), 'utf8').catch(() => '{"data":[]}'))
+    break
   case 'upgrade':
     process.stdout.write('\x1b[36mFixture upgrade started\x1b[0m\nold progress\rchecking installation\n')
     await setTimeout(2500)

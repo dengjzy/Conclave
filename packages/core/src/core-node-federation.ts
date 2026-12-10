@@ -550,6 +550,10 @@ export class CoreNodeFederation {
   }
 
   private receive(nodeId: string, method: string, params: unknown): void {
+    if (method === 'conversations.chatCatalogChanged') {
+      const changed = rpcNotifications[method].safeParse(params)
+      if (changed.success && !changed.data.nodeId) this.emit(method, { ...changed.data, nodeId })
+    }
     if (method === 'git.changed') {
       const changed = rpcNotifications[method].safeParse(params)
       if (changed.success && !changed.data.nodeId) this.emit(method, { nodeId })

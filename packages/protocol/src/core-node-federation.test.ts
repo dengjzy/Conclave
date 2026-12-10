@@ -86,6 +86,9 @@ describe('Core node federation wire', () => {
   })
 
   it('preserves original requests and accepts optional node and space scopes', () => {
+    const catalog = rpcSchemas['conversations.chatCatalog'].params
+    expect(catalog.parse({ agent: 'pi' })).toEqual({ agent: 'pi' })
+    expect(catalog.parse({ agent: 'pi', nodeId: 'peer', refresh: true })).toEqual({ agent: 'pi', nodeId: 'peer', refresh: true })
     expect(rpcSchemas['terminals.open'].params.parse({ cwd: '/work' })).toEqual({ cwd: '/work' })
     expect(rpcSchemas['modelProviders.list'].params.parse({})).toEqual({})
     expect(rpcSchemas['sessionImports.list'].params.parse({ nodeId: 'build-node', spaceId: 'work' }))
@@ -113,6 +116,9 @@ describe('Core node federation wire', () => {
     const nodeId = 'build-node'
     const status = initialAgentCliStatus('opencode')
     const environment = { checks: [], searchPath: [], checkedAt: 0 }
+    const catalog = { agent: 'pi', catalog: { models: [] } }
+    expect(rpcNotifications['conversations.chatCatalogChanged'].parse(catalog)).toEqual(catalog)
+    expect(rpcNotifications['conversations.chatCatalogChanged'].parse({ ...catalog, nodeId })).toEqual({ ...catalog, nodeId })
     expect(rpcNotifications['system.agentCliChanged'].parse({ status })).toEqual({ status })
     expect(rpcNotifications['system.agentCliChanged'].parse({ status, nodeId })).toEqual({ status, nodeId })
     expect(rpcNotifications['system.environmentChanged'].parse({ environment })).toEqual({ environment })

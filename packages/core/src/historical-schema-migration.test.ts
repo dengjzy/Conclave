@@ -266,7 +266,7 @@ it('upgrades v78 terminal rows and marks legacy CLI maintenance without changing
       ('c', 'interactive', '/', '升级 Pi CLI', 3, NULL)`)
     migrateCoreDatabase(db)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 81 })
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 82 })
     expect(db.prepare('SELECT session_id, maintenance FROM terminals ORDER BY created_at').all()).toEqual([
       { session_id: 'upgrade', maintenance: 1 }, { session_id: 'install', maintenance: 0 }, { session_id: 'interactive', maintenance: 0 }
     ])
@@ -328,4 +328,20 @@ it('preserves the v80 change baselines and opens per-project anchors after a res
     db.close()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it('upgrades v81 with one durable catalog per agent and account', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    migrateCoreDatabase(db, 81)
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name='agent_catalogs'").get()).toBeUndefined()
+    migrateCoreDatabase(db)
+    expect(db.prepare("SELECT name, type, pk FROM pragma_table_info('agent_catalogs') ORDER BY cid").all()).toEqual([
+      { name: 'agent', type: 'TEXT', pk: 1 }, { name: 'account', type: 'TEXT', pk: 2 },
+      { name: 'data', type: 'TEXT', pk: 0 }, { name: 'updated_at', type: 'INTEGER', pk: 0 }
+    ])
+    db.prepare('INSERT INTO agent_catalogs VALUES (?, ?, ?, ?)').run('pi', 'default', '{"models":[]}', 123)
+    migrateCoreDatabase(db)
+    expect(db.prepare('SELECT updated_at FROM agent_catalogs').get()).toEqual({ updated_at: 123 })
+  } finally { db.close() }
 })

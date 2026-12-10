@@ -18,6 +18,7 @@ beforeEach(async () => {
   await antigravityAccounts.prepare(account)
   writeFileSync(path.join(account, 'antigravity-cli', 'antigravity-oauth-token'), '{}')
   vi.spyOn(runtime, 'requireAntigravity').mockResolvedValue('/usr/local/bin/agy')
+  vi.spyOn(runtime, 'antigravityCatalogLaunch').mockResolvedValue({ command: '/usr/local/bin/agy', args: [] })
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
 
@@ -62,4 +63,40 @@ it('does not start a catalog probe without the daemon ownership and cleanup capa
   expect(await antigravity.catalog?.(root, partial, antigravityAccounts.env(account))).toBeNull()
   expect(catalog).not.toHaveBeenCalled()
   expect(runtime.requireAntigravity).not.toHaveBeenCalled()
+  expect(runtime.antigravityCatalogLaunch).not.toHaveBeenCalled()
+})
+
+it('starts durable cleanup before delivering models and keeps the result when that cleanup later fails', async () => {
+  vi.mocked(runtime.antigravityCatalogLaunch).mockResolvedValue({ command: '/agy', args: ['--include-default-customizations=false'] })
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  let failCleanup: (error: Error) => void = () => {}
+  const cleanup = vi.fn(() => new Promise<void>((_resolve, reject) => { failCleanup = reject }))
+  const executor: NativeSessionExecutor = {
+    command: async () => '', acp: async () => null, register: async () => {}, cleanup,
+    catalog: async (_driver, command, _cwd, onSession, timeoutMs) => {
+      expect(command.args).toEqual(['acp', '--stdio', '--gemini-dir', account, '--include-default-customizations=false'])
+      expect(timeoutMs).toBe(45_000)
+      await onSession?.(ID, 'daemon-probe-session')
+      return { models: [{ id: 'live', label: 'Live', description: null, isDefault: true, efforts: [] }] }
+    }
+  }
+  const catalog = await antigravity.catalog?.(root, executor, antigravityAccounts.env(account))
+  expect(catalog?.models[0]?.id).toBe('live')
+  expect(cleanup).toHaveBeenCalledOnce()
+  const busy = new Error('SQLITE_BUSY')
+  failCleanup(busy)
+  await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('catalog'), busy))
+})
+
+it('keeps the probe error if activating the cleanup job also throws', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const probeError = new Error('session failed')
+  const activationError = new Error('SQLITE_BUSY')
+  const executor: NativeSessionExecutor = {
+    command: async () => '', acp: async () => null, register: async () => {},
+    catalog: async (_driver, _command, _cwd, onSession) => { await onSession?.(ID, 'daemon-probe-session'); throw probeError },
+    cleanup: () => { throw activationError }
+  }
+  await expect(antigravity.catalog?.(root, executor, antigravityAccounts.env(account))).rejects.toBe(probeError)
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('catalog'), activationError)
 })

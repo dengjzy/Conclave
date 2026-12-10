@@ -1,14 +1,15 @@
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import { mergeCliStatuses } from './agent-cli-state'
+import { agentCatalogKey, loadCachedAgentCatalogs, saveCachedAgentCatalog } from './agent-catalog-cache'
 import { t } from './i18n'
 import {
-  accountsSupported, activeAccount, canReuseConversation, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
+  accountsSupported, activeAccount, canReuseConversation, DEFAULT_ACCOUNT, usageAccount, RpcError, USAGE_WINDOW_KINDS, connectRpc,
   coreUrl, MAX_CONVERSATION_PROJECTS, spaceIdOf, spaceProjects, WorkbenchSpaceV2, WorkflowSpaceInput, type WorkspaceProject,
   type AgentSmokeTestResult, type AgentAccounts, type AgentCliStatus,
   type AgentKind, type AgentUsage, type ResetCreditOutcome, type RpcConnection, type RpcParams,
   type Terminal, type TerminalCommand, type SavedChatCommand, type SkillRepo, type McpServer,
-  type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings,
+  type ConversationConfiguration, type ComputerAwakeStatus, type ChatSettings, type ChatCatalog,
   type Environment, type ScheduledRun, type Conversation, type Node, type PeerCliTarget
 } from '@conclave/protocol'
 import { useMemo } from 'react'
@@ -70,6 +71,8 @@ export type CoreState = {
   agentCli: Partial<Record<AgentKind, AgentCliStatus>>
   environment: Environment | null
   environmentByNode: Record<string, Environment>
+  agentCatalogs: Record<string, ChatCatalog>
+  agentCatalogStates: Record<string, 'loading' | 'ready' | 'unavailable'>
   agentCliByNode: Record<string, Partial<Record<AgentKind, AgentCliStatus>>>
   settingsAgentNodeId: string
   settingsOpen: boolean
@@ -129,6 +132,8 @@ export const useCore = create<CoreState>()(() => ({
   agentCli: {},
   environment: null,
   environmentByNode: {},
+  agentCatalogs: loadCachedAgentCatalogs(),
+  agentCatalogStates: {},
   agentCliByNode: {},
   settingsAgentNodeId: 'local',
   settingsOpen: false,
@@ -404,7 +409,7 @@ function receiveCliStatuses(nodeId: string, statuses: readonly AgentCliStatus[],
   }
 }
 
-function receiveEnvironment(environment: Environment, nodeId = 'local') {
+export function receiveEnvironment(environment: Environment, nodeId = 'local') {
   useCore.setState(s => {
     const current = s.environmentByNode[nodeId]
     if (current && current.checkedAt > environment.checkedAt) return s
@@ -413,6 +418,65 @@ function receiveEnvironment(environment: Environment, nodeId = 'local') {
       ...(nodeId === 'local' ? { environment } : {})
     }
   })
+}
+
+export function agentCatalogScope(agent: AgentKind, accounts: AgentAccounts | null, environment: Environment | null): string {
+  const accountId = activeAccount(accounts, agent)
+  const entry = accounts?.accounts.find((item) => item.agent === agent && item.id === accountId)
+  const check = environment?.checks.find((item) => item.tool === agent)
+  const signedIn = entry ? entry.signedIn : (accountId === DEFAULT_ACCOUNT && Boolean(check?.signedIn))
+  return `${accountId}:${signedIn ? '1' : '0'}:${check?.version ?? ''}:${check?.path ?? ''}`
+}
+
+export function agentCatalogStateKey(state: CoreState, nodeId: string, agent: AgentKind): string {
+  const scope = nodeId === 'local' ? agentCatalogScope(agent, state.accounts, state.environment)
+    : agentCatalogScope(agent, null, state.environmentByNode[nodeId] ?? null)
+  return `${agentCatalogKey(nodeId, agent)}:${scope}`
+}
+
+const catalogRequests = new Map<string, { key: string; rpc: RpcConnection; spaceId: string; refresh: boolean }>()
+
+function storeAgentCatalog(nodeId: string, agent: AgentKind, catalog: ChatCatalog, stateKey: string): void {
+  saveCachedAgentCatalog(nodeId, agent, catalog)
+  useCore.setState(s => ({
+    agentCatalogs: { ...s.agentCatalogs, [agentCatalogKey(nodeId, agent)]: catalog },
+    agentCatalogStates: { ...s.agentCatalogStates, [stateKey]: 'ready' }
+  }))
+}
+
+export function receiveAgentCatalog(agent: AgentKind, catalog: ChatCatalog, nodeId = 'local'): void {
+  const key = agentCatalogKey(nodeId, agent)
+  // A push can arrive before older replies for this node and agent.
+  for (const [scope, request] of catalogRequests) if (request.key === key) catalogRequests.delete(scope)
+  storeAgentCatalog(nodeId, agent, catalog, agentCatalogStateKey(useCore.getState(), nodeId, agent))
+}
+
+export function requestAgentCatalog(agent: AgentKind, nodeId: string, spaceId: string, refresh = false): void {
+  const state = useCore.getState()
+  const { rpc } = state
+  if (!rpc) return
+  const key = agentCatalogKey(nodeId, agent)
+  const stateKey = agentCatalogStateKey(state, nodeId, agent)
+  const pending = catalogRequests.get(stateKey)
+  if (pending?.rpc === rpc && pending.spaceId === spaceId && (!refresh || pending.refresh)) return
+  const request = { key, rpc, spaceId, refresh }
+  catalogRequests.set(stateKey, request)
+  useCore.setState(s => ({ agentCatalogStates: { ...s.agentCatalogStates, [stateKey]: 'loading' } }))
+  const settle = (catalog: ChatCatalog | null) => {
+    if (catalogRequests.get(stateKey) !== request) return
+    catalogRequests.delete(stateKey)
+    const current = useCore.getState()
+    if (current.rpc !== rpc) return
+    if (catalog) {
+      // A previous scope may fill a cold picker while its replacement still loads.
+      if (!current.agentCatalogs[key] || agentCatalogStateKey(current, nodeId, agent) === stateKey) {
+        storeAgentCatalog(nodeId, agent, catalog, stateKey)
+      }
+    } else useCore.setState(s => ({ agentCatalogStates: { ...s.agentCatalogStates, [stateKey]: 'unavailable' } }))
+  }
+  void rpc.call('conversations.chatCatalog', {
+    agent, ...(nodeId === 'local' ? {} : { nodeId, spaceId }), ...(refresh ? { refresh: true } : {})
+  }).then(settle, () => settle(null))
 }
 
 export async function refreshAgentCli(agent?: AgentKind, refresh = false, nodeId = 'local'): Promise<void> {
@@ -1362,6 +1426,7 @@ export function startCoreConnection(): void {
         rpc.on('conversations.chatItems', ({ conversationId, items }) => receiveChatItems(conversationId, items))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
         rpc.on('conversations.chatReplay', ({ conversationId, items, before }) => setChatPage(conversationId, { items, before }))
+        rpc.on('conversations.chatCatalogChanged', ({ agent, catalog, nodeId }) => receiveAgentCatalog(agent, catalog, nodeId))
         rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         rpc.on('system.chatSettingsChanged', ({ settings }) => useCore.setState({ chatSettings: settings }))
         rpc.on('system.agentCliChanged', ({ status, nodeId = 'local' }) => receiveCliStatuses(nodeId, [status]))
@@ -1452,7 +1517,7 @@ export function startCoreConnection(): void {
       } catch {
         // Retry the handshake when core restarts.
       }
-      useCore.setState({ rpc: null, connection: 'connecting', environment: null, environmentByNode: {} })
+      useCore.setState({ rpc: null, connection: 'connecting', environment: null, environmentByNode: {}, agentCatalogStates: {} })
       await sleep(RETRY_MS)
     }
   })()

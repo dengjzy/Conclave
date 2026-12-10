@@ -645,12 +645,15 @@ export class AcpDriver implements ChatDriver {
     const modelConfig = this.config.find((entry) => entry.category === 'model')
     if (!modelConfig) return
     const baseIds = valuesOf(modelConfig).map((entry) => entry.value).sort((a, b) => b.length - a.length)
+    const knownEfforts = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+    const thought = this.config.find((entry) => entry.category === 'thought_level')
+    if (thought) for (const option of valuesOf(thought)) knownEfforts.add(option.value)
     const collected = new Map<string, string[]>()
     for (const variant of models.availableModels) {
       const baseId = baseIds.find((candidate) => variant.modelId.startsWith(`${candidate}-`))
       if (!baseId) continue
       const effort = variant.modelId.slice(baseId.length + 1)
-      if (!effort || effort.includes('/')) continue
+      if (!knownEfforts.has(effort)) continue
       const list = collected.get(baseId) ?? []
       if (!list.includes(effort)) list.push(effort)
       collected.set(baseId, list)

@@ -2,7 +2,9 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ConversationService } from './conversation-service'
+import { DEFAULT_ACCOUNT, type ChatCatalog } from '@conclave/protocol'
+import { ConversationService, type ConversationEvent } from './conversation-service'
+import { adapterOf } from './agents'
 import { ConversationStore } from './conversation-store'
 import { CoreDatabase } from './core-database'
 import { ProjectRegistry } from './project-registry'
@@ -12,6 +14,17 @@ import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { AgentAccountStore } from './agent-accounts'
 import { agentCliAccess } from './agent-cli-access'
 
+function models(id: string): ChatCatalog {
+  return { models: [{ id, label: id, description: null, efforts: [], isDefault: true }] }
+}
+
+function pendingCatalog() {
+  let finish!: (catalog: ChatCatalog) => void
+  const result = new Promise<ChatCatalog>((resolve) => { finish = resolve })
+  return { finish, result }
+}
+
+const emit = vi.fn<(event: ConversationEvent) => void>()
 let root: string
 let tasks: CoreDatabase
 let store: ConversationStore
@@ -23,7 +36,8 @@ beforeEach(() => {
   const database = path.join(root, 'conclave.db')
   tasks = new CoreDatabase(database); store = new ConversationStore(database); projects = new ProjectRegistry(database)
   daemon = fakeChatDaemon()
-  service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')), null, path.join(root, 'worktrees'))
+  emit.mockClear()
+  service = new ConversationService(store, daemon, path.join(root, 'sessions'), emit, projects, new AttachmentStore(path.join(root, 'attachments')), null, path.join(root, 'worktrees'))
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); projects.close(); store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
 
@@ -130,13 +144,164 @@ it('ignores a retired Antigravity stage lacking plan mode and re-probes antigrav
   await vi.waitFor(() => expect(service.stages(conversation.id).at(-1)?.endedAt).not.toBeNull())
 
   // Simulate restart without in-memory catalog cache.
-  const reloaded = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')), null, path.join(root, 'worktrees'))
+  const reloaded = new ConversationService(store, daemon, path.join(root, 'sessions'), emit, projects, new AttachmentStore(path.join(root, 'attachments')), null, path.join(root, 'worktrees'))
   reloaded.setNativeDeletion({ adapter: () => undefined, executor: { command: async () => '', acp: async () => null }, home: () => undefined }, async () => {})
   const catalogSpy = vi.spyOn(antigravity, 'catalog').mockResolvedValue({
     models: [{ id: 'gemini-3.1-pro', label: 'Gemini 3.1 Pro', description: null, efforts: ['low', 'high'], isDefault: true }]
   })
 
+  expect(store.savedChatCatalog('antigravity', DEFAULT_ACCOUNT)).toBeNull()
   const fresh = await reloaded.chatCatalog('antigravity')
   expect(catalogSpy).toHaveBeenCalledOnce()
   expect(fresh?.models.map((m) => m.id)).toEqual(['gemini-3.1-pro'])
+})
+
+it('serves the persisted catalog on a cold read and shares revalidation with a forced request', async () => {
+  const old = models('previous')
+  const fresh = models('current')
+  store.saveChatCatalog('antigravity', DEFAULT_ACCOUNT, old)
+  const pending = pendingCatalog()
+  const probe = vi.spyOn(antigravity, 'catalog').mockReturnValue(pending.result)
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(old)
+  const refresh = service.chatCatalog('antigravity', { refresh: true })
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(old)
+  expect(probe).toHaveBeenCalledOnce()
+  expect(emit).not.toHaveBeenCalled()
+  pending.finish(fresh)
+  await expect(refresh).resolves.toEqual(fresh)
+  expect(emit.mock.calls).toEqual([[{ type: 'catalogChanged', agent: 'antigravity', catalog: fresh }]])
+
+  const reopened = new ConversationStore(path.join(root, 'conclave.db'))
+  try {
+    expect(reopened.savedChatCatalog('antigravity', DEFAULT_ACCOUNT)).toEqual({ catalog: fresh, updatedAt: expect.any(Number) })
+  } finally { reopened.close() }
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(fresh)
+  expect(probe).toHaveBeenCalledOnce()
+  await expect(service.chatCatalog('antigravity', { refresh: true })).resolves.toEqual(fresh)
+  expect(probe).toHaveBeenCalledTimes(2)
+  expect(emit).toHaveBeenCalledTimes(1)
+})
+
+it('retains the last good catalog across refresh errors and empty replies and retries the stale entry', async () => {
+  const old = models('known-good')
+  const fresh = models('recovered')
+  const error = new Error('native-session-timeout')
+  const probe = vi.spyOn(antigravity, 'catalog').mockResolvedValueOnce(old)
+    .mockRejectedValueOnce(error).mockResolvedValueOnce(null).mockResolvedValue(fresh)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(old)
+  service.invalidateCli('antigravity')
+  const cached = service.chatCatalog('antigravity')
+  const failed = service.chatCatalog('antigravity', { refresh: true })
+  await expect(cached).resolves.toEqual(old)
+  await expect(failed).resolves.toBeNull()
+  expect(warn).toHaveBeenCalledWith('[conclave-core] chat catalog probe failed', 'antigravity', error)
+  await expect(service.chatCatalog('antigravity', { refresh: true })).resolves.toBeNull()
+  expect(store.savedChatCatalog('antigravity', DEFAULT_ACCOUNT)?.catalog).toEqual(old)
+  expect(emit).toHaveBeenCalledTimes(1)
+  const stale = service.chatCatalog('antigravity')
+  const retry = service.chatCatalog('antigravity', { refresh: true })
+  await expect(stale).resolves.toEqual(old)
+  await expect(retry).resolves.toEqual(fresh)
+  expect(probe).toHaveBeenCalledTimes(4)
+  expect(emit).toHaveBeenCalledTimes(2)
+})
+
+it('discards a late response after an account switch without publishing it to the new account', async () => {
+  let active = 'a'
+  service.setAccounts({ activeOf: () => active, launch: async (_agent, id = active) => ({ id, env: { GEMINI_HOME: id } }) })
+  const pending = pendingCatalog()
+  const probe = vi.spyOn(antigravity, 'catalog').mockReturnValueOnce(pending.result).mockResolvedValue(models('b'))
+  const previous = service.chatCatalog('antigravity')
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce())
+  active = 'b'
+  service.invalidateCli('antigravity')
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(models('b'))
+  pending.finish(models('a'))
+  await expect(previous).resolves.toBeNull()
+  expect(store.savedChatCatalog('antigravity', 'a')).toBeNull()
+  expect(store.savedChatCatalog('antigravity', 'b')?.catalog).toEqual(models('b'))
+  expect(emit.mock.calls).toEqual([[{ type: 'catalogChanged', agent: 'antigravity', catalog: models('b') }]])
+})
+
+it('serializes a re-probe when the same CLI is invalidated during a cold request', async () => {
+  const pending = pendingCatalog()
+  const probe = vi.spyOn(antigravity, 'catalog').mockReturnValueOnce(pending.result).mockResolvedValue(models('upgraded'))
+  const previous = service.chatCatalog('antigravity')
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce())
+  service.invalidateCli('antigravity')
+  const next = service.chatCatalog('antigravity', { refresh: true })
+  expect(probe).toHaveBeenCalledOnce()
+  pending.finish(models('outdated'))
+  await expect(Promise.all([previous, next])).resolves.toEqual([models('upgraded'), models('upgraded')])
+  expect(probe).toHaveBeenCalledTimes(2)
+  expect(emit.mock.calls).toEqual([[{ type: 'catalogChanged', agent: 'antigravity', catalog: models('upgraded') }]])
+})
+
+it('rejects corrupted catalog rows and recovers them through the normal probe', async () => {
+  const insert = tasks.database().prepare('INSERT OR REPLACE INTO agent_catalogs VALUES (?, ?, ?, 0)')
+  for (const data of ['{malformed', '{"models":[{"removed":"schema"}]}', '{"models":[]}']) {
+    insert.run('antigravity', DEFAULT_ACCOUNT, data)
+    expect(store.savedChatCatalog('antigravity', DEFAULT_ACCOUNT)).toBeNull()
+  }
+  const probe = vi.spyOn(antigravity, 'catalog').mockResolvedValue(models('restored'))
+  expect(await service.chatCatalog('antigravity')).toEqual(models('restored'))
+  expect(probe).toHaveBeenCalledOnce()
+  expect(store.savedChatCatalog('antigravity', DEFAULT_ACCOUNT)?.catalog).toEqual(models('restored'))
+})
+
+it('warms two probes at a time across repeated requests, including accounts with saved catalogs', async () => {
+  const agents = ['pi', 'grok', 'antigravity'] as const
+  const pending = agents.map(() => pendingCatalog())
+  const probes = agents.map((agent, index) => {
+    store.saveChatCatalog(agent, DEFAULT_ACCOUNT, models('saved'))
+    return vi.spyOn(adapterOf(agent), 'catalog').mockReturnValue(pending[index]!.result)
+  })
+  service.warmCatalogs(agents)
+  service.warmCatalogs(agents)
+  await vi.waitFor(() => expect(probes.map(probe => probe.mock.calls.length)).toEqual([1, 1, 0]))
+  expect(await service.chatCatalog('pi')).toEqual(models('saved'))
+  pending[0]!.finish(models('pi'))
+  await vi.waitFor(() => expect(probes.map(probe => probe.mock.calls.length)).toEqual([1, 1, 1]))
+  pending[1]!.finish(models('grok'))
+  pending[2]!.finish(models('antigravity'))
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(3))
+  service.warmCatalogs(agents)
+  await expect(Promise.all(agents.map(agent => service.chatCatalog(agent)))).resolves.toEqual(agents.map(models))
+  expect(probes.map(probe => probe.mock.calls.length)).toEqual([1, 1, 1])
+})
+
+it('drops queued warmups and late writes when Core closes', async () => {
+  const pending = pendingCatalog()
+  const pi = vi.spyOn(adapterOf('pi'), 'catalog').mockReturnValue(pending.result)
+  const grok = vi.spyOn(adapterOf('grok'), 'catalog').mockReturnValue(pending.result)
+  const queued = vi.spyOn(antigravity, 'catalog').mockResolvedValue(models('queued'))
+  service.warmCatalogs(['pi', 'grok', 'antigravity'])
+  await vi.waitFor(() => { expect(pi).toHaveBeenCalledOnce(); expect(grok).toHaveBeenCalledOnce() })
+  const waiting = service.chatCatalog('pi', { refresh: true })
+  service.closeCatalogs()
+  pending.finish(models('late'))
+  await expect(waiting).resolves.toBeNull()
+  expect(queued).not.toHaveBeenCalled()
+  expect(emit).not.toHaveBeenCalled()
+  expect(store.savedChatCatalog('pi', DEFAULT_ACCOUNT)).toBeNull()
+})
+
+it('notifies peers when switching back to an account whose own catalog stayed unchanged', async () => {
+  let active = 'a'
+  service.setAccounts({ activeOf: () => active, launch: async (_agent, id = active) => ({ id, env: { GEMINI_HOME: id } }) })
+  const probe = vi.spyOn(antigravity, 'catalog').mockImplementation(async (_cwd, _executor, env) => models(env!.GEMINI_HOME!))
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(models('a'))
+  active = 'b'
+  service.invalidateCli('antigravity')
+  await expect(service.chatCatalog('antigravity')).resolves.toEqual(models('b'))
+  active = 'a'
+  service.invalidateCli('antigravity')
+  service.warmCatalogs(['antigravity'])
+  await vi.waitFor(() => expect(emit.mock.calls).toEqual(['a', 'b', 'a'].map(id => [
+    { type: 'catalogChanged', agent: 'antigravity', catalog: models(id) }
+  ])))
+  expect(probe).toHaveBeenCalledTimes(3)
+  expect(await service.chatCatalog('antigravity')).toEqual(models('a'))
+  expect(emit).toHaveBeenCalledTimes(3)
 })
