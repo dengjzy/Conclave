@@ -201,7 +201,7 @@ describe('ClaudeStream', () => {
       { dir: 'out', at, frame: { type: 'user', message: { role: 'user', content: '看下工单' } }, ref: 'ref-1' },
       { dir: 'in', at, frame: { type: 'system', subtype: 'init', session_id: 's-1' } },
       { dir: 'in', at, frame: { type: 'assistant', message: { id: 'm1', content: [
-        { type: 'tool_use', id: 'J1', name: 'mcp__claude_ai_Atlassian__getJiraIssue', input: { cloudId: 'chowbus.atlassian.net', issueIdOrKey: 'IN-1' } },
+        { type: 'tool_use', id: 'J1', name: 'mcp__claude_ai_Atlassian__getJiraIssue', input: { cloudId: 'jira.example.invalid', issueIdOrKey: 'DEMO-1' } },
         { type: 'tool_use', id: 'J2', name: 'mcp__notes__find', input: {} }
       ] }, tool_use_meta: [{ id: 'J1', display_name: 'Get issue', server_display_name: 'Atlassian', icon_url: 'https://example.com/a.png' }] } },
       // The result rebuilds the call's item, which keeps its name.

@@ -33,6 +33,6 @@ Conclave 的 MCP 和用户选择的 MCP 随会话传入，不改写 Kimi 配置�
 - [官方 IDE / ACP 文档](https://moonshotai.github.io/kimi-code/en/guides/ides.html)
 - [官方配置与数据位置](https://moonshotai.github.io/kimi-code/en/configuration/data-locations.html)
 - [官方 ACP 实现](https://github.com/MoonshotAI/kimi-code/tree/main/packages/acp-server)
-- 本地只读参考：Multica 的 `server/pkg/agent/kimi.go`（ACP 会话、模型、审批与恢复），Magpie 的 `internal/agent/kimi.go`（新版目录和模型配置）。
+- 实现参考：Multica 的 `server/pkg/agent/kimi.go`（ACP 会话、模型、审批与恢复），Magpie 的 `internal/agent/kimi.go`（新版目录和模型配置）。
 
 `packages/core/src/agents/kimi/fixtures/` 保存官方 2.3.2 CLI 对本地模拟模型的通信记录。测试覆盖版本检测、模式与思考选项、会话恢复及重放、命令审批、提问、计划审批、参考项目拒写和认证失败；不需要真实登录或网络。

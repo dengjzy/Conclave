@@ -9,7 +9,7 @@ const base: Conversation = {
 
 describe('groupOf', () => {
   it('puts a conversation under its primary project, whatever else it reaches, and one without last', () => {
-    expect(groupOf({ ...base, projectPaths: ['/code/conclave', '/code/lobehub', '/code/multica'] }, 'project')).toEqual({ label: 'conclave', rank: 0 })
+    expect(groupOf({ ...base, projectPaths: ['/code/conclave', '/code/gamma', '/code/beta'] }, 'project')).toEqual({ label: 'conclave', rank: 0 })
     expect(groupOf({ ...base, projectPaths: ['/code/conclave'] }, 'project')).toEqual({ label: 'conclave', rank: 0 })
     expect(groupOf(base, 'project')).toEqual({ label: '无项目', rank: 1 })
   })
@@ -17,10 +17,10 @@ describe('groupOf', () => {
 
 describe('metaProjects', () => {
   it('leaves the primary project to its heading, naming only the others it reaches', () => {
-    expect(metaProjects(['/code/conclave', '/code/orca', '/code/multica'], true)).toBe('+orca、multica')
+    expect(metaProjects(['/code/conclave', '/code/alpha', '/code/beta'], true)).toBe('+alpha、beta')
     expect(metaProjects(['/code/conclave'], true)).toBeNull()
     expect(metaProjects([], true)).toBeNull()
-    expect(metaProjects(['/code/conclave', '/code/orca'], false)).toBe('conclave、orca')
+    expect(metaProjects(['/code/conclave', '/code/alpha'], false)).toBe('conclave、alpha')
     expect(metaProjects([], false)).toBe('无项目')
   })
 })

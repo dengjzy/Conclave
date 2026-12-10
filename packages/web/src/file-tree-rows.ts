@@ -14,7 +14,7 @@ export function baseName(path: string): string {
 }
 
 // The folders a folder runs on into while each holds one folder and nothing else, as far as their
-// listings are known: java, com, chowbus, menu read as one row, java/com/chowbus/menu.
+// listings are known: java, com, example, menu read as one row, java/com/example/menu.
 function chainOf(folder: string, listings: Readonly<Record<string, Listing>>): string[] {
   const chain = [folder]
   while (chain.length < MAX_CHAIN) {
