@@ -72,7 +72,8 @@ export async function startDaemon(backend: DaemonBackend, options: { env?: NodeJ
       instance.child.kill('SIGKILL')
       await instance.ended
     }
-    if (!options.home) await rm(home, { recursive: true, force: true })
+    // Windows can still hold the working directory briefly after a PTY child exits.
+    if (!options.home) await rm(home, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 })
   }
   try {
     await Promise.race([

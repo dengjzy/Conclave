@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as antigravityRuntime from './agents/antigravity/antigravity-runtime'
+import * as piCli from './agents/pi/pi-cli'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -17,6 +19,9 @@ const tempDirs: string[] = []
 function makeHarness(fixtureFile: string) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'conclave-wire-replay-'))
   tempDirs.push(root)
+  // The replay daemon owns process launch; only bypass the host's CLI discovery and version probes.
+  vi.spyOn(antigravityRuntime, 'requireAntigravity').mockResolvedValue(path.join(root, 'agy'))
+  vi.spyOn(piCli, 'requirePi').mockResolvedValue(path.join(root, 'pi'))
   const dbFile = path.join(root, 'conclave.db')
   const tasks = new CoreDatabase(dbFile)
   const convStore = new ConversationStore(dbFile)
@@ -43,6 +48,7 @@ function makeHarness(fixtureFile: string) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
@@ -84,7 +90,7 @@ describe('Provider Wire Replay', () => {
 
     const created = await conversations.create('pi', [repo], false)
     await conversations.send(created.id, 'Read hello.txt and reply with its exact contents plus PI_WIRE_OK.')
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.waitFor(() => expect(conversations.messages(created.id).some(message => message.role === 'assistant' && message.complete)).toBe(true))
 
     const page = conversations.chatPage(created.id)
     const tool = page.items.find((item) => item.kind === 'tool')

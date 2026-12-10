@@ -126,23 +126,29 @@ describe.each(daemonBackends())('%s daemon v3 wire', backend => {
     } finally { await daemon.close() }
   }, 25_000)
 
-  it('opens a real PTY, handles resize, writes instructions, and preserves a real exit code', async () => {
+  it('opens a real PTY, handles resize, writes instructions, and preserves a real exit code', async ({ onTestFinished }) => {
     const daemon = await startDaemon(backend)
-    try {
-      const ref = await daemon.client.request('spawn', { ...launch(daemon.home, `
-        console.log(JSON.stringify([Boolean(process.stdin.isTTY), process.stdout.columns, process.stdout.rows, process.env.TERM, '中🙂']));
-        process.stdout.on('resize', () => console.log(JSON.stringify([process.stdout.columns, process.stdout.rows])));
-        process.stdin.on('data', () => { process.exitCode = 12; process.stdin.pause(); });`), ...dims })
-      await expect.poll(async () => (await daemon.client.request('attach', ref)).buffer, poll).toContain('[true,80,24,"xterm-256color","中🙂"]')
-      await expect(daemon.client.request('release', ref)).rejects.toThrow('session-running')
-      expect(await daemon.client.request('resize', { ...ref, rows: 31, cols: 108 })).toEqual({ ok: true })
-      await expect.poll(async () => (await daemon.client.request('attach', ref)).buffer, poll).toContain('[108,31]')
-      expect(await daemon.client.request('write', { ...ref, data: 'go\r' })).toEqual({ ok: true })
-      await expect.poll(async () => {
-        const { buffer, endOffset, exited, exitCode } = await daemon.client.request('attach', ref)
-        return { resized: buffer.includes('[108,31]'), offset: endOffset === buffer.length, exited, exitCode }
-      }, poll).toEqual({ resized: true, offset: true, exited: true, exitCode: 12 })
-    } finally { await daemon.close() }
+    let running: { sessionId: string } | undefined
+    // Teardown must not replace the failing PTY assertion if Windows still holds the cwd.
+    onTestFinished(async () => {
+      if (running) await daemon.client.request('kill', { ...running, force: true }, 1000).catch(() => {})
+      await daemon.close()
+    })
+    const ref = await daemon.client.request('spawn', { ...launch(daemon.home, `
+      console.log(JSON.stringify([Boolean(process.stdin.isTTY), process.stdout.columns, process.stdout.rows, process.env.TERM, '中🙂']));
+      process.stdout.on('resize', () => console.log(JSON.stringify([process.stdout.columns, process.stdout.rows])));
+      process.stdin.on('data', () => { process.exitCode = 12; process.stdin.pause(); });`), ...dims })
+    running = ref
+    await expect.poll(async () => (await daemon.client.request('attach', ref)).buffer, poll).toContain('[true,80,24,"xterm-256color","中🙂"]')
+    await expect(daemon.client.request('release', ref)).rejects.toThrow('session-running')
+    expect(await daemon.client.request('resize', { ...ref, rows: 31, cols: 108 })).toEqual({ ok: true })
+    await expect.poll(async () => (await daemon.client.request('attach', ref)).buffer, poll).toContain('[108,31]')
+    expect(await daemon.client.request('write', { ...ref, data: 'go\r' })).toEqual({ ok: true })
+    await expect.poll(async () => {
+      const { buffer, endOffset, exited, exitCode } = await daemon.client.request('attach', ref)
+      return { resized: buffer.includes('[108,31]'), offset: endOffset === buffer.length, exited, exitCode }
+    }, poll).toEqual({ resized: true, offset: true, exited: true, exitCode: 12 })
+    running = undefined
   }, 20_000)
 
   it.runIf(unix)('retains a bounded UTF-16 PTY tail and the failure of an invalid launch cwd', async () => {
