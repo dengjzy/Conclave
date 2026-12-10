@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { PALETTES } from './palettes'
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
 import { WorkspaceTabs } from './workspace-tabs'
+import { MIN_SIDE_PANEL_RATIO, MAX_SIDE_PANEL_RATIO } from './components/side-panel-size'
 
 export const MIN_FILE_TREE_WIDTH = 120
 export const MAX_FILE_TREE_WIDTH = 600
@@ -77,6 +78,7 @@ const Preferences = z.object({
   workspaceTabs: z.record(z.string(), WorkspaceTabs).catch({}),
   savedWorkbenchViews: z.record(z.string(), z.string()).catch({}),
   splitRatio: z.number().min(0.25).max(0.75).catch(0.5),
+  gitGraphDetailRatio: z.number().min(MIN_SIDE_PANEL_RATIO).max(MAX_SIDE_PANEL_RATIO).catch(0.4),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitPushRejectedUpdate: z.enum(['ask', 'merge', 'rebase']).catch('ask'),
   conversationGroup: z.enum(CONVERSATION_GROUPS).catch('status'),

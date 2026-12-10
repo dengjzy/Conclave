@@ -1,10 +1,14 @@
 """Exercise Sessions, Git Graph, and the bridge inspector against a real Core."""
 import argparse
 import json
+import os
 import re
 from pathlib import Path
+import signal
+import socket
 import subprocess
 import sys
+import time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -36,10 +40,121 @@ def open_submenu(menu, name):
     return menu.get_by_role("menu", name=name, exact=True)
 
 
-def drive(page, info, out):
+def verify_graph_restart(page, info, descriptor, out):
+    graph = json.loads((out / "git-graph.json").read_text())
+    def resolved():
+        return {line_id: rpc(page, info, "conversations.branches", {"id": line_id, "includeRepository": True})[0]["resolvedCommit"]
+                for line_id in graph["anchors"]}
+    before = resolved()
+    page.goto("about:blank")
+    os.kill(info["corePid"], signal.SIGTERM)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", info["port"]), timeout=1):
+                pass
+        except ConnectionRefusedError:
+            break
+        time.sleep(0.05)
+    info = json.loads(sandbox("resume-core", "--sandbox", descriptor))
+    page.goto(info["url"])
+    after = resolved()
+    assert before == after
+    (out / "git-graph.json").write_text(json.dumps({**graph, "anchorsAfterRestart": after}, indent=2))
+
+
+def verify_git_graph(page, info, out, reads, main_line, latest):
+    rows = page.get_by_test_id("graph-commit-row")
+    initial = rows.filter(has_text="Imported Main")
+    recent = rows.filter(has_text="Graph detail fixture")
+    expect(recent).to_contain_text("Second checkout session")
+    expect(initial).not_to_contain_text("Graph detail fixture")
+    assert rows.count() >= 2
+    shas = []
+    for conversation, row in [(main_line, initial), (latest, recent)]:
+        head, = rpc(page, info, "conversations.branches", {"id": conversation["id"], "includeRepository": True})
+        assert head["anchorSource"] == "anchor" and head["resolvedCommit"] == head["anchorCommit"]
+        expect(row.locator(".line-map-commit-meta .mono")).to_have_attribute("title", head["resolvedCommit"])
+        shas.append(head["anchorCommit"])
+    assert len(set(shas)) == 2
+    recent.locator(".line-map-subject").click()
+    detail = page.locator(".line-map-detail")
+    filename = detail.locator(".changed-file-name")
+    expect(filename).to_contain_text("session-history.txt")
+    separator = page.get_by_role("separator", name="Resize Commit details")
+    expect(separator).to_have_attribute("aria-valuenow", "40")
+    box = page.locator(".line-map-card").bounding_box()
+    split = page.locator(".line-map-split").bounding_box()
+    assert box["width"] > 1350 and split["height"] > 630, (box, split)
+    assert page.locator(".line-map").evaluate("el => el.scrollHeight === el.clientHeight")
+    before = detail.bounding_box()["width"]
+    separator.press("ArrowLeft")
+    assert detail.bounding_box()["width"] > before
+    separator.dblclick()
+    expect(separator).to_have_attribute("aria-valuenow", "40")
+    handle = separator.bounding_box()
+    x, y = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 190, y, steps=6)
+    page.mouse.up()
+    width = detail.bounding_box()["width"]
+    assert width > before + 175 and filename.evaluate("el => el.scrollWidth <= el.clientWidth")
+    ratio = separator.get_attribute("aria-valuenow")
+    page.get_by_test_id("graph-show-remote").uncheck()
+    detail.locator(".changed-file").click()
+    diff = detail.locator(".diff-view")
+    expect(diff).to_contain_text("graph evidence")
+    history = page.locator(".line-map-history")
+    for pane, other in [(history, detail), (detail, history)]:
+        assert pane.evaluate("el => { el.scrollTop = 80; return el.scrollTop > 0 }")
+        assert other.evaluate("el => el.scrollTop === 0")
+        pane.evaluate("el => { el.scrollTop = 0 }")
+    page.screenshot(path=out / "branch-map.png")
+    history.evaluate("el => { el.scrollTop = 48 }")
+    detail.evaluate("el => { el.scrollTop = 64 }")
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    page.get_by_test_id("nav-nodes").click()
+    expect(page.get_by_test_id("node-inspection")).to_be_visible()
+    reads.clear()
+    # Observe the first committed DOM as well as the next two painted frames on return.
+    blank = page.evaluate("""async () => {
+      const misses = []
+      const inspect = () => {
+        const graph = document.querySelector('.line-map')
+        if (graph && (!graph.querySelector('.line-map-commit') || !graph.querySelector('.diff-view'))) misses.push(true)
+      }
+      const observer = new MutationObserver(inspect)
+      observer.observe(document.body, { subtree: true, childList: true })
+      document.querySelector('[data-testid="nav-map"]').click()
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      inspect()
+      observer.disconnect()
+      return misses.length
+    }""")
+    expect(diff).to_contain_text("graph evidence")
+    expect(page.get_by_test_id("graph-show-remote")).not_to_be_checked()
+    expect(page.get_by_test_id("graph-lines-only")).not_to_be_checked()
+    assert history.evaluate("el => el.scrollTop") == 48 and detail.evaluate("el => el.scrollTop") == 64
+    assert blank == 0 and not reads, (blank, reads)
+    (out / "git-graph.json").write_text(json.dumps({
+        "card": box, "split": split, "detailWidthBefore": before, "detailWidthAfter": width,
+        "blankOnReturn": blank, "readsOnReturn": list(reads), "anchors": dict(zip([main_line["id"], latest["id"]], shas))
+    }, indent=2))
+    page.reload()
+    page.get_by_test_id("nav-map").click()
+    expect(separator).to_have_attribute("aria-valuenow", ratio)
+    expect(initial).to_be_visible()
+    expect(recent).to_be_visible()
+    rpc(page, info, "conversations.setArchived", {"id": latest["id"], "archived": True})
+
+
+def drive(page, info, out, reads):
     repo = info["sampleRepo"]
     feature = Path(info["scratchDir"]) / "feature-tree"
     subprocess.run(["git", "-C", repo, "worktree", "add", "-b", "review/topic", str(feature)], check=True, capture_output=True)
+    for index in range(24):
+        subprocess.run(["git", "-C", str(feature), "commit", "--allow-empty", "-qm", f"Topic revision {index + 1}"], check=True)
     Path(info["home"], "exits.json").write_text(json.dumps({"actions": [{
         "id": "proof", "label": "Print Line ID", "kind": "command",
         "command": ["node", "-e", "let s=''; process.stdin.on('data', x=>s+=x); process.stdin.on('end', ()=>console.log(JSON.parse(s).lineId))"]
@@ -173,6 +288,12 @@ def drive(page, info, out):
     expect(sidebar.get_by_role("region", name="Local", exact=True)).to_be_visible()
     expect(sidebar.get_by_role("button", name=re.compile("Imported Main")).get_by_text("Bridge", exact=True)).to_be_visible()
     expect(sidebar.get_by_text("Topic Line", exact=True)).to_have_count(0)
+    evidence_file = Path(repo) / "src" / "sessions" / "history" / "session-history.txt"
+    evidence_file.parent.mkdir(parents=True)
+    evidence_file.write_text("".join(f"graph evidence {index + 1}\n" for index in range(40)))
+    subprocess.run(["git", "-C", repo, "add", str(evidence_file)], check=True)
+    subprocess.run(["git", "-C", repo, "commit", "-m", "Graph detail fixture"], check=True, capture_output=True)
+    latest = rpc(page, info, "lines.create", {"dir": repo, "title": "Second checkout session", "agent": "claude"})["conversation"]
     page.get_by_test_id("nav-map").click()
     expect(page.get_by_test_id("graph-repo-select")).to_be_visible()
     expect(page.get_by_test_id("graph-branch-select")).to_be_visible()
@@ -186,12 +307,16 @@ def drive(page, info, out):
     expect(main_pill).to_be_visible()
     expect(main_pill).to_contain_text("+1 child")
     expect(page.get_by_test_id("graph-line-pill").filter(has_text="Topic Line")).to_have_count(0)
-    expect(page.get_by_text("Sessions outside Git", exact=True)).to_be_visible()
+    outside = page.locator(".line-map-footer summary").filter(has_text="Sessions outside Git")
+    expect(outside).to_contain_text("(1)")
+    expect(page.get_by_text("Research Line")).to_be_hidden()
+    outside.click()
     expect(page.get_by_text("Research Line")).to_be_visible()
+    outside.click()
     lines_only.check()
     expect(main_pill).to_be_visible()
     lines_only.uncheck()
-    page.screenshot(path=out / "branch-map.png")
+    verify_git_graph(page, info, out, reads, main_line, latest)
     main_pill.click()
     expect(active_title).to_have_text("Imported Main")
     inline_card = page.get_by_test_id("inline-peer-children")
@@ -371,8 +496,22 @@ def drive(page, info, out):
     page.get_by_test_id("open-settings").click()
     default = next(space for space in rpc(page, info, "workbenchesV2.list") if space["id"] == "default")
     rpc(page, info, "workbenchesV2.save", {**default, "id": "line-private", "name": "Private Lines"})
+    page.get_by_test_id("nav-map").click()
+    page.get_by_test_id("graph-lines-only").check()
     page.keyboard.press(f"{PRIMARY}+k")
     page.get_by_test_id("quick-space-line-private").click()
+    page.get_by_test_id("nav-map").click()
+    expect(page.locator(".line-map")).to_be_visible()
+    expect(page.get_by_test_id("graph-line-pill")).to_have_count(0)
+    expect(page.get_by_test_id("graph-repo-select")).to_have_count(0)
+    page.keyboard.press(f"{PRIMARY}+k")
+    page.get_by_test_id("quick-space-default").click()
+    page.get_by_test_id("nav-map").click()
+    expect(page.get_by_test_id("graph-lines-only")).to_be_checked()
+    expect(main_pill).to_be_visible()
+    page.keyboard.press(f"{PRIMARY}+k")
+    page.get_by_test_id("quick-space-line-private").click()
+    nav.get_by_role("button", name="Sessions", exact=True).click()
     expect(sidebar_rows).to_have_count(0)
     expect(active_title).to_have_count(0)
     sidebar.get_by_test_id("sidebar-new-conversation").click()
@@ -407,6 +546,11 @@ def drive(page, info, out):
     expect(page.get_by_test_id("node-new")).to_be_visible()
     assert page.locator(".topbar").evaluate("el => el.scrollWidth <= el.clientWidth")
     page.get_by_test_id("nav-map").click()
+    expect(main_pill).to_be_visible()
+    expect(page.get_by_role("separator", name="Resize Commit details")).to_be_hidden()
+    assert page.locator(".line-map").evaluate("el => el.scrollWidth <= el.clientWidth")
+    history = page.locator(".line-map-history").bounding_box()
+    assert page.locator(".line-map-detail").bounding_box()["y"] >= history["y"] + history["height"] - 1
     page.get_by_test_id("graph-line-pill").filter(has_text="Imported Main").click()
     inline_card.locator(f'[data-inline-child="{topic["id"]}"] button').first.click()
     expect(child_composer).to_be_visible()
@@ -448,7 +592,7 @@ def drive(page, info, out):
     expect(active_title).to_have_text("Imported Main")
     expect(research).to_have_count(0)
     customize.click()
-    show_archived = customize_menu.get_by_role("menuitemcheckbox", name="Show Archived 1", exact=True)
+    show_archived = customize_menu.get_by_role("menuitemcheckbox", name="Show Archived 2", exact=True)
     expect(show_archived).to_have_attribute("aria-checked", "false")
     show_archived.click()
     expect(show_archived).to_have_attribute("aria-checked", "true")
@@ -535,15 +679,22 @@ def main():
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True, channel=args.channel)
             page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
-            page.add_init_script("""if (!localStorage.getItem('conclave.preferences')) {
+            page.add_init_script("""if (location.protocol === 'http:' && !localStorage.getItem('conclave.preferences')) {
               localStorage.setItem('conclave.preferences', JSON.stringify({ language: 'en', workspaceTabs: { default: { page: 'overview', tabs: [], active: null } } }))
             }""")
             page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("requestfailed", lambda req: errors.append([req.url, req.failure]))
             page.on("response", lambda res: errors.append([res.url, res.status]) if res.status >= 400 else None)
+            reads = []
+            def record_frame(frame):
+                method = json.loads(frame).get("method", "")
+                if method.startswith("git.") or method == "conversations.branches":
+                    reads.append(method)
+            page.on("websocket", lambda ws: ws.on("framesent", record_frame))
             try:
-                result = drive(page, info, out)
+                result = drive(page, info, out, reads)
+                verify_graph_restart(page, info, descriptor, out)
                 assert not errors, errors
             except Exception:
                 page.screenshot(path=out / "failure.png")
@@ -555,6 +706,11 @@ def main():
         sandbox("stop", "--sandbox", descriptor)
     snapshot = json.loads((out / "db-and-git-snapshot.json").read_text())
     conversations = snapshot["database"]["tables"]["conversations"]["rows"]
+    anchors = snapshot["database"]["tables"]["conversation_project_anchors"]["rows"]
+    verified = json.loads((out / "git-graph.json").read_text())["anchors"]
+    for line_id, sha in verified.items():
+        data = json.loads(next(row["data"] for row in anchors if row["conversation_id"] == line_id))
+        assert data["startCommit"] == sha and data["anchorPatchId"]
     assert {result["lineId"], result["topicId"], result["childId"]} <= {row["id"] for row in conversations}
     assert result["deletedChildId"] not in {row["id"] for row in conversations}
     main = next(row for row in conversations if row["id"] == result["lineId"])

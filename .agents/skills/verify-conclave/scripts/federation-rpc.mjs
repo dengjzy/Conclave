@@ -183,6 +183,8 @@ await runWithFederation(evidence, async ({ a, b, externalProject, resume, refres
     assert.deepEqual(peerSettings(await primary.call('conversations.setPeerCli', { id, enabled: true, targets: updatedTargets })), updatedPeerSettings)
     const deltas = []
     const subscribers = []
+    const gitChanges = []
+    primary.on('git.changed', (event) => gitChanges.push(event.nodeId))
     primary.on('conversations.chatDelta', (event) => { if (event.conversationId === id) deltas.push(event) })
     primary.on('conversations.chatItems', (event) => { if (event.conversationId === id) subscribers.push(...event.items) })
     await primary.call('conversations.watchChat', { id })
@@ -190,6 +192,10 @@ await runWithFederation(evidence, async ({ a, b, externalProject, resume, refres
     await until(() => subscribers.some(assistant('Pi: federation first turn')), 'streamed assistant completion')
     assert.ok(deltas.some((event) => event.append === 'federation first turn'))
     await readyTurn(primary, id, 'Pi: federation first turn')
+    await until(() => gitChanges.includes(remoteNode), 'remote Git Graph invalidation')
+    const [anchor] = await primary.call('conversations.branches', { id, includeRepository: true })
+    assert.equal(anchor.repository, conversation.workspacePath)
+    assert.ok(anchor.anchorCommit && anchor.anchorCommit === anchor.resolvedCommit)
     const newModel = 'fixture/alternate'
     await primary.call('conversations.setOption', { id, option: 'model', value: newModel })
     await primary.call('conversations.send', { id, text: 'federation second turn' })

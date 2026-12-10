@@ -2,7 +2,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { Conversation, GitBranch, GitCommit, GitStatus, ProjectHead } from '@conclave/protocol'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
-import { attachLinesToGraph, mapRepositories, primaryMapLines, type GraphLineEntry } from '../line-branch-map'
+import { attachLinesToGraph, mapRepositories, primaryMapLines, workingTreeRows, type GraphLineEntry } from '../line-branch-map'
+import { usePreferences } from '../preferences'
 import { LineBranchMap } from './LineBranchMap'
 
 type HookSlot = { kind: 'state' | 'ref'; value: unknown }
@@ -96,7 +97,7 @@ const entry = (n: number, project: Partial<typeof head> = {}): GraphLineEntry =>
 const child: Conversation = { ...chat, id: id(20), title: 'Embedded Line', updatedAt: 15, origin: { source: 'conclave://line', externalId: chat.id } }
 const indexed = (...lines: Conversation[]) => Object.fromEntries(lines.map(line => [line.id, line]))
 
-it('groups primary Lines by node and repository and routes through its newest Line checkout', () => {
+it('groups primary Lines by node and repository and routes through the live main checkout', () => {
   const linked = { ...chat, id: id(11), projectPaths: ['/worktree'], updatedAt: 5 }
   const remote = { ...chat, id: id(12), nodeId: 'other', updatedAt: 5 }
   const separate = { ...chat, id: id(13), projectPaths: ['/elsewhere'], updatedAt: 5 }
@@ -108,7 +109,7 @@ it('groups primary Lines by node and repository and routes through its newest Li
   expect(repositories.map(repo => [repo.key, repo.lines.map(line => [line.conversation.id, line.childCount])])).toEqual([
     ['local\0/elsewhere', [[separate.id, 0]]], ['local\0/repo', [[linked.id, 0], [chat.id, 1]]], ['other\0/repo', [[remote.id, 0]]]
   ])
-  expect(repositories[1]?.anchor).toEqual({ kind: 'conversation', id: linked.id, project: '/worktree' })
+  expect(repositories[1]?.anchor).toEqual({ kind: 'conversation', id: chat.id, project: '/repo' })
 })
 
 it('keeps non-Git Lines separate from offline or failed-read Lines and pending reads', () => {
@@ -144,7 +145,45 @@ it('attaches a detached Line to the checked-out HEAD but not to a different deta
   expect(attachLinesToGraph([own], { ...detached, changes: 1 }, [tip]).uncommittedLines).toEqual([own])
 })
 
-function testGraph({ state = status, paginate = false, routeRemote = false }: { state?: GitStatus; paginate?: boolean; routeRemote?: boolean } = {}) {
+it('keeps historical shared Lines at their recorded commits while other checkouts work', () => {
+  const idle = entry(1, { isWorktree: false, anchorCommit: base.sha, headCommit: tip.sha, changes: 2 })
+  const active = { ...entry(2, { isWorktree: false }), conversation: { ...chat, starting: true } }
+  const live = entry(3, { isWorktree: true, path: '/linked', branch: 'work', headCommit: olderTip.sha, anchorCommit: base.sha })
+  const dirty = entry(4, { isWorktree: true, path: '/work', branch: 'topic', changes: 3, headCommit: base.sha })
+  const state = { ...status, changes: 2 }
+  const { linesBySha, uncommittedLines } = attachLinesToGraph([idle, active, live, dirty], state, [tip, base, olderTip])
+  expect(linesBySha).toEqual(new Map([[base.sha, [idle]], [olderTip.sha, [live]]]))
+  expect(workingTreeRows(uncommittedLines, state)).toEqual([
+    { path: '/repo', branch: 'trunk', changes: 2, lines: [active] },
+    { path: '/work', branch: 'topic', changes: 3, lines: [dirty] }
+  ])
+  expect(workingTreeRows(attachLinesToGraph([active], status, []).uncommittedLines, status)[0]).toMatchObject({ changes: 0, lines: [active] })
+})
+
+it('retains the repository of a deleted worktree and respects resolved, baseline and outside anchors', () => {
+  const missing = { ...head, branch: null, path: '/gone', checkoutExists: false, isWorktree: true, anchorCommit: olderTip.sha }
+  const remapped: GraphLineEntry = { ...entry(1), head: { ...missing, resolvedCommit: tip.sha, anchorSource: 'patch' } }
+  const outside: GraphLineEntry = { ...entry(2), head: { ...missing, anchorSource: 'outside' } }
+  const legacy = entry(3, { startCommit: base.sha })
+  const paged = entry(4, { resolvedCommit: olderTip.sha, startCommit: base.sha })
+  expect(attachLinesToGraph([remapped, outside, legacy, paged], status, [tip, base])).toEqual({
+    uncommittedLines: [], linesBySha: new Map([[tip.sha, [remapped]], [base.sha, [legacy]]]), unmatchedLines: [outside, paged]
+  })
+  const removed = { ...remapped.conversation, projectPaths: ['/gone'] }
+  const reads = new Map([[removed.id, [remapped.head]]])
+  const mapped = mapRepositories([removed], reads, indexed(removed))
+  expect(mapped.offRepo).toEqual([])
+  expect(mapped.repositories[0]).toMatchObject({ repository: '/repo', anchor: { project: '/gone', id: removed.id } })
+})
+
+function unmountGraph() {
+  for (const slot of hooks.slots.values()) if (slot.kind === 'effect' && typeof slot.value === 'function') slot.value()
+  hooks.slots.clear()
+}
+
+function testGraph({ state = status, paginate = false, routeRemote = false, anchors = true }: {
+  state?: GitStatus; paginate?: boolean; routeRemote?: boolean; anchors?: boolean
+} = {}) {
   seedSpace()
   const parent = routeRemote ? { ...chat, nodeId: node.id } : chat
   const recent = { ...chat, id: id(14), title: 'Recent Line', updatedAt: 25, projectPaths: ['/second'] }
@@ -154,22 +193,28 @@ function testGraph({ state = status, paginate = false, routeRemote = false }: { 
   const older = { ...chat, id: id(18), title: 'Paged Line' }
   useCore.setState({ section: 'map', selectedConversationId: parent.id,
     conversations: indexed(parent, child, discussion, archived, privateLine, ...(routeRemote ? [recent] : []), ...(paginate ? [older] : [])) })
-  const client = wire(['conversation-branches', 'git-management', 'git-commit-branches', 'git-push-target'])
+  const client = wire(['conversation-branches', ...(anchors ? ['conversation-git-anchors'] : []), 'git-management', 'git-commit-branches', 'git-push-target'])
+  const heads = new Map<string, ProjectHead>()
   let sent = 0
+  const frame = () => {
+    hooks.scope = { path: 'root', cursor: 0, child: 0 }
+    hooks.effects.length = 0
+    hooks.nodes.length = 0
+    const html = render(LineBranchMap, {})
+    for (const effect of hooks.effects) effect()
+    return html
+  }
   const update = async () => {
     for (let i = 0; i < 15; i++) {
-      hooks.scope = { path: 'root', cursor: 0, child: 0 }
-      hooks.effects.length = 0
-      hooks.nodes.length = 0
-      const html = render(LineBranchMap, {})
-      for (const effect of hooks.effects) effect()
+      const html = frame()
       const pending = client.sent.slice(sent)
       sent += pending.length
       for (const frame of pending) {
         const { params } = frame
         const commits = params.offset ? [olderTip] : params.tips ? [tip, base] : params.ref === 'refs/remotes/origin/future' ? [remoteTip, base] : [tip, remoteTip, base]
         const response: Record<string, unknown> = {
-          'conversations.branches': [params.id === recent.id ? { ...head, path: '/second', repository: '/second' } : params.id === older.id ? { ...head, branch: 'older' } : head],
+          'nodes.list': [node],
+          'conversations.branches': [heads.get(String(params.id)) ?? (params.id === recent.id ? { ...head, path: '/second', repository: '/second' } : params.id === older.id ? { ...head, branch: 'older' } : head)],
           'git.status': paginate ? { ...state, branches: [...state.branches, branch('older', olderTip.sha)] } : state,
           'git.history': { commits, tips: params.tips ?? [tip.sha, remoteTip.sha], next: paginate && !params.offset ? 100 : null },
           'git.detail': { commit: commits.find(commit => commit.sha === params.sha) ?? olderTip, message: 'Full commit message', parent: base.sha,
@@ -186,7 +231,7 @@ function testGraph({ state = status, paginate = false, routeRemote = false }: { 
     }
     throw new Error('Graph did not settle')
   }
-  return { ...client, update }
+  return { ...client, update, frame, heads }
 }
 
 it('renders a per-repository SVG graph anchored to the selected remote Line, with primary Line pills', async () => {
@@ -236,6 +281,34 @@ it('opens the Line pill without inspecting its row, and filters to rows with ses
   expect(dirtyOnly).not.toContain('data-testid="graph-commit-row"')
 })
 
+it('saves the dragged detail width, nudges it with the keyboard and restores the default', async () => {
+  const client = testGraph()
+  const saved = vi.fn()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { setItem: saved } })
+  try {
+    await client.update()
+    const separator = hooks.nodes.find(node => node.props.role === 'separator')
+    const ref = separator?.props.ref
+    if (!ref || typeof ref !== 'object') throw new Error('Missing separator ref')
+    const target = { offsetWidth: 12, parentElement: { getBoundingClientRect: () => ({ left: 0, width: 1012 }) },
+      setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() }
+    Object.assign(ref, { current: target })
+    interact('role', 'separator', 'onPointerDown', { button: 0, pointerId: 1, clientX: 406, currentTarget: target, preventDefault() {} })
+    interact('role', 'separator', 'onPointerUp', { pointerId: 1, currentTarget: target })
+    expect(usePreferences.getState().gitGraphDetailRatio).toBe(0.6)
+    hooks.slots.clear()
+    expect(await client.update()).toContain('aria-valuenow="60"')
+    interact('role', 'separator', 'onKeyDown', { key: 'ArrowLeft', preventDefault() {} })
+    expect(saved).toHaveBeenLastCalledWith('conclave.preferences', expect.stringContaining('"gitGraphDetailRatio":0.62'))
+    interact('role', 'separator', 'onDoubleClick')
+    expect(usePreferences.getState().gitGraphDetailRatio).toBe(0.4)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
 it('resets a hidden remote selection, reads only distinct local tips, and omits remote ref labels', async () => {
   const { update, sent } = testGraph({ state: { ...status, branches: [...status.branches, branch('same-tip', tip.sha)] } })
   await update()
@@ -268,4 +341,177 @@ it('loads more from the same tips, attaches the newly visible Line, and opens it
   expect(sent.findLast(frame => frame.method === 'git.diff')?.params).toMatchObject({ sha: olderTip.sha, base: base.sha, file: 'src/start.ts' })
   interact('aria-label', 'Back to file list')
   expect(await update()).toContain('class="changed-file"')
+})
+
+
+it('restores the selected repository, filters, paged commit and its diff on the first frame after remount without a read', async () => {
+  const { update, frame, sent } = testGraph({ paginate: true, routeRemote: true })
+  await update()
+  interact('data-testid', 'graph-repo-select', 'onChange', { target: { value: JSON.stringify('local\0/repo') } })
+  await update()
+  interact('data-testid', 'graph-branch-select', 'onChange', { target: { value: 'refs/heads/trunk' } })
+  interact('data-testid', 'graph-show-remote', 'onChange', { target: { checked: false } })
+  interact('data-testid', 'graph-lines-only', 'onChange', { target: { checked: true } })
+  await update()
+  interact('children', 'Load more')
+  await update()
+  interact('data-testid', 'graph-commit-row')
+  await update()
+  interact('title', 'src/start.ts')
+  const before = await update()
+  expect(before).toContain('Older branch tip')
+  expect(before).toContain('graph_fixture_marker')
+  expect(before).toContain('value="refs/heads/trunk" selected=""')
+  expect(before).not.toContain('data-kind="remote"')
+  const calls = sent.length
+  unmountGraph()
+  for (const html of [frame(), await update()]) {
+    expect(html).toContain('repo (Local)</option></select>')
+    expect(html).toContain('value="refs/heads/trunk" selected=""')
+    expect(html).toContain('data-testid="graph-lines-only" checked=""')
+    expect(html).not.toContain('data-testid="graph-show-remote" checked=""')
+    expect(html).toContain('aria-pressed="true" title="Older branch tip"')
+    expect(html).toContain('graph_fixture_marker')
+  }
+  expect(sent).toHaveLength(calls)
+})
+
+it('keeps the paged history and diff visible while git.changed or a manual refresh revalidates', async () => {
+  const state = { ...status }
+  const { update, frame, sent } = testGraph({ paginate: true, state })
+  await update()
+  interact('children', 'Load more')
+  await update()
+  interact('data-testid', 'graph-commit-row')
+  await update()
+  interact('title', 'src/start.ts')
+  await update()
+  for (const trigger of ['notification', 'button']) {
+    const calls = sent.length
+    state.changes++
+    if (trigger === 'notification') useCore.setState(s => ({ gitRevision: s.gitRevision + 1 }))
+    else interact('aria-label', 'Refresh')
+    for (const html of [frame(), frame()]) {
+      expect(html).toContain('Older branch tip')
+      expect(html).toContain('graph_fixture_marker')
+      expect(html).toContain('Full commit message')
+    }
+    expect(sent.slice(calls).map(frame => frame.method)).toContain('git.status')
+    const refreshed = await update()
+    expect(refreshed).toContain(`Uncommitted changes (${state.changes})`)
+    expect(refreshed).toContain('Older branch tip')
+    expect(sent.slice(calls).filter(frame => frame.method === 'git.history').map(frame => frame.params.offset)).toEqual([undefined, 100])
+  }
+})
+
+it('reads new Lines incrementally without fetching graph history again for a title edit or shared checkout', async () => {
+  const { update, sent } = testGraph()
+  await update()
+  const initial = sent.length
+  const added = { ...chat, id: id(30), title: 'Another Line' }
+  useCore.setState(s => ({ conversations: { ...s.conversations, [added.id]: added, [chat.id]: { ...chat, title: 'Renamed Line', updatedAt: 100 } } }))
+  const html = await update()
+  expect(html).toContain('Another Line')
+  expect(html).toContain('Renamed Line')
+  expect(sent.slice(initial).map(frame => [frame.method, frame.params.id])).toEqual([['conversations.branches', added.id]])
+  unmountGraph()
+  const legacy = testGraph({ anchors: false, paginate: true })
+  expect(await legacy.update()).toContain('Paged Line')
+  expect(legacy.sent.filter(frame => frame.method === 'conversations.branches')).toHaveLength(1)
+})
+
+it('isolates filters and selected files by space and all cached reads by RPC connection', async () => {
+  const first = testGraph()
+  await first.update()
+  interact('data-testid', 'graph-lines-only', 'onChange', { target: { checked: true } })
+  await first.update()
+  interact('title', 'src/start.ts')
+  const saved = await first.update()
+  expect(saved).toContain('graph_fixture_marker')
+  unmountGraph()
+  useCore.setState({ spaces: [space, { ...space, id: 'private' }] })
+  usePreferences.setState({ activeSpaceId: 'private' })
+  const privateSpace = await first.update()
+  expect(privateSpace.match(/data-testid="graph-commit-row"/g)).toHaveLength(3)
+  expect(privateSpace).not.toMatch(/graph_fixture_marker|Side chat/)
+  unmountGraph()
+  usePreferences.setState({ activeSpaceId: space.id })
+  const restored = first.frame()
+  expect(restored).toContain('graph_fixture_marker')
+  expect(restored.match(/data-testid="graph-commit-row"/g)).toHaveLength(1)
+  unmountGraph()
+  const second = testGraph()
+  expect(second.frame()).not.toMatch(/Older branch tip|data-testid="graph-commit-row"|graph_fixture_marker/)
+  expect((await second.update()).match(/data-testid="graph-commit-row"/g)).toHaveLength(3)
+  expect(second.sent.map(frame => frame.method)).toContain('git.history')
+})
+
+
+it('revalidates all-branch history when a Line contributes a live detached worktree tip, including in the local-only filter', async () => {
+  const { update, frame, sent, heads } = testGraph()
+  await update()
+  const detachedLine = { ...chat, id: id(27), projectPaths: ['/detached'] }
+  heads.set(detachedLine.id, { ...head, path: '/detached', branch: olderTip.sha.slice(0, 7), headCommit: olderTip.sha, detached: true, isWorktree: true })
+  useCore.setState(s => ({ conversations: { ...s.conversations, [detachedLine.id]: detachedLine } }))
+  expect(frame()).toContain('Local tip')
+  await update()
+  expect(sent.findLast(frame => frame.method === 'git.history')?.params.tips).toEqual([tip.sha, remoteTip.sha, olderTip.sha])
+  interact('data-testid', 'graph-show-remote', 'onChange', { target: { checked: false } })
+  await update()
+  expect(sent.findLast(frame => frame.method === 'git.history')?.params.tips).toEqual([tip.sha, olderTip.sha])
+})
+
+
+it('revalidates a returning Line incrementally and refreshes a checkout after its last Line reconnects off-page', async () => {
+  const state = { ...status }
+  const { rpc, frame, update, sent } = testGraph({ state })
+  const sibling = { ...chat, id: id(40) }
+  useCore.setState(s => ({ conversations: { ...s.conversations, [sibling.id]: sibling } }))
+  await update()
+  const before = sent.length
+  useCore.setState(s => ({ conversations: { ...s.conversations, [sibling.id]: { ...sibling, archivedAt: 25 } } }))
+  await update()
+  useCore.setState(s => ({ conversations: { ...s.conversations, [sibling.id]: sibling } }))
+  await update()
+  expect(sent.slice(before).map(frame => [frame.method, frame.params.id])).toEqual([['conversations.branches', sibling.id]])
+
+  unmountGraph()
+  for (const line of [chat, sibling]) {
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: { ...line, nodeOffline: true } } }))
+  }
+  state.changes = 4
+  const reconnect = sent.length
+  expect(frame()).toContain('Local tip')
+  expect(await update()).toContain('Uncommitted changes (4)')
+  const reads = sent.slice(reconnect).map(frame => frame.method)
+  expect(reads.filter(method => method === 'conversations.branches')).toHaveLength(2)
+  expect(reads.filter(method => method === 'git.status')).toHaveLength(1)
+  expect(reads.filter(method => method === 'git.history')).toHaveLength(1)
+})
+
+it('retains the last graph on a transient status failure and ignores an older in-flight result after a newer revision', async () => {
+  const { rpc, sent, frame, update } = testGraph()
+  await update()
+  const refreshStatus = () => {
+    useCore.setState(s => ({ gitRevision: s.gitRevision + 1 }))
+    frame()
+    const request = sent.findLast(frame => frame.method === 'git.status')
+    if (!request) throw new Error('Missing status request')
+    return request.id
+  }
+  const failed = refreshStatus()
+  rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: failed, error: { code: -32000, message: 'Peer unavailable' } }))
+  const stale = await update()
+  expect(stale).toContain('Peer unavailable')
+  expect(stale).toContain('Full commit message')
+  expect(stale).toContain('Local tip')
+
+  const earlier = refreshStatus()
+  const later = refreshStatus()
+  expect(later).toBeGreaterThan(earlier)
+  rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: later, result: { ...status, changes: 2 } }))
+  rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: earlier, result: { ...status, changes: 9 } }))
+  const current = await update()
+  expect(current).toContain('Uncommitted changes (2)')
+  expect(current).not.toMatch(/Uncommitted changes \(9\)|Peer unavailable/)
 })

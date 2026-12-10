@@ -203,6 +203,15 @@ export const ProjectHead = z.object({
   path: z.string(),
   // The repository's main worktree, shared by its linked worktrees when requested.
   repository: z.string().optional(),
+  // The live checkout root, including when path is a subdirectory or symlink.
+  checkoutPath: z.string().optional(),
+  isWorktree: z.boolean().optional(),
+  checkoutExists: z.boolean().optional(),
+  headCommit: z.string().optional(),
+  startCommit: z.string().optional(),
+  anchorCommit: z.string().optional(),
+  resolvedCommit: z.string().optional(),
+  anchorSource: z.enum(['worktree', 'anchor', 'merged', 'patch', 'start', 'outside']).optional(),
   branch: z.string().nullable(),
   detached: z.boolean(),
   // The tracked remote branch, null when there is none; ahead and behind count against it.

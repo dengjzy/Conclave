@@ -3,10 +3,11 @@ import { appendDraft } from './composer-drafts'
 import { conversationHistory, sortHistory } from './conversation-history'
 import { selectConversation } from './core-store'
 import { t } from './i18n'
+import { lineDisplayStatus } from './line-status'
 import { peerChildrenOf } from './peer-child-lines'
 import { filterConversationsForSpace } from './workbench-filter'
 
-export type GraphLineEntry = { conversation: Conversation; head: ProjectHead & { branch: string }; childCount: number }
+export type GraphLineEntry = { conversation: Conversation; head: ProjectHead; childCount: number }
 export type GraphRepository = {
   key: string
   repository: string
@@ -32,20 +33,23 @@ export function mapRepositories(lines: readonly Conversation[], reads: BranchRea
     if (conversation.nodeOffline || heads === null) { unavailable.push(conversation); continue }
     if (!heads) { loading = true; continue }
     // Additional projects lend context; the first Git project represents the Line.
-    const head = heads.find(head => head.branch !== null)
-    if (!head || head.branch === null) { offRepo.push(conversation); continue }
+    const head = heads.find(head => head.branch !== null || (head.checkoutExists === false && head.repository))
+    if (!head) { offRepo.push(conversation); continue }
     const repository = head.repository ?? head.path
     const nodeId = conversation.nodeId ?? 'local'
     const key = `${nodeId}\0${repository}`
     const anchor = { kind: 'conversation' as const, id: conversation.id, project: head.path }
     const group = groups.get(key) ?? { key, repository, nodeId, anchor, lines: [] }
-    group.lines.push({ conversation, head: { ...head, branch: head.branch }, childCount: peerChildrenOf(conversation.id, conversations).length })
+    group.lines.push({ conversation, head, childCount: peerChildrenOf(conversation.id, conversations).length })
     groups.set(key, group)
   }
   const repositories = [...groups.values()]
   for (const repo of repositories) {
     repo.lines.sort((a, b) => b.conversation.updatedAt - a.conversation.updatedAt || a.conversation.id.localeCompare(b.conversation.id))
-    const first = repo.lines[0]!
+    // The checkout used by Git actions should stay put when an unrelated Line gets renamed.
+    const live = repo.lines.filter(line => line.head.checkoutExists !== false)
+    const first = live.find(line => line.head.path === repo.repository)
+      ?? live.sort((a, b) => a.head.path.localeCompare(b.head.path))[0] ?? repo.lines[0]!
     repo.anchor = { kind: 'conversation', id: first.conversation.id, project: first.head.path }
   }
   return {
@@ -63,16 +67,21 @@ export function attachLinesToGraph(repoLines: readonly GraphLineEntry[], status:
   const localTips = new Map(status?.branches.filter(branch => !branch.remote).map(branch => [branch.name, branch.sha]))
   for (const line of repoLines) {
     const { head } = line
-    const sameCheckout = head.path === status?.directory
-    const current = sameCheckout || (!head.detached && head.branch === status?.branch)
-    if (current && ((status?.changes ?? 0) > 0 || (head.changes ?? 0) > 0)) {
+    const sameCheckout = (head.checkoutPath ?? head.path) === status?.directory
+    const changes = Math.max(head.changes ?? 0, sameCheckout ? status?.changes ?? 0 : 0)
+    const activity = lineDisplayStatus(line.conversation, false)
+    // A shared checkout's dirty files have no idle owner; older cores only reported its live branch.
+    const ownsChanges = head.isWorktree ?? !(head.anchorCommit || head.startCommit)
+    if (head.checkoutExists !== false && (activity === 'running' || activity === 'awaiting' || (changes > 0 && ownsChanges))) {
       uncommittedLines.push(line)
       continue
     }
-    // Detached linked worktrees can be at different commits; do not confuse them with this HEAD.
-    const sha = head.detached
-      ? status?.branch === null && status.head && (sameCheckout || status.head.startsWith(head.branch)) ? status.head : null
-      : localTips.get(head.branch)
+    const tip = head.detached
+      ? status?.branch === null && status.head && (sameCheckout || (head.branch && status.head.startsWith(head.branch))) ? status.head : null
+      : head.branch && localTips.get(head.branch)
+    const sha = head.isWorktree && head.checkoutExists !== false ? head.headCommit ?? head.resolvedCommit ?? tip
+      : head.anchorSource === 'outside' ? null
+      : head.resolvedCommit ?? head.anchorCommit ?? head.startCommit ?? (head.checkoutExists === false ? null : tip)
     if (sha && loaded.has(sha)) {
       const matches = linesBySha.get(sha) ?? []
       matches.push(line)
@@ -82,12 +91,28 @@ export function attachLinesToGraph(repoLines: readonly GraphLineEntry[], status:
   return { uncommittedLines, linesBySha, unmatchedLines }
 }
 
+export function workingTreeRows(lines: readonly GraphLineEntry[], status: GitStatus | undefined) {
+  const rows = new Map<string, { path: string; branch: string | null; changes: number; lines: GraphLineEntry[] }>()
+  if (status && status.changes > 0) {
+    rows.set(status.directory, { path: status.directory, branch: status.branch, changes: status.changes, lines: [] })
+  }
+  for (const line of lines) {
+    const { branch, changes } = line.head
+    const path = line.head.checkoutPath ?? line.head.path
+    const row = rows.get(path) ?? { path, branch, changes: changes ?? 0, lines: [] }
+    row.lines.push(line)
+    rows.set(path, row)
+  }
+  return [...rows.values()]
+}
+
 // The retired branch projection remains for WorkRunTimeline.test.ts, not for Branch Map.
 export function mapBranches(lines: readonly Conversation[], reads: BranchReads) {
   const { repositories, offRepo, unavailable, loading } = mapRepositories(lines, reads, {})
   const groups = new Map<string, { key: string; repository: string; nodeId: string; branch: string; detached: boolean; lines: GraphLineEntry[] }>()
   for (const repo of repositories) for (const line of repo.lines) {
     const { branch, detached } = line.head
+    if (!branch) continue
     const key = JSON.stringify([repo.key, branch, detached])
     const group = groups.get(key) ?? { key, repository: repo.repository, nodeId: repo.nodeId, branch, detached, lines: [] }
     group.lines.push(line)

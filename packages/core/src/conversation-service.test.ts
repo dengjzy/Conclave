@@ -17,6 +17,7 @@ import { SpaceStore } from './space-store'
 import { WorkflowSpaceInput } from '@conclave/protocol'
 import { adapterOf } from './agents'
 import { GitFavoriteStore } from './git-favorite-store'
+import { CheckpointStore } from './checkpoint-store'
 import { GitService } from './git-service'
 
 // The store an image a message names is looked up in; made on the way in.
@@ -472,7 +473,111 @@ describe('ConversationService', () => {
     const result = await service.commitPush(created.id, project, 'feat: add note')
 
     expect(result).toMatchObject({ branch: 'main', upstream: 'origin/main' })
+    expect(store.projectAnchor(created.id, project)?.anchorCommit).toBe(result.commit)
     expect(execFileSync('git', ['-C', remote, 'log', '-1', '--format=%s', 'refs/heads/main'], { encoding: 'utf8' }).trim()).toBe('feat: add note')
+  })
+
+  const runGit = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+  function graphRepo(name: string): string {
+    const dir = path.join(root, name)
+    runGit(root, 'init', '-q', '-b', 'main', dir)
+    runGit(dir, 'config', 'user.name', 'Graph Test')
+    runGit(dir, 'config', 'user.email', 'graph@example.com')
+    runGit(dir, 'commit', '-q', '--allow-empty', '-m', 'base')
+    return realpathSync(dir)
+  }
+
+  it('moves only the target anchor and change baseline when two idle lines share a checkout', async () => {
+    const project = graphRepo('shared')
+    const start = runGit(project, 'rev-parse', 'HEAD')
+    const old = await service.create('claude', [project], undefined, { deferStart: true })
+    const current = await service.create('claude', [project], undefined, { deferStart: true })
+    runGit(project, 'switch', '-qc', 'topic')
+    writeFileSync(path.join(project, 'feature.txt'), 'feature\n')
+    runGit(project, 'add', '.')
+    runGit(project, 'commit', '-qm', 'topic')
+    const topic = runGit(project, 'rev-parse', 'HEAD')
+    runGit(project, 'switch', '-q', 'main')
+    const favorites = new GitFavoriteStore(path.join(root, 'conclave.db'))
+    try {
+      const git = new GitService({ branches: () => [], inUse: () => false }, service, favorites)
+      const target = { kind: 'conversation' as const, id: current.id, project }
+      await git.execute(target, { kind: 'switch', ref: 'refs/heads/topic' })
+      expect(store.projectStarts(old.id)[project]).toBe(start)
+      expect(store.projectStarts(current.id)[project]).toBe(topic)
+      expect(store.projectAnchor(current.id, project)).toMatchObject({ startCommit: start, anchorCommit: topic, anchorPatchId: expect.any(String) })
+      expect(store.projectAnchor(old.id, project)?.anchorCommit).toBe(start)
+      writeFileSync(path.join(project, 'failed-push.txt'), 'committed locally\n')
+      await expect(git.execute(target, { kind: 'commit', message: 'local', push: true })).rejects.toMatchObject({ reason: 'git-push-after-commit-failed' })
+      const localCommit = runGit(project, 'rev-parse', 'HEAD')
+      service = serve()
+      expect(await service.branches(old.id, true)).toMatchObject([{ branch: 'topic', resolvedCommit: start }])
+      expect(await service.branches(current.id, true)).toMatchObject([{ startCommit: start, anchorCommit: localCommit, resolvedCommit: localCommit }])
+    } finally { favorites.close() }
+  })
+
+  it('keeps graph reads in the main repository after its last line loses its worktree', async () => {
+    const repo = graphRepo('retired')
+    const main = await service.create('claude', [repo], undefined, { deferStart: true })
+    const created = await service.create('claude', [repo], undefined, { worktree: true, deferStart: true })
+    const project = created.projectPaths[0]!
+    const ref = runGit(project, 'symbolic-ref', 'HEAD')
+    const base = runGit(project, 'rev-parse', 'HEAD')
+    const legacy = store.create('claude', project, [project], randomUUID(), { [project]: base })
+    expect(await service.branches(legacy.id, true)).toMatchObject([{ checkoutExists: true, startCommit: base }])
+    writeFileSync(path.join(project, 'session.txt'), 'worktree change\n')
+    const { commit } = await service.commit(created.id, project, 'worktree change')
+    runGit(repo, 'commit', '--allow-empty', '-qm', 'main diverged')
+    const favorites = new GitFavoriteStore(path.join(root, 'conclave.db'))
+    try {
+      const git = new GitService({ branches: () => [], inUse: () => false }, service, favorites)
+      await git.execute({ kind: 'conversation', id: main.id, project: repo }, { kind: 'merge', ref })
+      expect(store.projectAnchor(created.id, project)?.mergedCommit).toBe(runGit(repo, 'rev-parse', 'HEAD'))
+      runGit(repo, 'worktree', 'remove', project)
+      runGit(repo, 'branch', '-d', ref.slice('refs/heads/'.length))
+      service = serve()
+      expect(await service.branches(created.id, true)).toMatchObject([{
+        repository: repo, checkoutExists: false, isWorktree: true, anchorCommit: commit, resolvedCommit: commit, anchorSource: 'anchor'
+      }])
+      expect(await service.branches(legacy.id, true)).toMatchObject([{ repository: repo, checkoutExists: false, resolvedCommit: base }])
+      const target = { kind: 'conversation' as const, id: created.id, project }
+      const only = new GitService({ branches: () => [], inUse: () => false }, service, favorites)
+      expect(await only.status(target)).toMatchObject({ directory: repo, git: true, branch: 'main' })
+      expect((await only.history(target, 'all', 0, '')).commits.map(item => item.sha)).toContain(commit)
+      const detail = await only.detail(target, commit)
+      expect(detail.files.map(file => file.path)).toEqual(['session.txt'])
+      expect((await only.diff(target, detail.parent, commit, 'session.txt')).diff).toContain('+worktree change')
+      expect(await only.containing(target, commit)).toContainEqual({ name: 'main', remote: false })
+      await expect(only.execute(target, { kind: 'create', name: 'no-fallback', ref: 'HEAD', checkout: true })).rejects.toMatchObject({ reason: 'repo-not-git' })
+      expect(runGit(repo, 'branch', '--show-current')).toBe('main')
+      runGit(root, 'init', '-q', '-b', 'replacement', project)
+      expect(await only.status(target)).toMatchObject({ directory: repo, branch: 'main' })
+      await expect(service.createBranch(created.id, project, 'unrelated')).rejects.toMatchObject({ reason: 'repo-not-git' })
+      await expect(only.execute(target, { kind: 'commit', message: 'unrelated', push: false })).rejects.toMatchObject({ reason: 'repo-not-git' })
+      expect(runGit(project, 'branch', '--show-current')).toBe('replacement')
+    } finally { favorites.close() }
+  }, 60_000)
+
+  it('records each project’s actual HEAD at turn completion and keeps checkpoint snapshots separate', async () => {
+    const projects = ['app', 'lib'].map(graphRepo)
+    const anchored = new Promise<void>((resolve) => {
+      service = serve(event => { if (event.type === 'gitChanged') resolve() })
+    })
+    service.setCheckpoints(new CheckpointStore(tasks.database()))
+    const created = await service.create('claude', projects)
+    const heads = projects.map(project => {
+      writeFileSync(path.join(project, 'commit.txt'), 'completed work\n')
+      runGit(project, 'add', '.')
+      runGit(project, 'commit', '-qm', 'work')
+      writeFileSync(path.join(project, 'unstaged.txt'), 'dirty checkpoint')
+      return runGit(project, 'rev-parse', 'HEAD')
+    })
+    await service.send(created.id, 'finish turn')
+    await anchored
+    expect(service.checkpoints(created.id)).toHaveLength(1)
+    expect(service.checkpoints(created.id)[0]?.commit).not.toBe(heads[0])
+    expect(projects.map(project => store.projectAnchor(created.id, project)?.anchorCommit)).toEqual(heads)
+    expect(projects.map(project => store.projectAnchor(created.id, project)?.rangePatchId)).toEqual([expect.any(String), expect.any(String)])
   })
 
   it('creates a conversation before its agent handshake and keeps the chosen mode for launch', async () => {

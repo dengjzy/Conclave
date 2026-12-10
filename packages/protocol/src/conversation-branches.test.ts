@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { canHaveHelper, canReuseConversation, checkEditAdditionalProjects, checkSwitchBranch, Conversation } from './conversation'
+import { CORE_FEATURES, rpcSchemas } from './rpc'
+
+it('reads both older branch replies and anchors from a removed checkout', () => {
+  const legacy = { path: '/repo', branch: 'main', detached: false }
+  const anchored = { path: '/topic', branch: null, detached: false, repository: '/repo', checkoutExists: false,
+    isWorktree: true, anchorCommit: 'a'.repeat(40), resolvedCommit: 'b'.repeat(40), anchorSource: 'patch' }
+  expect(CORE_FEATURES).toContain('conversation-git-anchors')
+  expect(rpcSchemas['conversations.branches'].result.parse([legacy, anchored])).toEqual([legacy, anchored])
+})
 
 describe('checkSwitchBranch', () => {
   const conversation = { taskId: null, sessionId: null, chat: null }

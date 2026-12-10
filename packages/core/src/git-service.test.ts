@@ -39,7 +39,7 @@ describe('Git management', () => {
     store = new CoreDatabase(database)
     favorites = new GitFavoriteStore(database)
     service = new GitService({ branches: () => protectedBranches, inUse: () => launching }, {
-      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, isGitPending: () => false
+      get: (id) => { const conversation = conversations.find((conversation) => conversation.id === id); if (!conversation) throw new Error('conversation missing'); return conversation }, listAll: () => conversations, recordGitChange: record, graphDirectory: async (_id, dir) => dir, settleGitCheckpoints: async () => {}, invalidateGitCheckout: () => {}, isGitPending: () => false
     }, favorites)
     target = { kind: 'conversation', id: conversations[0]!.id, project: repo }
   })

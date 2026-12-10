@@ -45,6 +45,7 @@ export async function mainWorktree(dir: string): Promise<string | undefined> {
 
 export type ProjectStatus = {
   branch: string | null
+  headCommit?: string
   detached: boolean
   upstream: string | null
   ahead: number
@@ -66,10 +67,12 @@ export async function projectHead(dir: string): Promise<ProjectStatus> {
   const lines = stdout.split('\n').filter(Boolean)
   const header = (key: string) => lines.find((line) => line.startsWith(`# branch.${key} `))?.slice(`# branch.${key} `.length) ?? null
   const head = header('head')
+  const oid = header('oid')
   const detached = head === '(detached)'
   const counts = header('ab')?.match(/^\+(\d+) -(\d+)$/)
   return {
-    branch: detached ? header('oid')?.slice(0, 7) ?? null : head,
+    branch: detached ? oid?.slice(0, 7) ?? null : head,
+    ...(oid && oid !== '(initial)' ? { headCommit: oid } : {}),
     detached,
     upstream: header('upstream'),
     ahead: Number(counts?.[1] ?? 0),

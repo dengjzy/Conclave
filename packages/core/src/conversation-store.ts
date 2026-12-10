@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { NativeArtifact, NativeSession, NativeSessionTarget, mergeNativeArtifacts, mergeNativeSessions, nativeSessionArtifacts } from './native-session'
+import { ProjectGitAnchor } from './project-git-anchor'
+import { runInTransaction } from './sqlite-transaction'
 import { ConversationDeletionJob } from './conversation-deletion'
 import { peerLineParentId } from './peer-line-origin'
 import { ToolSelection, AgentKind, AgentProfile, Conversation, ContextReceipt, ConversationInitialMessage, ConversationMessage, ConversationStage, ModelProviderId, ProviderRoute, TaskSource, type PeerCliTarget } from '@conclave/protocol'
@@ -118,17 +120,24 @@ export class ConversationStore {
     id: string = randomUUID(),
     projectStarts: Record<string, string> = {},
     helperOf: string | null = null,
-    line: LineCreation = {}
+    line: LineCreation & { projectAnchors?: Record<string, ProjectGitAnchor> } = {}
   ): Conversation {
     const now = this.now()
-    const { title, lineEntry, origin, draftText, peerCliEnabled, peerCliTargets } = line
+    const { title, lineEntry, origin, draftText, peerCliEnabled, peerCliTargets, projectAnchors = {} } = line
     const metadata = lineEntry !== undefined || origin !== undefined || draftText !== undefined || peerCliEnabled !== undefined || peerCliTargets !== undefined
       ? JSON.stringify({ lineEntry, origin, draftText, peerCliEnabled, peerCliTargets }) : null
-    this.db.prepare(`INSERT INTO conversations
-      (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, helper_of, line_metadata, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, title ?? (helperOf ? '小助手' : '新会话'), Number(title !== undefined || helperOf !== null), agent, workspacePath,
-      JSON.stringify(projectPaths), JSON.stringify(projectStarts), Number(projectPaths.length === 0), helperOf, metadata, now, now)
+    runInTransaction(this.db, () => {
+      const starts = { ...projectStarts }
+      for (const [project, anchor] of Object.entries(projectAnchors)) {
+        if (anchor.startCommit) starts[project] ??= anchor.startCommit
+      }
+      this.db.prepare(`INSERT INTO conversations
+        (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, helper_of, line_metadata, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        id, title ?? (helperOf ? '小助手' : '新会话'), Number(title !== undefined || helperOf !== null), agent, workspacePath,
+        JSON.stringify(projectPaths), JSON.stringify(starts), Number(projectPaths.length === 0), helperOf, metadata, now, now)
+      for (const [project, anchor] of Object.entries(projectAnchors)) this.setProjectAnchor(id, project, anchor)
+    })
     return this.get(id)!
   }
 
@@ -201,8 +210,33 @@ export class ConversationStore {
     return this.stringMap(id, 'project_starts')
   }
 
+  projectAnchor(id: string, project: string): ProjectGitAnchor | undefined {
+    const row = this.db.prepare('SELECT data FROM conversation_project_anchors WHERE conversation_id = ? AND project_path = ?').get(id, project)
+    return parsedJson(row?.data, ProjectGitAnchor) ?? undefined
+  }
+
+  // Learn the owning repository while an older checkout still exists. A concurrent turn may
+  // already have saved a newer anchor, or the user may have removed the Line during the read.
+  rememberLegacyAnchor(id: string, project: string, anchor: ProjectGitAnchor): void {
+    this.db.prepare(`INSERT OR IGNORE INTO conversation_project_anchors (conversation_id, project_path, data)
+      SELECT id, ?, ? FROM conversations WHERE id = ?`).run(project, JSON.stringify(anchor), id)
+  }
+
+  setProjectAnchor(id: string, project: string, anchor: ProjectGitAnchor, newBaseline?: string): void {
+    runInTransaction(this.db, () => {
+      this.db.prepare(`INSERT INTO conversation_project_anchors (conversation_id, project_path, data) VALUES (?, ?, ?)
+        ON CONFLICT(conversation_id, project_path) DO UPDATE SET data = excluded.data`).run(id, project, JSON.stringify(anchor))
+      if (newBaseline) this.setProjectStart(id, project, newBaseline)
+    })
+  }
+
+  recordMergedCommit(repository: string, parent: string, merged: string): void {
+    this.db.prepare(`UPDATE conversation_project_anchors SET data = json_set(data, '$.mergedCommit', ?)
+      WHERE json_extract(data, '$.repositoryPath') = ? AND json_extract(data, '$.anchorCommit') = ?`).run(merged, repository, parent)
+  }
+
   // A project's changes count from here on, as after the user switched its branch.
-  setProjectStart(id: string, projectPath: string, head: string): void {
+  private setProjectStart(id: string, projectPath: string, head: string): void {
     this.db.prepare('UPDATE conversations SET project_starts = ? WHERE id = ?')
       .run(JSON.stringify({ ...this.projectStarts(id), [projectPath]: head }), id)
   }

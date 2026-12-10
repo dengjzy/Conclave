@@ -8,6 +8,8 @@ Open **Project sessions by folder** on the secondary and import a session. Check
 
 Build the Web client before running both journeys.
 
+The wire journey verifies that a completed Git-backed turn on the secondary sends a node-tagged `git.changed` to the primary, and the routed `conversations.branches` resolves its saved commit.
+
 ```sh
 pnpm build
 node --import tsx .agents/skills/verify-conclave/scripts/federation-rpc.mjs /tmp/conclave-federation-rpc

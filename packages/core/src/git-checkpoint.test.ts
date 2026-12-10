@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { captureHiddenCheckpoint, checkpointBaseline, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
 import { CheckpointStore } from './checkpoint-store'
 import { CoreDatabase } from './core-database'
 import { ConversationStore } from './conversation-store'
@@ -136,15 +136,16 @@ describe('git-checkpoint', () => {
 
     const created = await conversations.create('claude', [repo], false)
     await conversations.send(created.id, 'turn one')
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await vi.waitFor(() => expect(conversations.checkpoints(created.id)).toHaveLength(1), { timeout: 10_000 })
     writeFileSync(path.join(repo, 'app.ts'), 'export const version = 200\n')
     await conversations.send(created.id, 'turn two')
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    await vi.waitFor(() => expect(conversations.checkpoints(created.id)).toHaveLength(2), { timeout: 10_000 })
 
     const list = conversations.checkpoints(created.id)
     expect(list.length).toBeGreaterThanOrEqual(2)
     const newest = list[0]!
     const older = list[list.length - 1]!
+    expect(await checkpointBaseline(created.workspacePath, list)).toBe(older.commit)
     const diff = conversations.diffCheckpoint(created.id, older.ref, newest.ref)
     expect(diff.diff).toContain('export const version = 200')
 

@@ -1,14 +1,17 @@
 .line-map {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   background: var(--surface);
   container: branch-map / inline-size;
   font-size: var(--chat-font-size, 14px);
 }
-.line-map-inner { max-width: var(--page-wide); margin-inline: auto; padding: var(--space-6) var(--space-4) var(--space-8); }
-.line-map-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-block-end: var(--space-4); }
+.line-map-inner, .line-map-card { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.line-map-inner { padding: var(--space-4); padding-block-end: var(--corner-statusbar-clearance, var(--space-4)); }
+.line-map-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-block-end: var(--space-3); }
 .line-map-header h1 { margin: 0; font-size: 1.25em; }
 .line-map h2 { margin: 0; font-size: inherit; font-weight: 600; }
 .line-map-card { border: 1px solid var(--border); border-radius: var(--radius); }
@@ -21,9 +24,8 @@
 .line-map .button { padding-inline: var(--space-2); font-size: var(--chat-font-small, 12px); }
 .line-map-note { margin: 0; padding: var(--space-2) var(--space-3); border-block-end: 1px solid var(--border); overflow-wrap: anywhere; font-size: var(--chat-font-small, 12px); }
 .line-map [role='alert'] { color: var(--danger); }
-.line-map-split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
-.line-map-history, .line-map-detail { min-width: 0; max-height: 65vh; overflow: auto; }
-.line-map-detail { border-inline-start: 1px solid var(--border); }
+.line-map-split { flex: 1; min-height: 0; display: flex; }
+.line-map-history, .line-map-detail { min-width: 0; min-height: 0; flex-basis: 0; overflow: auto; overscroll-behavior: contain; }
 .line-map-commit {
   display: flex;
   align-items: stretch;
@@ -53,8 +55,11 @@
 .line-map-pill:focus-visible, .line-map-subject:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .line-map-child-count { flex-shrink: 0; color: var(--text-muted); font-size: var(--chat-font-small, 12px); }
 .line-map-working-detail { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3); }
-.line-map-associated, .line-map-files, .line-map-unmatched, .line-map-footer { border-block-start: 1px solid var(--border); padding: var(--space-3); }
-.line-map-footer { margin-block-start: var(--space-4); }
+.line-map-associated, .line-map-files { border-block-start: 1px solid var(--border); padding: var(--space-3); }
+.line-map-footer { flex: none; min-width: 0; border-block-start: 1px solid var(--border); font-size: var(--chat-font-small); }
+.line-map-footer summary { padding: var(--space-1) var(--space-2); cursor: pointer; }
+.line-map-footer summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.line-map-footer > .line-map-links { max-height: 20cqh; overflow: auto; margin: 0; padding-inline: var(--space-2); }
 .line-map-associated p, .line-map-files p { font-size: var(--chat-font-small, 12px); margin-block: var(--space-2); }
 .line-map-files .file-diff { min-width: 0; }
 .line-map-links { display: grid; list-style: none; margin: var(--space-1) 0 0; padding: 0; }
@@ -64,8 +69,10 @@
 .line-map-link-body { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
 
 @container branch-map (width < 900px) {
-  .line-map-split { grid-template-columns: minmax(0, 1fr); }
-  .line-map-history { max-height: 45vh; }
-  .line-map-detail { max-height: none; border-inline-start: 0; border-block-start: 1px solid var(--border); }
-  .line-map-detail:empty { border: 0; }
+  .line-map-inner { padding-inline: var(--space-2); }
+  .line-map-split { flex-direction: column; }
+  .line-map-split > .side-panel-separator { display: none; }
+  .line-map-history, .line-map-detail { flex-basis: 50%; }
+  .line-map-detail { border-block-start: 1px solid var(--border); }
+  .line-map-detail:empty { display: none; }
 }
