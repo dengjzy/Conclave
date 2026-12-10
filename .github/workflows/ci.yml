@@ -13,6 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  fixture-privacy:
+    name: Fixture Privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Check Git-tracked replay fixtures
+        run: node scripts/fixture-privacy.mjs --all
+      - name: Verify the recorder, index checks, and redacted diagnostics
+        run: node --test scripts/fixture-privacy.test.mjs
+
   line-journeys:
     name: ${{ matrix.backend == 'rust' && 'Line bridge and browser journeys' || 'Line bridge and browser journeys (TypeScript)' }}
     runs-on: ubuntu-latest
