@@ -20,6 +20,7 @@ import { createSchedule } from '../schedules'
 import { useChatCommandMenu } from './ChatCommandMenu'
 import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
+import { focusComposerOnMouseDown } from './composer-card-focus'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
 import { effortLabel, modeOptions, modeTone } from './ChatOptionsBar'
 import { defaultStartMode, startModes } from '../start-permissions'
@@ -375,6 +376,7 @@ export function ConversationDraft() {
             <div
               className="chat-input-card"
               data-working={busy || undefined}
+              onMouseDown={(event) => focusComposerOnMouseDown(event, mentionMenu.inputProps.input.current)}
               onDragOver={imagesSupported ? attached.handlers.onDragOver : undefined}
               onDrop={imagesSupported ? attached.handlers.onDrop : undefined}
             >

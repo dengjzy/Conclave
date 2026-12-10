@@ -57,6 +57,8 @@ jobs:
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
       - name: Exercise the Lines shell, Branch Map, and bridge inspector
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/line-workbench-web.py --out "$RUNNER_TEMP/lines-evidence"'
+      - name: Verify composer focus in drafts and existing Lines
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/composer-focus-browser.py --out "$RUNNER_TEMP/composer-focus-evidence"'
       - name: Verify Settings navigation, search, and local project actions
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/settings-browser.py --out "$RUNNER_TEMP/settings-evidence"'
       - name: Verify node build identity and idle self reload
@@ -81,6 +83,10 @@ jobs:
             ${{ runner.temp }}/lines-evidence/browser-errors.json
             ${{ runner.temp }}/lines-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/lines-evidence/*.png
+            ${{ runner.temp }}/composer-focus-evidence/doctor.json
+            ${{ runner.temp }}/composer-focus-evidence/browser-errors.json
+            ${{ runner.temp }}/composer-focus-evidence/db-and-git-snapshot.json
+            ${{ runner.temp }}/composer-focus-evidence/*.png
             ${{ runner.temp }}/settings-evidence/doctor.json
             ${{ runner.temp }}/settings-evidence/browser-errors.json
             ${{ runner.temp }}/settings-evidence/settings-readback.json

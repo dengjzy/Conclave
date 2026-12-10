@@ -17,6 +17,7 @@ import { ChatAddMenu, ChatImageStrip, useComposerImages } from './ChatImages'
 import { useChatCommandMenu } from './ChatCommandMenu'
 import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
+import { focusComposerOnMouseDown } from './composer-card-focus'
 import { stripTrailingEmptyListItem } from './chat-list-continuation'
 import { ChatOptionsBar } from './ChatOptionsBar'
 import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, HandoffNodePicker, useComposerHandoff } from './ChatHandoff'
@@ -443,6 +444,7 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
       className="chat-input-card"
       data-working={working || starting || undefined}
       data-awaiting={turn === 'awaiting' || undefined}
+      onMouseDown={(event) => focusComposerOnMouseDown(event, mentionMenu.inputProps.input.current)}
       onDragOver={imagesSupported ? attached.handlers.onDragOver : undefined}
       onDrop={imagesSupported ? attached.handlers.onDrop : undefined}
     >
