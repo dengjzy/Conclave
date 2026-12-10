@@ -8,6 +8,7 @@ import { itemKey } from '../chat-state'
 import { toolLabel } from '../chat-tools'
 import { ChatPaths, ChevronRightIcon, ToolStatus, clipped } from './chat-tool-parts'
 import { previewUrl } from '../file-links'
+import { ChatNode } from './ChatPreviewCard'
 import { LocalImageViewer } from './ChatMarkdown'
 import { ImageViewer } from './ImageViewer'
 import { ChatToolIcon } from './ChatToolIcon'
@@ -44,6 +45,8 @@ function ToolShot({ image, scope, onOpen }: { image: NonNullable<ToolItem['image
 function FileShot({ path }: { path: string }) {
   const [viewing, setViewing] = useState(false)
   const [missing, setMissing] = useState(false)
+  const node = useContext(ChatNode)
+  if (node !== null) return <p className="chat-tool-io chat-file-shot-missing muted">{tr('ChatPreviewCard.fileIsOnRemoteNode', { node: node })}</p>
   if (missing) return <p className="chat-tool-io chat-file-shot-missing muted">{tr('ChatBrowserCard.imageIsNoLongerAvailable', { path: path })}</p>
   const src = previewUrl(path)
   return (

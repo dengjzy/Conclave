@@ -1,8 +1,10 @@
 import { timingSafeEqual } from 'node:crypto'
 import os from 'node:os'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
@@ -61,6 +63,20 @@ function bearerMatches(req: IncomingMessage, token: string): boolean {
   const authorization = req.headers.authorization ?? ''
   return authorization.startsWith('Bearer ') && secretMatches(authorization.slice(7), token)
 }
+
+function cookieMatches(req: IncomingMessage, token: string): boolean {
+  const cookie = req.headers.cookie
+  if (!cookie) return false
+  return cookie.split(';').some((part) => {
+    const [name, ...value] = part.trim().split('=')
+    return name === 'conclave_token' && secretMatches(value.join('='), token)
+  })
+}
+
+// A preview may be a page or an SVG, so it is served as a document of its own: no script reachable
+// from it can climb into the app it is shown beside.
+const PREVIEW_POLICY = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
+const PREVIEW_LIMIT_BYTES = 64 * 1024 * 1024
 
 async function handleLineEntryRequest(
   req: IncomingMessage, res: ServerResponse, token: string, create: RpcHandlers['lines.create']
@@ -135,8 +151,15 @@ const MIME_TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
+  '.htm': 'text/html; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf'
@@ -169,10 +192,13 @@ type RpcServerOptions = {
   port: number
   token: string
   handlers: RpcHandlers
+  // Lowered by tests so the size limit is proved without writing 64 MiB.
+  previewLimitBytes?: number
 }
 
 export function createRpcServer(options: RpcServerOptions) {
   const { handlers, token } = options
+  const previewLimitBytes = options.previewLimitBytes ?? PREVIEW_LIMIT_BYTES
   const connections = new Set<Connection>()
   let serverPort = options.port
 
@@ -210,9 +236,66 @@ export function createRpcServer(options: RpcServerOptions) {
     }
   }
 
+  // A file a reply points at, read by Core itself: a browser has no conclave-preview protocol, so
+  // it asks over HTTP with the token the app already holds in its cookie.
+  async function handlePreviewRequest(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const reply = (status: number, body: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify(body))
+    }
+    if (!(bearerMatches(req, token) || cookieMatches(req, token) || tokenMatches(req.url, token))) {
+      reply(401, { error: 'unauthorized' })
+      return
+    }
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', 'GET, HEAD')
+      reply(405, { error: 'method-not-allowed' })
+      return
+    }
+    // URLSearchParams already decoded the query; a second decode would turn a literal %20 into a space.
+    const requested = url.searchParams.get('path')
+    if (!requested || requested.includes('\0') || !path.isAbsolute(requested)) {
+      reply(400, { error: 'invalid-path' })
+      return
+    }
+    const file = path.resolve(requested)
+    let info
+    try {
+      info = await stat(file)
+    } catch {
+      reply(404, { error: 'not-found' })
+      return
+    }
+    if (!info.isFile()) {
+      reply(404, { error: 'not-found' })
+      return
+    }
+    if (info.size > previewLimitBytes) {
+      reply(413, { error: 'too-large' })
+      return
+    }
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'Content-Length': String(info.size),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': PREVIEW_POLICY
+    })
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    // The file may be replaced or removed between stat and read; the response simply ends there.
+    await pipeline(createReadStream(file), res).catch(() => res.destroy())
+  }
+
   async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
     const pathname = parsedUrl.pathname
+    if (pathname === '/api/preview') {
+      await handlePreviewRequest(req, res, parsedUrl)
+      return
+    }
     if (pathname === '/api/lines') {
       await handleLineEntryRequest(req, res, token, handlers['lines.create'])
       return

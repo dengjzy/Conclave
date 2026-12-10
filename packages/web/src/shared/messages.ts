@@ -2261,6 +2261,10 @@ export const MESSAGES = {
     "zh": "正在准备预览…",
     "en": "Preparing preview…"
   },
+  "ChatPreviewCard.fileIsOnRemoteNode": {
+    "zh": "这个文件在远端节点 {node} 上，这里无法预览。",
+    "en": "This file is on the remote node {node}; it cannot be previewed here."
+  },
   "ChatProjects.thisCoreCannotChangeConversationProjectsYet": {
     "zh": "这个 core 还不能改会话的项目",
     "en": "This core cannot change conversation projects yet"

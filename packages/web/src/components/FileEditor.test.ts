@@ -33,7 +33,7 @@ describe('file editor', () => {
       useFileTabs.setState({ [KEY]: openedFile(EMPTY_FILE_TABS, { path: `/work/app/My images/#${name}`, root: '/work/app', relative: `My images/#${name}`, kind: 'file' }, null) })
       const html = renderToStaticMarkup(createElement(FileEditor, { scope: SCOPE, updatedAt: 0, editor: true }))
       expect(html).toContain('aria-label="图片预览"')
-      expect(html).toContain(`src="conclave-preview://file/work/app/My%20images/%23${name}?v=`)
+      expect(html).toContain(`src="/api/preview?path=%2Fwork%2Fapp%2FMy%20images%2F%23${name}&amp;v=`)
       expect(html).not.toContain('搜索文件内容')
       expect(html).not.toContain('Markdown 显示方式')
       expect(html).not.toContain('正在读取文件')

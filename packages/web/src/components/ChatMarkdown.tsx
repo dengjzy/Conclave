@@ -57,10 +57,10 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
 
 export type LocalImage = { path: string; src: string }
 
-// An image file a reply names, read through main's preview protocol: one with an absolute path, or
-// a relative one under the conversation's primary folder, where the agent works.
+// An image file a reply names: one with an absolute path, or a relative one under the
+// conversation's primary folder, where the agent works. A browser reads it through Core.
 function localImage(target: LinkTarget | null, roots: readonly string[] | null): LocalImage | null {
-  if (!roots || target?.kind !== 'file' || !isImagePath(target.path) || !canRevealFile()) return null
+  if (!roots || target?.kind !== 'file' || !isImagePath(target.path)) return null
   const [path] = fileCandidates(target.path, roots)
   return path && isAbsolutePath(path) ? { path, src: previewUrl(path) } : null
 }

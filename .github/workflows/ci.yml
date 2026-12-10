@@ -61,6 +61,8 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/composer-focus-browser.py --out "$RUNNER_TEMP/composer-focus-evidence"'
       - name: Verify Settings navigation, search, and local project actions
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/settings-browser.py --out "$RUNNER_TEMP/settings-evidence"'
+      - name: Verify local file previews through Core in the browser
+        run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/preview-browser.py --out "$RUNNER_TEMP/preview-evidence"'
       - name: Verify node build identity and idle self reload
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" packages/web/test/node-build-info-browser.py --out "$RUNNER_TEMP/node-build-info-evidence"'
       - name: Verify the per-stage context receipt and its persisted inspector
@@ -92,6 +94,11 @@ jobs:
             ${{ runner.temp }}/settings-evidence/settings-readback.json
             ${{ runner.temp }}/settings-evidence/db-and-git-snapshot.json
             ${{ runner.temp }}/settings-evidence/*.png
+            ${{ runner.temp }}/preview-evidence/doctor.json
+            ${{ runner.temp }}/preview-evidence/browser-errors.json
+            ${{ runner.temp }}/preview-evidence/preview-readback.json
+            ${{ runner.temp }}/preview-evidence/db-and-git-snapshot.json
+            ${{ runner.temp }}/preview-evidence/*.png
             ${{ runner.temp }}/node-build-info-evidence/result.json
             ${{ runner.temp }}/node-build-info-evidence/*/doctor.json
             ${{ runner.temp }}/node-build-info-evidence/*/db-and-git-snapshot.json

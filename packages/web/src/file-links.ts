@@ -93,7 +93,17 @@ export function urlPath(path: string): string {
   return rooted.split('/').map((part, index) => (index === 1 && /^[a-zA-Z]:$/.test(part) ? part : encodeURIComponent(part))).join('/')
 }
 
-// main's conclave-preview protocol reads the file at the URL's path.
-export function previewUrl(path: string): string {
-  return `conclave-preview://file${urlPath(path)}`
+// In the desktop shell main's conclave-preview protocol reads the file; a browser asks Core, which
+// checks the token it already holds as the session cookie. No window at all (a test, SSR) is a
+// browser as far as this is concerned.
+function desktopPreview(): boolean {
+  return typeof window !== 'undefined' && window.conclave?.revealFile !== undefined
+}
+
+export function previewUrl(path: string, version?: string | number): string {
+  const base = desktopPreview()
+    ? `conclave-preview://file${urlPath(path)}`
+    : `/api/preview?path=${encodeURIComponent(path)}`
+  if (version === undefined) return base
+  return `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}`
 }

@@ -28,7 +28,7 @@ describe('Markdown file preview', () => {
     expect(markdownFileReference('..\\README.md', 'C:\\project\\docs\\guide.md')).toEqual({ path: 'C:/project/README.md', line: null })
     expect(markdownFileReference('https://example.com/a', '/project/docs/guide.md')).toBeNull()
     expect(render('[Next](next.md)')).toContain('title="/project/docs/next.md"')
-    expect(render('![Diagram](images/diagram.png)')).toContain('src="conclave-preview://file/project/docs/images/diagram.png"')
+    expect(render('![Diagram](images/diagram.png)')).toContain('src="/api/preview?path=%2Fproject%2Fdocs%2Fimages%2Fdiagram.png"')
   })
 
   it('removes executable HTML and offers remote images as links', () => {

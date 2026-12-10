@@ -32,6 +32,6 @@ export function FileImage({ path, version, text }: { path: string; version?: str
     setInline({ text, url })
     return () => URL.revokeObjectURL(url)
   }, [text])
-  const src = text === undefined ? `${previewUrl(path)}${version === undefined ? '' : `?v=${encodeURIComponent(version)}`}` : inline?.text === text ? inline.url : undefined
+  const src = text === undefined ? previewUrl(path, version) : inline?.text === text ? inline.url : undefined
   return <ImagePreview key={src ?? ''} path={path} src={src} />
 }

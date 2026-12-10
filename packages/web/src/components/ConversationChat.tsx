@@ -40,7 +40,7 @@ import { ChatUsageLimitEntry } from './ChatUsageLimit'
 import { ChatWorking, type WorkingPhase } from './ChatWorking'
 import { CopyButton } from './CopyButton'
 import { ChatEditsCard, ChatPaths, ChatToolCard, ChatToolRun, editDisclosures } from './ChatToolCard'
-import { ChatPreviewCard } from './ChatPreviewCard'
+import { ChatPreviewCard, ChatNode } from './ChatPreviewCard'
 import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatMessageRelay, useMessageRelay } from './chat-message-relay'
@@ -942,6 +942,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const beginRelay = useMessageRelay(view, list, items, id)
   const lastUserKey = blocks.findLast((block) => userItem(block) !== null)?.key
   const fileScope = useMemo(() => conversation.nodeId ? null : ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, conversation.nodeId, getLocale()])
+  const remoteNode = conversation.nodeId && conversation.nodeId !== 'local' ? conversation.nodeId : null
   const contextMenu = useChatContextMenu(list, fileScope)
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id])
   return <>
@@ -953,6 +954,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <ChatPaths.Provider value={shorten}>
     <StopBackground.Provider value={stopBackground}>
     <ChatRoots.Provider value={fileScope ? roots : null}>
+    <ChatNode.Provider value={remoteNode}>
     <ChatFilesContext.Provider value={fileScope}>
     <ChatRunScope.Provider value={runScope}>
     <Thoughts.Provider value={thoughts}>
@@ -1054,6 +1056,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </Thoughts.Provider>
     </ChatRunScope.Provider>
     </ChatFilesContext.Provider>
+    </ChatNode.Provider>
     </ChatRoots.Provider>
     </StopBackground.Provider>
     </ChatPaths.Provider>

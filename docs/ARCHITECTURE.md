@@ -57,7 +57,7 @@
 
 ### 通信与版本
 
-- 客户端 ↔ core：JSON-RPC 2.0 over WebSocket，要求 `core.json` 里的 token，因为任何网页都能连本机的 WebSocket。`pnpm start` 默认监听 `127.0.0.1:43551`；直接运行 core（含 `pnpm dev:core`）默认监听 `0.0.0.0:43551`。可用 `--host` / `CONCLAVE_HOST` 和 `--port` / `CONCLAVE_PORT` 调整。本机开发可明确绑定 `127.0.0.1`。Web 客户端通过同源 `/api/auth/session` 或 URL 参数、浏览器存储发现端点；该 HTTP 路由检查回环连接或既有 token/cookie，不是一次性登录票据。
+- 客户端 ↔ core：JSON-RPC 2.0 over WebSocket，要求 `core.json` 里的 token，因为任何网页都能连本机的 WebSocket。`pnpm start` 默认监听 `127.0.0.1:43551`；直接运行 core（含 `pnpm dev:core`）默认监听 `0.0.0.0:43551`。可用 `--host` / `CONCLAVE_HOST` 和 `--port` / `CONCLAVE_PORT` 调整。本机开发可明确绑定 `127.0.0.1`。Web 客户端通过同源 `/api/auth/session` 或 URL 参数、浏览器存储发现端点；该 HTTP 路由检查回环连接或既有 token/cookie，不是一次性登录票据。浏览器里的本地文件预览走同源 `GET /api/preview?path=<绝对路径>`，只认 `conclave_token` cookie、URL token 或 Bearer，不靠回环放行；单文件上限 64 MiB，响应带 `no-store`、`nosniff` 和 sandbox CSP，页面与 SVG 不能继承应用的同源权限。远端节点的文件不在本机，聊天卡片只说明它在哪个节点上。
 - core ↔ daemon：NDJSON over Unix socket（Windows 上是 named pipe）。只有连接被拒绝才说明 daemon 的 socket 已失效，超时或 EPERM 不能证明什么。
 - `packages/protocol` 是唯一的类型来源：RPC 方法和通知都先在这里定义 zod schema，再在 `core/src/rpc-handlers.ts` 实现。客户端和 core 可以是不同版本；增加可选字段是安全的，破坏性改动要提升 `PROTOCOL_VERSION`（daemon 线路是 `DAEMON_PROTOCOL_VERSION`）。版本常量分别定义在 `protocol/src/rpc.ts` 和 `protocol/src/node/daemon-protocol.ts`；客户端与服务端跨越不兼容的 RPC 版本时需一起升级。
 - 启动 Agent 用 argv 数组，prompt 前加 `--`，从不经过 shell。

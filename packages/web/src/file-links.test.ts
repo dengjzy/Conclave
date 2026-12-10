@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileCandidates, fileReference, isImagePath, linkTarget, previewUrl } from './file-links'
 
 describe('fileReference', () => {
@@ -70,8 +70,23 @@ describe('images', () => {
     expect(isImagePath('/tmp/notes.md')).toBe(false)
   })
 
-  it('escapes each part of the path for the preview protocol', () => {
+  it('uses the desktop protocol when the shell can read the file itself', () => {
+    vi.stubGlobal('window', { conclave: { revealFile: async () => null } })
     expect(previewUrl('/Users/me/My Shots/#1.png')).toBe('conclave-preview://file/Users/me/My%20Shots/%231.png')
     expect(previewUrl('C:\\Users\\me\\My Shots\\#1.png')).toBe('conclave-preview://file/C:/Users/me/My%20Shots/%231.png')
+    expect(previewUrl('/tmp/a.png', '7')).toBe('conclave-preview://file/tmp/a.png?v=7')
   })
+
+  it('asks Core on the same origin in a browser, with the whole path escaped', () => {
+    vi.stubGlobal('window', { conclave: undefined })
+    expect(previewUrl('/tmp/My Shots/#1.png')).toBe('/api/preview?path=%2Ftmp%2FMy%20Shots%2F%231.png')
+    expect(previewUrl('/tmp/a.png', '7')).toBe('/api/preview?path=%2Ftmp%2Fa.png&v=7')
+  })
+
+  it('is a browser request when no window exists at all', () => {
+    vi.unstubAllGlobals()
+    expect(previewUrl('/tmp/a.png')).toBe('/api/preview?path=%2Ftmp%2Fa.png')
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
 })
