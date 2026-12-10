@@ -3,7 +3,7 @@ Generated with: built-in image_gen
 Use case: product-mockup
 Asset type: photorealistic Mac product showcase image for Conclave.
 Primary request: Create one highly realistic photograph-like rendering of Conclave actually running on a silver MacBook Pro, based on the provided README hero screenshot.
-Input images: Image 1 (/Users/qingfei.wang/ai-projects/conclave/docs/assets/hero.png) is the exact application screen content reference. Preserve its interface faithfully.
+Input images: Image 1 (/Users/me/projects/conclave/docs/assets/hero.png) is the exact application screen content reference. Preserve its interface faithfully.
 Scene/backdrop: A clean light neutral desk with a softly blurred neutral background, natural window light. Only the laptop as the main subject, uncluttered.
 Subject: A physically accurate silver aluminum MacBook Pro, open, with realistic black keyboard, large trackpad, slim black screen bezel, camera notch and convincing hinge.
 Composition/framing: Landscape 16:9 product photograph, laptop centered and taking up most of the frame. View almost straight on with a very slight elevated three-quarter angle so the screen is large and easily readable and a portion of the keyboard and trackpad is visible. Entire laptop fits in frame.
