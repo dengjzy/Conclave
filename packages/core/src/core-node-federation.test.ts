@@ -266,6 +266,23 @@ it('registers bulk-upgrade logs in the initiating space when the peer announces 
   await expect(hub.rpc('terminals.list', { spaceId: DEFAULT_SPACE_ID })).resolves.toEqual([])
 })
 
+it('forwards a peer Git invalidation once without echoing routed changes', async () => {
+  await pair(null)
+  const socket = new WebSocket(`ws://localhost/?token=${coreFixtureToken}`, { createConnection: () => memoryConnection(hub.http) })
+  const changes: unknown[] = []
+  socket.on('message', bytes => {
+    const frame = RpcFrame.parse(JSON.parse(String(bytes)))
+    if ('method' in frame && frame.method === 'git.changed') changes.push(frame.params)
+  })
+  try {
+    await once(socket, 'open')
+    peer.broadcast('git.changed', { nodeId: 'other-peer' })
+    peer.broadcast('git.changed', {})
+    await flushPeer()
+    await vi.waitFor(() => expect(changes).toEqual([{ nodeId }]))
+  } finally { socket.terminate() }
+})
+
 it('refreshes and lists scoped usage on the paired Core over RPC', async () => {
   await addHubSpace(otherSpace)
   await pair([otherSpace])

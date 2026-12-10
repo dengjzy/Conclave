@@ -1,3 +1,5 @@
+import type { TurnCheckpoint } from '@conclave/protocol'
+import { gitOrNull } from './git-changes'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, rmSync } from 'node:fs'
@@ -107,6 +109,21 @@ export function captureHiddenCheckpoint(options: {
   } finally {
     rmSync(tempIndex, { force: true })
   }
+}
+
+// Dirty checkpoints can parent other hidden snapshots. Only a recorded snapshot with the
+// generated subject is skipped; an ordinary commit saved by a clean checkpoint is the baseline.
+export async function checkpointBaseline(cwd: string, checkpoints: readonly TurnCheckpoint[]): Promise<string | undefined> {
+  const latest = checkpoints[0]
+  if (!latest || latest.repoPath !== cwd) return undefined
+  const snapshots = new Map(checkpoints.map((cp) => [cp.commit, `conclave turn ${cp.turnItemId}`]))
+  const history = await gitOrNull(cwd, ['log', '--first-parent', `--max-count=${Math.min(snapshots.size + 1, 1024)}`,
+    '--format=%H%x00%s', latest.commit, '--'])
+  for (const line of history?.split('\n') ?? []) {
+    const [sha, subject] = line.split('\0')
+    if (sha && snapshots.get(sha) !== subject) return sha
+  }
+  return undefined
 }
 
 // Restores the working tree to a previously captured hidden ref or commit SHA without creating

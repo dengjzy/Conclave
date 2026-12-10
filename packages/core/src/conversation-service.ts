@@ -1,7 +1,7 @@
 import type { ToolSelection, ChatReference, SkillRef, TurnCheckpoint } from '@conclave/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import type { CheckpointStore } from './checkpoint-store'
-import { captureHiddenCheckpoint, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
+import { captureHiddenCheckpoint, checkpointBaseline, checkpointRefName, deleteHiddenCheckpoints, diffHiddenCheckpoints, restoreHiddenCheckpoint } from './git-checkpoint'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { appendFile, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -20,7 +20,7 @@ import { ConversationStore, type LineCreation } from './conversation-store'
 import { mergeNativeArtifacts, nativeSessionArtifacts, type NativeSession, type NativeSessionTarget } from './native-session'
 import { ConversationDeletion, type NativeSessionDeletion } from './conversation-deletion'
 import { NATIVE_SESSION_LOG_ENV, ownedSessionLog, readOwnedNativeSessions, readStageOwnedSessions } from './owned-native-sessions'
-import { folderChanges, folderCommits, folderDiff, folderHead } from './conversation-changes'
+import { folderChanges, folderCommits, folderDiff } from './conversation-changes'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
 import type { AgentCommand, AgentMcpServer, McpServer } from './agent-command'
@@ -32,12 +32,14 @@ import { SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './scheduled-prompt'
 import { unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './worktree-start'
-import { commitAll, commitAndPush, pushBranch } from './project-commit'
+import { commitAll, pushBranch } from './project-commit'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { requireNativeModel } from './retired-rpc'
 import type { UsageReport } from './usage-source'
-import { mainWorktree, normalizeRepoPath, prepareConversationWorktrees, projectHead } from './workspace'
+import { checkoutKey } from './git-repository'
+import { captureProjectAnchor, ProjectAnchorReader, type ProjectGitAnchor } from './project-git-anchor'
+import { normalizeRepoPath, prepareConversationWorktrees, projectHead } from './workspace'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
@@ -53,6 +55,7 @@ import type { SkillBundle } from './skill-bundle'
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
   | { type: 'deleted'; id: string }
+  | { type: 'gitChanged' }
   | { type: 'chatItems'; conversationId: string; items: ChatItem[] }
   | { type: 'prompt'; conversationId: string; stageId: string; ref: string }
   | { type: 'chatDelta'; conversationId: string; stageId: string; itemId: string; append: string }
@@ -121,7 +124,17 @@ async function resolveProjects(projectPaths: readonly string[], taken: readonly 
   return { projects, picked }
 }
 
+async function initialProjectAnchors(projects: readonly string[]): Promise<Record<string, ProjectGitAnchor>> {
+  const anchors: Record<string, ProjectGitAnchor> = {}
+  await Promise.all(projects.map(async (project) => {
+    const anchor = await captureProjectAnchor(project)
+    if (anchor) anchors[project] = anchor
+  }))
+  return anchors
+}
+
 export class ConversationService {
+  private readonly anchorReader = new ProjectAnchorReader()
   private readonly deletion: ConversationDeletion
   private nativeDeletion: NativeSessionDeletion | null = null
   private readonly resolvingNative = new Map<string, { conversationId: string; promise: Promise<void> }>()
@@ -158,14 +171,49 @@ export class ConversationService {
   private sessionImports: { purgeImported(conversationId: string): Promise<void>; sync(conversationId: string): Promise<boolean> } | null = null
   setSessionImports(imports: { purgeImported(conversationId: string): Promise<void>; sync(conversationId: string): Promise<boolean> }): void { this.sessionImports = imports }
 
-  async recordGitChange(id: string, project: string, branch: string, resetStart: boolean): Promise<void> {
-    const conversation = this.get(id)
-    if (resetStart && !conversation.taskId) {
-      const head = await folderHead(project)
-      if (head) this.store.setProjectStart(id, project, head)
+  graphDirectory(id: string, project: string, fresh = false): Promise<string> {
+    if (fresh) this.invalidateGitCheckout()
+    return this.anchorReader.graphDirectory(project, this.store.projectAnchor(id, project))
+  }
+
+  // A branch switch or commit in a shared checkout must wait for the preceding turn's real HEAD.
+  async settleGitCheckpoints(dirs?: readonly string[]): Promise<void> {
+    if (!this.checkpointQueues.size) return
+    const pending = [...this.checkpointQueues]
+    if (!dirs) {
+      await Promise.all(pending.map(([, snapshot]) => snapshot))
+      return
     }
-    this.store.setSwitchedBranches(id, { ...this.store.switchedBranches(id), [project]: branch })
-    this.changed(this.get(id))
+    const keys = new Set((await Promise.all(dirs.map(checkoutKey))).filter(Boolean))
+    await Promise.all(pending.map(async ([id, snapshot]) => {
+      for (const project of this.store.get(id)?.projectPaths ?? []) {
+        if (keys.has(await checkoutKey(project))) return snapshot
+      }
+    }))
+  }
+
+  invalidateGitCheckout(): void { this.anchorReader.invalidate() }
+
+  private async updateProjectAnchor(id: string, project: string, resetStart = false): Promise<ProjectGitAnchor | undefined> {
+    const previous = this.store.projectAnchor(id, project)
+    const baseline = this.store.projectStarts(id)[project]
+    const anchor = await captureProjectAnchor(project, previous?.startCommit ?? baseline, previous)
+    this.anchorReader.invalidate()
+    if (anchor && (!isDeepStrictEqual(previous, anchor) || resetStart) && this.store.get(id)) {
+      this.store.setProjectAnchor(id, project, anchor, resetStart || !baseline ? anchor.anchorCommit : undefined)
+    }
+    return anchor
+  }
+
+  async recordGitChange(id: string, project: string, branch: string | null, resetStart: boolean, mergedParent?: string): Promise<void> {
+    await this.checkpointQueues.get(id)
+    const conversation = this.get(id)
+    const anchor = await this.updateProjectAnchor(id, project, resetStart && !conversation.taskId)
+    if (mergedParent && anchor?.anchorCommit) this.store.recordMergedCommit(anchor.repositoryPath, mergedParent, anchor.anchorCommit)
+    if (branch) {
+      this.store.setSwitchedBranches(id, { ...this.store.switchedBranches(id), [project]: branch })
+      this.changed(this.get(id))
+    }
   }
   private maxConcurrentAgents = 20
   private agentConcurrency: Partial<Record<AgentKind, number>> = {}
@@ -345,15 +393,18 @@ export class ConversationService {
   }
 
   private queueTurnCheckpoint(conversationId: string, stageId: string, turnItemId: string): void {
-    if (!this.checkpointsStore) return
     const previous = this.checkpointQueues.get(conversationId) ?? Promise.resolve()
     const next = previous
       .catch(() => {})
       .then(async () => {
         const store = this.checkpointsStore
         const current = this.store.get(conversationId)
-        if (!store || !current || !current.workspacePath || current.workspaceReadOnly) return
-        if (store.byTurn(conversationId, stageId, turnItemId)) return
+        if (!current || store?.byTurn(conversationId, stageId, turnItemId)) return
+        if (current.projectPaths.length) {
+          const anchors = await Promise.all(current.projectPaths.map((project) => this.updateProjectAnchor(conversationId, project)))
+          if (anchors.some(Boolean)) this.emit({ type: 'gitChanged' })
+        }
+        if (!store || !current.workspacePath || current.workspaceReadOnly || !this.store.get(conversationId)) return
         const latest = store.latest(conversationId)
         const ref = checkpointRefName('chat', conversationId, turnItemId)
         const captured = captureHiddenCheckpoint({
@@ -470,10 +521,18 @@ export class ConversationService {
   }
 
   branches(id: string, includeRepository = false): Promise<ProjectHead[]> {
-    return Promise.all(this.get(id).projectPaths.map(async (path) => {
-      const status = await projectHead(path)
-      const repository = includeRepository && status.branch ? await mainWorktree(path) : undefined
-      return { path, ...status, ...(repository ? { repository } : {}) }
+    const projects = this.get(id).projectPaths
+    if (!includeRepository) return Promise.all(projects.map(async (path) => ({ path, ...await projectHead(path) })))
+    const starts = this.store.projectStarts(id)
+    return Promise.all(projects.map(async (path) => {
+      const anchor = this.store.projectAnchor(id, path)
+      const legacyStart = starts[path] ?? (!anchor && this.checkpointsStore
+        ? await checkpointBaseline(path, this.checkpointsStore.list(id)) : undefined)
+      const head = await this.anchorReader.read(path, anchor, legacyStart)
+      if (!anchor && legacyStart && head.checkoutExists && head.repository && head.isWorktree !== undefined) {
+        this.store.rememberLegacyAnchor(id, path, { repositoryPath: head.repository, isWorktree: head.isWorktree, startCommit: legacyStart })
+      }
+      return head
     }))
   }
   // A project's branches before any conversation has it: for a new one to start on.
@@ -510,24 +569,31 @@ export class ConversationService {
   }
 
   async commitPush(id: string, project: string, message: string): Promise<CommitPushResult> {
-    return commitAndPush(this.gitProject(id, project), message)
+    const { commit } = await this.commit(id, project, message)
+    return { commit, ...await pushBranch(project) }
   }
 
   async commit(id: string, project: string, message: string): Promise<CommitResult> {
-    return commitAll(this.gitProject(id, project), message)
+    const dir = await this.gitProject(id, project)
+    await this.settleGitCheckpoints([dir])
+    const result = await commitAll(dir, message)
+    await this.recordGitChange(id, project, null, false)
+    this.emit({ type: 'gitChanged' })
+    return result
   }
 
   async push(id: string, project: string): Promise<PushResult> {
-    return pushBranch(this.gitProject(id, project))
+    return pushBranch(await this.gitProject(id, project))
   }
 
   // A project of the conversation git may write to: only while no agent works in its folder.
-  private gitProject(id: string, project: string): string {
+  private async gitProject(id: string, project: string): Promise<string> {
     this.requireInitialMessageSettled(id)
     const conversation = this.get(id)
     const blocker = checkSwitchBranch(conversation)
     if (blocker) throw new Rejection(blocker)
     if (!conversation.projectPaths.includes(project)) throw new Rejection('repo-not-found', `${project} is not one of the conversation's projects`)
+    if (await this.graphDirectory(id, project, true) !== project) throw new Rejection('repo-not-git')
     return project
   }
 
@@ -538,15 +604,12 @@ export class ConversationService {
   }
 
   private async changeBranch(id: string, project: string, change: (dir: string) => Promise<string>): Promise<Conversation> {
-    const conversation = this.get(id)
-    const blocker = checkSwitchBranch(conversation)
-    if (blocker) throw new Rejection(blocker)
-    if (!conversation.projectPaths.includes(project)) throw new Rejection('repo-not-found', `${project} is not one of the conversation's projects`)
+    await this.gitProject(id, project)
+    await this.settleGitCheckpoints([project])
     const branch = await change(project)
-    const head = await folderHead(project)
-    if (head) this.store.setProjectStart(id, project, head)
-    this.store.setSwitchedBranches(id, { ...this.store.switchedBranches(id), [project]: branch })
-    return this.changed(this.get(id))
+    await this.recordGitChange(id, project, branch, true)
+    this.emit({ type: 'gitChanged' })
+    return this.get(id)
   }
 
   // What the user switched since the agent last heard, said before their next message.
@@ -618,11 +681,12 @@ export class ConversationService {
       if (this.store.helper(parent.id)) throw new Rejection('invalid-params', '这个会话已有小助手')
       if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
       await this.validateStartOptions(agent, { ...start, permissionMode })
+      const anchors = await initialProjectAnchors(parent.projectPaths)
       // Recheck after catalog discovery: concurrent creates must not open two helpers.
       if (this.store.deletionFor(parent.id)) throw new Rejection('invalid-params', '这个会话不能创建小助手')
       const currentParent = this.get(parent.id)
       if (this.retiring.has(parent.id) || !canHaveHelper(currentParent) || this.store.helper(parent.id)) throw new Rejection('invalid-params', '不能创建小助手或已有小助手')
-      this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), parent.id, start)
+      this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), parent.id, { ...start, projectAnchors: anchors })
       this.store.setSpace(id, currentParent.spaceId ?? 'default', this.resolveAccountFor(currentParent, agent) ?? null)
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort } })
       const selection = this.store.toolSelection(currentParent.id)
@@ -657,12 +721,15 @@ export class ConversationService {
     const prepare = async () => {
       const primaryStart = branch && primary && worktreesRoot ? await resolveStart(primary, branch) : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
-      if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, worktreesRoot, primaryStart)
-      made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
-      return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
+      let projects = resolved.projects
+      if (worktreesRoot) {
+        const worktrees = await prepareConversationWorktrees(id, projects, worktreesRoot, primaryStart)
+        made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
+        projects = await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
+      }
+      return { projects, anchors: await initialProjectAnchors(projects) }
     }
-    const projects = this.gitPreparation && (branch || worktree)
+    const { projects, anchors } = this.gitPreparation && (branch || worktree)
       ? await this.gitPreparation(resolved.projects, prepare) : await prepare()
     let workspace: string
     if (projects.length === 0) {
@@ -671,13 +738,8 @@ export class ConversationService {
     } else {
       workspace = projects[0]!
     }
-    const starts: Record<string, string> = {}
-    for (const project of projects) {
-      const head = await folderHead(project)
-      if (head) starts[project] = head
-    }
     this.deletion.requireWritable(id)
-    const created = this.store.create(agent, workspace, projects, id, starts, null, start)
+    const created = this.store.create(agent, workspace, projects, id, {}, null, { ...start, projectAnchors: anchors })
     if (spaceDefaults || start.spaceId) {
       this.store.setSpace(id, spaceDefaults?.spaceId ?? start.spaceId ?? 'default', spaceDefaults?.preferredAccount ?? null)
     }
@@ -728,12 +790,9 @@ export class ConversationService {
     const live = conversation.sessionId !== null
     if (live && !this.chats.idle(id)) throw new Rejection('chat-busy', 'the agent is still working')
     if (live) await this.stop(id)
+    await Promise.all(projects.filter((project) => !conversation.projectPaths.includes(project))
+      .map((project) => this.updateProjectAnchor(id, project)))
     this.store.moveWorkspace(id, primary, next)
-    const starts = this.store.projectStarts(id)
-    for (const project of projects) {
-      const head = starts[project] ? null : await folderHead(project)
-      if (head) this.store.setProjectStart(id, project, head)
-    }
     this.projects.remember(picked)
     return live ? this.start(id, conversation.agent, '', false) : this.changed(this.get(id))
   }
@@ -932,7 +991,8 @@ export class ConversationService {
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
     const id = randomUUID()
-    const created = this.store.create(agent, source.workspacePath, source.projectPaths, id, this.store.projectStarts(sourceId))
+    const anchors = await initialProjectAnchors(source.projectPaths)
+    const created = this.store.create(agent, source.workspacePath, source.projectPaths, id, this.store.projectStarts(sourceId), null, { projectAnchors: anchors })
     this.store.setSpace(id, source.spaceId ?? 'default', this.resolveAccountFor(source, agent) ?? null)
     const selection = this.store.toolSelection(source.id)
     if (selection) this.store.setToolSelection(id, selection)

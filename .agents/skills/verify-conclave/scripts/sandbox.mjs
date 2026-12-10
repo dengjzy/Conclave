@@ -16,7 +16,7 @@ import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility', 'context-receipt']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility', 'context-receipt', 'conversation-git-anchors']
 const START_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 

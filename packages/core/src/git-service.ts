@@ -23,7 +23,7 @@ const validBranchName = (dir: string) => async (name: string) => {
 
 export class GitService {
   private readonly locked = new Set<string>()
-  constructor(private readonly bindings: { branches(): { repo: string; branch: string }[]; inUse(path: string): boolean }, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'isGitPending'>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
+  constructor(private readonly bindings: { branches(): { repo: string; branch: string }[]; inUse(path: string): boolean }, private readonly conversations: Pick<ConversationService, 'get' | 'listAll' | 'recordGitChange' | 'graphDirectory' | 'settleGitCheckpoints' | 'invalidateGitCheckout' | 'isGitPending'>, private readonly favorites: GitFavoriteStore, private readonly changed: () => void = () => {}) {}
 
   private directory(target: GitTarget): string {
     if (target.kind !== 'conversation') throw new Rejection('task-retired')
@@ -32,9 +32,19 @@ export class GitService {
     return target.project
   }
 
+  private graphDirectory(target: GitTarget): Promise<string> {
+    return this.conversations.graphDirectory(target.id, this.directory(target))
+  }
+
+  private async checkoutDirectory(target: GitTarget): Promise<string> {
+    const dir = await this.conversations.graphDirectory(target.id, this.directory(target), true)
+    if (dir !== target.project) throw new Rejection('repo-not-git')
+    return dir
+  }
+
   // Who writes a message for a target's changes, and where they are: its own agent, in its folder.
-  writer(target: GitTarget): { agent: AgentKind; dir: string } {
-    const dir = this.directory(target)
+  async writer(target: GitTarget): Promise<{ agent: AgentKind; dir: string }> {
+    const dir = await this.checkoutDirectory(target)
     const agent = this.conversations.get(target.id).agent
     if (!agent) throw new Rejection('missing-agent')
     return { agent, dir }
@@ -51,6 +61,7 @@ export class GitService {
   async withRepositories<T>(dirs: readonly string[], run: () => Promise<T>): Promise<T> {
     return this.locking(dirs, async () => {
       for (const dir of dirs) if (await this.busy(dir)) throw new Rejection('chat-busy')
+      await this.conversations.settleGitCheckpoints(dirs)
       return run()
     })
   }
@@ -58,7 +69,10 @@ export class GitService {
   // The lock alone: removing a worktree no agent uses leaves an agent at work in another checkout of
   // the same repository be, so that agent is no reason to wait.
   async withRepositoryLock<T>(dirs: readonly string[], run: () => Promise<T>): Promise<T> {
-    return this.locking(dirs, () => run())
+    return this.locking(dirs, async () => {
+      await this.conversations.settleGitCheckpoints(dirs)
+      return run()
+    })
   }
 
   private async locking<T>(dirs: readonly string[], run: () => Promise<T>): Promise<T> {
@@ -68,7 +82,11 @@ export class GitService {
     this.changed()
     try {
       return await run()
-    } finally { keys.forEach((key) => this.locked.delete(key)); this.changed() }
+    } finally {
+      keys.forEach((key) => this.locked.delete(key))
+      this.conversations.invalidateGitCheckout()
+      this.changed()
+    }
   }
 
   // Whether an agent works, waits or starts in dir's checkout. One in another worktree of the same
@@ -93,13 +111,13 @@ export class GitService {
   }
 
   async status(target: GitTarget): Promise<GitStatus> {
-    const dir = this.directory(target)
+    const dir = await this.graphDirectory(target)
     const key = await repositoryKey(dir)
     const empty: GitStatus = { git: false, directory: dir, branch: null, head: null, upstream: null, ahead: 0, behind: 0, changes: 0, branches: [], remotes: [], blocker: null, operation: null, conflicts: [] }
     if (!key) return empty
     const favorites = this.favorites.list(key)
-    const [head, sha, listing, worktrees, remotes, protectedRefs, busy, operation, conflicts] = await Promise.all([
-      projectHead(dir), gitOrNull(dir, ['rev-parse', 'HEAD']),
+    const [head, listing, worktrees, remotes, protectedRefs, busy, operation, conflicts] = await Promise.all([
+      projectHead(dir),
       git(dir, ['for-each-ref', '--sort=-committerdate', '--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:track,nobracket)', 'refs/heads', 'refs/remotes']),
       git(dir, ['worktree', 'list', '--porcelain', '-z']), git(dir, ['remote']), this.protectedRefs(key), this.busy(dir), gitOperation(dir), conflictFiles(dir)
     ])
@@ -110,7 +128,7 @@ export class GitService {
       if (field.startsWith('branch ')) holders.set(field.slice(7), folder)
     }
     return {
-      ...empty, git: true, directory: await gitOrNull(dir, ['rev-parse', '--show-toplevel']) ?? dir, branch: head.detached ? null : head.branch, head: sha,
+      ...empty, git: true, directory: await gitOrNull(dir, ['rev-parse', '--show-toplevel']) ?? dir, branch: head.detached ? null : head.branch, head: head.headCommit ?? null,
       upstream: head.upstream ?? null, ahead: head.ahead ?? 0, behind: head.behind ?? 0, changes: head.changes ?? 0,
       remotes: remotes.trim().split('\n').filter(Boolean), operation, conflicts, rebase: operation === 'other' && await rebasing(dir),
       blocker: busy ? 'Agent 正在处理、等待批准或启动，请等这一轮结束。' : this.locked.has(key) ? 'Git 操作进行中。' : null,
@@ -124,7 +142,7 @@ export class GitService {
   }
 
   async favorite(target: GitTarget, ref: string, favorite: boolean): Promise<void> {
-    const dir = this.directory(target)
+    const dir = await this.checkoutDirectory(target)
     const key = await repositoryKey(dir)
     if (!key) throw new Rejection('repo-not-git')
     if (!/^refs\/(heads|remotes)\//.test(ref)) throw new Rejection('branch-not-found')
@@ -134,7 +152,7 @@ export class GitService {
   }
 
   async history(target: GitTarget, ref: string, offset: number, query: string, snapshot?: string[]): Promise<GitHistory> {
-    const dir = this.directory(target)
+    const dir = await this.graphDirectory(target)
     const head = await gitOrNull(dir, ['rev-parse', '--verify', 'HEAD'])
     const tips = snapshot
       ? snapshot.map((sha) => { if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Rejection('invalid-params', '分页起点必须是完整提交 SHA。'); return sha })
@@ -160,7 +178,7 @@ export class GitService {
 
   // Local branches first, then remote ones; a remote's HEAD only points at one of its branches.
   async containing(target: GitTarget, ref: string): Promise<{ name: string; remote: boolean }[]> {
-    const dir = this.directory(target)
+    const dir = await this.graphDirectory(target)
     const sha = await commitRef(dir, ref)
     const refs = await git(dir, ['for-each-ref', '--contains', sha, '--format=%(refname)%00%(symref)', 'refs/heads', 'refs/remotes'])
     return refs.split('\n').flatMap((line) => {
@@ -170,7 +188,7 @@ export class GitService {
   }
 
   async detail(target: GitTarget, ref: string, requestedParent?: string): Promise<GitDetail> {
-    const dir = this.directory(target)
+    const dir = await this.graphDirectory(target)
     const sha = await commitRef(dir, ref)
     const commit = (await logCommits(dir, ['--max-count=1', sha]))[0]
     if (!commit) throw new Rejection('branch-not-found')
@@ -180,12 +198,12 @@ export class GitService {
   }
 
   async diff(target: GitTarget, base: string | null, ref: string, file: string): Promise<FileDiff> {
-    const dir = this.directory(target)
+    const dir = await this.graphDirectory(target)
     return committedDiff(dir, base ? await commitRef(dir, base) : null, await commitRef(dir, ref), file)
   }
 
   async compare(target: GitTarget, ref: string, direct: boolean): Promise<GitComparison> {
-    const dir = this.directory(target)
+    const dir = await this.checkoutDirectory(target)
     const [base, targetSha] = await Promise.all([commitRef(dir, 'HEAD'), commitRef(dir, ref)])
     const ancestor = await gitOrNull(dir, ['merge-base', base, targetSha])
     if (!direct && !ancestor) throw new Rejection('git-unrelated', '没有共同祖先，请选择两端直接比较。')
@@ -196,13 +214,13 @@ export class GitService {
   }
 
   async outgoing(target: GitTarget, remote: string, name: string): Promise<GitOutgoing> {
-    const dir = this.directory(target)
+    const dir = await this.checkoutDirectory(target)
     const status = await this.status(target)
     return outgoingCommits(dir, status, remote, name, { remoteAt: remoteIn(status), validName: validBranchName(dir) })
   }
 
   async execute(target: GitTarget, action: GitAction): Promise<GitResult> {
-    const dir = this.directory(target)
+    const dir = await this.checkoutDirectory(target)
     const key = await repositoryKey(dir)
     if (!key) throw new Rejection('repo-not-git')
     if (this.locked.has(key)) throw new Rejection('git-busy', '这个仓库已有 Git 操作进行中。')
@@ -212,27 +230,35 @@ export class GitService {
       const status = await this.status(target)
       const blocker = checkGitOperation(target.kind, action, await this.busy(dir), status)
       if (blocker) throw new Rejection(blocker)
-      const result = await this.perform(dir, key, status, action)
-      const after = await projectHead(dir)
-      const moved = ['switch', 'detach', 'merge', 'pull', 'continue', 'abort', 'resolve'].includes(action.kind) || (action.kind === 'update' && action.ref === `refs/heads/${status.branch}`) || (action.kind === 'create' && action.checkout) || (action.kind === 'rename' && action.ref === `refs/heads/${status.branch}`)
-      if (moved) {
-        for (const conversation of this.conversations.listAll()) {
-          for (const project of conversation.projectPaths) {
-            const root = await gitOrNull(project, ['rev-parse', '--show-toplevel'])
-            if (root === await gitOrNull(dir, ['rev-parse', '--show-toplevel'])) {
-              await this.conversations.recordGitChange(conversation.id, project, after.branch ?? '分离 HEAD', action.kind === 'switch' || action.kind === 'detach' || (action.kind === 'create' && action.checkout))
-            }
-          }
+      await this.conversations.settleGitCheckpoints([dir])
+      const result = await this.perform(target, key, status, action)
+      const switched = action.kind === 'switch' || action.kind === 'detach' || (action.kind === 'create' && action.checkout)
+      const currentRef = `refs/heads/${status.branch}`
+      const moved = ['merge', 'pull', 'continue', 'abort'].includes(action.kind) ||
+        ((action.kind === 'update' || action.kind === 'rename') && action.ref === currentRef)
+      if (result.state === 'done' && (switched || moved)) {
+        const after = await projectHead(dir)
+        const branch = switched || after.branch !== status.branch ? after.branch ?? '分离 HEAD' : null
+        const mayHaveMerged = action.kind === 'merge' || (action.kind === 'continue' && status.operation === 'merge') ||
+          (action.kind === 'update' && action.method === 'merge')
+        const parents = mayHaveMerged && after.headCommit !== status.head
+          ? (await gitOrNull(dir, ['log', '-1', '--format=%P']))?.split(' ') : undefined
+        if (parents?.[1] && parents[0] === status.head) {
+          await this.conversations.recordGitChange(target.id, dir, branch, false, parents[1])
+        } else {
+          await this.conversations.recordGitChange(target.id, dir, branch, switched)
         }
       }
       return result
     } finally {
+      this.conversations.invalidateGitCheckout()
       this.locked.delete(key)
       this.changed()
     }
   }
 
-  private async perform(dir: string, key: string, status: GitStatus, action: GitAction): Promise<GitResult> {
+  private async perform(target: GitTarget, key: string, status: GitStatus, action: GitAction): Promise<GitResult> {
+    const dir = target.project
     const branchAt = (ref: string) => {
       const branch = status.branches.find((branch) => branch.ref === ref)
       if (!branch) throw new Rejection('branch-not-found')
@@ -310,6 +336,7 @@ export class GitService {
       case 'commit': {
         requireBranch()
         const commit = await commitAll(dir, action.message)
+        await this.conversations.recordGitChange(target.id, dir, null, false)
         if (!action.push) return { state: 'done', ...commit }
         try { return { ...await push(), commit: commit.commit } }
         catch (error) { throw new Rejection('git-push-after-commit-failed', `已提交 ${commit.commit}，但推送失败，本地提交已保留。${error instanceof Error ? error.message : ''}`) }

@@ -56,7 +56,7 @@ const FileScopeParams = z.object({ ...NodeScope.shape, conversationId: z.string(
 const UsageParams = z.object({ ...NodeScope.shape, windowKinds: z.array(z.string()).optional() })
 export const CORE_FEATURES = [
   'conversation-session-cleanup', 'chat-references', 'conversation-references', 'chat-options',
-  'chat-images', 'conversation-branches', 'conversation-commit-push', 'conversation-projects',
+  'chat-images', 'conversation-branches', 'conversation-git-anchors', 'conversation-commit-push', 'conversation-projects',
   'conversation-pin', 'handoff-model', 'handoff-mode', 'chat-commands', 'file-mentions', 'plan-modes',
   'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees',
   'conversation-start-branch', 'deferred-conversation-start', 'conversation-archive', 'translate',
@@ -563,7 +563,7 @@ export const rpcNotifications = {
   ...savedWorkbenchNotifications,
   ...toolkitNotifications,
   'usage.analyticsChanged': z.object({}),
-  'git.changed': z.object({}),
+  'git.changed': z.object({ nodeId: z.string().optional() }),
   'system.awakeChanged': z.object({ status: ComputerAwakeStatus }),
   'system.chatSettingsChanged': z.object({ settings: ChatSettings }),
   // Every installed skills repository (skills.list) after one is installed, updated, rolled back or removed.

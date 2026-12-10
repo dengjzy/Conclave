@@ -181,7 +181,7 @@ export async function hasCodexCredentials(home?: string): Promise<boolean> {
   return (await readTokens(home)) !== null
 }
 
-// Sent as the Codex client, the one these endpoints serve; same headers as Orca.
+// Identify the caller as the Codex client these endpoints serve.
 function codexHeaders(tokens: NonNullable<z.infer<typeof Auth>['tokens']>): Record<string, string> {
   return {
     Authorization: `Bearer ${tokens.access_token}`,

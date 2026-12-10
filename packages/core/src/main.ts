@@ -114,6 +114,8 @@ const conversations: ConversationService = new ConversationService(
       server?.broadcast('conversations.changed', { conversation: event.conversation })
       schedules.conversationChanged(event.conversation)
       refreshAwake()
+    } else if (event.type === 'gitChanged') {
+      server?.broadcast('git.changed', {})
     } else if (event.type === 'deleted') {
       server?.broadcast('conversations.deleted', { id: event.id })
       smallModels.interruptConversation(event.id)
@@ -552,6 +554,7 @@ async function shutdown(): Promise<void> {
   federation.close()
   daemon.stop()
   await server?.close()
+  await conversations.settleGitCheckpoints()
   await removeCoreEndpoint(process.pid)
   conversationsStore.close()
   runs.close()

@@ -382,7 +382,7 @@ export function createRpcHandlers(
     'git.outgoing': (input, connection) => routedGit('git.outgoing', input, connection, () => git.outgoing(input, input.remote, input.name)),
     'git.commitMessage': (input, connection) => routedGit('git.commitMessage', input, connection, async () => {
       if (input.kind === 'conversation') requireNativeModel(conversations.get(input.id).modelProvider)
-      const { agent, dir } = git.writer(input)
+      const { agent, dir } = await git.writer(input)
       const context = await commitContext(dir)
       const conversationId = input.kind === 'conversation' ? input.id : null
       const answer = await quick.ask(agent, commitMessagePrompt(context), input.model, {

@@ -266,7 +266,7 @@ it('upgrades v78 terminal rows and marks legacy CLI maintenance without changing
       ('c', 'interactive', '/', '升级 Pi CLI', 3, NULL)`)
     migrateCoreDatabase(db)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 80 })
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 81 })
     expect(db.prepare('SELECT session_id, maintenance FROM terminals ORDER BY created_at').all()).toEqual([
       { session_id: 'upgrade', maintenance: 1 }, { session_id: 'install', maintenance: 0 }, { session_id: 'interactive', maintenance: 0 }
     ])
@@ -293,6 +293,37 @@ it('adds a nullable receipt column to existing stage rows without fabricating re
       expect(store.contextReceipt('old')).toBeNull()
       expect(store.contextReceipt('old', 'old-stage')).toBeNull()
     } finally { store.close() }
+  } finally {
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('preserves the v80 change baselines and opens per-project anchors after a restart', () => {
+  const root = mkdtempSync(join(tmpdir(), 'conclave-anchor-migration-'))
+  const file = join(root, 'conclave.db')
+  const db = new DatabaseSync(file)
+  const start = 'a'.repeat(40)
+  const anchor = { repositoryPath: '/repo', isWorktree: true, startCommit: start, anchorCommit: 'b'.repeat(40) }
+  try {
+    migrateCoreDatabase(db, 80)
+    db.prepare(`INSERT INTO conversations (id, title, title_locked, agent, workspace_path, project_paths, project_starts, managed_workspace, created_at, updated_at)
+      VALUES ('old', 'Old line', 0, 'claude', '/checkout', '["/checkout"]', ?, 0, 1, 1)`).run(JSON.stringify({ '/checkout': start }))
+    migrateCoreDatabase(db)
+    const store = new ConversationStore(file)
+    try {
+      expect(store.projectAnchor('old', '/checkout')).toBeUndefined()
+      expect(store.projectStarts('old')).toEqual({ '/checkout': start })
+      store.setProjectAnchor('old', '/checkout', anchor)
+    } finally { store.close() }
+    migrateCoreDatabase(db)
+    const reopened = new ConversationStore(file)
+    try {
+      expect(reopened.projectAnchor('old', '/checkout')).toEqual(anchor)
+      expect(reopened.projectStarts('old')).toEqual({ '/checkout': start })
+      reopened.delete('old')
+      expect(reopened.projectAnchor('old', '/checkout')).toBeUndefined()
+    } finally { reopened.close() }
   } finally {
     db.close()
     rmSync(root, { recursive: true, force: true })

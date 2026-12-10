@@ -14,7 +14,7 @@ Z.ai 只发布桌面版安装包（dmg / exe），没有单独的 CLI 发行版�
 
 ## 用量
 
-ZCode 自己配置了 GLM 编程套餐的 API key 时，用量额度和底部用量栏显示套餐的 5 小时、每周额度和每月的 MCP 额度：Conclave 读 ZCode 默认模型所属服务商的 key（`~/.zcode/v2/provider_config.json`，或旧版的 `~/.zcode/cli/config.json`），只认 `api.z.ai`、`open.bigmodel.cn` 的地址或 `zai-api`、`bigmodel-api` 模板，再请求 `<主机>/api/monitor/usage/quota/limit`，和 Z.ai 控制台、Orca 读的是同一个接口。用 `zcode login` 登录账号的，凭据是 ZCode 加密保存的，Conclave 不去解密，这时不显示额度。
+ZCode 自己配置了 GLM 编程套餐的 API key 时，用量额度和底部用量栏显示套餐的 5 小时、每周额度和每月的 MCP 额度：Conclave 读 ZCode 默认模型所属服务商的 key（`~/.zcode/v2/provider_config.json`，或旧版的 `~/.zcode/cli/config.json`），只认 `api.z.ai`、`open.bigmodel.cn` 的地址或 `zai-api`、`bigmodel-api` 模板，再请求 `<主机>/api/monitor/usage/quota/limit`，和 Z.ai 控制台读的是同一个接口。用 `zcode login` 登录账号的，凭据是 ZCode 加密保存的，Conclave 不去解密，这时不显示额度。
 
 ## 协议
 

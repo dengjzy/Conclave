@@ -87,6 +87,7 @@ export const MESSAGES = {
   'LineMap.linesOnly': { zh: '仅看关联会话的节点', en: 'Commits with sessions only' },
   'LineMap.refresh': { zh: '刷新', en: 'Refresh' },
   'LineMap.uncommitted': { zh: '未提交的改动（{count}）', en: 'Uncommitted changes ({count})' },
+  'LineMap.workingTree': { zh: '工作区', en: 'Working tree' },
   'LineMap.childCount': { zh: '+{count} 子线', en: '+{count} child' },
   'LineMap.detail': { zh: '提交详情', en: 'Commit details' },
   'LineMap.associatedLines': { zh: '关联会话', en: 'Associated sessions' },

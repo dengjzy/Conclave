@@ -97,13 +97,13 @@ describe('insertMention', () => {
 })
 
 const fontFile: MentionTarget = { kind: 'file', path: '/repo/src/font.ts', relative: 'src/font.ts' }
-const orca: MentionTarget = { kind: 'project', path: '/work/orca', relative: null }
+const demo: MentionTarget = { kind: 'project', path: '/work/demo', relative: null }
 const at = (start: number, end: number, target: MentionTarget = fontFile): Mention => ({ start, end, target })
 
 describe('mentionLabel', () => {
   it('names a file, folder or project by its last part, a folder with a slash', () => {
     expect(mentionLabel(fontFile)).toBe('font.ts')
-    expect(mentionLabel(orca)).toBe('orca')
+    expect(mentionLabel(demo)).toBe('demo')
     expect(mentionLabel({ kind: 'directory', path: '/repo/src/lib', relative: 'src/lib' })).toBe('lib/')
   })
 })
@@ -117,9 +117,9 @@ describe('placeMention', () => {
   })
 
   it('moves the mentions after it, and keeps them in order', () => {
-    const value = { text: '@or then font.ts', mentions: [at(9, 16)] }
-    expect(placeMention(value, { start: 0, end: 3, query: 'or' }, orca)).toEqual({
-      value: { text: 'orca then font.ts', mentions: [at(0, 4, orca), at(10, 17)] },
+    const value = { text: '@de then font.ts', mentions: [at(9, 16)] }
+    expect(placeMention(value, { start: 0, end: 3, query: 'de' }, demo)).toEqual({
+      value: { text: 'demo then font.ts', mentions: [at(0, 4, demo), at(10, 17)] },
       caret: 5
     })
   })
@@ -164,9 +164,9 @@ describe('writeMentions', () => {
   })
 
   it('writes each mention out as the agent reads it', () => {
-    const value = { text: '看看 font.ts 和 orca', mentions: [at(3, 10), at(13, 17, orca)] }
-    expect(writeMentions(value, 'claude')).toBe('看看 @src/font.ts 和 /work/orca')
-    expect(writeMentions(value, 'codex')).toBe('看看 src/font.ts 和 /work/orca')
+    const value = { text: '看看 font.ts 和 demo', mentions: [at(3, 10), at(13, 17, demo)] }
+    expect(writeMentions(value, 'claude')).toBe('看看 @src/font.ts 和 /work/demo')
+    expect(writeMentions(value, 'codex')).toBe('看看 src/font.ts 和 /work/demo')
   })
 
   it('sets a mention apart from text running into it', () => {

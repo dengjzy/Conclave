@@ -1,87 +1,24 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { checkGitOperation, type Conversation, type GitAction, type GitCommit, type GitStatus, type ProjectHead, type RpcConnection } from '@conclave/protocol'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { checkGitOperation, type Conversation, type GitAction, type GitCommit, type RpcConnection } from '@conclave/protocol'
 import { openConversationDraft, selectConversation, useActiveSpace, useCore } from '../core-store'
 import { lineNodeLabel } from '../conversation-history'
 import { gitGraph, type GraphRow } from '../git-graph'
+import { nextGraphPage, readGraphHistory, useBranchReads, useGitGraphCache, useGraphRead, type GitGraphCache, type RepositoryView } from '../git-graph-cache'
 import { commitRefs, shortRef, type CommitRef } from '../git-refs'
 import { getLocale, t } from '../i18n'
-import { attachLinesToGraph, mapRepositories, primaryMapLines, type BranchReads, type GraphLineEntry, type GraphRepository } from '../line-branch-map'
+import { attachLinesToGraph, mapRepositories, primaryMapLines, workingTreeRows, type GraphLineEntry, type GraphRepository } from '../line-branch-map'
 import { lineDisplayStatus } from '../line-status'
 import { agentLabel } from '../labels'
 import { peerChildrenOf } from '../peer-child-lines'
+import { DEFAULT_PREFERENCES, setPreference, usePreferences } from '../preferences'
+import { PanelSeparator } from './PanelSeparator'
 import { CopyButton } from './CopyButton'
 import { GitRefLabel, GitRefName } from './GitRefLabel'
-import { FileDiffView, FileList, useFocusCount } from './Inspector'
+import { FileDiffContent, FileList } from './Inspector'
 import { LineStatusMark } from './LineStatusMark'
 import { projectName } from './ProjectPicker'
 import { AgentIcon, RefreshIcon } from './icons'
 import './line-branch-map.css'
-
-const EMPTY_READS: BranchReads = new Map()
-
-function useBranchReads(lines: readonly Conversation[], revision: string, rpc: RpcConnection | null): BranchReads {
-  const cache = useRef(new Map<string, { rpc: RpcConnection; version: string; heads: ProjectHead[] }>())
-  const [reads, setReads] = useState<{ rpc: RpcConnection; heads: BranchReads } | null>(null)
-  useEffect(() => {
-    if (!rpc) return
-    let current = true
-    const projects = lines.filter(line => line.projectPaths.length > 0 && !line.nodeOffline)
-    const refresh = async () => {
-      const next = new Map<string, ProjectHead[] | null>()
-      // Limit concurrent Git reads even when a space has a long history.
-      for (let start = 0; start < projects.length && current; start += 6) {
-        await Promise.all(projects.slice(start, start + 6).map(async ({ id, nodeId, updatedAt, projectPaths }) => {
-          const version = JSON.stringify([revision, nodeId, updatedAt, projectPaths])
-          const previous = cache.current.get(id)
-          const heads = previous?.rpc === rpc && previous.version === version ? previous.heads
-            : rpc.features.includes('conversation-branches') ? await rpc.call('conversations.branches', { id, includeRepository: true }).catch(() => null) : null
-          if (!current) return
-          if (heads) cache.current.set(id, { rpc, version, heads })
-          else cache.current.delete(id)
-          next.set(id, heads)
-        }))
-      }
-      if (current) setReads({ rpc, heads: next })
-    }
-    void refresh()
-    return () => { current = false }
-  }, [rpc, revision, lines])
-  return reads?.rpc === rpc ? reads.heads : EMPTY_READS
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-type ReadResult<T> = { rpc: RpcConnection; key: string; data?: T; error?: string; pending: boolean }
-
-function useGraphRead<T>(rpc: RpcConnection | null, key: string | null, read: (rpc: RpcConnection) => Promise<T>) {
-  const [result, setResult] = useState<ReadResult<T> | null>(null)
-  const request = useRef(0)
-  const load = async (connection: RpcConnection, key: string, fetch: () => Promise<T>, previous?: T) => {
-    const sequence = ++request.current
-    setResult({ rpc: connection, key, data: previous, pending: true })
-    try {
-      const data = await fetch()
-      if (request.current === sequence) setResult({ rpc: connection, key, data, pending: false })
-    } catch (error) {
-      if (request.current === sequence) setResult({ rpc: connection, key, data: previous, pending: false, error: errorText(error) })
-    }
-  }
-  useEffect(() => {
-    if (rpc && key !== null) void load(rpc, key, () => read(rpc))
-    return () => { request.current++ }
-  }, [rpc, key])
-  const active = result?.rpc === rpc && result.key === key ? result : null
-  return {
-    ...active,
-    pending: active?.pending ?? (rpc !== null && key !== null),
-    append: (next: (rpc: RpcConnection, data: T) => Promise<T>) => {
-      const data = active?.data
-      if (rpc && key !== null && data !== undefined && !active?.pending) void load(rpc, key, () => next(rpc, data), data)
-    }
-  }
-}
 
 function LineIdentity({ conversation, childCount = 0 }: { conversation: Conversation; childCount?: number }) {
   const unseen = useCore(s => Boolean(s.unseen[conversation.id]))
@@ -102,13 +39,23 @@ function LinePills({ lines }: { lines: readonly GraphLineEntry[] }) {
     }}><LineIdentity conversation={conversation} childCount={childCount} /></button>)}</span>
 }
 
-function LineLinks({ lines }: { lines: readonly { conversation: Conversation; childCount?: number; nodeLabel?: string; branch?: string }[] }) {
+type LineLink = { conversation: Conversation; childCount?: number; nodeLabel?: string; branch?: string | null }
+
+function LineLinks({ lines }: { lines: readonly LineLink[] }) {
   return <ul className="line-map-links">{lines.map(({ conversation, childCount, nodeLabel, branch }) => <li key={conversation.id}>
     <div className="line-map-link-body"><LineIdentity conversation={conversation} childCount={childCount} /></div>
     {branch && <span className="mono muted line-map-ellipsis" title={branch}>{branch}</span>}
     {nodeLabel && <span className="node-badge">{nodeLabel}</span>}
     <button type="button" className="button ghost" onClick={() => selectConversation(conversation.id)}>{t('SessionImportSettings.open')}</button>
   </li>)}</ul>
+}
+
+function FoldedLines({ label, lines }: { label: string; lines: readonly LineLink[] }) {
+  if (!lines.length) return null
+  return <details className="line-map-footer">
+    <summary><span>{label}</span> <span className="muted">({lines.length})</span></summary>
+    <LineLinks lines={lines} />
+  </details>
 }
 
 function GraphLane({ row }: { row?: GraphRow }) {
@@ -155,75 +102,91 @@ function AssociatedLines({ lines, repo, uncommitted, switchBranch }: {
   </section>
 }
 
-function CommitDetails({ rpc, repo, readKey, commit, lines, showRemote, switchBranch }: {
-  rpc: RpcConnection; repo: GraphRepository; readKey: string; commit: GitCommit; lines: readonly GraphLineEntry[]; showRemote: boolean
+function CommitDetails({ rpc, cache, view, repo, revision, commit, lines, showRemote, switchBranch }: {
+  rpc: RpcConnection; cache: GitGraphCache; view: RepositoryView; repo: GraphRepository; revision: string; commit: GitCommit; lines: readonly GraphLineEntry[]; showRemote: boolean
   switchBranch?: { ref: string; run: () => void }
 }) {
-  const [file, setSelectedFile] = useState<string | null>(null)
   const target = repo.anchor
   const sha = commit.sha
-  const detail = useGraphRead(rpc, readKey, rpc => rpc.call('git.detail', { ...target, sha }))
-  const containing = useGraphRead(rpc, rpc.features.includes('git-commit-branches') ? readKey : null,
-    rpc => rpc.call('git.containing', { ...target, sha }))
-  const branches = containing.data?.filter(branch => showRemote || !branch.remote)
-  const details = detail.data
+  const readKey = JSON.stringify([repo.key, sha])
+  const detail = useGraphRead(cache.detail, readKey, revision, () => rpc.call('git.detail', { ...target, sha }))
+  const containing = useGraphRead(cache.containing, rpc.features.includes('git-commit-branches') ? readKey : null,
+    revision, () => rpc.call('git.containing', { ...target, sha }))
+  const branches = containing?.data?.filter(branch => showRemote || !branch.remote)
+  const details = detail?.data
   const parent = details?.parent ?? null
+  const file = view.file?.sha === sha ? view.file.path : null
+  const setSelectedFile = (path: string | null) => cache.update(view, { file: path ? { sha, path } : null })
+  const diff = useGraphRead(cache.diff, details && file ? JSON.stringify([repo.key, sha, parent, file]) : null, revision,
+    () => rpc.call('git.diff', { ...target, sha, base: parent, file: file! }))
   return <>
     <div className="git-detail-meta">
       <CopyButton text={sha} label={t('GitInspector.copyFullSha')}><span className="mono">{sha.slice(0, 7)}</span></CopyButton>
       <span>{commit.author}</span><time dateTime={commit.date}>{new Date(commit.date).toLocaleString(getLocale())}</time>
     </div>
-    {detail.error && <p className="git-message" role="alert">{detail.error}</p>}
-    {detail.pending && <p className="git-message muted" role="status">{t('GitInspector.loadingCommit')}</p>}
+    {detail?.error && <p className="git-message" role="alert">{detail.error}</p>}
+    {!details && detail?.pending && <p className="git-message muted" role="status">{t('GitInspector.loadingCommit')}</p>}
     <pre className="git-commit-message">{details?.message ?? commit.subject}</pre>
     {branches && <div className="git-commit-branches">{branches.length === 0 ? <span className="muted">{t('GitInspector.notOnAnyBranch')}</span>
       : branches.map(({ name, remote }) => <GitRefName key={`${remote}:${name}`} item={{ name, kind: remote ? 'remote' : 'local', current: false }} />)}</div>}
     <AssociatedLines lines={lines} repo={repo} switchBranch={switchBranch} />
     {details && <section className="line-map-files">
       <h2>{t('LineMap.changedFiles')}</h2>
-      {file ? <FileDiffView file={file} loadKey={JSON.stringify([readKey, file, parent])} onBack={() => setSelectedFile(null)}
-        load={() => rpc.call('git.diff', { ...target, sha, base: parent, file })} />
+      {file ? <FileDiffContent file={file} shown={diff?.data ? { diff: diff.data, gone: false } : diff?.error ? { diff: null, gone: false } : null}
+        onBack={() => setSelectedFile(null)} />
         : details.files.length ? <FileList files={details.files} onOpen={setSelectedFile} /> : <p className="muted">{t('GitInspector.noFileChanges')}</p>}
     </section>}
   </>
 }
 
-function RepositoryGraph({ rpc, repo, revision, refresh, picker }: {
-  rpc: RpcConnection | null; repo: GraphRepository; revision: string; refresh: () => void; picker: ReactNode
+function RepositoryGraph({ rpc, cache, view, repo, revision, refresh, picker }: {
+  rpc: RpcConnection; cache: GitGraphCache; view: RepositoryView; repo: GraphRepository; revision: string; refresh: () => void; picker: ReactNode
 }) {
-  const [branchFilter, setBranchFilter] = useState('all')
-  const [showRemote, setShowRemote] = useState(true)
-  const [linesOnly, setLinesOnly] = useState(false)
-  const [selection, setSelection] = useState<string | null>(null)
+  const { branchFilter, showRemote, linesOnly, selection } = view
+  const setSelection = (selection: string | null) => cache.update(view, { selection })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null)
+  const detailRatio = usePreferences(p => p.gitGraphDetailRatio)
+  const historyPane = useRef<HTMLDivElement>(null)
+  const detailPane = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (historyPane.current) historyPane.current.scrollTop = view.historyScroll
+    if (detailPane.current) detailPane.current.scrollTop = view.detailScroll
+  }, [view])
   const target = repo.anchor
-  const readKey = JSON.stringify([target.id, target.project, revision, repo.lines[0]?.conversation.updatedAt])
-  const supported = rpc?.features.includes('git-management') ?? false
-  const statusRead = useGraphRead(rpc, supported ? readKey : null, rpc => rpc.call('git.status', target))
-  const status = statusRead.data
+  const checkout = JSON.stringify([repo.key, target.project])
+  const supported = rpc.features.includes('git-management')
+  const statusRead = useGraphRead(cache.status, supported ? checkout : null, revision, () => rpc.call('git.status', target))
+  const status = statusRead?.data
   const branches = status?.branches.filter(branch => showRemote || !branch.remote) ?? []
   const ref = branchFilter === 'HEAD' || branches.some(branch => branch.ref === branchFilter) ? branchFilter : 'all'
-  const localTips = !showRemote && ref === 'all' ? [...new Set(branches.map(branch => branch.sha))] : []
-  const historyRead = useGraphRead(rpc, status?.git ? JSON.stringify([readKey, ref, localTips]) : null,
-    rpc => rpc.call('git.history', { ...target, ref, ...(localTips.length ? { tips: localTips } : {}) }))
-  const history = historyRead.data
-  const more = () => historyRead.append(async (rpc, page) => {
-    if (page.next === null) return page
-    const next = await rpc.call('git.history', { ...target, ref, offset: page.next, tips: page.tips })
-    return { ...next, commits: [...page.commits, ...next.commits] }
-  })
-  const can = (action: GitAction) => !!status?.git && !status.blocker && !busy && checkGitOperation('conversation', action, false, status) === null
+  const tips = new Set(branches.map(branch => branch.sha))
+  if (status?.head) tips.add(status.head)
+  const detached = ref === 'all' ? repo.lines.flatMap(({ head }) =>
+    head.detached && head.checkoutExists !== false && head.headCommit && !tips.has(head.headCommit) ? [head.headCommit] : []) : []
+  const detachedTips = [...new Set(detached)].sort()
+  const historyTips = ref === 'all' && (!showRemote || detachedTips.length) ? [...tips, ...detachedTips] : undefined
+  const historyVersion = JSON.stringify([revision, detachedTips])
+  const historyKey = JSON.stringify([checkout, ref, showRemote])
+  const historyRead = useGraphRead(cache.history, status?.git ? historyKey : null, historyVersion,
+    previous => readGraphHistory(rpc, target, ref, historyTips, previous?.pages ?? 1), statusRead?.version === revision && !statusRead.pending)
+  const history = historyRead?.data
+  const canLoadMore = historyRead?.version === historyVersion && !historyRead.pending
+  const more = () => {
+    if (history && history.next !== null && canLoadMore) void historyRead.load(historyVersion, () => nextGraphPage(rpc, target, ref, history), true)
+  }
+  const liveTarget = repo.lines.some(line => line.head.path === target.project && line.head.checkoutExists !== false)
+  const can = (action: GitAction) => liveTarget && !!status?.git && !status.blocker && !busy && checkGitOperation('conversation', action, false, status) === null
   const execute = async (action: GitAction) => {
-    if (!rpc || !can(action)) return
+    if (!can(action)) return
     setBusy(true)
     setNote(null)
     try {
       const result = await rpc.call('git.execute', { ...target, action })
       setNote({ text: t(result.state === 'conflicts' ? 'GitInspector.mergeConflictsFoundResolveTheFilesListedBelow' : 'GitInspector.gitOperationCompleted') })
-      if (action.kind === 'switch') { setBranchFilter('HEAD'); setSelection(null) }
+      if (action.kind === 'switch') cache.update(view, { branchFilter: 'HEAD', selection: null })
     } catch (error) {
-      setNote({ text: errorText(error), error: true })
+      setNote({ text: error instanceof Error ? error.message : String(error), error: true })
     } finally {
       refresh()
       setBusy(false)
@@ -231,37 +194,35 @@ function RepositoryGraph({ rpc, repo, revision, refresh, picker }: {
   }
   const commits = history?.commits ?? []
   const { uncommittedLines, linesBySha, unmatchedLines } = attachLinesToGraph(repo.lines, status, commits)
-  const showUncommitted = !!status && status.changes > 0 && (!linesOnly || uncommittedLines.length > 0)
+  const working = workingTreeRows(uncommittedLines, status).filter(row => !linesOnly || row.lines.length)
   const visibleCommits = linesOnly ? commits.filter(commit => linesBySha.has(commit.sha)) : commits
   const visibleShas = new Set(linesBySha.keys())
   // An edge to a filtered-out row has no lane to arrive at.
   const graph = gitGraph(linesOnly ? visibleCommits.map(commit => ({ ...commit, parents: commit.parents.filter(sha => visibleShas.has(sha)) })) : visibleCommits)
-  const selectedCommit = visibleCommits.find(commit => commit.sha === selection) ?? (showUncommitted ? undefined : visibleCommits[0])
-  const uncommittedSelected = showUncommitted && !selectedCommit
-  const uncommittedLabel = t('LineMap.uncommitted', { count: status?.changes ?? 0 })
-  const activeRef: CommitRef = { kind: status?.branch ? 'local' : 'head', name: status?.branch ?? 'HEAD', current: true }
+  const selectedCommit = visibleCommits.find(commit => commit.sha === selection) ?? (working.length ? undefined : visibleCommits[0])
+  const selectedTree = !selectedCommit && (working.find(row => row.path === selection) ?? working[0])
+  const treeLabel = (changes: number) => changes ? t('LineMap.uncommitted', { count: changes }) : t('LineMap.workingTree')
+  const treeRef = (branch: string | null): CommitRef => ({ kind: branch ? 'local' : 'head', name: branch ?? 'HEAD', current: true })
   const switchTo = selectedCommit && status?.branches.find(branch => !branch.remote && branch.sha === selectedCommit.sha && branch.name !== status.branch
     && (!branch.worktree || branch.worktree === status.directory) && can({ kind: 'switch', ref: branch.ref }))
   const pull = { kind: 'pull' } as const
-  const push: GitAction = { kind: 'push', ...(rpc?.features.includes('git-push-target') && status?.branch ? { from: status.branch } : {}) }
-  const unplaced = showUncommitted ? unmatchedLines : [...unmatchedLines, ...uncommittedLines]
-  const error = statusRead.error ?? historyRead.error
+  const push: GitAction = { kind: 'push', ...(rpc.features.includes('git-push-target') && status?.branch ? { from: status.branch } : {}) }
+  const error = statusRead?.error ?? historyRead?.error
   return <div className="line-map-card">
     <div className="line-map-toolbar">
       {picker}
-      <select className="input" data-testid="graph-branch-select" aria-label={t('LineMap.branch')} value={ref} onChange={event => { setBranchFilter(event.target.value); setSelection(null) }}>
+      <select className="input" data-testid="graph-branch-select" aria-label={t('LineMap.branch')} value={ref} onChange={event => { cache.update(view, { branchFilter: event.target.value, selection: null }) }}>
         <option value="all">{t('GitInspector.allBranches')}</option>
         <option value="HEAD">{t('GitInspector.currentBranch')}</option>
         {branches.map(branch => <option key={branch.ref} value={branch.ref}>{shortRef(branch.ref)}</option>)}
       </select>
       <label><input type="checkbox" data-testid="graph-show-remote" checked={showRemote} onChange={event => {
         const checked = event.target.checked
-        setShowRemote(checked)
-        if (!checked && branchFilter.startsWith('refs/remotes/')) { setBranchFilter('all'); setSelection(null) }
+        cache.update(view, { showRemote: checked, ...(!checked && branchFilter.startsWith('refs/remotes/') ? { branchFilter: 'all', selection: null } : {}) })
       }} />{t('LineMap.showRemote')}</label>
-      <label><input type="checkbox" data-testid="graph-lines-only" checked={linesOnly} onChange={event => setLinesOnly(event.target.checked)} />{t('LineMap.linesOnly')}</label>
+      <label><input type="checkbox" data-testid="graph-lines-only" checked={linesOnly} onChange={event => cache.update(view, { linesOnly: event.target.checked })} />{t('LineMap.linesOnly')}</label>
       <div className="line-map-actions line-map-git-actions">
-        <button type="button" className="tool-button" title={t('LineMap.refresh')} aria-label={t('LineMap.refresh')} disabled={!rpc || busy} onClick={() => { setNote(null); refresh() }}><RefreshIcon /></button>
+        <button type="button" className="tool-button" title={t('LineMap.refresh')} aria-label={t('LineMap.refresh')} disabled={busy} onClick={() => { setNote(null); refresh() }}><RefreshIcon /></button>
         {status && <>
           <button type="button" className="button ghost" disabled={!can(pull) || !status.upstream} onClick={() => void execute(pull)}>Pull</button>
           <button type="button" className="button ghost" disabled={!can(push) || !status.remotes.length} onClick={() => void execute(push)}>Push</button>
@@ -270,31 +231,35 @@ function RepositoryGraph({ rpc, repo, revision, refresh, picker }: {
     </div>
     {(note || busy) && <p className="line-map-note muted" role={note?.error ? 'alert' : 'status'}>{note?.text ?? t('GitInspector.processing')}</p>}
     <div className="line-map-split">
-      <div className="line-map-history">
+      <div className="line-map-history" ref={historyPane} onScroll={event => { view.historyScroll = event.currentTarget.scrollTop }}
+        style={{ flexGrow: 1 - detailRatio }}>
         {!supported && <p className="git-message muted">{t('LineMap.unavailable')}</p>}
         {error && <p className="git-message" role="alert">{error}</p>}
-        {showUncommitted && <GraphCommitRow label={uncommittedLabel} refs={[activeRef]} lines={uncommittedLines} selected={uncommittedSelected} pick={() => setSelection('uncommitted')} />}
+        {working.map(row => <GraphCommitRow key={row.path} label={treeLabel(row.changes)} refs={[treeRef(row.branch)]}
+          lines={row.lines} selected={selectedTree === row} pick={() => setSelection(row.path)} />)}
         {visibleCommits.map((commit, i) => <GraphCommitRow key={commit.sha} lane={graph[i]} commit={commit} label={commit.subject}
           refs={commitRefs(commit.refs, status?.remotes ?? []).filter(ref => showRemote || ref.kind !== 'remote')}
           lines={linesBySha.get(commit.sha) ?? []} selected={selectedCommit?.sha === commit.sha} pick={() => setSelection(commit.sha)} />)}
-        {(statusRead.pending || historyRead.pending) && <p className="git-message muted" role="status">{t('GitInspector.loadingHistory')}</p>}
-        {!error && !statusRead.pending && !historyRead.pending && (status?.git === false || (history && !visibleCommits.length && !showUncommitted))
+        {(!status && statusRead?.pending || !history && historyRead?.pending) && <p className="git-message muted" role="status">{t('GitInspector.loadingHistory')}</p>}
+        {!error && !statusRead?.pending && !historyRead?.pending && (status?.git === false || (history && !visibleCommits.length && !working.length))
           && <p className="git-message muted">{t(status?.git === false ? 'LineMap.unavailable' : 'GitInspector.noMatchingCommits')}</p>}
-        {history && history.next !== null && <button type="button" className="button git-load-more" disabled={historyRead.pending} onClick={more}>{t('GitInspector.loadMore')}</button>}
+        {history && history.next !== null && <button type="button" className="button git-load-more" disabled={!canLoadMore} onClick={more}>{t('GitInspector.loadMore')}</button>}
       </div>
-      <aside className="line-map-detail" aria-label={t('LineMap.detail')}>
-        {uncommittedSelected && <>
-          <div className="line-map-working-detail"><h2>{uncommittedLabel}</h2><GitRefName item={activeRef} /></div>
-          <AssociatedLines lines={uncommittedLines} repo={repo} uncommitted />
+      <PanelSeparator panelName={t('LineMap.detail')} ratio={detailRatio} onRatioChange={ratio => setPreference('gitGraphDetailRatio', ratio)}
+        onReset={() => setPreference('gitGraphDetailRatio', DEFAULT_PREFERENCES.gitGraphDetailRatio)} />
+      <aside className="line-map-detail" aria-label={t('LineMap.detail')} ref={detailPane}
+        onScroll={event => { view.detailScroll = event.currentTarget.scrollTop }} style={{ flexGrow: detailRatio }}>
+        {selectedTree && <>
+          <div className="line-map-working-detail"><h2>{treeLabel(selectedTree.changes)}</h2><GitRefName item={treeRef(selectedTree.branch)} /></div>
+          <AssociatedLines lines={selectedTree.lines} repo={repo} uncommitted />
         </>}
-        {rpc && selectedCommit && <CommitDetails key={selectedCommit.sha} rpc={rpc} repo={repo} readKey={JSON.stringify([readKey, selectedCommit.sha])}
+        {selectedCommit && <CommitDetails key={selectedCommit.sha} rpc={rpc} repo={repo} cache={cache} view={view} revision={revision}
           commit={selectedCommit} lines={linesBySha.get(selectedCommit.sha) ?? []} showRemote={showRemote}
           switchBranch={switchTo ? { ref: switchTo.ref, run: () => void execute({ kind: 'switch', ref: switchTo.ref }) } : undefined} />}
       </aside>
     </div>
-    {(!supported || status?.git === false || error || history) && unplaced.length > 0 && <section className="line-map-unmatched">
-      <h2>{t('LineMap.unmatched')}</h2><LineLinks lines={unplaced.map(line => ({ ...line, branch: line.head.branch }))} />
-    </section>}
+    {(!supported || status?.git === false || error || history) && <FoldedLines label={t('LineMap.unmatched')}
+      lines={unmatchedLines.map(line => ({ ...line, branch: line.head.branch }))} />}
   </div>
 }
 
@@ -305,17 +270,19 @@ export function LineBranchMap() {
   const nodes = useCore(s => s.nodes)
   const rpc = useCore(s => s.rpc)
   const gitRevision = useCore(s => s.gitRevision)
-  const focus = useFocusCount()
-  const [version, setVersion] = useState(0)
-  const [picked, setPicked] = useState<{ spaceId: string; value: string } | null>(null)
-  const refresh = () => setVersion(version => version + 1)
-  const revision = `${gitRevision}:${focus}:${version}`
+  const cache = useGitGraphCache(rpc)
+  const refresh = cache.refresh
+  const revision = `${gitRevision}:${cache.manualRevision}`
   const lines = useMemo(() => primaryMapLines(conversations, space.id), [conversations, space.id])
-  const heads = useBranchReads(lines, revision, rpc)
-  const reads = useMemo(() => rpc ? heads : new Map(lines.map(line => [line.id, null])), [rpc, heads, lines])
+  const reads = useBranchReads(cache, space.id, lines, revision, rpc)
   const { repositories, offRepo, unavailable, loading } = useMemo(() => mapRepositories(lines, reads, conversations), [lines, reads, conversations])
-  const repo = (picked?.spaceId === space.id ? repositories.find(repo => JSON.stringify(repo.key) === picked.value) : undefined)
+  const picked = cache.picked.get(space.id)
+  const repo = repositories.find(repo => JSON.stringify(repo.key) === picked)
     ?? repositories.find(repo => repo.lines.some(line => line.conversation.id === selectedConversationId)) ?? repositories[0]
+  const repoKey = repo && JSON.stringify(repo.key)
+  useEffect(() => {
+    if (!loading && repoKey && picked !== repoKey) cache.pick(space.id, repoKey)
+  }, [cache, space.id, picked, repoKey, loading])
   const links = (lines: Conversation[]) => lines.map(conversation => ({ conversation, childCount: peerChildrenOf(conversation.id, conversations).length, nodeLabel: lineNodeLabel(conversation.nodeId ?? 'local', nodes) }))
   return <section className="line-map" aria-label={t('LineShell.map')}>
     <div className="line-map-inner">
@@ -323,17 +290,18 @@ export function LineBranchMap() {
         <h1>{t('LineShell.map')}</h1>
         {!repo && rpc && lines.length > 0 && <button type="button" className="tool-button" title={t('LineMap.refresh')} aria-label={t('LineMap.refresh')} onClick={refresh}><RefreshIcon /></button>}
       </header>
-      {repo && <RepositoryGraph key={JSON.stringify([space.id, repo.key])} rpc={rpc} repo={repo} revision={revision} refresh={refresh} picker={
+      {rpc && repo && <RepositoryGraph key={JSON.stringify([space.id, repo.key])} rpc={rpc} repo={repo} cache={cache} view={cache.view(space.id, repo.key)}
+        revision={`${revision}:${cache.checkoutVersion(repo.nodeId, repo.anchor.project)}`} refresh={refresh} picker={
         <select className="input" data-testid="graph-repo-select" aria-label={t('LineMap.repository')} title={repo.repository} value={JSON.stringify(repo.key)}
-          onChange={event => setPicked({ spaceId: space.id, value: event.target.value })}>
+          onChange={event => cache.pick(space.id, event.target.value)}>
           {repositories.map(repo => <option key={repo.key} value={JSON.stringify(repo.key)}>
             {t('LineMap.repoOption', { name: projectName(repo.repository), node: lineNodeLabel(repo.nodeId, nodes) })}
           </option>)}
         </select>
       } />}
       {loading && <p className="muted" role="status">{t('LineMap.loading')}</p>}
-      {unavailable.length > 0 && <section className="line-map-footer"><h2>{t('LineMap.unavailable')}</h2><LineLinks lines={links(unavailable)} /></section>}
-      {offRepo.length > 0 && <section className="line-map-footer"><h2>{t('LineMap.offRepo')}</h2><LineLinks lines={links(offRepo)} /></section>}
+      <FoldedLines label={t('LineMap.unavailable')} lines={links(unavailable)} />
+      <FoldedLines label={t('LineMap.offRepo')} lines={links(offRepo)} />
       {lines.length === 0 && <p className="muted">{t('ConversationHistory.empty')}</p>}
     </div>
   </section>

@@ -8844,7 +8844,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
    past which the board scrolls sideways, and a card's, past which more room is left over rather
    than stretching the cards. Each scrolls down by itself, so a long done column does not push the
    others out of view. */
-/* Each column a wash of its status colour, as Multica's board has, the cards sitting on it. The
+/* Each column uses a wash of its status colour. The
    sticky title lays the same wash over the surface, so it stays opaque over cards scrolling under. */
 @keyframes task-card-arrive { from { background: var(--fill-2); } }
 

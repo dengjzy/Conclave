@@ -47,7 +47,7 @@ describe('projectHead', () => {
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'local')
     writeFileSync(path.join(dir, 'a.txt'), 'changed')
     writeFileSync(path.join(dir, 'new.txt'), 'new')
-    expect(await projectHead(dir)).toEqual({ branch: 'main', detached: false, upstream: 'origin/main', ahead: 1, behind: 0, changes: 2 })
+    expect(await projectHead(dir)).toEqual({ branch: 'main', headCommit: git(dir, 'rev-parse', 'HEAD'), detached: false, upstream: 'origin/main', ahead: 1, behind: 0, changes: 2 })
   })
 
   it('has no branch outside a git repo', async () => {

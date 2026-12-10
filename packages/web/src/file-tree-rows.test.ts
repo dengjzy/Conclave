@@ -12,27 +12,27 @@ const listings: Record<string, Listing> = {
   '/p/src': listing(dir('/p/src/main'), dir('/p/src/test')),
   '/p/src/main': listing(dir('/p/src/main/java'), dir('/p/src/main/resources')),
   '/p/src/main/java': listing(dir('/p/src/main/java/com')),
-  '/p/src/main/java/com': listing(dir('/p/src/main/java/com/chowbus')),
-  '/p/src/main/java/com/chowbus': listing(dir('/p/src/main/java/com/chowbus/menu')),
-  '/p/src/main/java/com/chowbus/menu': listing(dir('/p/src/main/java/com/chowbus/menu/ai'), file('/p/src/main/java/com/chowbus/menu/App.java'))
+  '/p/src/main/java/com': listing(dir('/p/src/main/java/com/example')),
+  '/p/src/main/java/com/example': listing(dir('/p/src/main/java/com/example/menu')),
+  '/p/src/main/java/com/example/menu': listing(dir('/p/src/main/java/com/example/menu/ai'), file('/p/src/main/java/com/example/menu/App.java'))
 }
 const names = (rows: ReturnType<typeof treeRows>['rows']) => rows.map((row) => `${'  '.repeat(row.depth)}${row.name}`)
 
 describe('file tree rows', () => {
   it('reads a folder holding one folder and nothing else as one row with it, as far as listings go', () => {
     const { rows, needed } = treeRows([root], [root, '/p/src', '/p/src/main', '/p/src/main/java'], listings)
-    expect(names(rows)).toEqual(['p', '  src', '    main', '      java/com/chowbus/menu', '        ai', '        App.java', '      resources', '    test'])
+    expect(names(rows)).toEqual(['p', '  src', '    main', '      java/com/example/menu', '        ai', '        App.java', '      resources', '    test'])
     // The row opens and closes by its first folder and acts as its last.
-    expect(rows[3]).toMatchObject({ path: '/p/src/main/java', folder: '/p/src/main/java/com/chowbus/menu' })
-    expect(needed).toEqual([root, '/p/src', '/p/src/main', '/p/src/main/java', '/p/src/main/java/com', '/p/src/main/java/com/chowbus', '/p/src/main/java/com/chowbus/menu'])
+    expect(rows[3]).toMatchObject({ path: '/p/src/main/java', folder: '/p/src/main/java/com/example/menu' })
+    expect(needed).toEqual([root, '/p/src', '/p/src/main', '/p/src/main/java', '/p/src/main/java/com', '/p/src/main/java/com/example', '/p/src/main/java/com/example/menu'])
   })
 
   it('keeps a project root apart, and a chain short of what is not yet listed', () => {
-    const partial = Object.fromEntries(Object.entries(listings).filter(([path]) => path !== '/p/src/main/java/com/chowbus'))
+    const partial = Object.fromEntries(Object.entries(listings).filter(([path]) => path !== '/p/src/main/java/com/example'))
     const { rows, needed } = treeRows([root], [root, '/p/src', '/p/src/main', '/p/src/main/java'], partial)
-    expect(names(rows).slice(0, 4)).toEqual(['p', '  src', '    main', '      java/com/chowbus'])
+    expect(names(rows).slice(0, 4)).toEqual(['p', '  src', '    main', '      java/com/example'])
     // What it still needs to find the rest.
-    expect(needed).toContain('/p/src/main/java/com/chowbus')
+    expect(needed).toContain('/p/src/main/java/com/example')
   })
 
   it('stops a chain at a folder that also holds a file, an error or a cut-off list', () => {

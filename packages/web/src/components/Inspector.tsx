@@ -214,16 +214,15 @@ export function FileList({ files, onOpen }: { files: readonly ChangedFile[]; onO
 // commentKey names the diff for comments on its lines, where the inspector has a chat to send them
 // to; it outlasts a reload, as loadKey does not.
 // edit is the turn that changed the file, offered once git no longer has it changed.
-export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit, onRevealEdit = revealChatEdit }: {
+type FileDiffContentProps = {
   file: string
-  loadKey: string
   commentKey?: string
-  load: () => Promise<FileDiff>
   onBack: () => void
   edit?: ChatEdit | null
   onRevealEdit?: (edit: ChatEdit) => void
-}) {
-  const conversationId = useContext(DiffCommentConversation)
+}
+
+export function FileDiffView({ loadKey, load, ...props }: FileDiffContentProps & { loadKey: string; load: () => Promise<FileDiff> }) {
   const [result, setResult] = useState<{ key: string; diff: FileDiff | null; gone: boolean } | null>(null)
   useEffect(() => {
     let current = true
@@ -235,7 +234,13 @@ export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit, on
       current = false
     }
   }, [loadKey])
-  const shown = result?.key === loadKey ? result : null
+  return <FileDiffContent {...props} shown={result?.key === loadKey ? result : null} />
+}
+
+export function FileDiffContent({ file, commentKey, onBack, edit, onRevealEdit = revealChatEdit, shown }: FileDiffContentProps & {
+  shown: { diff: FileDiff | null; gone: boolean } | null
+}) {
+  const conversationId = useContext(DiffCommentConversation)
   return (
     <div className="file-diff">
       <div className="file-diff-header">
