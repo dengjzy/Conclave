@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Board } from './Board'
 import { DagCanvas } from './DagCanvas'
+import { VaultPage, StatsPage } from './ProjectKnowledge'
 import { Inbox } from './Inbox'
 import { TaskForm } from './TaskForm'
 import { TaskPreview } from './TaskPreview'
@@ -9,10 +10,11 @@ import { host } from './host'
 import type { Catalog, InboxEvent, InboxView, Task, UI } from './workbench'
 import './style.css'
 
-type Page = 'board' | 'inbox'
-const nav: Record<Page, string> = { board: '看板', inbox: '收件箱' }
+type Page = 'board' | 'inbox' | 'vault' | 'stats'
+const nav: Record<Page, string> = { board: '看板', inbox: '收件箱', vault: 'Vault', stats: 'Stats' }
 function readPage(): Page {
-  return location.hash === '#inbox' ? 'inbox' : 'board'
+  const page = location.hash.slice(1)
+  return page === 'inbox' || page === 'vault' || page === 'stats' ? page : 'board'
 }
 function readDagId() {
   return /^#dag\/([\w-]+)$/.exec(location.hash)?.[1] ?? ''
@@ -196,6 +198,8 @@ function App() {
         </div>
         {dagParent && <DagCanvas key={dagParent.id} parent={dagParent} revision={revision} catalog={catalog} ui={ui}/>}
         {page === 'board' && !dagId && <Board tasks={tasks} catalog={catalog} open={select} ui={ui} />}
+        {page === 'vault' && <VaultPage revision={revision} ui={ui} />}
+        {page === 'stats' && <StatsPage revision={revision} ui={ui} />}
         {page === 'inbox' && <Inbox events={events.filter(event => event.state === view)} view={view} setView={setView} open={select} ui={ui} />}
       </main>
       {(creating || task) && (

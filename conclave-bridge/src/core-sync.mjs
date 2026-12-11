@@ -4,10 +4,11 @@ function rpcError(code, message) {
   return Object.assign(new Error(message), { code })
 }
 
-async function chatItem(request, id, predicate) {
+async function chatItem(request, id, predicate, observe) {
   try {
     let page = await request('conversations.watchChat', { id })
     while (page) {
+      observe?.(page.items)
       const found = page.items.findLast(predicate)
       if (found || !page.before) return found
       page = await request('conversations.chatItems', { id, before: page.before })
@@ -22,6 +23,7 @@ export async function syncConversation(conversation, store, request) {
   const id = conversation.id
   const run = store.getRunByLineId(id)
   if (!run) return false
+  if (conversation.providerSessionId) store.setSession?.(run.id, conversation.providerSessionId)
   const { chat, initialMessage, lastExit } = conversation
   const phase = initialMessage?.phase
   const exitFailure = !conversation.sessionId && lastExit?.code != null && lastExit.code !== 0
@@ -51,10 +53,14 @@ export async function syncConversation(conversation, store, request) {
       conversation.starting || (phase && phase !== 'sent') || ['completed', 'failed'].includes(run.status)) return false
 
   // Opening a stage reports idle before its first message. Only terminal chat items prove a turn finished.
-  const turn = await chatItem(request, id, (item) => item.kind === 'turn')
+  let latestState
+  const turn = await chatItem(request, id, (item) => item.kind === 'turn', items => {
+    latestState ??= items.findLast(item => item.kind === 'state')
+  })
   if (!turn || !['completed', 'failed', 'interrupted'].includes(turn.state)) return false
   const turnKey = `${turn.stageId}:${turn.id}`
   if (run.turn_key === turnKey) return false
+  store.reportUsage?.(run.id, turn.usage != null)
   if (turn.state !== 'completed') return store.settleRun(run.id, { turnKey, error: turn.error || `Turn ${turn.state}` })
 
   const [index, branches] = await Promise.all([
@@ -62,7 +68,7 @@ export async function syncConversation(conversation, store, request) {
   ])
   const head = branches.find((branch) => branch.path === conversation.workspacePath) ?? branches[0]
   return store.settleRun(run.id, {
-    turnKey, workspacePath: conversation.workspacePath, model: conversation.chatOptions?.model,
+    turnKey, workspacePath: conversation.workspacePath, model: conversation.chatOptions?.model ?? latestState?.billingModel ?? latestState?.model,
     summaryPath: `.conclave/lines/${index.slug}.md`, outputsDir: index.outputsDir, usage: index.usage,
     commitFrom: head?.startCommit, commitTo: head?.resolvedCommit ?? head?.headCommit,
   })

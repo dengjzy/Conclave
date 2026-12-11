@@ -1,3 +1,4 @@
+import { verifyKnowledge } from './bridge-knowledge.mjs'
 import { verifyDag } from './bridge-dag-journey.mjs'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
@@ -103,7 +104,11 @@ try {
     return result.workCount && result
   })
   await writeFile(fixture, JSON.stringify({ text: 'Implemented the requested fixes.' }))
-  await api(route + '/send-fixes', { note: 'Apply the review feedback.' })
+  const reviewer = await until('completed review run', async () =>
+    (await api(route + '/runs')).runs.find(row => row.line_id === reviewLine && row.status === 'completed'))
+  const { summary: feedback } = await api(route + '/runs/' + reviewer.id + '/review-summary')
+  assert.match(feedback, /Commit range:/)
+  await api(route + '/send-fixes', { note: feedback })
   await until('implementation fixes', async () => (await rpc.call('lines.index', { id: lineId })).workCount >= 2)
   await until('second automatic review', inReview)
   await stop()
@@ -112,7 +117,9 @@ try {
   const { events } = await api('inbox')
   assert.equal(runs.filter(r => r.line_id === lineId).length, 1)
   assert.equal(runs.filter(r => r.line_id === reviewLine).length, 1)
-  assert.equal(events.filter(e => e.id === event.id).length <= 1, true)
+  assert.equal(events.filter(e => e.kind === 'needs_approval' && e.task_id === task.id).length, 0)
+  const archived = await api('inbox?view=archived')
+  assert.deepEqual(archived.events.filter(e => e.kind === 'needs_approval' && e.task_id === task.id).map(e => e.id), [event.id])
   await writeFile(join(out, 'workbench-result.json'), JSON.stringify({ elapsedMs: elapsed, lineId, reviewLine, task: reviewed,
     runs, usage: index.usage, reviewWorkCount: review.workCount, worktrees: worktrees.stdout, approvalId: event.id }, null, 2))
   if (process.argv[3]) {
@@ -125,6 +132,13 @@ try {
     const driver = fileURLToPath(new URL('../../../../conclave-bridge/test/dag_browser.py', import.meta.url))
     const result = await exec(process.argv[3], [driver, '--sandbox', descriptor, '--bridge-url', url, '--out', out],
       { env: { ...env, HOME: process.env.HOME }, timeout: 180000 })
+    process.stdout.write(result.stdout)
+  }
+  await verifyKnowledge({ api, until, box, out, fixture, rpc, restart: async () => { await stop(); await start() } })
+  if (process.argv[3]) {
+    const driver = fileURLToPath(new URL('../../../../conclave-bridge/test/knowledge_web.py', import.meta.url))
+    const result = await exec(process.argv[3], [driver, '--bridge-url', url, '--out', out],
+      { env: { ...env, HOME: process.env.HOME, PYTHONDONTWRITEBYTECODE: '1' }, timeout: 90000 })
     process.stdout.write(result.stdout)
   }
   console.log('Bridge workbench journey passed · ' + out)

@@ -59,7 +59,7 @@ export function dagFields(input) {
   return fields
 }
 
-export function createDag({ store, board, core, maxConcurrentNodes = 2, onChange = () => {}, onError = console.error }) {
+export function createDag({ store, board, core, knowledge, maxConcurrentNodes = 2, onChange = () => {}, onError = console.error }) {
   if (!Number.isSafeInteger(maxConcurrentNodes) || maxConcurrentNodes < 1) throw new Error('maxConcurrentNodes must be a positive integer')
   const starting = new Set()
   let ticking, dirty = false, stopped = false
@@ -134,8 +134,10 @@ export function createDag({ store, board, core, maxConcurrentNodes = 2, onChange
       if (task.council_config_json) {
         if (await advanceCouncil(task, { store, core, board, brief, references })) onChange()
       } else {
-        await board.dispatchTask(task, { options: { useWorktree: true }, prompt: brief, upstreamReferences: references, newRun: true,
+        const resumed = task.rework_line_id && await knowledge?.fresh.open({ ...task, line_id: task.rework_line_id }, 'rework', brief, references)
+        if (!resumed) await board.dispatchTask(task, { options: { useWorktree: true }, prompt: brief, upstreamReferences: references, newRun: true,
           externalId: `bridge:dag:${task.id}:${task.generation}` })
+        if (task.rework_line_id) store.clearRework(task.id)
         onChange()
       }
     } catch (failure) {
@@ -221,6 +223,7 @@ export function createDag({ store, board, core, maxConcurrentNodes = 2, onChange
       for (const id of affected) {
         const node = store.getTask(id)
         assertIdle(node)
+        if (id === target) { store.noteRework?.(node); knowledge?.changes(node) }
         store.updateDagTask(id, { generation: node.generation + 1, status: 'todo', gate_released: Number(id === target),
           checkpoint_json: null, line_id: null, error: null, summary_path: null, last_commit: null,
           feedback: id === target ? input.note ?? null : null })

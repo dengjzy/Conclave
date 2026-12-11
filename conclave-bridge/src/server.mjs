@@ -9,6 +9,7 @@ import { createBoard } from './board.mjs'
 import { discoverConclaveAgents, readConclaveUiUrl } from './conclave.mjs'
 import { createCoreSync } from './core-sync.mjs'
 import { createWorkbenchRoutes, createEventStream } from './workbench-routes.mjs'
+import { createProjectKnowledge } from './project-knowledge.mjs'
 import { prepareConfig } from './config.mjs'
 import { normalizeGitHubIssue, normalizeWebhookEvent, parseFeedItems, submitIntake } from './entry.mjs'
 import { dispatchExit } from './exit.mjs'
@@ -86,11 +87,14 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   function changed() {
     events.publish()
     dag?.schedule()
+    void knowledge.reconcile()
   }
   const core = createCoreSync({ ...settings, store, onChange: changed })
   const board = createBoard({ ...settings, store, runConclave, core })
-  dag = createDag({ store, board, core, maxConcurrentNodes: config.maxConcurrentNodes, onChange: events.publish, onError })
-  const workbench = createWorkbenchRoutes({ store, core, workspaceRoots })
+  const knowledge = createProjectKnowledge({ store, core, board, settings, onError, onChange: events.publish })
+  board.setKnowledge(knowledge)
+  dag = createDag({ store, board, core, knowledge, maxConcurrentNodes: config.maxConcurrentNodes, onChange: events.publish, onError })
+  const workbench = createWorkbenchRoutes({ store, core, workspaceRoots, knowledge })
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     try {
       const path = request.url.split('?', 1)[0]
@@ -104,6 +108,11 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       if (method === 'GET' && path === '/api/events') {
         authenticate(request, token)
         return events.connect(response)
+      }
+      if (/^\/api\/(?:stats$|fresh-resume\/settings$|projects\/[\w-]+\/vault(?:\/memory)?$|tasks\/[\w-]+\/(?:fresh-resume|distill|context)$|runs\/[\w-]+\/rating$)/.test(path)) {
+        authenticate(request, token)
+        return send(response, 200, await knowledge.route({ path, method, query: new URLSearchParams(request.url.slice(path.length)), body: () => requestJson(request),
+          memoryToken: request.headers['x-vault-memory-token'] }))
       }
       if (/^\/api\/(projects|inbox)(?:\/|$)/.test(path)) {
         authenticate(request, token)
@@ -135,6 +144,17 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       if (method === 'POST' && path === '/api/tasks/create-with-agent') {
         authenticate(request, token)
         return send(response, 201, await createWithAgent({ input: await requestJson(request), board, core, store, workspaceRoots }))
+      }
+
+      const reviewResult = /^\/api\/tasks\/([\w-]+)\/runs\/([\w-]+)\/review-summary$/.exec(path)
+      if (method === 'GET' && reviewResult) {
+        authenticate(request, token)
+        const [, taskId, runId] = reviewResult
+        const run = store.getRun(runId)
+        if (!run || run.task_id !== taskId || run.role !== 'review') throw new HttpError(404, 'Review Run not found')
+        const messages = await core.request('conversations.messages', { id: run.line_id })
+        const reply = messages.findLast(message => message.role === 'assistant' && message.complete)
+        return send(response, 200, { summary: reply?.text ?? null })
       }
 
       const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|send-fixes|review|runs|approve|archive|summary))?$/.exec(path)
@@ -170,7 +190,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
           return send(response, 200, { task: updated })
         }
         if (action === 'review') return send(response, 200, await board.reviewTask(task, input))
-        const updated = ['feedback', 'send-fixes'].includes(action) ? await board.requestChanges(task, input.note) : await board.patchTask(task, input)
+        const updated = ['feedback', 'send-fixes'].includes(action) ? await board.requestChanges(task, input.note, action) : await board.patchTask(task, input)
         return send(response, 200, { task: updated })
       }
 
@@ -242,8 +262,10 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   let wakeTimer
   server.once('listening', () => {
     core.start()
+    void knowledge.reconcile()
     dag.schedule()
     wakeTimer = setInterval(() => {
+      void knowledge.reconcile()
       if (store.wakeSnoozed()) events.publish()
     }, 30_000)
     wakeTimer.unref()

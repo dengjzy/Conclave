@@ -122,6 +122,10 @@ export function prepareConfig(config) {
     }
     throw new Error(`Invalid exit kind for ${id}`)
   })
+  const vaultDir = directory(config.vaultDir ?? join(homedir(), '.conclave-bridge', 'vaults'), 'vaultDir')
+  if (config.vaultRoots !== undefined && !Array.isArray(config.vaultRoots)) throw new Error('vaultRoots must be an array')
+  const vaultRoots = (config.vaultRoots ?? []).map(dir => directory(dir, 'Vault root'))
+  const memoryToken = bearer(config.vaultMemoryToken, config.vaultMemoryTokenEnv, 'Vault memory')
   const autopilots = prepareAutopilots(jobs, workspaceRoots)
-  return { token, conclaveToken, conclaveUrl, explicitConclaveUrl: Boolean(config.conclaveUrl ?? process.env.CONCLAVE_URL), conclaveHome, connectors, exitTargets, workspaceRoots, autopilots }
+  return { token, vaultDir, vaultRoots, memoryToken, conclaveToken, conclaveUrl, explicitConclaveUrl: Boolean(config.conclaveUrl ?? process.env.CONCLAVE_URL), conclaveHome, connectors, exitTargets, workspaceRoots, autopilots }
 }

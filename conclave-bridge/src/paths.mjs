@@ -1,6 +1,6 @@
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { lstat, mkdir, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { HttpError } from './http.mjs'
 
 export function isWithin(root, path) {
@@ -86,4 +86,27 @@ export function workspaceReference(path, roots) {
     if (error instanceof HttpError) throw error
     throw new HttpError(400, 'Reference path is unavailable')
   }
+}
+
+/** Resolve administrator-configured files without following symlinked parents or SQLite sidecars. */
+export function configuredFile(path, { createParent = false, sqlite = false } = {}) {
+  if (typeof path !== 'string' || !path || path.includes('\0') || path.split(/[/\\]/).includes('..')) {
+    throw new Error('Expected a file path without traversal')
+  }
+  const full = resolve(path)
+  const base = parse(full).root
+  let parent = base
+  for (const part of relative(base, dirname(full)).split(sep).filter(Boolean)) {
+    parent = join(parent, part)
+    if (createParent) {
+      try { mkdirSync(parent, { mode: 0o700 }) } catch (error) { if (error.code !== 'EEXIST') throw error }
+    }
+    if (!lstatSync(parent).isDirectory()) throw new Error('Configured file parent must be a real directory')
+  }
+  for (const suffix of sqlite ? ['', '-wal', '-shm', '-journal'] : ['']) {
+    try {
+      if (!lstatSync(full + suffix).isFile()) throw new Error('Configured files must be regular files without symlinks')
+    } catch (error) { if (!createParent || error.code !== 'ENOENT') throw error }
+  }
+  return join(realpathSync(parent), parse(full).base)
 }

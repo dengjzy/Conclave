@@ -34,3 +34,5 @@ Build the separate client with `pnpm --dir conclave-bridge/web-app build`. Appen
 
 
 The same sandbox driver runs a four-node delivery graph, verifies two independent worktrees, holds the merge at a manual gate and requests rework on one branch. Compare the sibling Run count before and after in `dag-result.json`. A Council with an unavailable second speaker keeps its first speaker's checkpoint across a Bridge restart. The browser edits dependencies and node positions, reorders Council members and reloads the graph. See `dag-selective-rework.png`, `dag-council-reload.png` and `dag-browser-evidence.json`.
+
+The sandbox also accepts two tasks into one Vault topic, records a question answer, and checks the repository with Git. Verify that manual fresh resume preserves the checkout and its Vault reference. At a feedback boundary, compare provider-reported context before and after the new Line. The statistics and Vault screens must reload from persisted state. Inspect `knowledge-result.json`, `knowledge-browser-errors.json`, `vault-topics.png`, `stats-and-settings.png` and `run-reported-context.png`.

@@ -1,22 +1,31 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { RoutingHint } from './ProjectKnowledge'
 import { host } from './host'
 import type { Catalog, Task } from './workbench'
 
 export function Routing({ catalog, task }: { catalog: Catalog; task?: Task }) {
+  const [agent, setAgent] = useState(task?.agent ?? '')
+  const [model, setModel] = useState(task?.model ?? '')
+  const [projects, setProjects] = useState<{ node_id: string; project_dir: string }[]>([])
+  useEffect(() => {
+    let active = true
+    host.request<{ projects: typeof projects }>('projects').then(result => { if (active) setProjects(result.projects) }).catch(() => {})
+    return () => { active = false }
+  }, [])
   const [node, setNode] = useState(task?.node_id ?? 'local')
   return (
     <fieldset className="routing">
       <label>
         项目目录
         <select aria-label="项目目录" name="projectDir" defaultValue={task?.project_dir}>
-          {catalog.workspaceRoots.map((dir) => (
+          {[...new Set([...catalog.workspaceRoots, ...projects.filter(project => project.node_id === node).map(project => project.project_dir)])].map((dir) => (
             <option key={dir}>{dir}</option>
           ))}
         </select>
       </label>
       <label>
         节点
-        <select aria-label="节点" name="nodeId" value={node} onChange={(e) => setNode(e.target.value)}>
+        <select aria-label="节点" name="nodeId" value={node} onChange={e => { setNode(e.target.value); setAgent(''); setModel('') }}>
           {(catalog.nodes.length ? catalog.nodes : [{ id: 'local', label: 'Local' }]).map((n) => (
             <option key={n.id} value={n.id}>
               {n.label}
@@ -26,7 +35,7 @@ export function Routing({ catalog, task }: { catalog: Catalog; task?: Task }) {
       </label>
       <label>
         Agent
-        <select aria-label="Agent" name="agent" defaultValue={task?.agent ?? ''} key={node}>
+        <select aria-label="Agent" name="agent" value={agent} onChange={e => setAgent(e.target.value)} key={node}>
           <option value="">默认 Agent</option>
           {catalog.agents
             .filter((a) => a.nodeId === node)
@@ -39,7 +48,7 @@ export function Routing({ catalog, task }: { catalog: Catalog; task?: Task }) {
       </label>
       <label>
         模型
-        <input name="model" defaultValue={task?.model ?? ''} placeholder="Agent 默认" />
+        <input name="model" value={model} onChange={e => setModel(e.target.value)} placeholder="Agent 默认" />
       </label>
       <label>
         推理级别
@@ -69,6 +78,7 @@ export function Routing({ catalog, task }: { catalog: Catalog; task?: Task }) {
         <input name="useWorktree" type="checkbox" defaultChecked={Boolean(task?.use_worktree)} />
         独立 Worktree
       </label>
+      <RoutingHint node={node} agent={agent} model={model} />
     </fieldset>
   )
 }

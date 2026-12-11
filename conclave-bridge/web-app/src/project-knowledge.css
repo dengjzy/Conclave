@@ -1,0 +1,31 @@
+.knowledge-page {display:grid; gap:var(--space-5)}
+.knowledge-controls {display:flex; align-items:end; gap:var(--space-3); flex-wrap:wrap}
+.knowledge-controls select {min-width:12em}
+.vault-settings {border-bottom:1px solid var(--border); padding:0 0 var(--space-3)}
+.vault-settings summary {cursor:pointer; width:fit-content; color:var(--text-muted)}
+.vault-settings form,.vault-form,.vault-document form {display:grid; gap:var(--space-3); max-width:var(--page-reading); margin-top:var(--space-3)}
+.vault-settings form>button,.vault-form>button {justify-self:start}
+.vault-reader {display:grid; grid-template-columns:minmax(12rem,22%) minmax(0,1fr); align-items:start; gap:var(--space-5)}
+.vault-reader>nav {display:grid; align-content:start; gap:var(--space-1); border-right:1px solid var(--border); padding-right:var(--space-3)}
+.vault-reader>nav button {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left; font:inherit; overflow-wrap:anywhere; border:0; background:transparent}
+.vault-reader>nav button[aria-current] {background:var(--fill-2); font-weight:600}
+.vault-document {max-width:var(--page-reading); min-width:0}
+.vault-document h2 {overflow-wrap:anywhere}
+.vault-document pre {font:inherit; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere}
+.stats-scroll {overflow:auto}
+.stats-table {font-variant-numeric:tabular-nums}
+.stats-table caption {text-align:left; font-weight:600; padding:var(--space-3) 0}
+.stats-table th,.stats-table td {white-space:nowrap}
+.stats-table small {display:block; font-weight:normal; margin-top:var(--space-1); color:var(--text-muted)}
+.run-knowledge {display:grid; justify-items:start; gap:var(--space-2)}
+.run-knowledge strong {font:600 1em var(--mono)}
+.rate-run {display:flex; align-items:center; gap:var(--space-2); margin-top:var(--space-2)}
+.routing-hint {grid-column:1/-1; color:var(--text-muted); font-size:12px}
+@media (max-width:720px) {.vault-reader {grid-template-columns:minmax(0,1fr)}.vault-reader>nav {display:flex; overflow:auto; border:0; border-bottom:1px solid var(--border); padding-bottom:var(--space-2)}.vault-reader>nav button {white-space:nowrap}}
+
+.vault-prose {display:grid; gap:var(--space-3); max-width:70ch; line-height:1.7; overflow-wrap:anywhere}
+.vault-prose h3 {font-size:1.25rem}
+.vault-prose h4 {margin:var(--space-2) 0 0}
+.vault-prose ul {margin:0; padding-left:var(--space-5)}
+.vault-prose p {white-space:pre-line}
+.vault-link {padding:0; border:0; color:var(--accent); background:transparent; text-decoration:underline}

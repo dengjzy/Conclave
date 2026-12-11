@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { configuredFile } from './paths.mjs'
 
 import { dagRecords } from './dag-records.mjs'
 import { migrateStore, timestamp } from './store-migrations.mjs'
+import { knowledgeRecords } from './knowledge-store.mjs'
 import { workbenchRecords } from './workbench-records.mjs'
 export { TASK_STATUSES, TASK_PRIORITIES } from './store-migrations.mjs'
 
@@ -10,7 +12,7 @@ const patchFields = ['status', 'title', 'priority', 'description', 'feedback', '
   'permission_mode', 'model', 'effort', 'use_worktree', 'branch', 'reference_paths_json', 'peer_cli_enabled', 'kind', 'gate_mode']
 
 export function openStore(filename = ':memory:') {
-  const db = new DatabaseSync(filename)
+  const db = new DatabaseSync(filename === ':memory:' ? filename : configuredFile(filename, { createParent: true, sqlite: true }))
   try {
     migrateStore(db)
     const insertIntake = db.prepare(`
@@ -82,6 +84,7 @@ export function openStore(filename = ':memory:') {
     }
     return {
       ...workbenchRecords(db),
+      ...knowledgeRecords(db),
       ...dagRecords(db),
       claimIntake: (id, source, title, entryFile) => insertIntake.run(id, source, title, entryFile).changes === 1,
       getIntake: (id) => selectIntake.get(id),

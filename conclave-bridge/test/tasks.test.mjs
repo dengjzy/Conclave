@@ -42,7 +42,7 @@ async function fixture(t, { configure = () => ({}), runConclave, respond } = {})
   }))
   const config = {
     token, conclaveUrl: core, conclaveToken: 'fixture-core-token',
-    workspaceRoots: [workspace], conclaveHome: join(root, 'conclave'), ...configure(workspace),
+    workspaceRoots: [workspace], vaultDir: join(root, 'vaults'), conclaveHome: join(root, 'conclave'), ...configure(workspace),
   }
   const bridge = await listen(t, createBridgeServer({ store, config, runConclave }))
   async function api(path, { method = 'GET', body, authenticated = true } = {}) {
@@ -259,7 +259,9 @@ test('worktree entries carry routing and a readable brief, and projects and run 
   assert.equal(run.line_id, response.data.lineId)
   assert.equal(run.role, 'implement')
   assert.equal(run.model, 'fixture-model')
-  assert.deepEqual(f.calls[0].body.referencePaths, [f.workspace])
+  const vault = (await f.api('/api/projects/' + project.id + '/vault')).data.root
+  assert.ok(vault.startsWith(join(f.root, 'vaults') + '/'))
+  assert.deepEqual(f.calls[0].body.referencePaths, [f.workspace, vault])
   assert.equal(f.calls[0].body.worktree, true)
   assert.match(f.calls[0].body.prompt, /Keep this brief/)
   assert.equal(f.calls[0].body.effort, 'high')

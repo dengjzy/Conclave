@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { host } from './host'
+import { RunKnowledge, RateRun } from './ProjectKnowledge'
 import { Routing, routing } from './TaskForm'
 import { labels, type Catalog, type Run, type Task, type UI } from './workbench'
 export function TaskPreview({
@@ -115,7 +116,10 @@ export function TaskPreview({
           </button>
         )}
         {task.line_id && (
-          <a href={host.lineUrl(catalog.conclaveUrl, task.line_id)} target="_blank" rel="noreferrer">
+          <a href={host.lineUrl(catalog.conclaveUrl, task.line_id)} target="_blank" rel="noreferrer" onClick={event => {
+            event.preventDefault()
+            host.openExternal(event.currentTarget.href)
+          }}>
             在 Conclave 中打开
           </a>
         )}
@@ -126,6 +130,7 @@ export function TaskPreview({
         )}
         {task.status === 'done' && <button onClick={() => action('archive')}>归档</button>}
       </div>
+      <RunKnowledge task={task} runs={runs} revision={revision} ui={ui} />
       <section>
         <h3>Run 时间线</h3>
         {runs.length === 0 && <p>尚未派活</p>}
@@ -141,6 +146,14 @@ export function TaskPreview({
                   {r.commit_from?.slice(0, 8)}..{r.commit_to.slice(0, 8)}
                 </code>
               )}
+              {r.role === 'review' && r.status === 'completed' && (
+                <button onClick={() => ui.act(async () => {
+                  const reply = await host.request<{summary:string|null}>(route + '/runs/' + r.id + '/review-summary')
+                  if (!reply.summary) throw new Error('审查回复尚未就绪')
+                  setNote(reply.summary)
+                })}>将审查意见填入反馈</button>
+              )}
+              <RateRun run={r} ui={ui} />
             </li>
           ))}
         </ol>

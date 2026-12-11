@@ -111,6 +111,7 @@ export function createBoard({
   store, workspaceRoots = [], conclaveUrl = DEFAULT_CONCLAVE_URL, conclaveToken,
   conclaveHome = join(homedir(), '.conclave'), explicitConclaveUrl, runConclave = spawnConclave, core,
 }) {
+  let knowledge
   const dispatches = new Map()
   const feedback = new Set()
 
@@ -126,8 +127,14 @@ export function createBoard({
       title, description = '', status = 'backlog', priority = 'medium', projectDir, nodeId = 'local', agent,
       permissionMode = 'ask', source = 'manual', externalId, externalUrl,
     } = input
-    const project = input.projectId == null ? undefined : store.getProject(text(input.projectId, 'projectId', 200))
+    const dir = projectDir == null ? undefined : workspaceDirectory(projectDir, workspaceRoots)
+    const project = input.projectId == null
+      ? (dir && store.listProjects().find(row => row.node_id === nodeId && row.project_dir === dir))
+      : store.getProject(text(input.projectId, 'projectId', 200))
     if (input.projectId != null && !project) throw new HttpError(404, 'Project not found')
+    if (project && dir && dir !== project.project_dir) {
+      throw new HttpError(400, 'Task directory must match its selected project')
+    }
     const extra = dagFields(input)
     const parent = input.parentId && store.getTask(text(input.parentId, 'parentId', 200))
     if (input.parentId && !parent) throw new HttpError(404, 'Parent task not found')
@@ -148,7 +155,7 @@ export function createBoard({
       description: text(description, 'description', MAX_JSON_BYTES, true),
       status: choice(status, 'status', TASK_STATUSES),
       priority: choice(priority, 'priority', TASK_PRIORITIES),
-      projectDir: workspaceDirectory(projectDir ?? project?.project_dir ?? parent?.project_dir, workspaceRoots),
+      projectDir: workspaceDirectory(dir ?? project?.project_dir ?? parent?.project_dir, workspaceRoots),
       nodeId: text(input.nodeId ?? project?.node_id ?? nodeId, 'nodeId', 200),
       agent: agent === undefined ? null : text(agent, 'agent', 200),
       permissionMode: text(permissionMode, 'permissionMode', 200),
@@ -159,16 +166,26 @@ export function createBoard({
     return Object.keys(extra).length ? store.updateDagTask(created.id, extra) : created
   }
 
-  async function createLine(task, { role = 'implement', options = {}, prompt, externalId, upstreamReferences = [] } = {}) {
-    const dir = workspaceDirectory(task.project_dir, workspaceRoots)
+  async function createLine(task, { role = 'implement', options = {}, prompt, externalId, upstreamReferences = [], resumeWorkspace } = {}) {
+    let dir = workspaceDirectory(task.project_dir, workspaceRoots)
+    if (resumeWorkspace) {
+      const previous = store.getRunByLineId(resumeWorkspace.lineId)
+      const conversation = await core.request('conversations.get', { id: resumeWorkspace.lineId })
+      if (previous?.task_id !== task.id || !isAbsolute(resumeWorkspace.path) || conversation.workspacePath !== resumeWorkspace.path) {
+        throw new HttpError(409, 'Source checkout is unavailable')
+      }
+      dir = resumeWorkspace.path
+    }
     const origin = taskOrigin(task, externalId)
     const model = options.model ?? task.model
     const effort = options.effort ?? task.effort
-    const worktree = options.useWorktree ?? task.use_worktree
-    const branch = options.branch ?? task.branch
+    const worktree = resumeWorkspace ? false : options.useWorktree ?? task.use_worktree ?? (task.project_id ? true : undefined)
+    const branch = resumeWorkspace ? null : options.branch ?? task.branch
     const peerCliEnabled = options.peerCliEnabled ?? task.peer_cli_enabled
     const requestedPaths = options.referencePaths ?? JSON.parse(task.reference_paths_json || '[]')
     const referencePaths = [...new Set([...requestedPaths.map((path) => workspaceReference(path, workspaceRoots)), ...upstreamReferences])]
+    const vault = await knowledge?.reference(task)
+    if (vault && !referencePaths.includes(vault)) referencePaths.push(vault)
     const nodeId = options.nodeId ?? task.node_id
     const agent = options.agent ?? task.agent
     // An inbox file in the primary checkout is absent in a new worktree or on another node.
@@ -266,7 +283,11 @@ export function createBoard({
     }
     if (Object.hasOwn(patch, 'projectDir')) {
       fields.project_dir = workspaceDirectory(patch.projectDir, workspaceRoots)
-      if (fields.project_dir !== current.project_dir) fields.project_id = null
+    }
+    if ((fields.project_dir && fields.project_dir !== current.project_dir) || (!current.project_id && patch.nodeId && patch.nodeId !== current.node_id)) {
+      const path = fields.project_dir ?? current.project_dir
+      const node = patch.nodeId ?? current.node_id
+      fields.project_id = store.listProjects().find(project => project.project_dir === path && project.node_id === node)?.id ?? null
     }
     const options = routingOptions(values)
     const column = { nodeId: 'node_id', useWorktree: 'use_worktree', peerCliEnabled: 'peer_cli_enabled', referencePaths: 'reference_paths_json', permissionMode: 'permission_mode' }
@@ -283,7 +304,10 @@ export function createBoard({
       }
       fields.status = status
     }
-    return persist(current.id, fields)
+    const result = persist(current.id, fields)
+    if (fields.status === 'done') await knowledge?.accepted(result)
+    if (fields.status === 'archived') await knowledge?.archived(result)
+    return result
   }
 
   function onExit(payload) {
@@ -308,7 +332,7 @@ export function createBoard({
     })
   }
 
-  async function requestChanges(task, note) {
+  async function requestChanges(task, note, boundary = 'feedback') {
     const current = currentTask(task)
     const message = text(note, 'note', 16_000)
     if (!isLineId(current.line_id) || current.status !== 'in_review') {
@@ -322,6 +346,11 @@ export function createBoard({
     for (const key of ['CONCLAVE_CONVERSATION_ID', 'CONCLAVE_PEER_TARGETS', 'CONCLAVE_BIN']) delete env[key]
     feedback.add(current.id)
     try {
+      const fresh = await knowledge?.fresh.open(current, boundary, message)
+      if (fresh) {
+        knowledge.changes(current)
+        return store.updateTask(current.id, { feedback: message })
+      }
       const sendCli = () => runConclave(['conclave', 'send', current.line_id, '--', message], { cwd, env })
       if (core) {
         try {
@@ -333,6 +362,7 @@ export function createBoard({
       } else {
         await sendCli()
       }
+      knowledge?.changes(current)
       const run = store.getRunByLineId(current.line_id)
       if (run?.turn_key !== completedTurn) return store.updateTask(current.id, { feedback: message })
       if (store.taskExitMarker(current.id) === marker && run.status === 'completed') store.resumeRun(current.line_id)
@@ -348,7 +378,8 @@ export function createBoard({
 
   return {
     createTask, patchTask, dispatchTask, createLine, reviewTask, onExit, requestChanges,
-    approveTask: (task) => store.patchTaskStatus(currentTask(task).id, 'done'),
-    archiveTask: (task) => store.patchTaskStatus(currentTask(task).id, 'archived'),
+    setKnowledge(value) { knowledge = value },
+    approveTask: task => patchTask(task, { status: 'done' }),
+    archiveTask: task => patchTask(task, { status: 'archived' }),
   }
 }

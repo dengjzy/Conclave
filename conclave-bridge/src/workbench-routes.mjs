@@ -24,7 +24,7 @@ function snoozeTime(action, input) {
   return until
 }
 
-export function createWorkbenchRoutes({ store, core, workspaceRoots }) {
+export function createWorkbenchRoutes({ store, core, workspaceRoots, knowledge }) {
   const responding = new Set()
   async function respond(event, input) {
     if (!isObject(input) || !['allow', 'allowForSession', 'deny'].includes(input.decision)) {
@@ -39,6 +39,7 @@ export function createWorkbenchRoutes({ store, core, workspaceRoots }) {
     try {
       const { decision, choice, answers, mode, message } = input
       await core.request('conversations.respond', { id: run.line_id, requestId: request.requestId, decision, choice, answers, mode, message })
+      knowledge?.answered(event, input)
       return store.changeInbox(event.id, 'archive')
     } finally {
       responding.delete(event.id)
