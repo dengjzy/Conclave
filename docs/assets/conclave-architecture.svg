@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
   <title id="title">Conclave architecture</title>
-  <desc id="desc">The Web and CLI workbench connects to local and remote Agents through Core and the Rust Daemon. When peer CLI is enabled, Core supplies instructions at Agent launch without changing chat input. A thin Entry, Context, and Exit contract keeps the external Bridge independent. Agents read and write the workspace and Git. Upstream CLI versions are checked against a verified baseline without blocking launch.</desc>
+  <desc id="desc">The Web and CLI workbench connects to local and remote Agents through Core and the Rust Daemon. When peer CLI is enabled, Core supplies instructions at Agent launch without changing chat input. The standalone Bridge subscribes to Core, answers pending requests, and indexes completed Lines. Its SQLite board and project vault are separate from Core state. Agents read and write the workspace and Git. Upstream CLI versions are checked against a verified baseline without blocking launch.</desc>
   <defs>
     <marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#4678bc"/></marker>
     <marker id="purple" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#8164b4"/></marker>
@@ -72,18 +72,18 @@
       <rect x="690" y="225" width="220" height="53" rx="9"/>
     </g>
     <text class="mono" x="704" y="123">.conclave/lines/*.md</text>
-    <text class="sub" x="704" y="141">Thin index</text>
-    <text class="mono" x="704" y="185">works/*.md</text>
-    <text class="sub" x="704" y="203">Turn summaries</text>
-    <text class="mono" x="704" y="247">.conclave/inbox/*.md</text>
-    <text class="sub" x="704" y="265">Entry interface</text>
+    <text class="sub" x="704" y="141">Work index · reported usage</text>
+    <text class="mono" x="704" y="185">conversations.changed</text>
+    <text class="sub" x="704" y="203">Turn state · pending requests</text>
+    <text class="mono" x="704" y="247">lines.create / lines.index</text>
+    <text class="sub" x="704" y="265">Line options · worktree routing</text>
     <path d="M800 278v55" class="route" stroke="#348371" stroke-dasharray="3 5" marker-end="url(#teal)" marker-start="url(#teal)"/>
     <rect x="748" y="294" width="104" height="23" rx="11.5" fill="#eaf8f2" stroke="#afd3c6"/>
-    <text class="pill" x="800" y="309">Entry / Exit</text>
+    <text class="pill" x="800" y="309">RPC / Exit</text>
     <rect class="edge" x="690" y="335" width="220" height="82" rx="9" fill="#f7fdfb" stroke="#79ad9e" stroke-dasharray="5 4"/>
-    <text x="704" y="359" font-size="14" font-weight="700">External Bridge</text>
-    <text class="mono" x="704" y="379">conclave-bridge</text>
-    <text class="sub" x="704" y="399">Webhooks · GitHub · RSS · Exits</text>
+    <text x="704" y="359" font-size="14" font-weight="700">conclave-bridge</text>
+    <text class="sub" x="704" y="379">Board · Inbox · DAG · Council</text>
+    <text class="sub" x="704" y="399">Vault · Autopilot · Channels</text>
 
     <rect class="edge" x="672" y="459" width="256" height="73" rx="14" fill="#f5f7fa" stroke="#aebccc"/>
     <text class="kicker" x="691" y="481" fill="#485970">CLI COMPATIBILITY</text>

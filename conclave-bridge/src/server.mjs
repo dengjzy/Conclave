@@ -2,6 +2,10 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { automationRoute } from './automation-routes.mjs'
+import { startExternalSync } from './external-sync.mjs'
+import { verifyGithubWebhook } from './channels/github.mjs'
+import { channelRegistry } from './channels/registry.mjs'
 import { startAutopilot } from './autopilot.mjs'
 import { createDag, dagFields } from './dag.mjs'
 import { dagRequest } from './dag-routes.mjs'
@@ -13,7 +17,7 @@ import { createProjectKnowledge } from './project-knowledge.mjs'
 import { prepareConfig } from './config.mjs'
 import { normalizeGitHubIssue, normalizeWebhookEvent, parseFeedItems, submitIntake } from './entry.mjs'
 import { dispatchExit } from './exit.mjs'
-import { HttpError, isObject, MAX_JSON_BYTES, readJson } from './http.mjs'
+import { HttpError, isObject, MAX_JSON_BYTES, readBytes, readJson, decodeJson } from './http.mjs'
 import { localArtifact, workspaceDirectory } from './paths.mjs'
 import { createWithAgent } from './task-draft.mjs'
 import { serveWorkbench } from './web-assets.mjs'
@@ -82,6 +86,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   if (!store) throw new Error('A Bridge store is required')
   const settings = prepareConfig(config)
   const { token, connectors, conclaveUrl, conclaveToken, exitTargets, workspaceRoots, autopilots } = settings
+  const channels = channelRegistry(settings.channels, workspaceRoots)
   const events = createEventStream()
   let dag
   function changed() {
@@ -94,7 +99,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   const knowledge = createProjectKnowledge({ store, core, board, settings, onError, onChange: events.publish })
   board.setKnowledge(knowledge)
   dag = createDag({ store, board, core, knowledge, maxConcurrentNodes: config.maxConcurrentNodes, onChange: events.publish, onError })
-  const workbench = createWorkbenchRoutes({ store, core, workspaceRoots, knowledge })
+  const workbench = createWorkbenchRoutes({ store, core, workspaceRoots, knowledge, board, dag })
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     try {
       const path = request.url.split('?', 1)[0]
@@ -113,6 +118,17 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         authenticate(request, token)
         return send(response, 200, await knowledge.route({ path, method, query: new URLSearchParams(request.url.slice(path.length)), body: () => requestJson(request),
           memoryToken: request.headers['x-vault-memory-token'] }))
+      }
+      if (/^\/api\/(?:autopilots(?:\/|$)|channels\/|projects\/[\w-]+\/external-sync(?:\/|$))/.test(path)) {
+        authenticate(request, token)
+        const result = await automationRoute({path, method, body: () => requestJson(request)},
+          {store, autopilot, external, channels, workspaceRoots})
+        return send(response, path === '/api/autopilots' && method === 'POST' ? 201 : 200, result)
+      }
+      const channel = /^\/hooks\/channels\/([\w.-]+)$/.exec(path)
+      if (channel && method === 'POST') {
+        const raw = await readBytes(request.iterator({destroyOnReturn:false}))
+        return send(response, 200, await channels.receive(channel[1], request.headers, raw, board))
       }
       if (/^\/api\/(projects|inbox)(?:\/|$)/.test(path)) {
         authenticate(request, token)
@@ -206,8 +222,15 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       if (method === 'POST' && intakeRoute) {
         const connector = connectors.get(intakeRoute[1])
         if (!connector) throw new HttpError(404, 'Intake connector not found')
-        authenticate(request, connector.token)
-        const payload = await requestJson(request)
+        let payload
+        if (connector.kind === 'github' && connector.webhookSecret) {
+          const raw = await readBytes(request.iterator({destroyOnReturn:false}))
+          verifyGithubWebhook(connector.webhookSecret, request.headers['x-hub-signature-256'], raw)
+          payload = decodeJson(raw)
+        } else {
+          authenticate(request, connector.token)
+          payload = await requestJson(request)
+        }
         if (!isObject(payload)) throw new HttpError(400, 'Intake payload must be an object')
         const { kind, routing, taskStatus } = connector
         if (kind === 'rss') {
@@ -258,7 +281,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       send(response, 500, { error: 'Bridge could not complete the request' })
     }
   })
-  let autopilot
+  let autopilot, external
   let wakeTimer
   server.once('listening', () => {
     core.start()
@@ -269,11 +292,12 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       if (store.wakeSnoozed()) events.publish()
     }, 30_000)
     wakeTimer.unref()
+    external = startExternalSync({store, board, core, onChange: changed, onError})
     autopilot = startAutopilot({
-      autopilots, board, store, now, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
+      autopilots, board, store, core, workspaceRoots, now, onChange: changed, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
     })
   })
-  server.stopAutopilot = () => Promise.all([autopilot?.close(), dag.close()])
+  server.stopAutopilot = () => Promise.all([autopilot?.close(), external?.close(), dag.close(), knowledge.close()])
   server.stopEvents = () => events.close()
   server.once('close', () => {
     clearInterval(wakeTimer)

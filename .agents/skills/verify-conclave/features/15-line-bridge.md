@@ -36,3 +36,22 @@ Build the separate client with `pnpm --dir conclave-bridge/web-app build`. Appen
 The same sandbox driver runs a four-node delivery graph, verifies two independent worktrees, holds the merge at a manual gate and requests rework on one branch. Compare the sibling Run count before and after in `dag-result.json`. A Council with an unavailable second speaker keeps its first speaker's checkpoint across a Bridge restart. The browser edits dependencies and node positions, reorders Council members and reloads the graph. See `dag-selective-rework.png`, `dag-council-reload.png` and `dag-browser-evidence.json`.
 
 The sandbox also accepts two tasks into one Vault topic, records a question answer, and checks the repository with Git. Verify that manual fresh resume preserves the checkout and its Vault reference. At a feedback boundary, compare provider-reported context before and after the new Line. The statistics and Vault screens must reload from persisted state. Inspect `knowledge-result.json`, `knowledge-browser-errors.json`, `vault-topics.png`, `stats-and-settings.png` and `run-reported-context.png`.
+
+Pair two isolated Cores and dispatch a Pi implementation to the secondary's worktree. Start a Claude reviewer on the primary, send its feedback to the original Pi Line and verify the secondary has two complete Work records. The run IDs, commits and final card state are in `bridge-federation-result.json`.
+
+The same journey checks a two-member relay Council: its persisted checkpoint matches the local Claude and paired Pi Runs in order, and the secondary Core records Claude’s response in Pi’s first Ask and echoed reply.
+
+```sh
+node --import tsx .agents/skills/verify-conclave/scripts/bridge-federation.mjs /tmp/conclave-bridge-remote-acceptance
+```
+
+The workbench sandbox starts a Markdown runbook through cron in `run_only` mode, switches the same job to `create_task` and dispatches a card. Check the Line index for the runbook text. After restart, SQLite must show two completed occurrences and zero consecutive failures. Three subsequent failures disable the job. Open its Inbox alert and follow the link to the disabled job. Toggle external session tracking, import a new sandbox CLI session, restart the Bridge and check that the task and Run each appear once. The browser creates another job, runs it, disables it and verifies both switches after reload. Inspect `automation-result.json`, `automation-browser-result.json` and `autopilot-after-reload.png`.
+
+The channel checks deliver signed GitHub issue bytes and synthetic Telegram and Feishu messages to loopback. Compare the rejected signature and the accepted task IDs in `channel-result.json`. Unit tests exercise outbound API requests through an injected transport.
+
+```sh
+node --test conclave-bridge/test/autopilot-v2.test.mjs conclave-bridge/test/external-sync.test.mjs conclave-bridge/test/channels.test.mjs
+node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs /tmp/ccb-evidence/final /usr/bin/python3
+```
+
+Use a Python executable with Playwright Chromium installed. When the checkout is under a temporary directory, set `CCB_EXTERNAL_TEST_ROOT` to a writable directory outside that tree. The verifier creates and cleans up one unique subdirectory there because Core filters temporary workspaces from external CLI session discovery.

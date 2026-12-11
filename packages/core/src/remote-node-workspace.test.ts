@@ -241,7 +241,8 @@ describe('remote node workspace RPCs', () => {
     try {
       await Promise.all(closeProcesses.map(close => close()))
     } finally {
-      if (scratch) await rm(scratch, { recursive: true, force: true })
+      // Agent discovery can finish writing its isolated profile as Core exits.
+      if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })
 

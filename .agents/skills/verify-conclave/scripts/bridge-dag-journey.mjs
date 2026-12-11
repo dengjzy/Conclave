@@ -75,7 +75,11 @@ export async function verifyDag({ api, until, box, out, start, stop, rpc }) {
   await start()
   assert.deepEqual(JSON.parse((await councilState()).checkpoint_json), checkpoint)
   await api(route(council.id), { councilConfig: { mode: 'relay', members: [{ agent: 'claude' }, { agent: 'pi' }] } }, 'PATCH')
-  await api(route(council.id) + '/resume-council', {})
+  const failure = (await api('inbox')).events.find(event => event.kind === 'run_failed' && event.task_id === council.id)
+  assert.ok(failure, 'The failed Council speaker must be actionable in Inbox')
+  const retry = await api('inbox/' + failure.id + '/retry', {})
+  assert.equal(retry.event.state, 'archived')
+  assert.equal((await api('inbox?view=archived')).events.filter(event => event.id === failure.id).length, 1)
   const final = await until('Council resumed', async () => {
     const task = await councilState()
     return task.status === 'in_review' && task
@@ -85,5 +89,5 @@ export async function verifyDag({ api, until, box, out, start, stop, rpc }) {
   assert.equal(completed[0].lineId, checkpoint.completed[0].lineId)
   assert.equal((await runs(council)).filter(run => run.agent === 'claude').length, 1)
   await writeFile(join(out,'dag-result.json'), JSON.stringify({ parentId: parent.id, runA, runB, overlapMs, bothAwaitingAt: parallel.at, siblingRuns: { before, after },
-    finalGraph: await graph(), councilBefore: checkpoint, councilAfter: completed }, null, 2))
+    retriedAlert: failure.id, finalGraph: await graph(), councilBefore: checkpoint, councilAfter: completed }, null, 2))
 }

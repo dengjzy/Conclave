@@ -1,5 +1,6 @@
 import { migrateDag } from './dag-records.mjs'
 import { migrateKnowledge } from './knowledge-store.mjs'
+import { migrateAutomation } from './automation-records.mjs'
 import { randomUUID } from 'node:crypto'
 
 export const TASK_STATUSES = Object.freeze(['backlog', 'todo', 'blocked', 'in_progress', 'in_review', 'done', 'archived'])
@@ -119,7 +120,7 @@ function migrateWorkbench(db) {
   }
 }
 
-const migrations = [migrateWorkbench, migrateDag, migrateKnowledge]
+const migrations = [migrateWorkbench, migrateDag, migrateKnowledge, migrateAutomation]
 
 export function migrateStore(db) {
   // The first migration replaces the status CHECK on tasks while preserving task_exits references.

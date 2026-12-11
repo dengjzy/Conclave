@@ -2,10 +2,11 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
@@ -301,7 +302,10 @@ def main():
             page.on("response", lambda res: errors.append([res.url, res.status]) if res.status >= 400 else None)
             try:
                 # Core omits external sessions whose project is under its scratch paths.
-                with TemporaryDirectory(prefix=".settings-project-", dir=Path(__file__).parent) as temp:
+                source_root = Path(__file__).resolve().parent
+                if source_root.is_relative_to(Path(gettempdir()).resolve()):
+                    source_root = Path(os.environ.get("CCB_EXTERNAL_TEST_ROOT", "/dev/shm"))
+                with TemporaryDirectory(prefix=".settings-project-", dir=source_root) as temp:
                     repo = Path(temp)
                     shutil.copytree(info["sampleRepo"], repo, dirs_exist_ok=True)
                     drive(page, info, out, repo, requests)

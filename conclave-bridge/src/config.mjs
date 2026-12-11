@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { parseCron } from './autopilot.mjs'
+import { credential } from './channels/registry.mjs'
+import { validateJob } from './autopilot.mjs'
 import { DEFAULT_CONCLAVE_URL } from './entry.mjs'
 import { httpUrl, isObject, MAX_JSON_BYTES } from './http.mjs'
 import { workspaceDirectory } from './paths.mjs'
@@ -41,26 +42,10 @@ function prepareAutopilots(jobs, workspaceRoots) {
     if (!isObject(job) || typeof job.id !== 'string' || !namePattern.test(job.id) || ids.has(job.id)) {
       throw new Error('Autopilots need unique IDs made of letters, numbers, dots, underscores or dashes')
     }
-    const { id, cron, agent, permissionMode, enabled = true, nodeId = 'local' } = job
-    ids.add(id)
-    try {
-      parseCron(cron)
-    } catch (error) {
-      throw new Error(`Autopilot ${id}: ${error.message}`, { cause: error })
-    }
-    if (typeof enabled !== 'boolean') throw new Error(`Invalid enabled for Autopilot ${id}`)
-    const title = configText(job.title, `title for Autopilot ${id}`, 500)
-    const prompt = configText(job.prompt, `prompt for Autopilot ${id}`, MAX_JSON_BYTES)
-    for (const [field, value] of Object.entries({ nodeId, agent, permissionMode })) {
-      if (value !== undefined) configText(value, `${field} for Autopilot ${id}`, 200)
-    }
-    const projectDir = directory(job.projectDir, `${id}.projectDir`)
-    try {
-      workspaceDirectory(projectDir, workspaceRoots)
-    } catch (error) {
-      throw new Error(`Autopilot ${id}: ${error.message}`, { cause: error })
-    }
-    return { id, cron, title, prompt, projectDir, nodeId, agent, permissionMode, enabled }
+    ids.add(job.id)
+    try { return validateJob(job, workspaceRoots) }
+    catch (error) { throw new Error(`Autopilot ${job.id}: ${error.message}`, { cause: error }) }
+
   })
 }
 
@@ -90,6 +75,7 @@ export function prepareConfig(config) {
     connectors.set(source, {
       kind,
       taskStatus,
+      webhookSecret: credential(connector, 'webhookSecret'),
       token: bearer(connector.token, connector.tokenEnv, source) ?? token,
       routing: { source, dir: directory(connector.dir, `${source}.dir`), nodeId, agent, autoStart },
     })
@@ -127,5 +113,5 @@ export function prepareConfig(config) {
   const vaultRoots = (config.vaultRoots ?? []).map(dir => directory(dir, 'Vault root'))
   const memoryToken = bearer(config.vaultMemoryToken, config.vaultMemoryTokenEnv, 'Vault memory')
   const autopilots = prepareAutopilots(jobs, workspaceRoots)
-  return { token, vaultDir, vaultRoots, memoryToken, conclaveToken, conclaveUrl, explicitConclaveUrl: Boolean(config.conclaveUrl ?? process.env.CONCLAVE_URL), conclaveHome, connectors, exitTargets, workspaceRoots, autopilots }
+  return { token, vaultDir, vaultRoots, memoryToken, conclaveToken, conclaveUrl, explicitConclaveUrl: Boolean(config.conclaveUrl ?? process.env.CONCLAVE_URL), conclaveHome, connectors, exitTargets, workspaceRoots, autopilots, channels: config.channels }
 }

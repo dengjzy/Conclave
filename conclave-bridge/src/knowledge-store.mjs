@@ -86,6 +86,7 @@ export function knowledgeRecords(db) {
     finishAcceptance(id) { db.prepare('UPDATE vault_acceptances SET applied=1 WHERE source_run=?').run(id) },
     reserveDistill(source, topic) { db.prepare('INSERT OR IGNORE INTO vault_distillations(source_run,topic) VALUES (?,?)').run(source, topic) },
     getDistill: source => db.prepare('SELECT * FROM vault_distillations WHERE source_run=?').get(source),
+    distillForRun(run) { return db.prepare('SELECT * FROM vault_distillations WHERE run_id=?').get(run) },
     linkDistill(source, run) { db.prepare('UPDATE vault_distillations SET run_id=? WHERE source_run=?').run(run, source) },
     finishDistill(source) { db.prepare('UPDATE vault_distillations SET applied=1 WHERE source_run=?').run(source) },
     pendingDistill: () => db.prepare('SELECT * FROM vault_distillations WHERE applied=0').all(),

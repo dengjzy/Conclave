@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { AutopilotsPage } from './AutopilotsPage'
 import { Board } from './Board'
 import { DagCanvas } from './DagCanvas'
 import { VaultPage, StatsPage } from './ProjectKnowledge'
@@ -10,11 +11,11 @@ import { host } from './host'
 import type { Catalog, InboxEvent, InboxView, Task, UI } from './workbench'
 import './style.css'
 
-type Page = 'board' | 'inbox' | 'vault' | 'stats'
-const nav: Record<Page, string> = { board: '看板', inbox: '收件箱', vault: 'Vault', stats: 'Stats' }
+type Page = 'board' | 'inbox' | 'vault' | 'stats' | 'autopilots'
+const nav: Record<Page, string> = { board: '看板', inbox: '收件箱', vault: 'Vault', stats: 'Stats', autopilots: '自动任务' }
 function readPage(): Page {
   const page = location.hash.slice(1)
-  return page === 'inbox' || page === 'vault' || page === 'stats' ? page : 'board'
+  return page === 'inbox' || page === 'vault' || page === 'stats' || page === 'autopilots' ? page : 'board'
 }
 function readDagId() {
   return /^#dag\/([\w-]+)$/.exec(location.hash)?.[1] ?? ''
@@ -33,6 +34,7 @@ function App() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [events, setEvents] = useState<InboxEvent[]>([])
   const [unread, setUnread] = useState(0)
+  const knownEvents = useRef<Set<string> | undefined>(undefined)
   const [revision, refresh] = useState(0)
   const [selected, select] = useState('')
   const [creating, create] = useState(false)
@@ -97,6 +99,12 @@ function App() {
       const n = i.events.filter((e) => !e.is_read).length
       setUnread(n)
       host.setUnread(n)
+      if (document.hidden && knownEvents.current) {
+        const attention = i.events.find(event => !knownEvents.current?.has(event.id) && !event.is_read &&
+          ['needs_approval', 'needs_question', 'run_failed', 'autopilot_disabled'].includes(event.kind))
+        if (attention) host.notify(attention.title)
+      }
+      knownEvents.current = new Set(i.events.map(event => event.id))
     }, report)
     return () => {
       live = false
@@ -181,6 +189,8 @@ function App() {
           <small>{online ? '● 已连接' : '正在连接…'}</small>
           <button
             onClick={() => {
+              knownEvents.current = undefined
+              host.setUnread(0)
               host.logout()
               login(false)
             }}
@@ -199,6 +209,7 @@ function App() {
         {dagParent && <DagCanvas key={dagParent.id} parent={dagParent} revision={revision} catalog={catalog} ui={ui}/>}
         {page === 'board' && !dagId && <Board tasks={tasks} catalog={catalog} open={select} ui={ui} />}
         {page === 'vault' && <VaultPage revision={revision} ui={ui} />}
+        {page === 'autopilots' && <AutopilotsPage catalog={catalog} revision={revision} ui={ui} />}
         {page === 'stats' && <StatsPage revision={revision} ui={ui} />}
         {page === 'inbox' && <Inbox events={events.filter(event => event.state === view)} view={view} setView={setView} open={select} ui={ui} />}
       </main>

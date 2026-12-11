@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { Background, Controls, Position, ReactFlow, useNodesState, type Edge, type Node } from '@xyflow/react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Background, Controls, Position, ReactFlow, useNodesState, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { host } from './host'
 import { labels, statuses, type Catalog, type Task, type UI } from './workbench'
@@ -326,6 +326,14 @@ export function DagCanvas({ parent, revision, catalog, ui }: Props) {
   const [template, setTemplate] = useState('')
   const [selected, select] = useState('')
   const [canvas, setCanvas] = useState(true)
+  const viewport = useRef<HTMLDivElement>(null)
+  const [flow, setFlow] = useState<ReactFlowInstance<Node, Edge> | null>(null)
+  useEffect(() => {
+    if (!canvas || !flow || !viewport.current) return
+    const observer = new ResizeObserver(() => { void flow.fitView({ padding: 0.12, maxZoom: 1.25 }) })
+    observer.observe(viewport.current)
+    return () => observer.disconnect()
+  }, [canvas, flow])
   const [title, setTitle] = useState('')
   const route = 'tasks/' + parent.id
   useEffect(() => {
@@ -345,7 +353,7 @@ export function DagCanvas({ parent, revision, catalog, ui }: Props) {
             data: {
               label: (
                 <>
-                  <strong>{task.title}</strong>
+                  <button className="title nodrag" onClick={() => select(task.id)}>{task.title}</button>
                   <small>
                     {labels[task.status]} · {task.gate_mode === 'manual' ? '手动 Gate' : '自动'}
                   </small>
@@ -480,10 +488,12 @@ export function DagCanvas({ parent, revision, catalog, ui }: Props) {
       </div>
       <div className="dag-workspace">
         {canvas ? (
-          <div className="dag-canvas" aria-label="依赖图">
+          <div ref={viewport} className="dag-canvas" aria-label="依赖图">
             <ReactFlow
               nodes={nodes}
               edges={edges}
+              onInit={setFlow}
+              fitViewOptions={{ padding: 0.12, maxZoom: 1.25 }}
               onNodesChange={onNodesChange}
               onNodeClick={(_, n) => select(n.id)}
               onNodeDragStop={(_, n) =>

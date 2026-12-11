@@ -30,7 +30,7 @@ export function savedContext(before, after) {
 export function createFreshResume({ store, core, board, vault }) {
   const pending = new Map()
   function open(task, boundary, note = '', upstreamReferences = []) {
-    if (typeof note !== 'string' || note.length > 16000) throw new HttpError(400, 'Invalid fresh Line note')
+    if (typeof note !== 'string' || note.length > (boundary === 'rework' ? 95000 : 16000)) throw new HttpError(400, 'Invalid fresh Line note')
     if (pending.has(task.id)) throw new HttpError(409, 'A fresh Line is already opening')
     const operation = async () => {
       const source = store.getRunByLineId(task.line_id)

@@ -326,6 +326,11 @@ export function createBoard({
     const lastCommit = typeof commit === 'string' && commit ? commit : null
     const time = typeof timestamp === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(timestamp) ? Date.parse(timestamp) : timestamp
     const occurredAt = Number.isSafeInteger(time) ? time : null
+    // An external Line can deliver its Exit before Bridge receives the dispatch response.
+    if (!store.getRunByLineId(lineId)) {
+      store.createRun({ taskId: task.id, lineId })
+      void core?.refresh(lineId).catch(() => {})
+    }
     return store.recordTaskExit({
       id: task.id, lineId, lastCommit, summaryPath, occurredAt,
       key: JSON.stringify([lineId, timestamp ?? lastCommit]),
@@ -365,7 +370,7 @@ export function createBoard({
       knowledge?.changes(current)
       const run = store.getRunByLineId(current.line_id)
       if (run?.turn_key !== completedTurn) return store.updateTask(current.id, { feedback: message })
-      if (store.taskExitMarker(current.id) === marker && run.status === 'completed') store.resumeRun(current.line_id)
+      if (store.taskExitMarker(current.id) === marker && run?.status === 'completed') store.resumeRun(current.line_id)
       const updated = store.saveTaskFeedback(current.id, message, marker)
       void core?.refresh(current.line_id).catch(() => {})
       return updated

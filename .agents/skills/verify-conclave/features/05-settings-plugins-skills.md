@@ -20,3 +20,10 @@ pnpm build
 Check `settings-appearance.png`, `settings-usage.png`, `settings-agents.png`, `settings-agents-upgrading.png`, `settings-agent-upgrade-log.png`, `general-about.png`, `general-search.png`, `schedule-search.png`, `delete-visible-confirm.png`, `sidebar-project-config.png`, `settings-readback.json`, `browser-errors.json`, and `db-and-git-snapshot.json`. Use the [Line workbench journey](16-line-workbench.md) for keyboard navigation, preserving Line selection and switching spaces, and the [two-node journey](10-core-node-federation.md) for remote import and sync.
 
 Usage history discovery can use `conclave-io`. Run the `native-io`, `usage-scan`, and `usage-analytics` Vitest suites with `CONCLAVE_IO_BINARY` pointing at the built executable, then repeat with `CONCLAVE_IO_BACKEND=typescript`. Both paths read the same transcript records and checkpoints.
+
+Core keeps one-time scheduled sends and the usage-limit resume queue. On restart, waiting and interrupted pre-v19 recurring occurrences are marked `routine-retired` and closed. The historical routine definitions and settled rows remain readable. The `triggers.save` and `triggers.fire` v19 methods still return `workflow-runs-retired`. The former v18 `routines.*` methods return JSON-RPC method-not-found.
+
+```sh
+pnpm exec vitest run packages/core/src/{schedule-service,workflow-trigger-schedules,legacy-table-archive}.test.ts
+pnpm self:smoke
+```

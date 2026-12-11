@@ -8268,11 +8268,11 @@ export const MESSAGES = {
     "zh": "{value1}额度已重置，可以继续用了",
     "en": "{value1} quota has reset and is ready to use"
   },
-  "routines.couldNotStart": {
+  "schedules.couldNotStart": {
     "zh": "没能开始：{value1}",
     "en": "Could not start: {value1}"
   },
-  "routines.cancelled": {
+  "schedules.cancelledWithReason": {
     "zh": "已取消：{value1}",
     "en": "Cancelled: {value1}"
   },

@@ -1,7 +1,6 @@
 # Conclave Bridge Specification (`conclave-bridge`)
 
-> Status: Entry and Exit implemented (`feat/vnext`)
-> Purpose: Decouple all external intake sources, business-specific views, and multi-channel delivery/publishing from Conclave Core.
+Core protocol 19 exposes Lines, routing and reported usage. The standalone Bridge owns project workflows and their persistence.
 
 ---
 
@@ -11,8 +10,8 @@ Conclave and `conclave-bridge` run as separate processes and can ship independen
 
 | Layer | Responsibility | Characteristics |
 | --- | --- | --- |
-| **Conclave Core** | Line and conversation state, multi-node routing, Git and worktrees, workspace files and diffs, and Agent-to-Agent CLI (`conclave ask/send/handoff/read`). The daemon owns agent processes and PTYs. | Stable, minimal, model-agnostic, zero business-domain coupling, zero extra prompt injection. |
-| **`conclave-bridge`** | Everything external and domain-specific: GitHub/GitLab/Jira/RSS/Webhook/Feishu/Slack intake, triage & deduplication, publishing & PR creation, social-media / storyboard pipelines, idempotent delivery ledgers, and custom receipts. | Fast-moving, modular, user-hackable (TS/Python scripts or n8n/Windmill). |
+| **Conclave Core** | Line and conversation state, multi-node routing, Git and worktrees, workspace files and diffs, and Agent-to-Agent CLI (`conclave ask/send/handoff/read`). The daemon owns agent processes and PTYs. | Consumers negotiate capabilities through `system.hello`. |
+| **`conclave-bridge`** | Tasks, Runs, approvals, review, DAGs, Councils, project knowledge, recurring jobs and channel delivery. | Node.js 22, SQLite and a separately built React client. |
 
 > **Bridge boundary.** Conclave Core owns only the thin Entry, Context, and Exit interfaces and schemas. Entry uses `POST /api/lines`, `lines.create`, or `.conclave/inbox/*.md`. Context uses `lines.index` and `.conclave/lines/*.md`. `lines.exits` lists configured actions, and `lines.runExit` sends the Exit payload through the selected webhook or argv command. External connectors, relays, publishing workflows, and delivery ledgers live in `conclave-bridge` or user bridges.
 
@@ -20,7 +19,7 @@ Conclave and `conclave-bridge` run as separate processes and can ship independen
 
 ## 2. Entry Contract (`conclave-bridge` → Conclave)
 
-External sources enter Conclave as plain workspace artifacts plus a lightweight Line creation call. Conclave does not parse GitHub/Jira/RSS schemas.
+Bridge sends a prompt or workspace Markdown path to the Line entry point.
 
 ### 2.1 HTTP / RPC Entry (`POST /api/lines` or RPC `lines.create`)
 
@@ -45,7 +44,7 @@ External sources enter Conclave as plain workspace artifacts plus a lightweight 
 - When `autoStart` is `true`, Conclave creates the Line and dispatches the first turn with only the file reference (no hidden wrapper prompts).
 - Idempotency: `origin.externalId` (optional) prevents duplicate Line creation on repeated bridge deliveries.
 
-Core advertises `line-bridge-options` for optional `model`, `effort`, `worktree`, `branch`, `referencePaths`, and `peerCliEnabled`. Branches use `HEAD` or a full `refs/heads/…` or `refs/remotes/…` ref. Paths refer to the execution node. A remote worktree also requires `conversation-worktrees`.
+Core advertises `line-bridge-options` for optional `model`, `effort`, `worktree`, `branch`, `referencePaths`, and `peerCliEnabled`. Branches use `HEAD` or a full `refs/heads/…` or `refs/remotes/…` ref. Paths refer to the execution node. A remote worktree also requires `conversation-worktrees`. Before dispatch, operators map the same absolute project path to the intended checkout on every participating host. Core does not compare repository identities across nodes. Review and DAG prompts include the thin index. Reading Git objects, linked outputs and Vault files requires those files on the executing node.
 
 ### 2.2 File-Drop Entry (`.conclave/inbox/*.md`)
 
@@ -65,11 +64,11 @@ Issue details and links to local attachments live here.
 
 ## 3. Thin Context Layout (Shared Workspace Artifact)
 
-Every active Line maintains a compact human- and agent-readable index file (inspired by PenEcho Lines & FreeHand's self-managed file context):
+Core writes the Line index and linked Work records under the execution workspace.
 
 ```text
 <workspace>/.conclave/
-├── lines/<slug>.md            # Thin index: Asks + short Work summaries + links (~1/10 raw size)
+├── lines/<slug>.md            # Thin index: Asks + short Work summaries + links
 ├── works/<slug>/work-N.md     # Full Work record: final reply, git from..to commits, changed files
 └── outputs/<slug>/            # Optional deliverables produced for downstream bridges
 ```
@@ -122,16 +121,17 @@ Users (or `conclave-bridge`) declare custom one-click exit triggers shown in the
 {
   "actions": [
     {
-      "id": "bridge-create-pr",
-      "label": "Create PR via Bridge",
+      "id": "deliver-via-bridge",
+      "label": "Deliver to Bridge",
       "kind": "webhook",
-      "url": "http://127.0.0.1:43600/hooks/conclave/pr"
+      "url": "http://127.0.0.1:43600/hooks/conclave/exit",
+      "tokenEnv": "CONCLAVE_BRIDGE_TOKEN"
     },
     {
-      "id": "notify-feishu",
-      "label": "Sync Summary to Feishu",
+      "id": "bridge-command",
+      "label": "Deliver using the Bridge CLI",
       "kind": "command",
-      "command": ["node", "/Users/me/conclave-bridge/scripts/sync-feishu.mjs"]
+      "command": ["node", "/path/to/conclave-bridge/bin/conclave-bridge.mjs", "exit"]
     }
   ]
 }
@@ -141,17 +141,14 @@ Conclave passes the JSON payload above via HTTP POST (for `webhook`) or stdin (f
 
 ---
 
-## 5. Module Extraction Map (Conclave → `conclave-bridge`)
+## 5. Bridge workbench
 
-Historical modules retired from Conclave Core in Wave 4B (their SQLite migrations are retained):
+Bridge authenticates to the Core WebSocket, reconciles known Runs on reconnect, and reads completed turns through `lines.index`. A task can have multiple implementation and review Lines. Responding to an Inbox request calls `conversations.respond` with the stored Line and request ID. The browser subscribes to Bridge at `GET /api/events` using its Bridge bearer token.
 
-| Current Conclave Module(s) | Destination | Notes |
-| --- | --- | --- |
-| `intake-sources.ts`, `assembly-intake`, `POST /api/intake/:id`, `AssemblyHub.tsx` | `conclave-bridge` (Intake adapters) | Replace inside Conclave with generic Entry contract. |
-| `delivery-ledger.ts`, `MatterDeliveryPanel.tsx`, `DeliveryView.tsx` | `conclave-bridge` (Delivery & receipts) | Replace inside Conclave with generic Exit webhook/command hooks. |
-| `saved-workbench-views.ts`, `SavedWorkbench.tsx`, `WorkbenchViewEditor.tsx`, `mcp-workbench-view-tools.ts`, `LaunchRecipe` | Retire / `conclave-bridge` UI if needed | Removes 4 workbench-view MCP tools from agent context. |
-| `workspace-toolkits.ts`, `WorkspaceToolkits.tsx`, `WorkspaceStoryboard.tsx` | Retire / `conclave-bridge` plugins | Vertical domain UI does not belong in Core. |
-| `WorkspaceCanvas.tsx` (9-kind pane tree), `WorkspacePeerRoom.tsx` | Simplify to lightweight Split + Inspector | Replace heavy tiled pane tree with 1–3 column conversation split + human-only inspector. |
-| `run-engine.ts`, `node-mesh.ts` (exclusive leases/fencing), `peer-bus.ts` | Replace with free `conclave` Agent-to-Agent CLI + optional Playbooks | Keep `CoreNodeFederation` as the single unified multi-node transport. |
+A parent task owns its child DAG. Explicit edges and ordered stages constrain dispatch. A manual Gate waits for a user. An auto Gate can dispatch once all direct predecessors are done and capacity is available. Rework invalidates the selected upstream node and its descendants. A Council checkpoints completed speakers in SQLite.
 
-`delivery-ledger-schema.ts` defines the historical SQLite migration. Core preserves old delivery records when reopening a database or checking whether a workbench space can be deleted. Legacy delivery RPCs return a retirement error.
+Project Vaults live outside the code checkout. At a feedback boundary, automatic fresh resume uses only the provider-reported context on the previous Line. The default is off. With automatic switching enabled the default threshold is 512,000 tokens. Missing context suppresses automatic switching. Stats group recorded runs by node, Agent, model and role.
+
+The standalone server exposes project, task, inbox, DAG, Vault, stats and Autopilot resources below `/api`. Bridge migrates its own `state.sqlite` using `PRAGMA user_version`. Historical task Line IDs become implementation Runs. These tables and the authenticated browser event stream belong to Bridge.
+
+Bridge imports configured Autopilots into SQLite and runs recurring jobs there. Core retains one-time schedules and quota-limit recovery. A project can opt into polling Core’s `sessionImports.list` and register newly discovered external sessions. GitHub issue intake verifies the raw webhook body. Feishu and Telegram adapters accept inbound messages and send outbound text through the Bridge channel API.

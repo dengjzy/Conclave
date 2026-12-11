@@ -475,7 +475,8 @@ async function cmdDoctor(flags) {
     checks.nativeCapabilities = (!sandbox.daemonBackend || checks.features.includes('rust-daemon') === (sandbox.daemonBackend === 'rust'))
       && (sandbox.nativeIo === undefined || checks.features.includes('native-io') === sandbox.nativeIo)
     checks.retiredProvidersAbsent = !checks.features.includes('model-providers')
-    checks.wsHello = checks.retiredProvidersAbsent && hello.protocolVersion === expectedProtocol && checks.missingFeatures.length === 0 && checks.nativeCapabilities
+    checks.retiredRoutinesAbsent = !checks.features.includes('routines')
+    checks.wsHello = checks.retiredRoutinesAbsent && checks.retiredProvidersAbsent && hello.protocolVersion === expectedProtocol && checks.missingFeatures.length === 0 && checks.nativeCapabilities
   } catch (err) {
     checks.wsError = err instanceof Error ? err.message : String(err)
   }
@@ -559,7 +560,7 @@ async function cmdStop(flags) {
   const resolvedScratch = sandbox.scratchDir ? path.resolve(sandbox.scratchDir) : ''
   const tmpPrefix = `${path.resolve(os.tmpdir())}${path.sep}`
   if (resolvedScratch.startsWith(`${tmpPrefix}conclave-sandbox-`)) {
-    await rm(resolvedScratch, { recursive: true, force: true })
+    await rm(resolvedScratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 
   console.log(JSON.stringify({ stopped: true, coreStop, daemonStop, snapshotPath: path.join(evidenceDir, 'db-and-git-snapshot.json'), evidenceDir }, null, 2))

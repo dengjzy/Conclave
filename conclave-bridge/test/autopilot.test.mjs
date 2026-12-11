@@ -117,6 +117,7 @@ test('closing an Autopilot waits for dispatch to finish and prevents another tic
   const started = Promise.withResolvers()
   const dispatch = Promise.withResolvers()
   let dispatches = 0
+  const store = openStore()
   const scheduler = startAutopilot({
     autopilots: [{ id: 'poll', cron: '* * * * *', title: 'Poll', prompt: 'Poll' }],
     board: {
@@ -125,9 +126,10 @@ test('closing an Autopilot waits for dispatch to finish and prevents another tic
         dispatches += 1
         started.resolve()
         await dispatch.promise
+        return {lineId: 'poll-line'}
       },
     },
-    store: { getTaskByExternalId: () => undefined },
+    store,
   })
   await started.promise
   let closed = false
@@ -137,6 +139,7 @@ test('closing an Autopilot waits for dispatch to finish and prevents another tic
   dispatch.resolve()
   await closing
   assert.equal(dispatches, 1)
+  store.close()
 })
 
 test('Conclave discovery degrades without credentials and exposes a safe UI address', async (t) => {

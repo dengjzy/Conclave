@@ -82,6 +82,7 @@ jobs:
           pnpm --dir conclave-bridge/web-app test
           pnpm --dir conclave-bridge/web-app build
           node --test conclave-bridge/test/*.test.mjs
+          node --import tsx .agents/skills/verify-conclave/scripts/bridge-federation.mjs "$RUNNER_TEMP/bridge-federation"
           node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs "$RUNNER_TEMP/bridge-workbench" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Exercise the Lines shell, Branch Map, and bridge inspector
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/line-workbench-web.py --out "$RUNNER_TEMP/lines-evidence"'
@@ -110,9 +111,12 @@ jobs:
         with:
           name: line-evidence-${{ matrix.backend }}
           path: |
+            ${{ runner.temp }}/bridge-federation/bridge-federation-result.json
             ${{ runner.temp }}/bridge-workbench/*.png
-            ${{ runner.temp }}/bridge-workbench/browser-result.json
-            ${{ runner.temp }}/bridge-workbench/workbench-result.json
+            ${{ runner.temp }}/bridge-workbench/*result.json
+            ${{ runner.temp }}/bridge-workbench/*errors.json
+            ${{ runner.temp }}/bridge-workbench/dag-browser-evidence.json
+            ${{ runner.temp }}/bridge-workbench/doctor.json
             ${{ runner.temp }}/bridge-workbench/db-and-git-snapshot.json
             ${{ runner.temp }}/bridge-evidence/bridge-result.json
             ${{ runner.temp }}/antigravity-catalog-evidence/catalog-result.json

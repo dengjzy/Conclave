@@ -82,6 +82,8 @@ External intake and delivery live in [`conclave-bridge/`](conclave-bridge/README
 - **Entry**: Writes incoming webhooks, GitHub Issues, RSS/Atom items, or local CLI intake into `.conclave/inbox/<slug>-<digest>.md` and calls `POST /api/lines` on Core to create a Line with `origin` metadata (draft-first by default so humans review untrusted input before starting an agent).
 - **Exit**: Registers command or webhook exits in `~/.conclave/exits.json`, or forwards `line.completed` events to `conclave-bridge` for idempotent outbound webhooks, scripts, and local artifact archiving.
 
+The Bridge board and Inbox track multiple Runs per task. A completed implementation turn enters review automatically. Approvals, questions and requested changes go back to the originating Line. Parent tasks can use a DAG, manual gates and multi-agent Councils. Each project can keep a separate Markdown vault and opt into external CLI session tracking. Stats groups usage by node, Agent, model and role. Bridge Autopilot runs recurring jobs.
+
 See [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md) for the contract and [`conclave-bridge/README.md`](conclave-bridge/README.md) for setup.
 
 ---

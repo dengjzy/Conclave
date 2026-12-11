@@ -10,6 +10,8 @@ const names: Record<string, string> = {
   needs_question: '等待回答',
   run_failed: '运行失败',
   task_created: '任务已创建',
+  external_imported: '已导入 CLI 会话',
+  autopilot_disabled: '自动任务因连续失败已停用',
 }
 interface Question {
   id: string
@@ -186,12 +188,15 @@ export function Inbox({
               {names[ev.kind] || ev.kind}
             </small>
             <h3>
-              <button className="title" onClick={() => open(ev.task_id)}>
-                {ev.title}
-              </button>
+              {ev.task_id ? (
+                <button className="title" onClick={() => ev.task_id && open(ev.task_id)}>{ev.title}</button>
+              ) : ev.title}
             </h3>
             {ev.id === active?.id && (
               <>
+                {ev.kind === 'autopilot_disabled' && (
+                  <div><p>{JSON.parse(ev.payload_json).error}</p><a href="#autopilots">打开自动任务</a></div>
+                )}
                 {ev.state === 'inbox' && ['needs_question', 'needs_approval'].includes(ev.kind) && (
                   <ResponseForm event={ev} ui={ui} />
                 )}
@@ -200,11 +205,11 @@ export function Inbox({
                     Gate 放行
                   </button>
                 )}
-                {ev.kind === 'run_failed' && (
+                {ev.kind === 'run_failed' && ev.state !== 'archived' && (
                   <button
                     onClick={() =>
                       ui.act(async () => {
-                        await host.request('tasks/' + ev.task_id + '/dispatch', {})
+                        await host.request('inbox/' + ev.id + '/retry', {})
                       })
                     }
                   >
@@ -212,7 +217,7 @@ export function Inbox({
                   </button>
                 )}
                 {['in_review', 'review_completed'].includes(ev.kind) && (
-                  <button onClick={() => open(ev.task_id)}>查看摘要与审查</button>
+                  <button onClick={() => ev.task_id && open(ev.task_id)}>查看摘要与审查</button>
                 )}
                 <div className="actions">
                   {ev.state !== 'archived' && <button onClick={() => modify('archive', [ev])}>归档</button>}

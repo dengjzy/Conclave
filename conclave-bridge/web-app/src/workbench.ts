@@ -61,8 +61,8 @@ export interface InboxEvent {
   id: string
   state: InboxView
   kind: string
-  task_id: string
-  run_id: string
+  task_id: string | null
+  run_id: string | null
   title: string
   payload_json: string
   is_read: number

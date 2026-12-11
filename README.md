@@ -82,6 +82,8 @@ node ./bin/conclave.mjs stop <conversationId>
 - **Entry（入口）**：将 Webhook、GitHub Issues、RSS/Atom 或本地 CLI 输入写入目标工作区的 `.conclave/inbox/<slug>-<digest>.md`，并调用 Core 的 `POST /api/lines` 创建带 `origin` 元数据的工作线（默认只生成草稿，人工审核后再启动）。
 - **Exit（出口）**：在 `~/.conclave/exits.json` 注册自定义命令或 Webhook，或将完成事件转发至 `conclave-bridge` 进行幂等投递、外部通知与产物归档。
 
+Bridge 的看板和收件箱按任务记录多次 Run。实现回合完成后自动进入审查，审批、问题和修改意见直接回到原 Line。父任务可使用 DAG、人工 Gate 与多成员 Council。项目知识保存在独立 Markdown Vault。Stats 按执行节点、Agent、模型和角色汇总用量。周期任务由 Bridge Autopilot 管理，项目也可以启用外部 CLI 会话跟踪。
+
 完整契约见 [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)，运行与配置示例见 [`conclave-bridge/README.md`](conclave-bridge/README.md)。
 
 ---

@@ -4,7 +4,7 @@ function rpcError(code, message) {
   return Object.assign(new Error(message), { code })
 }
 
-async function chatItem(request, id, predicate, observe) {
+export async function latestChatItem(request, id, predicate, observe) {
   try {
     let page = await request('conversations.watchChat', { id })
     while (page) {
@@ -39,7 +39,7 @@ export async function syncConversation(conversation, store, request) {
       const pending = chat.request
       const key = `${run.id}:request:${pending.requestId}`
       if (store.getInboxByKey(key)) return changed
-      const item = await chatItem(request, id, (i) => i.kind === pending.kind && i.requestId === pending.requestId)
+      const item = await latestChatItem(request, id, (i) => i.kind === pending.kind && i.requestId === pending.requestId)
       store.addInbox({
         key, kind: pending.kind === 'approval' ? 'needs_approval' : 'needs_question',
         taskId: run.task_id, runId: run.id, title: pending.title,
@@ -49,12 +49,14 @@ export async function syncConversation(conversation, store, request) {
     }
     return changed
   }
-  if ((chat?.turn !== 'idle' && (chat || conversation.sessionId || !lastExit)) ||
+  // An imported CLI conversation has transcript turns but no live chat or process exit.
+  const historical = !chat && !conversation.sessionId && (lastExit || conversation.providerSessionId)
+  if ((chat?.turn !== 'idle' && !historical) ||
       conversation.starting || (phase && phase !== 'sent') || ['completed', 'failed'].includes(run.status)) return false
 
   // Opening a stage reports idle before its first message. Only terminal chat items prove a turn finished.
   let latestState
-  const turn = await chatItem(request, id, (item) => item.kind === 'turn', items => {
+  const turn = await latestChatItem(request, id, (item) => item.kind === 'turn', items => {
     latestState ??= items.findLast(item => item.kind === 'state')
   })
   if (!turn || !['completed', 'failed', 'interrupted'].includes(turn.state)) return false

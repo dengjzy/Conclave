@@ -106,6 +106,10 @@ export class ScheduleService {
   }
 
   start(): void {
+    // Recurring dispatch moved out of Core. Old future occurrences must not hold awake leases.
+    const now = this.now()
+    this.db.prepare(`UPDATE scheduled_runs SET status = 'cancelled', error = 'routine-retired', settled_at = ?, updated_at = ?
+      WHERE ${OPEN} AND routine_id IS NOT NULL`).run(now, now)
     // A start core was making when it stopped: it went through, or it is tried again.
     for (const run of this.rows("WHERE status = 'starting'")) {
       const conversationId = this.startedIn(run)

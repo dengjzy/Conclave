@@ -41,7 +41,15 @@ function absolute(path) {
 async function safeDirectory(path) {
   const base = parse(path).root
   let dir = base
-  for (const part of relative(base, path).split(sep).filter(Boolean)) dir = await makeChildDirectory(dir, part)
+  for (const part of [...relative(base, path).split(sep).filter(Boolean), null]) {
+    try {
+      const marker = join(dir, '.git')
+      const entry = await lstat(marker)
+      if (entry.isDirectory()) await lstat(join(marker, 'HEAD'))
+      throw new HttpError(403, 'Vault must be outside Git checkouts')
+    } catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (part !== null) dir = await makeChildDirectory(dir, part)
+  }
   return dir
 }
 

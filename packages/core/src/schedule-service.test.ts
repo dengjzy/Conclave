@@ -792,6 +792,26 @@ describe('ScheduleService', () => {
     expect(daemon.spawns).toHaveLength(0)
   })
 
+  it('retires future recurring occurrences at startup and keeps one-time and quota schedules open', async () => {
+    const future = legacyRun('routine', clock + HOUR)
+    const starting = legacyRun('routine', clock + HOUR, 'starting')
+    const before = saved(future)
+    const { row } = await queue('once', clock + HOUR)
+    const limited = await limitedChat()
+    await schedules.stop()
+    serve()
+    schedules.start()
+    expect(saved(future)).toMatchObject({ target: before?.target, routine_id: before?.routine_id,
+      not_before: clock + HOUR, attempts: 0, status: 'cancelled', error: 'routine-retired', settled_at: clock })
+    expect(saved(starting)).toMatchObject({ attempts: 0, status: 'cancelled', error: 'routine-retired' })
+    expect(schedules.list().map(r => r.id)).toContain(row.id)
+    expect(schedules.openFor(limited.id).map(r => r.target.kind)).toEqual(['resume'])
+    expect(schedules.openCount()).toBe(2)
+    const archived = saved(future)
+    schedules.clear()
+    expect(saved(future)).toEqual(archived)
+  })
+
   it('preserves settled historic runs across restart', async () => {
     const id = legacyRun('routine', null, 'started')
     const before = saved(id)

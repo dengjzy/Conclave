@@ -1007,7 +1007,7 @@ button.task-tag:hover {
 
 /* The sidebar's pages share one centred column (DESIGN.md, 页面宽度). */
 /* Something about when routines can run that wants acting on, apart from what the page is for. */
-.routines-notice { margin: 0 0 16px; padding: 8px 12px; border-left: 3px solid var(--warning); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warning) 8%, transparent); font-size: 12px; line-height: 1.6; }
+.schedule-notice { margin: 0 0 16px; padding: 8px 12px; border-left: 3px solid var(--warning); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warning) 8%, transparent); font-size: 12px; line-height: 1.6; }
 
 .detail {
   flex: 1;

@@ -12,20 +12,22 @@ export function createProjectKnowledge({ store, core, board, settings, onError =
 
   function projectFor(task) { return task.project_id && store.vaultProject(task.project_id) }
 
-  async function distill(task, input = {}) {
+  async function distill(task, input = {}, failed) {
     const project = projectFor(task)
-    const source = task.line_id && store.getRunByLineId(task.line_id)
+    const retry = failed && store.distillForRun(failed.id)
+    if (failed && !retry) throw new HttpError(409, 'This distillation has already been superseded')
+    const source = retry ? store.getRun(retry.source_run) : task.line_id && store.getRunByLineId(task.line_id)
     if (!project || !source || !['done', 'archived'].includes(task.status)) throw new HttpError(409, 'Accept a project task before distilling it')
     const topic = topicSlug(input.topic ?? 'general')
     store.reserveDistill(source.id, topic)
     const record = store.getDistill(source.id)
-    if (record.run_id) return { run: store.getRun(record.run_id), duplicate: true }
+    if (record.run_id && !retry) return { run: store.getRun(record.run_id), duplicate: true }
     if (distilling.has(source.id)) return distilling.get(source.id)
     const launch = async () => {
       const index = await core.request('lines.index', { id: source.line_id })
       const result = await board.createLine(task, {
-        role: 'distill', externalId: 'bridge:distill:' + source.id,
-        options: { useWorktree: true },
+        role: 'distill', externalId: 'bridge:distill:' + source.id + (failed ? ':retry:' + failed.id : ''),
+        options: { useWorktree: true, nodeId: failed?.node_id, agent: failed?.agent, model: failed?.model },
         prompt: ['Summarize the accepted work for the project knowledge base in a few factual Markdown sentences. Return only the summary.',
           'Topic: ' + record.topic, 'Task: ' + task.title, index.content].join('\n\n'),
       })
@@ -204,6 +206,7 @@ export function createProjectKnowledge({ store, core, board, settings, onError =
   }
 
   return { route, reconcile, accepted, archived, answered, fresh,
+    retryDistill(task, failed) { return distill(task, {}, failed) },
     async close() { stopped = true; await Promise.allSettled([reconciliation, ...distilling.values()]) },
     reference: async task => { const project = projectFor(task); return project ? await vault.ready(project) : null },
     changes(task) { const run = task.line_id && store.getRunByLineId(task.line_id); if (run) store.judgeRun(run.id, 'changes') },

@@ -29,7 +29,7 @@ def exercise_dag(page, args, sandbox, token, evidence):
         return page.locator('.react-flow__node[data-id="' + task["id"] + '"]')
 
     def inspect(task):
-        node(task).click()
+        node(task).get_by_role("button", name=task["title"], exact=True).click()
         expect(editor.get_by_role("heading", name=task["title"], exact=True)).to_be_visible()
 
     def approve(task):
@@ -63,7 +63,7 @@ def exercise_dag(page, args, sandbox, token, evidence):
     inspect(first)
     position = node(first).bounding_box()
     assert position
-    x, y = position["x"] + 20, position["y"] + 15
+    x, y = position["x"] + 20, position["y"] + position["height"] - 10
     with page.expect_response(lambda r: r.url.endswith("/tasks/" + first["id"]) and r.request.method == "PATCH") as moved:
         page.mouse.move(x, y)
         page.mouse.down()

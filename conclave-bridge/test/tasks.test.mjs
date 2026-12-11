@@ -125,6 +125,19 @@ test('HTTP board dispatches one Line, records Exit review, sends feedback, appro
   }
 })
 
+test('an Exit received before the dispatch response binds one original Line for feedback', async (t) => {
+  const calls = []
+  const f = await fixture(t, { runConclave: async argv => { calls.push(argv) } })
+  const task = await f.create()
+  const event = { event: 'line.exit', lineId: 'external-line', timestamp: 7,
+    origin: { externalId: 'bridge:task:' + task.id } }
+  for (let i = 0; i < 2; i++) assert.equal((await f.post('/hooks/conclave/exit', event)).status, 200)
+  const runs = (await f.api('/api/tasks/' + task.id + '/runs')).data.runs
+  assert.deepEqual(runs.map(run => [run.line_id, run.role]), [['external-line', 'implement']])
+  assert.equal((await f.post('/api/tasks/' + task.id + '/send-fixes', { note: 'Change the heading' })).status, 200)
+  assert.deepEqual(calls, [['conclave', 'send', 'external-line', '--', 'Change the heading']])
+})
+
 test('board rejects project traversal and symlink escapes, including changes after creation', async (t) => {
   const f = await fixture(t)
   const outside = join(f.root, 'outside')

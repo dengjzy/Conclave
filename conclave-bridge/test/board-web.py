@@ -84,7 +84,9 @@ def exercise(page, args, sandbox, token, evidence):
     create = page.get_by_role("dialog", name="新建任务")
     create.get_by_label("标题", exact=True).fill(title)
     create.get_by_label("描述", exact=True).fill("Confirm worktree routing in Chromium.")
-    create.get_by_label("项目目录").select_option(project)
+    page.once("dialog", lambda dialog: dialog.accept(project))
+    create.get_by_label("项目目录").select_option("__browse__")
+    expect(create.get_by_label("项目目录")).to_have_value(project)
     create.get_by_label("Agent", exact=True).select_option(args.agent)
     create.get_by_label("优先级").select_option("high")
     with page.expect_response(lambda r: r.url.endswith("/api/tasks") and r.request.method == "POST") as result:

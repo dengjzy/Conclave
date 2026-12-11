@@ -1,3 +1,4 @@
+import { automationChannels, automationWorkspace, verifyAutomation, verifyChannels } from './bridge-automation.mjs'
 import { verifyKnowledge } from './bridge-knowledge.mjs'
 import { verifyDag } from './bridge-dag-journey.mjs'
 import assert from 'node:assert/strict'
@@ -23,6 +24,7 @@ const env = { ...process.env, HOME: box.scratchDir, CONCLAVE_HOME: box.home, CON
 const config = join(box.scratchDir, 'bridge.json')
 const state = join(box.scratchDir, 'state.sqlite')
 const fixture = join(box.scratchDir, 'claude-config', 'reply.json')
+let external
 let url, processHandle, closed, rpc
 async function start() {
   processHandle = spawn(process.execPath, [bridge, 'start', '--config', config, '--state', state, '--port', '0'], { env, stdio: ['ignore', 'pipe', 'inherit'] })
@@ -62,8 +64,9 @@ async function until(label, read, timeout = 15000) {
 try {
   const doctor = await exec(process.execPath, [sandbox, 'doctor', '--sandbox', descriptor])
   await writeFile(join(out, 'doctor.json'), doctor.stdout)
-  await writeFile(config, JSON.stringify({ tokenEnv: 'CONCLAVE_BRIDGE_TOKEN', conclaveHome: box.home,
-    conclaveUrl: new URL(box.url).origin, conclaveToken: new URL(box.wsUrl).searchParams.get('token'), workspaceRoots: [box.sampleRepo],
+  external = await automationWorkspace()
+  await writeFile(config, JSON.stringify({ ...automationChannels(box.sampleRepo, env.CONCLAVE_BRIDGE_TOKEN), tokenEnv: 'CONCLAVE_BRIDGE_TOKEN', conclaveHome: box.home,
+    conclaveUrl: new URL(box.url).origin, conclaveToken: new URL(box.wsUrl).searchParams.get('token'), workspaceRoots: [box.sampleRepo, external.project],
     vaultDir: join(box.scratchDir, 'vaults') }), { mode: 0o600 })
   await start()
   rpc = await connectRpc(box.wsUrl)
@@ -141,6 +144,14 @@ try {
       { env: { ...env, HOME: process.env.HOME, PYTHONDONTWRITEBYTECODE: '1' }, timeout: 90000 })
     process.stdout.write(result.stdout)
   }
+  await verifyAutomation({api, box, fixture, out, rpc, until, externalProject: external.project, restart: async () => { await stop(); await start() }})
+  await verifyChannels({api, url, secret:env.CONCLAVE_BRIDGE_TOKEN, out})
+  if (process.argv[3]) {
+    const driver = fileURLToPath(new URL('../../../../conclave-bridge/test/automation-web.py', import.meta.url))
+    const result = await exec(process.argv[3], [driver, '--sandbox', descriptor, '--bridge-url', url, '--out', out],
+      { env: { ...env, HOME: process.env.HOME }, timeout: 180000 })
+    process.stdout.write(result.stdout)
+  }
   console.log('Bridge workbench journey passed · ' + out)
 } catch (error) {
   console.error(error)
@@ -148,5 +159,5 @@ try {
 } finally {
   rpc?.close()
   await stop()
-  await exec(process.execPath, [sandbox, 'stop', '--sandbox', descriptor])
+  try { await exec(process.execPath, [sandbox, 'stop', '--sandbox', descriptor]) } finally { await external?.close() }
 }

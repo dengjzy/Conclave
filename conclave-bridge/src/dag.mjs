@@ -144,8 +144,12 @@ export function createDag({ store, board, core, knowledge, maxConcurrentNodes = 
       if (stopped) return
       store.dagTransaction(() => {
         store.updateDagTask(task.id, { status: 'blocked', error: failure.message })
-        store.addInbox({ key: `dag:${task.id}:${task.generation}:failed:${readCheckpoint(task).attempt}`, kind: 'run_failed',
-          taskId: task.id, title: task.title, payload: { error: failure.message } })
+        const checkpoint = readCheckpoint(task)
+        // A launched speaker already owns a failure alert from Core sync.
+        if (!checkpoint.pending || store.getRun(checkpoint.pending)?.status !== 'failed') {
+          store.addInbox({ key: `dag:${task.id}:${task.generation}:failed:${checkpoint.attempt}`, kind: 'run_failed',
+            taskId: task.id, title: task.title, payload: { error: failure.message, generation: task.generation } })
+        }
       })
       onChange()
     } finally {
@@ -191,7 +195,7 @@ export function createDag({ store, board, core, knowledge, maxConcurrentNodes = 
     return ticking
   }
 
-  function release(task) {
+  function release(task, retryFields = {}) {
     if ((!task.parent_id && !task.council_config_json) || !['todo','backlog','blocked'].includes(task.status)) throw new HttpError(409, 'No releasable gate')
     if (task.parent_id && !ready(task.parent_id, task.id)) throw new HttpError(409, 'Complete upstream tasks first')
     assertIdle(task)
@@ -203,10 +207,29 @@ export function createDag({ store, board, core, knowledge, maxConcurrentNodes = 
     const updated = store.dagTransaction(() => {
       const event = store.inboxByKey(`unblocked:${task.id}:${task.generation}`)
       if (event) store.changeInbox(event.id, 'archive')
-      return store.updateDagTask(task.id, { gate_released: 1, status: 'todo', error: null,
+      return store.updateDagTask(task.id, { ...retryFields, gate_released: 1, status: 'todo', error: null,
         ...(task.council_config_json && { checkpoint_json: JSON.stringify(checkpoint) }) })
     })
     schedule()
+    return updated
+  }
+
+  async function retry(task, run, event) {
+    if (task.status !== 'blocked') throw new HttpError(409, 'This task is no longer blocked')
+    if (task.council_config_json) {
+      const checkpoint = readCheckpoint(task)
+      if (run && checkpoint.pending !== run.id) throw new HttpError(409, 'This speaker has already been superseded')
+    } else if (run && run.line_id !== task.line_id) {
+      throw new HttpError(409, 'This task has a later implementation')
+    }
+    if (!run && !event.event_key.startsWith('dag:' + task.id + ':' + task.generation + ':failed:')) {
+      throw new HttpError(409, 'This gate failure has been superseded')
+    }
+    const fields = !task.council_config_json && run ? { generation: task.generation + 1, line_id: null } : {}
+    release(task, fields)
+    await schedule()
+    const updated = store.getTask(task.id)
+    if (updated.status === 'blocked') throw new HttpError(409, updated.error || 'The retry is still blocked')
     return updated
   }
 
@@ -233,7 +256,7 @@ export function createDag({ store, board, core, knowledge, maxConcurrentNodes = 
     return [...affected]
   }
 
-  return { graph, edge, setFields, ready, release, rework, schedule, async close() { stopped = true; await ticking } }
+  return { graph, edge, setFields, ready, release, retry, rework, schedule, async close() { stopped = true; await ticking } }
 }
 
 export function validateTemplate(input) {

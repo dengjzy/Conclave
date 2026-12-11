@@ -1,3 +1,4 @@
+import { automationRecords } from './automation-records.mjs'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { configuredFile } from './paths.mjs'
@@ -84,6 +85,7 @@ export function openStore(filename = ':memory:') {
     }
     return {
       ...workbenchRecords(db),
+      ...automationRecords(db),
       ...knowledgeRecords(db),
       ...dagRecords(db),
       claimIntake: (id, source, title, entryFile) => insertIntake.run(id, source, title, entryFile).changes === 1,

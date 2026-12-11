@@ -270,6 +270,8 @@ Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer �
 
 `line-bridge-options` 提供可选的模型、推理级别、Worktree、起始分支、只读引用路径及 Agent 互通设置。联邦节点在派发前检查所需能力。`lines.index.usage` 汇总已记录回合的输入、输出与总 token 数，当前上下文取自最新阶段的驱动实报，缺失值为 `null`。
 
+独立进程 `conclave-bridge` 持有 `state.sqlite`，按任务记录执行、审查与沉淀 Run。它通过 Core WebSocket 订阅 `conversations.changed`，连接恢复后用 `conversations.list` 对账。浏览器通过 Bridge 的鉴权 SSE 刷新看板与收件箱。DAG 的依赖、Gate、Council 检查点、项目 Vault 与 Autopilot 都在 Bridge 内。Core 继续负责 Line、工作树、节点路由、单次预约与配额恢复队列，daemon 管理 Agent 进程和 PTY。
+
 `lines.index` 在工作区写入 `.conclave/lines/<slug>.md` 和独立的 `.conclave/works/<slug>/work-N.md`。索引保留提问、工作摘要与链接，工作记录保留完整回复和能取得的 Git 信息。Line 移交将索引路径交给接手的 Agent。跨节点时接手的 Agent 需要能读取该路径。
 
 `lines.exits` 读取 `exits.json`；传入会话 `id` 时由会话所在 Core 读取。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。
@@ -524,3 +526,7 @@ Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解�
 `conclave-io` 通过 JSON stdin/stdout 提供 `scan-files`、`hash-file` 和 `hash-dir`。Core 使用它扫描用量统计和外部会话所需的 JSONL 文件，并校验跨节点产物快照。各 Agent 转写解析、导入身份、同步进度及数据库仍由 Core 管理。`hash-file` 支持流式 SHA-256、可选分块和期望值校验，`hash-dir` 为目录结构和常规文件计算确定性摘要。`system.hello` 在发现可执行 sidecar 时提供 `native-io`。没有二进制或无法获得有效扫描和哈希结果时，Core 使用原有 TypeScript 路径。
 
 `pnpm build` 在 Cargo 可用时构建两个 release 二进制。源码启动查找 Cargo 输出，节点归档从 `runtime/` 加载。可用 `CONCLAVE_DAEMON_BINARY` 和 `CONCLAVE_IO_BINARY` 指定路径，用 `CONCLAVE_DAEMON_BACKEND=typescript` 和 `CONCLAVE_IO_BACKEND=typescript` 验证源码回退。Linux 节点归档含 Rust daemon 和 sidecar，在剔除编译器的环境中通过 `zero-gcc` 拉起真实 PTY。
+
+### Core 的预约与历史例程
+
+Core 保存工作线的一次性预约和额度耗尽后的恢复队列。启动时，仍在等待或启动中的旧例程执行记录会结束为 `routine-retired`，不再占用保持唤醒计数。历史 `_legacy_routines` 表和已结束的预约记录可继续读取。协议 19 的 `triggers.save`、`triggers.fire` 返回 `workflow-runs-retired`。旧版 `routines.*` 返回 JSON-RPC method-not-found。

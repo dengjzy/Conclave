@@ -13,14 +13,24 @@ export function Routing({ catalog, task }: { catalog: Catalog; task?: Task }) {
     return () => { active = false }
   }, [])
   const [node, setNode] = useState(task?.node_id ?? 'local')
+  const [directory, setDirectory] = useState(task?.project_dir ?? '')
+  const directories = [...new Set([...catalog.workspaceRoots,
+    ...projects.filter(project => project.node_id === node).map(project => project.project_dir),
+    ...(directory ? [directory] : []),
+  ])]
+  async function selectDirectory(value: string) {
+    const path = value === '__browse__' ? await host.chooseDirectory(catalog.workspaceRoots, directory || directories[0]) : value
+    if (path) setDirectory(path)
+  }
   return (
     <fieldset className="routing">
       <label>
         项目目录
-        <select aria-label="项目目录" name="projectDir" defaultValue={task?.project_dir}>
-          {[...new Set([...catalog.workspaceRoots, ...projects.filter(project => project.node_id === node).map(project => project.project_dir)])].map((dir) => (
+        <select aria-label="项目目录" name="projectDir" value={directory || directories[0] || ''} onChange={event => void selectDirectory(event.target.value)}>
+          {directories.map((dir) => (
             <option key={dir}>{dir}</option>
           ))}
+          <option value="__browse__">选择其他目录…</option>
         </select>
       </label>
       <label>

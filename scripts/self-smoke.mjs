@@ -117,6 +117,8 @@ async function main() {
     const hello = await call('system.hello', { protocolVersion: PROTOCOL_VERSION })
     if (hello.protocolVersion !== PROTOCOL_VERSION) throw new Error(`protocol ${hello.protocolVersion}, expected ${PROTOCOL_VERSION}`)
     assert.ok(!hello.features.includes('model-providers'))
+    assert.ok(!hello.features.includes('routines'))
+    await assert.rejects(call('routines.create', {}), /unknown method routines.create/)
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
     if (hello.features.includes('rust-daemon') !== rust) throw new Error('unexpected rust-daemon feature')
@@ -157,6 +159,9 @@ async function main() {
       ['intake.list', { spaceId: space.id }, 'assembly-hub-retired'],
       ['workspace.activity', { spaceId: space.id }, 'workspace-activity-retired'],
       ['runs.list', { spaceId: space.id }, 'workflow-runs-retired'],
+      ['triggers.save', { spaceId: space.id, name: 'Smoke daily', workflowId: 'smoke',
+        source: { kind: 'schedule', schedule: { kind: 'daily', time: '09:00' } } }, 'workflow-runs-retired'],
+      ['triggers.fire', { id: line.id, eventId: 'smoke' }, 'workflow-runs-retired'],
       ['peer.messages', { runId: line.id }, 'peer-bus-retired']
     ]) {
       await assert.rejects(call(method, params), new RegExp(`\\(${reason}\\)$`))
@@ -182,6 +187,10 @@ async function main() {
     assert.ok(secondTerminals.some(row => row.id === terminal.id))
     assert.ok(!defaultTerminals.some(row => row.id === terminal.id))
     await call('terminals.close', { id: terminal.id })
+    const scheduled = await call('schedules.create', { target: { kind: 'conversation', conversationId: line.id, text: 'Once' },
+      notBefore: Date.now() + 3600000 })
+    assert.equal(scheduled.status, 'waiting')
+    assert.equal((await call('schedules.cancel', { id: scheduled.id })).status, 'cancelled')
     for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
     console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · deduplicated Line entry · explicit v19 rejections · node health · space-scoped PTY`)
     return 0

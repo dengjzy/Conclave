@@ -83,8 +83,11 @@ export const webHost: HostAdapter = {
   },
   setUnread(count) {
     document.title = (count ? '(' + count + ') ' : '') + 'Conclave Bridge'
+    const badge = count ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.()
+    void badge?.catch(() => {})
   },
   async chooseDirectory(allowed, current) {
-    return allowed.includes(current ?? '') ? current : allowed[0]
+    const path = window.prompt('输入项目目录的完整路径。可用工作区：\n' + allowed.join('\n'), current ?? allowed[0] ?? '')
+    return path?.trim() || undefined
   },
 }

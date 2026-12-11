@@ -24,8 +24,41 @@ function snoozeTime(action, input) {
   return until
 }
 
-export function createWorkbenchRoutes({ store, core, workspaceRoots, knowledge }) {
+export function createWorkbenchRoutes({ store, core, workspaceRoots, knowledge, board, dag }) {
   const responding = new Set()
+  async function retry(event) {
+    if (event.kind !== 'run_failed') throw new HttpError(409, 'This event has no failed run')
+    if (event.state === 'archived') return event
+    if (responding.has(event.id)) throw new HttpError(409, 'Retry is already in progress')
+    const task = store.getTask(event.task_id)
+    const failed = event.run_id && store.getRun(event.run_id)
+    if (!task || (event.run_id && (failed?.task_id !== task.id || failed?.status !== 'failed'))) {
+      throw new HttpError(409, 'The recorded run is no longer failed')
+    }
+    responding.add(event.id)
+    try {
+      const options = Object.fromEntries(Object.entries({
+        nodeId: failed?.node_id, model: failed?.model, agent: failed?.agent,
+      }).filter(([, value]) => value != null))
+      if (failed?.role === 'review') {
+        const latest = store.listRuns(task.id).findLast(run => run.role === 'review')
+        if (latest.id !== failed.id) throw new HttpError(409, 'There is a newer review')
+        await board.reviewTask(task, options)
+      } else if (failed?.role === 'distill') {
+        await knowledge.retryDistill(task, failed)
+      } else if (task.parent_id || task.council_config_json) {
+        await dag.retry(task, failed, event)
+      } else if (failed?.role === 'implement' && task.line_id === failed.line_id) {
+        await board.dispatchTask(task, { options })
+      } else {
+        throw new HttpError(409, 'This failure has no current retry target')
+      }
+      return store.changeInbox(event.id, 'archive')
+    } finally {
+      responding.delete(event.id)
+    }
+  }
+
   async function respond(event, input) {
     if (!isObject(input) || !['allow', 'allowForSession', 'deny'].includes(input.decision)) {
       throw new HttpError(400, 'A valid decision is required')
@@ -82,11 +115,12 @@ export function createWorkbenchRoutes({ store, core, workspaceRoots, knowledge }
       store.bulkInbox(ids, input.action, snoozeTime(input.action, input))
       return { events: ids.map((id) => store.getInbox(id)) }
     }
-    const inbox = /^\/api\/inbox\/([\w-]+)\/(read|unread|snooze|archive|restore|respond)$/.exec(path)
+    const inbox = /^\/api\/inbox\/([\w-]+)\/(read|unread|snooze|archive|restore|respond|retry)$/.exec(path)
     if (inbox && method === 'POST') {
       const [, id, action] = inbox
       const event = store.getInbox(id)
       if (!event) throw new HttpError(404, 'Inbox event not found')
+      if (action === 'retry') return { event: await retry(event) }
       if (action === 'respond') return { event: await respond(event, await body()) }
       const until = action === 'snooze' ? snoozeTime(action, await body()) : undefined
       return { event: store.changeInbox(id, action, until) }
