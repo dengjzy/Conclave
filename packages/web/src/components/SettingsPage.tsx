@@ -45,7 +45,7 @@ import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './Settin
 import { AboutLinks } from './SupportSettings'
 import { SECTION_CATEGORY } from '../assembly-navigation'
 import { awakeProblem } from '../awake-status'
-import { resolveStartMode, startModes } from '../start-permissions'
+import { legacyPermissionModes, resolveStartMode, startModes } from '../start-permissions'
 import { AppearanceSettings } from './AppearanceSettings'
 import { SchedulesPanel } from './SchedulesPanel'
 import { DashboardPanel } from './DashboardPanel'
@@ -201,7 +201,8 @@ function AgentPermissionRow({ agent, globalDefault, override, onChange }: {
   const locale = useLocale((s) => s.locale)
   const optionsSupported = useChatOptionsSupported()
   const catalog = useAgentCatalog(agent, optionsSupported)
-  const offered = startModes(agent, catalog?.models.find((model) => model.isDefault))
+  const rpc = useCore(s => s.rpc)
+  const offered = startModes(agent, catalog?.models.find((model) => model.isDefault), legacyPermissionModes(agent, rpc))
   const inheritedMode = resolveStartMode(agent, offered, globalDefault)
   const effectiveMode = resolveStartMode(agent, offered, globalDefault, override)
   const effectiveText = agentModeText(agent, effectiveMode, locale)

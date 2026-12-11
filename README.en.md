@@ -107,7 +107,7 @@ Conclave adapts 13 local coding agent CLIs, including [Freehand](docs/FREEHAND.m
 | **Claude Code** | `claude -p` (stream-json) | Ask · Accept Edits · Plan | ✓ | ✓ |
 | **Codex** | `codex app-server` | Ask · Auto · Plan · Read Only | ✓ | ✓ |
 | **Freehand** | `freehand -p - --json` | Default · Allow everything (native Freehand permissions) | ✓ | ✓ |
-| **Antigravity** | Local Antigravity CLI / ACP | Default · Auto Edit · Bypass | ✓ | ✓ |
+| **Antigravity** | Local Antigravity CLI / ACP | Default · Accept Edits · Plan · Auto · Allow everything | ✓ | ✓ |
 | **Pi** | `pi --mode rpc` | Default · Auto · Plan · Read Only | ✓ | ✓ |
 | **OpenCode** | `opencode acp` | Build · Auto · Plan · Read Only | ✓ | ✓ |
 | **Cursor** | `cursor-agent acp` | Agent · Plan · Ask | ✓ | ✓ |

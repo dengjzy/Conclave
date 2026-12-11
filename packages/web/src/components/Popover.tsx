@@ -1,12 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 
-// A non-modal panel by its trigger. It must sit inside the same parent as the trigger (a
-// `.menu-anchor`), so a click on the trigger is not an outside click. It is laid out first where
-// the stylesheet puts it beside the trigger, then lifted into the top layer at that spot, so no
-// pane that clips or panel that overlaps can hide it; there it follows the trigger as the page
-// scrolls, and keeps within the window as it grows. `align="end"` puts its right edge on the
-// trigger's, as for a trigger at the end of a row.
-export function Popover({ label, onClose, align = 'start', children }: { label: string; onClose: () => void; align?: 'start' | 'end'; children: ReactNode }) {
+// Lift anchored menus without losing the CSS layout, typography or DOM relationships of the opener.
+function useLiftedMenu(align: 'start' | 'end', completion: boolean) {
   const panel = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
@@ -15,6 +10,7 @@ export function Popover({ label, onClose, align = 'start', children }: { label: 
     if (!element || !trigger) return
     const { clientWidth, clientHeight } = document.documentElement
     // Flip when the trigger sits too close to the right or bottom edge.
+    const startsAbove = element.classList.contains('menu-up')
     let box = element.getBoundingClientRect()
     if (box.right > clientWidth - 8) element.classList.add('menu-end')
     box = element.getBoundingClientRect()
@@ -29,8 +25,12 @@ export function Popover({ label, onClose, align = 'start', children }: { label: 
     const place = () => {
       const { clientWidth: width, clientHeight: height } = document.documentElement
       const at = trigger.getBoundingClientRect()
-      const size = element.getBoundingClientRect()
       const under = at.bottom + gap
+      if (completion) {
+        element.style.setProperty('--composer-menu-width', `${at.width}px`)
+        element.style.setProperty('--composer-menu-height', `${Math.max(0, at.top - gap - 8, height - 8 - under)}px`)
+      }
+      const size = element.getBoundingClientRect()
       const over = at.top - gap - size.height
       const fitsUnder = under + size.height <= height - 8
       const top = above ? (over >= 8 || !fitsUnder ? over : under) : (fitsUnder || over < 8 ? under : over)
@@ -49,9 +49,10 @@ export function Popover({ label, onClose, align = 'start', children }: { label: 
     element.popover = 'manual'
     element.showPopover()
     place()
-    element.querySelector<HTMLElement>('input, textarea, button')?.focus()
+    if (!completion) element.querySelector<HTMLElement>('input, textarea, button')?.focus()
     const observer = new ResizeObserver(place)
     observer.observe(element)
+    observer.observe(trigger)
     // Scrolling within the panel itself moves nothing it sits by.
     const onScroll = (event: Event) => {
       if (!(event.target instanceof Node && element.contains(event.target))) place()
@@ -65,12 +66,33 @@ export function Popover({ label, onClose, align = 'start', children }: { label: 
       // Back where the stylesheet puts it, should the effect run again on the same element.
       element.hidePopover()
       element.popover = null
-      element.classList.remove('menu-lifted', 'menu-up')
+      element.classList.remove('menu-lifted')
+      if (!startsAbove) element.classList.remove('menu-up')
+      if (completion) {
+        element.style.removeProperty('--composer-menu-width')
+        element.style.removeProperty('--composer-menu-height')
+      }
       if (align !== 'end') element.classList.remove('menu-end')
       for (const side of ['left', 'top', 'right', 'bottom'] as const) element.style[side] = ''
     }
-  }, [])
+  }, [align, completion])
+  return panel
+}
 
+// Completion lists keep focus in the editor while they follow its card through the scroll pane.
+export function ComposerMenu({ className, children }: { className: string; children: ReactNode }) {
+  const panel = useLiftedMenu('start', true)
+  return <div ref={panel} className={`menu menu-up ${className}`}>{children}</div>
+}
+
+// A non-modal panel by its trigger. It must sit inside the same parent as the trigger (a
+// `.menu-anchor`), so a click on the trigger is not an outside click. It is laid out first where
+// the stylesheet puts it beside the trigger, then lifted into the top layer at that spot, so no
+// pane that clips or panel that overlaps can hide it; there it follows the trigger as the page
+// scrolls, and keeps within the window as it grows. `align="end"` puts its right edge on the
+// trigger's, as for a trigger at the end of a row.
+export function Popover({ label, onClose, align = 'start', children }: { label: string; onClose: () => void; align?: 'start' | 'end'; children: ReactNode }) {
+  const panel = useLiftedMenu(align, false)
   useEffect(() => {
     const anchor = panel.current?.parentElement
     // A picker inside the panel opens its menu in the top layer, outside the panel: a pick there is

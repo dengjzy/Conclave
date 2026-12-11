@@ -171,7 +171,7 @@ export class CoreNodeFederation {
     return {
       ...this.describe(this.nodes.get(node.id)),
       core: {
-        serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, compatible, environment,
+        serverVersion: hello.serverVersion, protocolVersion: hello.protocolVersion, features: hello.features, compatible, environment,
         ...(checks ?? { daemon: false, pty: false }),
         rustDaemon: checks?.rustDaemon ?? hello.features?.includes('rust-daemon'),
         ...(commit ? { commit } : {}),

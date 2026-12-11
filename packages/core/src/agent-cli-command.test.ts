@@ -631,7 +631,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
       expect(requestSequence(requests)).toEqual([
         { method: 'conversations.watchChat', params: { id: ID } },
         { method: 'conversations.messages', params: { id: ID } },
-        { method: 'conversations.handoff', params: { id: ID, agent: 'pi', nodeId: 'peer', projectPaths: ['/first', '/second'], permissionMode: 'bypass', model: 'other-model', effort: 'high', stopRunning: true, allowBypass: true, note: '--keep going' } },
+        { method: 'conversations.handoff', params: { id: ID, agent: 'pi', nodeId: 'peer', projectPaths: ['/first', '/second'], permissionMode: 'bypass', model: 'other-model', effort: 'high', stopRunning: true, allowBypass: true, clientBypass: true, note: '--keep going' } },
         { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
         { method: 'conversations.messages', params: { id: REMOTE_ID } }
       ])

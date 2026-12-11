@@ -1,7 +1,8 @@
+import type { ReactNode } from 'react'
 import { getLocale, localized, t } from '../i18n'
-import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, type AgentKind, type ChatContextUse, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@conclave/protocol'
+import { agentDescriptor, agentModeText, ChatPermissionMode, helperAllowsMode, isHelper, type AgentKind, type ChatContextUse, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@conclave/protocol'
 import { perform } from '../core-store'
-import { defaultStartMode, startModes } from '../start-permissions'
+import { defaultStartMode, displayedPermissionMode, startModes, wirePermissionMode, type LegacyPermissionModes } from '../start-permissions'
 import { useAgentCatalog } from '../agent-models'
 import { ChatModelPicker, ChatPicker, type PickerOption } from './ChatPicker'
 
@@ -73,12 +74,15 @@ function withCurrent(values: readonly string[], current: string | null): string[
   return current && !values.includes(current) ? [current, ...values] : [...values]
 }
 
-// The composer's toolbar, inside its box after the ＋: how freely the agent may act on the left; on
-// the right, the model and effort it runs beside how full its context is. A click switches each;
-// the model and effort change between turns, the mode at any time. With no agent running, the
-// choices are for the next start, from what the last stage offered: as chosen since, or as that
-// stage left them.
-export function ChatOptionsBar({ conversation, state, compact = false }: { conversation: Conversation; state: StateItem | null; compact?: boolean }) {
+export function ComposerActions({ children }: { children: ReactNode }) {
+  return <>
+    <span className="chat-dock-spacer" />
+    <div className="chat-dock-actions">{children}</div>
+  </>
+}
+
+// Idle Lines use the next start's choices until the next stage reports its configuration.
+export function ChatOptionsBar({ conversation, state, compact = false, children, legacyModes }: { conversation: Conversation; state: StateItem | null; compact?: boolean; children: ReactNode; legacyModes?: LegacyPermissionModes }) {
   const { id, agent, chatOptions: next } = conversation
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly)
   const running = conversation.sessionId !== null
@@ -95,9 +99,13 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
   const activeState = stateMatchesAgent ? state : null
 
   // An older core takes options only from a running agent.
-  if (!running && !next && !catalog) return null
+  if (!running && !next && !catalog) return <ComposerActions>{children}</ComposerActions>
   const idle = !conversation.nodeOffline && (!running || conversation.chat?.turn === 'idle')
-  const set = (option: ChatOption, value: string) => void perform((rpc) => rpc.call('conversations.setOption', { id, option, value }))
+  const set = (option: ChatOption, value: string) => {
+    const parsed = option === 'permissionMode' ? ChatPermissionMode.safeParse(value) : null
+    const wire = parsed?.success ? wirePermissionMode(parsed.data, legacyModes) : null
+    void perform(rpc => rpc.call('conversations.setOption', { id, option, value: wire?.permissionMode ?? value, ...(wire?.clientBypass === false ? { clientBypass: false } : {}) }))
+  }
 
   // Prefer live stage state while running; otherwise prefer fresh catalog over prior stage state.
   const availableModels = (running && activeState && activeState.models.length > 0)
@@ -117,15 +125,15 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
 
   const descriptor = agentDescriptor(agent)
   const offered = (running && activeState
-    ? activeState.permissionModes
+    ? [...new Set(activeState.permissionModes.map(mode => displayedPermissionMode(mode, legacyModes)))]
     : conversation.planOnly
       ? ['plan' as const]
-      : startModes(agent, currentModel)
+      : startModes(agent, currentModel, legacyModes)
   ).filter((mode) => !isHelper(conversation) || helperAllowsMode(mode))
 
   const permissionMode = (running && activeState)
-    ? activeState.permissionMode
-    : (next?.permissionMode ?? activeState?.permissionMode ?? defaultStartMode(agent, offered))
+    ? displayedPermissionMode(activeState.permissionMode, legacyModes)
+    : (displayedPermissionMode(next?.permissionMode ?? activeState?.permissionMode, legacyModes) ?? defaultStartMode(agent, offered))
 
   const modes = withCurrent(offered, permissionMode)
   const models = availableModels
@@ -134,6 +142,19 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
   const later = running ? null : t('ChatOptionsBar.appliesWhenYouSendTheNextMessage')
   return (
     <>
+      {models.length > 0 && (
+        <ChatModelPicker
+          align="start"
+          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
+          model={modelId ?? null}
+          effort={effort ?? null}
+          disabled={managed || !idle}
+          title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
+          onModel={(value) => set('model', value)}
+          onEffort={(value) => set('effort', value)}
+        />
+      )}
+      {models.length > 0 && (modes.length > 0 || presets) && <span className="chat-dock-sep" aria-hidden="true" />}
       {modes.length > 0 && (
         <ChatPicker
           label={t('ChatHandoff.permissionMode')}
@@ -157,19 +178,10 @@ export function ChatOptionsBar({ conversation, state, compact = false }: { conve
           onChange={(preset) => set('agentPreset', preset)}
         />
       )}
-      <span className="chat-dock-spacer" />
-      {models.length > 0 && (
-        <ChatModelPicker
-          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
-          model={modelId ?? null}
-          effort={effort ?? null}
-          disabled={managed || !idle}
-          title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
-          onModel={(value) => set('model', value)}
-          onEffort={(value) => set('effort', value)}
-        />
-      )}
-      {!compact && activeState?.context && running && <ContextRing context={activeState.context} />}
+      <ComposerActions>
+        {!compact && activeState?.context && running && <ContextRing context={activeState.context} />}
+        {children}
+      </ComposerActions>
     </>
   )
 }

@@ -17,6 +17,8 @@ The [Line workbench journey](16-line-workbench.md) uses a newer version of the f
 
 For ACP restore, a provider response naming a missing session permits a fresh start. Authentication, cancellation, timeout, and MCP errors remain visible without discarding the saved session ID. A startup failure with no new ID does not update the provider session.
 
+The [composer journey](16-line-workbench.md) exercises `antigravity-client-bypass` with a daemon-owned fixture CLI. Select **Allow everything**, send a message and reload. Switch to **Auto** and send again. The same web request now opens an approval card. Inspect `antigravity-permissions.png` and `native-auto-approval.png`. The Antigravity ACP suite replays startup and live mode changes and exercises questions, plans, reference writes and restricted stages.
+
 The Antigravity catalog journey runs a fixture CLI against an isolated Gemini profile through a real Core and daemon. It reads the delivered model and active cleanup job from SQLite while the daemon still owns the live probe. It then verifies release and removal of the native summary, files and cleanup job after graceful termination and forced termination. `catalog-result.json` records delivery and exit times for both cases.
 
 ```sh

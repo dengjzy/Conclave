@@ -23,7 +23,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility', 'context-receipt', 'conversation-git-anchors']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)

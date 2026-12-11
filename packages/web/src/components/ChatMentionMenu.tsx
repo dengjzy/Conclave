@@ -1,3 +1,4 @@
+import { ComposerMenu } from './Popover'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject, type HTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
@@ -265,7 +266,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   }
 
   const menu = open ? (
-    <div className="menu menu-up chat-mention-menu">
+    <ComposerMenu className="chat-mention-menu">
       <div className="chat-mention-tabs" role="tablist" aria-label={t('ChatMentionMenu.categories')}>
         {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={tabId(tab.id)} aria-selected={selectedGroup === tab.id} aria-controls={`${listId}-panel`} tabIndex={selectedGroup === tab.id ? 0 : -1}
           onMouseDown={(event) => event.preventDefault()} onClick={() => { chooseGroup(tab.id); input.current?.focus() }} onKeyDown={(event) => tabKeyDown(event, index)}>
@@ -279,7 +280,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
         {shown.length === 0 && <p className="chat-mention-empty" role="status">{loading ? t('ChatMentionMenu.searching') : selectedGroup === 'files' && !rootsKey ? t('ChatMentionMenu.noProject') : t('ChatMentionMenu.noMatches')}</p>}
       </div>
       <div className="chat-mention-keys" aria-hidden="true">{tr('ChatMentionMenu.navigateReferenceOpenFolderClose', { value1: <kbd>↑↓</kbd>, value2: <kbd>Enter</kbd>, value3: <kbd>Tab</kbd>, value4: <kbd>Esc</kbd> })}</div>
-    </div>
+    </ComposerMenu>
   ) : null
 
   const track = () => setCaret(input.current?.state.selection.main.head ?? 0)

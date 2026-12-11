@@ -12,6 +12,8 @@ export interface AcpDialect {
   readonly idPrefix: string
   // The session mode(s) the agent offers for each of Conclave's permission modes (newest release first).
   readonly modes: Partial<Record<ChatPermissionMode, string | readonly string[]>>
+  // Conclave answers ordinary permission requests while this native mode is active.
+  readonly clientBypass?: { baseMode: ChatPermissionMode }
   // A mode notification carried as an agent text chunk instead of current_mode_update.
   modeUpdate?(text: string): string | null
   // Some providers include cache reads in inputTokens rather than reporting them separately.
@@ -36,7 +38,7 @@ export interface AcpDialect {
   // The input worth showing, where the agent wraps a call's arguments.
   toolInput?(rawInput: unknown, context: { kind?: string; title?: string; locations?: { path: string; line?: number }[] }): unknown
   // Some agents carry questions and plan reviews over the standard permission request.
-  permissionPrompt?(request: unknown): { kind: 'question'; text: string } | { kind: 'plan'; text: string; runMode: ChatPermissionMode } | { kind: 'plan'; path: string; runMode: ChatPermissionMode } | null
+  permissionPrompt?(request: unknown): { kind: 'question'; text: string; allChoices?: boolean } | { kind: 'plan'; text: string; runMode: ChatPermissionMode } | { kind: 'plan'; path: string; runMode: ChatPermissionMode } | null
   // The Task call a subagent announced on its parent's session runs for; without it, subagents
   // are left out of the chat.
   subagentCall?(update: unknown): string | null

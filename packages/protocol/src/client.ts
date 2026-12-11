@@ -46,7 +46,10 @@ export function createRpcClient(send: (frame: string) => void): RpcClient {
       const id = nextId++
       const raw = await new Promise<unknown>((resolve, reject) => {
         pending.set(id, { resolve, reject })
-        send(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+        // Distinguish an explicit bypass from old clients' Antigravity Auto on the same v19 wire.
+        const bypass = ('permissionMode' in params && params.permissionMode === 'bypass') ||
+          (method === 'conversations.setOption' && 'option' in params && params.option === 'permissionMode' && params.value === 'bypass')
+        send(JSON.stringify({ jsonrpc: '2.0', id, method, params: bypass ? { clientBypass: true, ...params } : params }))
       })
       // Validating results keeps a newer/older core from silently corrupting UI state.
       return rpcSchemas[method].result.parse(raw)

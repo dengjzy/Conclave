@@ -1,4 +1,4 @@
-import { AgentKind, LanguagePreference } from '@conclave/protocol'
+import { AGENT_KINDS, AgentKind, LanguagePreference, upgradeLegacyPermissionMode } from '@conclave/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { PALETTES } from './palettes'
@@ -38,7 +38,7 @@ const Preferences = z.object({
   // The family the chat's Chinese is set in, whatever the font above; empty, the one that goes
   // with it (PingFang, or Songti beside a serif).
   chatCjkFontFamily: z.string().max(200).catch(''),
-  // How wide a chat's messages and composer may grow: 960px, 1400px, or the whole chat pane (100%).
+  // How wide a chat's messages and composer may grow: 800px, 1200px, or the whole chat pane (100%).
   chatWidth: z.enum(['narrow', 'medium', 'full']).catch('full'),
   // Off, a finished turn's work stays in view rather than behind how long it worked.
   foldTurns: z.boolean().catch(true),
@@ -114,19 +114,25 @@ function load(): Preferences {
     saved = { ...saved, quickModels: saved.translateModels }
   }
   if (typeof saved === 'object' && saved !== null) {
-    const s = saved as Record<string, unknown>
-    if (!s.language || s.language === 'system') {
-      s.language = 'zh-CN'
-    }
-    if (!s.theme || s.theme === 'system') {
-      s.theme = 'light'
-    }
-    if (!s.chatWidth || s.chatWidth === 'narrow') {
-      s.chatWidth = 'full'
-    }
+    if ('language' in saved && saved.language === 'system') saved.language = 'zh-CN'
+    if ('theme' in saved && saved.theme === 'system') saved.theme = 'light'
   }
   const parsed = Preferences.safeParse(saved)
-  return parsed.success ? parsed.data : Preferences.parse({ language: 'zh-CN', theme: 'light', chatWidth: 'full' })
+  if (!parsed.success) return DEFAULT_PREFERENCES
+  const preferences = parsed.data
+  if (typeof saved === 'object' && saved !== null && !('permissionModesVersion' in saved && saved.permissionModesVersion === 2)) {
+    for (const agent of AGENT_KINDS) {
+      const mode = preferences.agentDefaultPermissions[agent]
+      if (mode) preferences.agentDefaultPermissions[agent] = upgradeLegacyPermissionMode(agent, mode)
+    }
+    for (const layout of Object.values(preferences.workspaceTabs)) {
+      for (const tab of layout.tabs) {
+        const config = tab.kind === 'draft' ? tab.from?.configuration : null
+        if (config?.permissionMode) config.permissionMode = upgradeLegacyPermissionMode(config.agent, config.permissionMode)
+      }
+    }
+  }
+  return preferences
 }
 
 // What each preference is before the user changes it, for a setting's 恢复默认.
@@ -144,7 +150,7 @@ export function followPreferences(): void {
 
 usePreferences.subscribe((preferences) => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...preferences, permissionModesVersion: 2 }))
   } catch {
     // Storage full or blocked: the change still applies for this session.
   }

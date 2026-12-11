@@ -16,6 +16,7 @@ import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from 
 import { peerChildrenOf } from '../peer-child-lines'
 import { askConfirm } from '../confirm-dialog'
 import { localizeChatImages } from '../attachment-images'
+import { displayedPermissionMode, readLegacyPermissionModes, wirePermissionMode } from '../start-permissions'
 
 // Every way into a handoff ends in the conversation's composer, with the agent picked there (by
 // default the other one here), to be sent from it with whatever the user adds.
@@ -41,10 +42,20 @@ export function useReuseConversationSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('conversation-configuration') ?? false)
 }
 
+async function reusableConfiguration(conversation: Conversation) {
+  return perform(async rpc => {
+    const configuration = await rpc.call('conversations.configuration', { id: conversation.id })
+    const legacyModes = await readLegacyPermissionModes(configuration.agent, rpc, conversation.nodeId)
+    const permissionMode = displayedPermissionMode(configuration.permissionMode, legacyModes)
+    return { configuration: { ...configuration, permissionMode }, legacyModes }
+  })
+}
+
 export async function newConversationFrom(conversation: Conversation): Promise<void> {
   if (!canReuseConversation(conversation)) return
-  const configuration = await perform((rpc) => rpc.call('conversations.configuration', { id: conversation.id }))
-  if (!configuration) return
+  const snapshot = await reusableConfiguration(conversation)
+  if (!snapshot) return
+  const { configuration } = snapshot
   const previous = useCore.getState().conversationDraftFrom
   if (previous) saveComposerDraft(previous.key, EMPTY_DRAFT)
   const key = `new-from:${crypto.randomUUID()}`
@@ -81,8 +92,9 @@ export async function openWithFirstMessage(created: Conversation, text: string, 
 // core as the button in the header reads them, while this one keeps running.
 export async function sendToNewConversation(conversation: Conversation, text: string, images: readonly ChatImage[], references?: ChatReference[]): Promise<boolean> {
   if (!canReuseConversation(conversation)) return false
-  const configuration = await perform((rpc) => rpc.call('conversations.configuration', { id: conversation.id }))
-  if (!configuration) return false
+  const snapshot = await reusableConfiguration(conversation)
+  if (!snapshot) return false
+  const { configuration, legacyModes } = snapshot
   const { agent, projectPaths, model, effort } = configuration
   if (!conversation.nodeId && !confirmQuota(agent)) return false
   const options = useCore.getState().rpc?.features.includes('chat-options') ?? false
@@ -95,7 +107,7 @@ export async function sendToNewConversation(conversation: Conversation, text: st
     projectPaths,
     ...(deferred ? { deferStart: true } : {}),
     ...startOptions(),
-    ...(options ? { ...(mode.success ? { permissionMode: mode.data } : {}), ...(configuration.modelProvider == null && model ? { model } : {}), ...(configuration.modelProvider == null && effort ? { effort } : {}) } : {})
+    ...(options ? { ...(mode.success ? wirePermissionMode(mode.data, legacyModes) : {}), ...(configuration.modelProvider == null && model ? { model } : {}), ...(configuration.modelProvider == null && effort ? { effort } : {}) } : {})
   }))
   return created ? openWithFirstMessage(created, text, images, deferred, references) : false
 }

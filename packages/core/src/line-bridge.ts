@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { AgentKind, LineExitAction, LineOrigin, type Conversation, type ConversationMessage, type LineEntryRequest, type LineEntryResult, type LineExitOutcome, type LineExitPayload, type TurnCheckpoint } from '@conclave/protocol'
+import { AgentKind, LineExitAction, LineOrigin, upgradeLegacyPermissionMode, type Conversation, type ConversationMessage, type LineEntryRequest, type LineEntryResult, type LineExitOutcome, type LineExitPayload, type TurnCheckpoint } from '@conclave/protocol'
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
 import type { ConversationService } from './conversation-service'
@@ -26,9 +26,11 @@ export async function createLineEntry(
     if (found) return { conversation: found, deduplicated: true }
 
     const text = input.prompt?.trim() ? input.prompt : input.entryFile?.trim() ? input.entryFile : undefined
-    const allowBypass = input.permissionMode === 'bypass' ? true : undefined
-    const draft = await conversations.create(input.agent ?? defaultAgent, [input.dir], allowBypass, {
-      title: input.title, origin: input.origin, spaceId: input.spaceId, permissionMode: input.permissionMode,
+    const agent = input.agent ?? defaultAgent
+    const permissionMode = input.permissionMode && !input.clientBypass ? upgradeLegacyPermissionMode(agent, input.permissionMode) : input.permissionMode
+    const allowBypass = permissionMode === 'bypass' ? true : undefined
+    const draft = await conversations.create(agent, [input.dir], allowBypass, {
+      title: input.title, origin: input.origin, spaceId: input.spaceId, permissionMode,
       draftText: text, deferStart: true, lineEntry: true
     })
     const conversation = input.autoStart && text

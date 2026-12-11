@@ -63,8 +63,8 @@ const keyOf = (id: string | number) => `${typeof id}:${id}`
 function writtenPaths(tool: z.infer<typeof Permission>['toolCall']): string[] {
   const diffs = z.array(z.looseObject({ type: z.string(), path: z.string().optional() })).safeParse(tool.content).data?.flatMap((entry) => (entry.type === 'diff' && entry.path ? [entry.path] : [])) ?? []
   if (!['edit', 'delete', 'move'].includes(String(tool.kind)) && diffs.length === 0) return []
-  const input = z.looseObject({ path: z.string().optional(), filePath: z.string().optional(), file_path: z.string().optional() }).safeParse(tool.rawInput).data
-  return [...diffs, ...(tool.locations ?? []).map((location) => location.path), ...[input?.path, input?.filePath, input?.file_path].filter((each) => each !== undefined)]
+  const input = z.object({ path: z.string().optional(), filePath: z.string().optional(), file_path: z.string().optional(), TargetFile: z.string().optional(), target_file: z.string().optional() }).safeParse(tool.rawInput).data
+  return [...diffs, ...(tool.locations ?? []).map((location) => location.path), ...Object.values(input ?? {}).filter((each) => each !== undefined)]
 }
 // The requests that open the session a stage works in.
 const RESTORING: ReadonlySet<string> = new Set(['session/load', 'session/resume'])
@@ -132,6 +132,7 @@ export class AcpDriver implements ChatDriver {
   // The session to resume is not there to load: Cursor keeps one only once a turn has got somewhere.
   private lost = false
   private config: AcpConfig[] = []
+  private clientBypass = false
   private modern = new Set<string>()
   private serial = 0
   private turns = 0
@@ -183,6 +184,10 @@ export class AcpDriver implements ChatDriver {
     if (!modeConfig) return true
     return valuesOf(modeConfig).some((entry) => this.conclaveMode(entry.value) === mode)
   }
+  private canClientBypass(): boolean {
+    const bypass = this.dialect.clientBypass
+    return Boolean(bypass && this.options.allowBypass && !this.options.planOnly && !this.options.readOnly && this.current('permissionMode') !== null && this.modeOffered(bypass.baseMode))
+  }
   private get readOnlyMode(): ChatPermissionMode {
     if (this.modeOffered('readOnly')) return 'readOnly'
     const preferred = this.options.preferred?.permissionMode
@@ -210,6 +215,9 @@ export class AcpDriver implements ChatDriver {
         if (!frame || (!frame.method && (frame.id === undefined || (!('result' in frame) && !frame.error)))) return false
         this.sent(frame, record.at, record.ref, record.images ?? [])
       }
+    } else if (record.dir === 'option' && record.option === 'permissionMode' && this.dialect.clientBypass) {
+      this.clientBypass = record.value === 'bypass' && this.canClientBypass()
+      this.publishConfig()
     } else if (record.dir === 'queue') {
       if (record.text === null && record.ref === this.execution?.ref) this.execution = null
       this.queue.apply(record)
@@ -309,6 +317,16 @@ export class AcpDriver implements ChatDriver {
     if (!this.ready()) throw new Rejection('chat-starting', `${this.name} 尚未就绪`)
     if (this.turn) throw new Rejection('chat-busy', '请在回合结束后切换模式或模型')
     if (this.changing()) throw new Rejection('chat-option-changing', `请等待 ${this.name} 确认上一项配置变更`)
+    const bypass = this.dialect.clientBypass
+    if (option === 'permissionMode' && bypass) {
+      const switchingBypass = value === 'bypass' || (value === bypass.baseMode && this.clientBypass)
+      if (value === 'bypass') {
+        if (this.options.planOnly || this.options.readOnly) throw new Rejection('plan-only', '此阶段不能全部放行')
+        if (!this.canClientBypass()) throw new Rejection('chat-option-invalid', `${this.name} 此会话不允许全部放行`)
+        value = bypass.baseMode
+      }
+      if (switchingBypass && this.conclaveMode(this.current(option) ?? '') === value) return []
+    }
     return [this.change(option, value, this.id(`config-${this.serial + 1}`))]
   }
 
@@ -346,11 +364,11 @@ export class AcpDriver implements ChatDriver {
     return rpc(id, 'session/set_config_option', { sessionId: this.session, configId, value })
   }
 
-  private modelChange(request: Request): boolean {
-    if (request.method === 'session/set_model') return true
+  private changesConfig(request: Request, category: 'model' | 'mode'): boolean {
+    if (request.method === `session/set_${category}`) return true
     if (request.method !== 'session/set_config_option') return false
     const configId = z.looseObject({ configId: z.string().optional() }).safeParse(request.params).data?.configId
-    return configId !== undefined && configId === this.config.find((entry) => entry.category === 'model')?.id
+    return configId !== undefined && configId === this.config.find((entry) => entry.category === category)?.id
   }
 
   respond(requestId: string, answer: ChatAnswer): unknown[] {
@@ -359,7 +377,7 @@ export class AcpDriver implements ChatDriver {
     if (pending.kind === 'permissionQuestion') {
       if (answer.decision === 'deny') return [result(pending.rawId, { outcome: { outcome: 'cancelled' } })]
       const selected = answer.answers?.question
-      const option = selected?.length === 1 ? pending.options?.find((option) => option.optionId === selected[0] && option.kind === 'allow_once') : undefined
+      const option = selected?.length === 1 ? pending.options?.find((option) => option.optionId === selected[0]) : undefined
       if (!option) throw new Rejection('chat-option-invalid', '请选择提供的一个回答')
       return [result(pending.rawId, { outcome: { outcome: 'selected', optionId: option.optionId } })]
     }
@@ -456,7 +474,7 @@ export class AcpDriver implements ChatDriver {
       if (pending.kind === 'plan' && plan && outcome?.outcome === 'accepted') this.execution = { text: plan.prompt, images: [], ref: `${this.id('plan')}:${this.stageId}:${id}` }
     } else if (item?.kind === 'question') {
       if (pending.kind === 'permissionQuestion') {
-        const selected = pending.options?.find((option) => option.optionId === outcome?.optionId && option.kind === 'allow_once')
+        const selected = pending.options?.find((option) => option.optionId === outcome?.optionId)
         this.items.put({ ...item, answers: selected ? { question: [selected.optionId] } : null, resolution: selected ? 'answered' : 'cancelled' }, at)
         this.pending.delete(id)
         return
@@ -502,6 +520,10 @@ export class AcpDriver implements ChatDriver {
       return
     }
     if (frame.error) {
+      if (this.clientBypass && this.changesConfig(request, 'mode')) {
+        this.clientBypass = false
+        this.publishConfig()
+      }
       if (['session/set_config_option', 'session/set_mode', 'session/set_model'].includes(request.method)) this.optionErrors.set(id, frame.error.message)
       if (request.method === 'session/prompt') {
         const ref = this.turn?.ref ?? null
@@ -574,7 +596,7 @@ export class AcpDriver implements ChatDriver {
       }
     } else {
       const parsed = Configs.safeParse(frame.result)
-      if (parsed.data?.configOptions) this.catalog(parsed.data, this.modelChange(request))
+      if (parsed.data?.configOptions) this.catalog(parsed.data, this.changesConfig(request, 'model'))
       else this.acknowledgeConfig(request)
       const planMode = this.id('plan-mode-')
       if (String(frame.id).startsWith(planMode)) {
@@ -590,7 +612,14 @@ export class AcpDriver implements ChatDriver {
     while (this.initialChoices.length) {
       const choice = this.initialChoices.shift()
       if (!choice) return
-      const { option, value } = choice
+      const { option } = choice
+      let value = choice.value
+      if (option === 'permissionMode' && value === 'bypass' && this.dialect.clientBypass) {
+        if (!this.canClientBypass()) continue
+        this.clientBypass = true
+        value = this.dialect.clientBypass.baseMode
+        this.publishConfig()
+      }
       // A resumed session keeps what it last ran with; setting it again costs a round trip.
       const modeOffered = option === 'permissionMode' ? valuesOf(this.config.find((entry) => entry.category === 'mode') ?? { id: 'mode', name: 'Mode', currentValue: '', options: [] }) : undefined
       if (this.current(option) === (option === 'permissionMode' ? this.nativeMode(value, modeOffered) : value)) continue
@@ -637,7 +666,7 @@ export class AcpDriver implements ChatDriver {
     const next = [...config, ...legacy.filter((entry) => !config.some((one) => one.category === entry.category))]
     this.config = [...this.config.filter((entry) => !next.some((one) => one.id === entry.id || one.category === entry.category)), ...next]
     this.rememberVariantEfforts(models)
-    this.publishConfig()
+    this.publishConfig(next.some((entry) => entry.category === 'mode'))
   }
 
   private rememberVariantEfforts(models: z.infer<typeof Opened>['models']): void {
@@ -668,7 +697,7 @@ export class AcpDriver implements ChatDriver {
     const value = z.looseObject({ configId: z.string().optional(), value: z.string().optional(), modeId: z.string().optional(), modelId: z.string().optional() }).safeParse(request.params).data
     const category = request.method === 'session/set_mode' ? 'mode' : request.method === 'session/set_model' ? 'model' : null
     const nextValue = value?.value ?? value?.modeId ?? value?.modelId
-    const dropping = this.modelChange(request)
+    const dropping = this.changesConfig(request, 'model')
     let config = this.config.map((entry) => entry.id === value?.configId || (category && entry.category === category) ? { ...entry, currentValue: nextValue ?? entry.currentValue } : entry)
     if (dropping) config = config.filter((entry) => entry.category !== 'thought_level')
     const configId = value?.configId
@@ -680,16 +709,24 @@ export class AcpDriver implements ChatDriver {
       }
     }
     this.config = config
-    this.publishConfig()
+    this.publishConfig(true)
   }
 
-  private publishConfig(): void {
+  private publishConfig(nativeModeReported = false): void {
     const mode = this.config.find((entry) => entry.category === 'mode')
     const model = this.config.find((entry) => entry.category === 'model')
     const effort = this.config.find((entry) => entry.category === 'thought_level')
+    const nativeMode = mode ? this.conclaveMode(mode.currentValue) : null
+    const permissionModes = mode ? valuesOf(mode).flatMap((entry) => {
+      const mapped = this.conclaveMode(entry.value)
+      return mapped && (!this.options.planOnly || mapped === 'plan') && (!this.options.readOnly || mapped === this.readOnlyMode) ? [mapped] : []
+    }) : []
+    const canBypass = this.canClientBypass()
+    if (canBypass && !permissionModes.includes('bypass')) permissionModes.push('bypass')
+    if (nativeModeReported && (!canBypass || nativeMode !== this.dialect.clientBypass?.baseMode)) this.clientBypass = false
     this.state.set({
-      permissionMode: mode ? this.conclaveMode(mode.currentValue) : null,
-      permissionModes: mode ? valuesOf(mode).flatMap((entry) => { const mapped = this.conclaveMode(entry.value); return mapped && (!this.options.planOnly || mapped === 'plan') && (!this.options.readOnly || mapped === this.readOnlyMode) ? [mapped] : [] }) : [],
+      permissionMode: this.clientBypass && nativeMode === this.dialect.clientBypass?.baseMode ? 'bypass' : nativeMode,
+      permissionModes,
       model: model?.currentValue ?? null,
       models: model ? valuesOf(model).map((entry) => {
         const fromModels = this.models.find((one) => one.id === entry.value)?.efforts
@@ -708,7 +745,7 @@ export class AcpDriver implements ChatDriver {
       const mode = this.dialect.modeUpdate?.(Content.safeParse(update.content).data?.text ?? '')
       if (mode) {
         this.config = this.config.map((entry) => entry.category === 'mode' ? { ...entry, currentValue: mode } : entry)
-        this.publishConfig(); return
+        this.publishConfig(true); return
       }
     }
     if (update.sessionUpdate === 'usage_update') {
@@ -725,7 +762,7 @@ export class AcpDriver implements ChatDriver {
     if (update.sessionUpdate === 'config_option_update' && update.configOptions) { this.catalog({ configOptions: update.configOptions }); return }
     if (update.sessionUpdate === 'current_mode_update' && update.currentModeId) {
       this.config = this.config.map((entry) => entry.category === 'mode' ? { ...entry, currentValue: update.currentModeId ?? entry.currentValue } : entry)
-      this.publishConfig(); return
+      this.publishConfig(true); return
     }
     if (update.sessionUpdate === 'available_commands_update') {
       this.state.set({ commands: (update.availableCommands ?? []).map((command) => ({ name: command.name, description: command.description, argumentHint: command.input?.hint ?? null })) }); return
@@ -846,8 +883,9 @@ export class AcpDriver implements ChatDriver {
         const tool = request.data.toolCall
         const prompt = this.dialect.permissionPrompt?.(frame.params)
         if (prompt?.kind === 'question') {
-          this.pending.set(id, { rawId: frame.id, itemId, kind: 'permissionQuestion', options: request.data.options })
-          this.items.put({ id: itemId, kind: 'question', requestId: id, questions: [{ id: 'question', header: '', question: prompt.text, options: request.data.options.filter((option) => option.kind === 'allow_once').map((option) => ({ id: option.optionId, label: option.name, description: null })), multiSelect: false }], answers: null, resolution: null }, at)
+          const options = prompt.allChoices ? request.data.options : request.data.options.filter((option) => option.kind === 'allow_once')
+          this.pending.set(id, { rawId: frame.id, itemId, kind: 'permissionQuestion', options })
+          this.items.put({ id: itemId, kind: 'question', requestId: id, questions: [{ id: 'question', header: '', question: prompt.text, options: options.map((option) => ({ id: option.optionId, label: option.name, description: null })), multiSelect: false }], answers: null, resolution: null }, at)
           return
         }
         // A subagent's call reaches Conclave only as this request, never with its result: a card made
@@ -864,12 +902,19 @@ export class AcpDriver implements ChatDriver {
           try { input = JSON.parse(toolItem.input) } catch { /* A non-JSON input carries no file fields. */ }
           announcedWrites.push(...writtenPaths({ kind: 'edit', rawInput: input }))
         }
-        const fenced = referencePathIn(this.options.references ?? [], [...writtenPaths(tool), ...announcedWrites])
+        const fenced = prompt?.kind === 'plan' ? null : referencePathIn(this.options.references ?? [], [...writtenPaths(tool), ...announcedWrites])
         if (fenced) {
           const reject = request.data.options.find((option) => option.kind === 'reject_once')
           this.owed.set(id, result(frame.id, { outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' } }))
           this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title: tool.title ?? fenced, detail: `参考项目只读，Conclave 已拒绝修改 ${fenced}`, toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
           return
+        }
+        if (prompt?.kind !== 'plan' && this.state.current.permissionMode === 'bypass' && this.clientBypass) {
+          const allow = request.data.options.find((option) => option.kind === 'allow_once') ?? request.data.options.find((option) => option.kind === 'allow_always')
+          if (allow) {
+            this.owed.set(id, result(frame.id, { outcome: { outcome: 'selected', optionId: allow.optionId } }))
+            return
+          }
         }
         this.pending.set(id, { rawId: frame.id, itemId, kind: 'permission', options: request.data.options, ...(prompt?.kind === 'plan' ? { planRunMode: prompt.runMode } : {}) })
         // The agent's reason for asking, as Cursor's "Not in allowlist: rg".

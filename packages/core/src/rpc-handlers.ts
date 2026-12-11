@@ -12,7 +12,7 @@ import { boundBranches } from './worktree-bindings'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
 import { randomUUID } from 'node:crypto'
-import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, canReuseConversation, chatReferencesFor, spaceIdOf, type ChatItem, type Conversation, type LineEntryResult, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
+import { CORE_FEATURES, DEFAULT_SPACE_ID, PROTOCOL_VERSION, canReuseConversation, chatReferencesFor, spaceIdOf, upgradeLegacyPermissionMode, type AgentKind, type ChatPermissionMode, type ChatItem, type Conversation, type LineEntryResult, type RpcMethod, type RpcParsedParams, type RpcResult } from '@conclave/protocol'
 import { conclaveHome, resolveNativeBinary } from '@conclave/protocol/node'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
@@ -68,6 +68,10 @@ type FileMethod = Extract<RpcMethod, `files.${string}`>
 type NodeScope = { nodeId?: string; spaceId?: string }
 
 const OK = { ok: true } as const
+
+function startPermission(agent: AgentKind, mode: ChatPermissionMode | null | undefined, clientBypass?: boolean) {
+  return mode && !clientBypass ? upgradeLegacyPermissionMode(agent, mode) : mode ?? undefined
+}
 
 export function createRpcHandlers(
   conversations: ConversationService,
@@ -657,7 +661,7 @@ export function createRpcHandlers(
       if (toolkit) throw new Rejection('workspace-toolkits-retired')
       const options = { ...start, toolSelection: connection.federated ? toolSelection : undefined }
       const node = target({ nodeId, spaceId }, connection)
-      if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, spaceId })
+      if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, permissionMode: startPermission(agent, start.permissionMode, start.clientBypass), spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
       return federation.withConversationRoutes(node.id, async () => {
         const required = options.worktree ? {
@@ -694,7 +698,7 @@ export function createRpcHandlers(
     'conversations.setPeerCli': (input, connection) => updateRemote('conversations.setPeerCli', input, connection, async () => conversations.setPeerCli(input.id, input.enabled, input.targets)),
     'conversations.continue': (input, connection) => updateRemote('conversations.continue', input, connection, () => userActed(input.id, () => conversations.continue(input.id, input.allowBypass))),
     'conversations.handoff': async (input, connection) => {
-      const { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, nodeId, modelProvider, projectPaths } = input
+      const { id, agent, note, stopRunning, allowBypass, clientBypass, permissionMode, model, effort, references, nodeId, modelProvider, projectPaths } = input
       requireNativeModel(modelProvider)
       const route = convRoute(id, connection)
       const current = route && federation ? federation.routes.conversation(route, federation.isOffline(route)) : conversations.get(id)
@@ -704,8 +708,8 @@ export function createRpcHandlers(
       if (sameNode && agent === current.agent && modelProvider !== null) requireNativeModel(current.modelProvider)
       // A routed Line stays historical; hand off into a new native conversation instead.
       if (sameNode && current.modelProvider == null && projectPaths === undefined) {
-        return updateRemote('conversations.handoff', { id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references }, connection, () =>
-          conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references }))
+        return updateRemote('conversations.handoff', { id, agent, note, stopRunning, allowBypass, clientBypass, permissionMode, model, effort, references }, connection, () =>
+          conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode: startPermission(agent, permissionMode, clientBypass), model, effort, references }))
       }
       const node = target({ nodeId: destination, spaceId }, connection)
       if (current.archivedAt != null) throw new Rejection('conversation-archived')
@@ -729,14 +733,14 @@ export function createRpcHandlers(
       const message = { ref, text, ...(sameNode ? { references: chatReferencesFor(note, text, references) } : {}) }
       if (node && federation) {
         const created = await federation.withConversationRoutes(node.id, async () => {
-          const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, ...options, modelProvider: null })
+          const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths: paths, allowBypass, clientBypass, ...options, modelProvider: null })
           federation.saveConversation(node.id, spaceId, remote)
           return remote
         })
         const started = await federation.onNode(node, 'conversations.submit', { id: created.id, ...message })
         return federation.saveConversation(node.id, spaceId, started)
       }
-      const created = await conversations.create(agent, paths, allowBypass, { ...options, spaceId })
+      const created = await conversations.create(agent, paths, allowBypass, { ...options, permissionMode: startPermission(agent, permissionMode, clientBypass), spaceId })
       return conversations.submit(created.id, message)
     },
     'conversations.fork': async (input, connection) => {
@@ -749,7 +753,9 @@ export function createRpcHandlers(
       })
     },
     'conversations.setOption': (input, connection) => routed('conversations.setOption', input, connection, async () => {
-      await conversations.setOption(input.id, input.option, input.value)
+      const value = input.option === 'permissionMode' && input.value === 'bypass' && !input.clientBypass
+        ? upgradeLegacyPermissionMode(conversations.get(input.id).agent, input.value) : input.value
+      await conversations.setOption(input.id, input.option, value)
       return OK
     }),
     'conversations.send': async (input, connection) => {

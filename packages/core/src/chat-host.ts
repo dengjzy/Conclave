@@ -1,6 +1,6 @@
 import { stripAnsi } from './ansi-text'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, CONCLAVE_REQUEST_PREFIX, isConclaveRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type ConversationDoing, type ConversationRequest } from '@conclave/protocol'
+import { agentDescriptor, CONCLAVE_REQUEST_PREFIX, isConclaveRequest, upgradeLegacyPermissionMode, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type ConversationDoing, type ConversationRequest } from '@conclave/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
@@ -85,6 +85,26 @@ export function createDriver(stage: ChatStage): ChatDriver {
   return adapterOf(stage.agent).createDriver(stage.stageId, stage.options)
 }
 
+function replayStage(stage: ChatStage, records: readonly ChatRecord[]): ChatDriver {
+  const start = records.find((record) => record.dir === 'start')
+  const options = { ...stage.options }
+  if (start) options.allowBypass = start.allowBypass && (stage.ended || Boolean(stage.options.allowBypass))
+  if (start && start === records[0]) options.preferred = start.preferred
+  else if (records.length && agentDescriptor(stage.agent).legacyPermissionModes) {
+    // An older stage recorded its native switches but never its original launch choices.
+    options.preferred = undefined
+  }
+  const driver = createDriver({ ...stage, options })
+  let legacy = Boolean(agentDescriptor(stage.agent).legacyPermissionModes)
+  for (const record of records) {
+    if (record.dir === 'start') legacy = false
+    else if (legacy && record.dir === 'option' && record.option === 'permissionMode') {
+      driver.apply({ ...record, value: upgradeLegacyPermissionMode(stage.agent, record.value) })
+    } else driver.apply(record)
+  }
+  return driver
+}
+
 const ignore = () => {}
 
 type OpenRequest = Extract<ChatItem, { kind: 'approval' | 'question' }>
@@ -135,9 +155,14 @@ export class ChatHost {
     const open = this.lives.get(sessionId)
     if (open) return this.catchUp(open)
     const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId)
-    const driver = createDriver(stage)
     const { records, end } = log.read()
-    records.forEach((record) => driver.apply(record))
+    const fresh = records.length === 0
+    if (agentDescriptor(stage.agent).legacyPermissionModes && !records.some((record) => record.dir === 'start')) {
+      const start: ChatRecord = { dir: 'start', at: this.now(), preferred: stage.options.preferred, allowBypass: Boolean(stage.options.allowBypass) }
+      log.append([start])
+      records.push(start)
+    }
+    const driver = replayStage(stage, records)
     const live: Live = {
       ...stage,
       sessionId,
@@ -155,7 +180,7 @@ export class ChatHost {
       provider: null,
       started: null,
       lastActive: records.at(-1)?.at ?? this.now(),
-      freshStderr: records.length === 0,
+      freshStderr: fresh,
       watch: null
     }
     this.lives.set(sessionId, live)
@@ -329,9 +354,7 @@ export class ChatHost {
     if (driver) {
       this.history.delete(stage.stageId)
     } else {
-      driver = createDriver(stage)
-      const replayed = driver
-      ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records.forEach((record) => replayed.apply(record))
+      driver = replayStage(stage, ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records)
     }
     this.remember(stage.stageId, driver)
     return stage.ended ? settledRequests(driver.items.list()) : driver.items.list()
@@ -390,8 +413,7 @@ export class ChatHost {
     }
     const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId)
     log.append([record])
-    const driver = createDriver(stage)
-    log.read().records.forEach((entry) => driver.apply(entry))
+    const driver = replayStage(stage, log.read().records)
     this.history.delete(stage.stageId)
     this.remember(stage.stageId, driver)
     const changed = driver.items.drain().items.filter((item) => item.id === record.id)

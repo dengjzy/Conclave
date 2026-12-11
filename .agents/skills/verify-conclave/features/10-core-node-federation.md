@@ -10,6 +10,8 @@ In the secondary draft, choose OpenCode while its fixture has no enabled models.
 
 Build the Web client before running both journeys.
 
+Antigravity's **Allow everything** requires the primary and execution nodes to advertise `antigravity-client-bypass`. On a route through an older Core, the draft, live and handoff pickers offer native **Auto** using its legacy wire value.
+
 The wire journey verifies that a completed Git-backed turn on the secondary sends a node-tagged `git.changed` to the primary, and the routed `conversations.branches` resolves its saved commit.
 
 ```sh

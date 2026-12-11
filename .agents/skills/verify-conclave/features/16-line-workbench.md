@@ -10,7 +10,14 @@ Check that the TopBar starts with the sidebar toggle, shows **Sessions | Git Gra
 
 The draft’s model picker shares its catalog with other model controls. On a cold failure, check that the retry button appears and the first message can still be sent with the Agent’s default model. A previously successful catalog stays selectable during a refresh. The [two-node browser journey](10-core-node-federation.md) exercises recovery and reload in a remote draft.
 
-In a new draft and an existing Line, click the lower composer card and the gaps in its options row to focus the editor. The permission picker and Send button keep their native focus and still work. Run [`composer-focus-browser.py`](../../../../packages/web/test/composer-focus-browser.py) against the built client and inspect `composer-focus.png` and `browser-errors.json`.
+Run [`composer-focus-browser.py`](../../../../packages/web/test/composer-focus-browser.py) in each locale. At 1440×900 and 900×640, check that the Agent cards, project row, composer and footer hints are centered together. At 390×360, scroll from the title to the last hint. Open the project, branch, mention and command menus and check their edges. The draft and active composer share the same 800px, 1200px and full widths. In the draft, existing Line and handoff, the model picker opens at its left edge, ahead of permission. In a running Line, context and Send follow the spacer. Click the card border and toolbar gaps to focus the editor, then use the permission and Send buttons with native focus. Reload the Line and check its unsent text and permission mode.
+
+```sh
+python3 packages/web/test/composer-focus-browser.py --out /tmp/conclave-focus-zh --locale zh-CN
+python3 packages/web/test/composer-focus-browser.py --out /tmp/conclave-focus-en --locale en-US
+```
+
+Inspect `composer-layout.json`, `launchpad-1440x900.png`, `launchpad-900x640.png`, `active-model.png`, `handoff-model.png` and `browser-errors.json`.
 
 Hover over the Sessions sidebar header to reveal **Create New Project** before **Customize Sidebar**. Open the menu and choose **New Project**. In **This Computer**, add a folder, check its name and path, and choose **Create** to open a Line draft with that folder. Reopen the dialog and choose **Skip** to open a blank draft. A fresh draft omits the default hint, while a draft that reuses a Line configuration still shows its configuration hint. In **Remote**, select an online remote Agent node in the active workbench, enter or browse to a directory, and verify the draft targets that node and directory. In a workbench with no remote Agent nodes, **Connect Remote Node…** opens node configuration. **SSH Host…** in the sidebar menu opens the same configuration.
 

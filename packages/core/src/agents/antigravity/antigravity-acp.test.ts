@@ -65,8 +65,17 @@ function start(options: Partial<ChatStageOptions> = {}, session = opened) {
   sent.push(...due())
   receive({ id: 'antigravity-session', result: session })
   sent.push(...due())
-  return { driver, apply, receive, due, sent }
+  return { driver, apply, receive, due, sent, records }
 }
+
+const once = { optionId: 'allow', name: 'Allow', kind: 'allow_once' }
+const always = { optionId: 'always', name: 'Always allow', kind: 'allow_always' }
+const deny = { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+const permission = (id: number, toolCall: object, options = [once, deny]) => ({
+  id, method: 'session/request_permission', params: { sessionId: opened.sessionId, toolCall, options }
+})
+const search = { toolCallId: 'search', title: 'search_web', kind: 'search' }
+const selected = (id: number, optionId: string) => ({ jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId } } })
 
 describe('Antigravity ACP', () => {
   it('signs in with Google, opens a session with MCP, and preserves per-model variant efforts', () => {
@@ -93,6 +102,137 @@ describe('Antigravity ACP', () => {
     due()
     expect(driver.ready()).toBe(true)
     expect(items(driver, 'state').at(-1)?.permissionMode).toBe('acceptEdits')
+  })
+
+  it('leaves web approvals to the user in native Auto', () => {
+    const { driver, apply, receive, sent } = start({ allowBypass: true, preferred: { permissionMode: 'auto' } })
+    expect(sent.at(-1)?.params).toMatchObject({ configId: 'mode', value: 'auto' })
+    receive({ id: sent.at(-1)?.id, result: {} })
+    expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'auto', permissionModes: ['ask', 'acceptEdits', 'auto', 'plan', 'bypass'] })
+    apply({ dir: 'out', at: 10, frame: driver.send('search').logged })
+    receive(permission(1, search))
+    expect(driver.due()).toEqual([])
+    expect(driver.activity()).toBe('awaiting')
+    expect(items(driver, 'approval')).toMatchObject([{ title: 'search_web', resolution: null }])
+  })
+
+  it('answers ordinary requests once in bypass, while protecting reference edits and user interactions', () => {
+    const options = { allowBypass: true, references: ['/reference'], preferred: { permissionMode: 'bypass' } }
+    const { driver, apply, receive, due, sent, records } = start(options)
+    expect(sent.at(-1)?.params).toMatchObject({ configId: 'mode', value: 'auto' })
+    receive({ id: sent.at(-1)?.id, result: {} })
+    expect(items(driver, 'state').at(-1)?.permissionMode).toBe('bypass')
+    apply({ dir: 'out', at: 10, frame: driver.send('search').logged })
+    const replay = () => {
+      const restored = new AcpDriver(antigravityDialect, 'stage', { cwd: '/project', extraDirs: [], resume: null, ...options })
+      records.forEach((record) => restored.apply(record))
+      expect(restored.items.list()).toEqual(driver.items.list())
+      expect(restored.due()).toEqual(driver.due())
+    }
+    receive(permission(1, search, [always, deny, once]))
+    replay()
+    expect(due()).toEqual([selected(1, 'allow')])
+    replay()
+    receive(permission(2, search, [always, deny]))
+    expect(due()).toEqual([selected(2, 'always')])
+    expect(items(driver, 'approval')).toEqual([])
+    expect(driver.activity()).toBe('running')
+    receive(permission(3, { toolCallId: 'edit', kind: 'edit', rawInput: { TargetFile: '/reference/README.md' } }))
+    expect(due()).toEqual([selected(3, 'deny')])
+    expect(items(driver, 'approval')).toMatchObject([{ resolution: 'denied' }])
+
+    receive(permission(4, { toolCallId: 'interaction_12345678', title: 'Which project?' }, [{ ...once, optionId: '1', name: 'First project' }]))
+    receive(permission(5, { toolCallId: 'interaction_abcdef01', title: 'Proceed with the implementation plan?' }, [once, deny]))
+    expect(due()).toEqual([])
+    expect(driver.activity()).toBe('awaiting')
+    expect(items(driver, 'question').map((item) => item.questions[0]?.question)).toEqual(['Which project?', 'Proceed with the implementation plan?'])
+    expect(driver.respond('number:5', { decision: 'allow', answers: { question: ['deny'] } })).toEqual([selected(5, 'deny')])
+    replay()
+  })
+
+  it('replays hot switches and clears bypass immediately when agy leaves its base mode', () => {
+    const { driver, apply, receive, records } = start({ allowBypass: true })
+    const choose = (value: string) => {
+      const frames = driver.setOption('permissionMode', value)
+      apply({ dir: 'option', at: records.length, option: 'permissionMode', value })
+      for (const frame of frames) {
+        apply({ dir: 'out', at: records.length, frame })
+        receive({ id: Request.parse(frame).id, result: {} })
+      }
+      expect(items(driver, 'state').at(-1)?.permissionMode).toBe(value)
+      const restored = new AcpDriver(antigravityDialect, 'stage', { cwd: '/project', extraDirs: [], resume: null, allowBypass: true })
+      records.forEach((record) => restored.apply(record))
+      expect(restored.items.list()).toEqual(driver.items.list())
+      expect(restored.due()).toEqual([])
+      return frames
+    }
+    expect(choose('bypass')).toMatchObject([{ params: { configId: 'mode', value: 'auto' } }])
+    expect(choose('auto')).toEqual([])
+    expect(choose('ask')).toMatchObject([{ params: { value: 'default' } }])
+    choose('auto')
+    expect(choose('bypass')).toEqual([])
+    const update = (update: object) => receive({ method: 'session/update', params: { sessionId: opened.sessionId, update } })
+    update({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' })
+    update({ sessionUpdate: 'current_mode_update', currentModeId: 'auto' })
+    expect(items(driver, 'state').at(-1)?.permissionMode).toBe('auto')
+    choose('bypass')
+    update({ sessionUpdate: 'config_option_update', configOptions: opened.configOptions })
+    update({ sessionUpdate: 'current_mode_update', currentModeId: 'auto' })
+    expect(items(driver, 'state').at(-1)?.permissionMode).toBe('auto')
+  })
+
+  it('replays a rejected switch after an early native Auto update, preserving bypass across unrelated option failures', () => {
+    const { driver, apply, receive, records } = start({ allowBypass: true })
+    const change = (option: 'permissionMode' | 'model' | 'effort', value: string) => {
+      const frames = driver.setOption(option, value)
+      apply({ dir: 'option', option, value, at: records.length })
+      frames.forEach((frame) => apply({ dir: 'out', frame, at: records.length }))
+      return frames.map((frame) => Request.parse(frame).id)
+    }
+    const [id] = change('permissionMode', 'bypass')
+    receive({ method: 'session/update', params: { sessionId: opened.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'auto' } } })
+    receive({ id, error: { code: -32602, message: 'Mode rejected' } })
+    expect(driver.optionResult({ id })).toEqual({ pending: false, error: 'Mode rejected' })
+    expect(items(driver, 'state').at(-1)?.permissionMode).toBe('auto')
+    apply({ dir: 'out', frame: driver.send('search').logged, at: records.length })
+    receive(permission(7, search))
+    const replay = new AcpDriver(antigravityDialect, 'stage', { cwd: '/project', extraDirs: [], resume: null, allowBypass: true })
+    records.forEach((record) => replay.apply(record))
+    expect(replay.items.list()).toEqual(driver.items.list())
+    expect(replay.activity()).toBe('awaiting')
+    expect(replay.due()).toEqual([])
+    driver.respond('number:7', { decision: 'deny' }).forEach((frame) => apply({ dir: 'out', frame, at: records.length }))
+    receive({ id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    expect(change('permissionMode', 'bypass')).toEqual([])
+    for (const [option, value] of [['model', 'gemini-3-flash'], ['effort', 'low']] as const) {
+      const [id] = change(option, value)
+      receive({ id, error: { code: -32602, message: 'Not available' } })
+      expect(items(driver, 'state').at(-1)?.permissionMode).toBe('bypass')
+    }
+  })
+
+  it.each([
+    { restrictions: { allowBypass: false }, reason: 'chat-option-invalid', mode: 'ask' },
+    { restrictions: { allowBypass: true, planOnly: true }, reason: 'plan-only', mode: 'plan' },
+    { restrictions: { allowBypass: true, readOnly: true }, reason: 'plan-only', mode: 'plan' }
+  ])('refuses bypass with $restrictions on startup, change and replay', ({ restrictions, reason, mode }) => {
+    const { driver, apply, receive, sent } = start({ ...restrictions, preferred: { permissionMode: 'bypass' } })
+    if (sent.at(-1)?.method === 'session/set_config_option') receive({ id: sent.at(-1)?.id, result: {} })
+    expect(driver.ready()).toBe(true)
+    expect(() => driver.setOption('permissionMode', 'bypass')).toThrow(expect.objectContaining({ reason }))
+    apply({ dir: 'option', at: 25, option: 'permissionMode', value: 'bypass' })
+    const state = items(driver, 'state').at(-1)
+    expect(state?.permissionModes).not.toContain('bypass')
+    expect(state?.permissionMode).toBe(mode)
+  })
+
+  it('only offers client bypass if the CLI advertises the native base mode', () => {
+    const session = structuredClone(opened)
+    session.configOptions = session.configOptions.map((entry) => entry.category === 'mode'
+      ? { ...entry, options: entry.options.filter((option) => option.value !== 'auto') } : entry)
+    const { driver } = start({ allowBypass: true }, session)
+    expect(items(driver, 'state').at(-1)?.permissionModes).not.toContain('bypass')
+    expect(() => driver.setOption('permissionMode', 'bypass')).toThrow(expect.objectContaining({ reason: 'chat-option-invalid' }))
   })
 
   it('only recognizes known or advertised thought levels in model ID suffixes', () => {
@@ -200,7 +340,7 @@ describe('Antigravity ACP', () => {
     expect(driver.ready()).toBe(true)
     const state = items(driver, 'state').at(-1)
     expect(state?.permissionMode).toBe('plan')
-    expect(state?.permissionModes).toEqual(['ask', 'acceptEdits', 'bypass', 'plan'])
+    expect(state?.permissionModes).toEqual(['ask', 'acceptEdits', 'auto', 'plan'])
     expect(state?.commands).toEqual([{ name: 'compact', description: 'Compact conversation context', argumentHint: null }])
 
     // Because 1.5.6 accepts `additionalDirectories` natively in `session/new`, the first prompt is untampered.

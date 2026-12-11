@@ -19,7 +19,8 @@ import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
 import { focusComposerOnMouseDown } from './composer-card-focus'
 import { stripTrailingEmptyListItem } from './chat-list-continuation'
-import { ChatOptionsBar } from './ChatOptionsBar'
+import { useLegacyPermissionModes } from '../start-permissions'
+import { ChatOptionsBar, ComposerActions } from './ChatOptionsBar'
 import { HandoffAgentPicker, HandoffModePicker, HandoffModelPicker, HandoffNodePicker, useComposerHandoff } from './ChatHandoff'
 import { ChevronDownIcon, ClockIcon, CloseIcon, EnterIcon, PencilIcon, StopIcon } from './icons'
 import { ScheduleSendButton } from './ScheduleSendButton'
@@ -247,7 +248,8 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
   const [dismissed, setDismissed] = useState<string | null>(null)
   const offered = idle ? conversation.chat?.suggestion ?? null : null
   // Another agent picked in the agent switch: the next send hands the chat to it instead.
-  const handoff = useComposerHandoff(conversation)
+  const legacyModes = useLegacyPermissionModes(conversation.agent, conversation.nodeId)
+  const handoff = useComposerHandoff(conversation, legacyModes)
   const handingOff = handoff.target?.agent ?? null
   const suggestion = !handingOff && offered && offered !== dismissed && text === '' && attached.images.length === 0 && quotes.length === 0 && !surface.sendBlocker ? offered : null
   const canSteer = !handingOff && queueable && steerable && canSend
@@ -427,6 +429,61 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
     newConversation: { label: t('ChatComposer.sendToNewConversation'), disabled: !canSendNew, run: () => void sendNew() }
   }
   const sendRows = sendWays({ working, queueable, steerable, reusable }).map((way) => ({ way, ...sendRow[way] }))
+  const actions = <>
+    {suggestion && (
+      <span className="chat-suggestion-hint" aria-hidden="true">{tr('ChatComposer.useSuggestion', { value1: <kbd>Tab</kbd> })}</span>
+    )}
+    {/* A routine's chat is out of the list and its follow-ups light nothing: a run scheduled
+        here would finish unseen. Running again belongs to the routine's own schedule. */}
+    {canSchedule && (
+      <ScheduleSendButton
+        conversationId={id}
+        text={written}
+        references={writtenMessage.references}
+        quotes={quotes}
+        images={attached.images.map((image) => image.id)}
+        disabledReason={
+          attached.uploading > 0 ? t('ChatComposer.imagesAreStillUploading')
+            : attached.images.length > 0 && !scheduleImagesSupported ? t('ChatComposer.thisCoreCannotScheduleMessagesWithImagesYet')
+              : surface.sendBlocker ?? null
+        }
+        open={scheduleOpen}
+        onOpenChange={setScheduleOpen}
+        onScheduled={() => {
+          setText('')
+          setQuotes(id, [])
+          attached.setImages([])
+        }}
+      />
+    )}
+    {canSteer && (
+      <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.sendToAgentNowWithoutWaitingForThis', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })} onClick={() => void send(true)}>{t('ChatComposer.insertNow')}</button>
+    )}
+    {handingOff ? (
+      <button
+        type="button"
+        className="button primary chat-handoff-send"
+        aria-label={t('ChatComposer.handOffTo', { value1: agentLabel(handingOff) })}
+        data-tooltip-side="top-end"
+        aria-disabled={handoff.blocker !== null}
+        data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { value1: handoff.stopsRunning ? t('ChatComposer.stop', { value1: agentLabel(handoff.from) }) : '', value2: agentLabel(handingOff) })}
+        disabled={busy || starting}
+        onClick={() => void handOff()}
+      >{t('ChatComposer.handOff')}</button>
+    ) : (
+      <SendCard rows={sendRows} note={initialHint ?? (starting ? t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null)}>
+        {working ? (
+          <button type="button" className="chat-input-button" data-stop disabled={offline} aria-label={t('ChatComposer.interruptThisTurnEsc')} onClick={interrupt}>
+            <StopIcon />
+          </button>
+        ) : (
+          <button type="button" className="chat-input-button" aria-label={t('ChatComposer.sendEnter')} disabled={!canSend} onClick={() => void send()}>
+            <EnterIcon />
+          </button>
+        )}
+      </SendCard>
+    )}
+  </>
   return (
     <>
     {queue.length > 0 && (
@@ -500,64 +557,14 @@ export function ChatComposer({ conversation, state, compact = false }: { convers
         {!compact && (handoff.targets.length > 0 || handoff.target) && <HandoffAgentPicker handoff={handoff} disabled={busy || starting || offline} />}
         {handingOff ? (
           <>
-            <HandoffModePicker conversationId={id} handoff={handoff} />
-            <span className="chat-dock-spacer" />
             <HandoffModelPicker conversationId={id} catalog={handoff.target?.catalog} />
+            {Boolean(handoff.target?.catalog?.models.length && handoff.target.mode) && <span className="chat-dock-sep" aria-hidden="true" />}
+            <HandoffModePicker conversationId={id} handoff={handoff} />
+            <ComposerActions>{actions}</ComposerActions>
           </>
-        ) : optionsSupported ? <ChatOptionsBar compact={compact} conversation={conversation} state={state} /> : null}
-        {suggestion && (
-          <span className="chat-suggestion-hint" aria-hidden="true">{tr('ChatComposer.useSuggestion', { value1: <kbd>Tab</kbd> })}</span>
-        )}
-        {/* A routine's chat is out of the list and its follow-ups light nothing: a run scheduled
-            here would finish unseen. Running again belongs to the routine's own schedule. */}
-        {canSchedule && (
-          <ScheduleSendButton
-            conversationId={id}
-            text={written}
-            references={writtenMessage.references}
-            quotes={quotes}
-            images={attached.images.map((image) => image.id)}
-            disabledReason={
-              attached.uploading > 0 ? t('ChatComposer.imagesAreStillUploading')
-                : attached.images.length > 0 && !scheduleImagesSupported ? t('ChatComposer.thisCoreCannotScheduleMessagesWithImagesYet')
-                  : surface.sendBlocker ?? null
-            }
-            open={scheduleOpen}
-            onOpenChange={setScheduleOpen}
-            onScheduled={() => {
-              setText('')
-              setQuotes(id, [])
-              attached.setImages([])
-            }}
-          />
-        )}
-        {canSteer && (
-          <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.sendToAgentNowWithoutWaitingForThis', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })} onClick={() => void send(true)}>{t('ChatComposer.insertNow')}</button>
-        )}
-        {handingOff ? (
-          <button
-            type="button"
-            className="button primary chat-handoff-send"
-            aria-label={t('ChatComposer.handOffTo', { value1: agentLabel(handingOff) })}
-            data-tooltip-side="top-end"
-            aria-disabled={handoff.blocker !== null}
-            data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { value1: handoff.stopsRunning ? t('ChatComposer.stop', { value1: agentLabel(handoff.from) }) : '', value2: agentLabel(handingOff) })}
-            disabled={busy || starting}
-            onClick={() => void handOff()}
-          >{t('ChatComposer.handOff')}</button>
-        ) : (
-          <SendCard rows={sendRows} note={initialHint ?? (starting ? t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null)}>
-            {working ? (
-              <button type="button" className="chat-input-button" data-stop disabled={offline} aria-label={t('ChatComposer.interruptThisTurnEsc')} onClick={interrupt}>
-                <StopIcon />
-              </button>
-            ) : (
-              <button type="button" className="chat-input-button" aria-label={t('ChatComposer.sendEnter')} disabled={!canSend} onClick={() => void send()}>
-                <EnterIcon />
-              </button>
-            )}
-          </SendCard>
-        )}
+        ) : optionsSupported ? (
+          <ChatOptionsBar compact={compact} conversation={conversation} state={state} legacyModes={legacyModes}>{actions}</ChatOptionsBar>
+        ) : <ComposerActions>{actions}</ComposerActions>}
       </div>
     </div>
     </>

@@ -81,6 +81,16 @@ describe('new conversation from current settings', () => {
     expect(html).not.toContain('source input')
   })
 
+  it('stores a legacy Core’s native Auto under its current name in a reused draft', async () => {
+    const { rpc, sent } = connect()
+    const opening = newConversationFrom(source)
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...configuration, agent: 'antigravity', permissionMode: 'bypass' } }))
+    await opening
+    expect(useCore.getState().conversationDraftFrom?.configuration.permissionMode).toBe('auto')
+    setLocale('en')
+    expect(renderToStaticMarkup(createElement(ConversationDraft))).toContain('Permission mode：Auto')
+  })
+
   it('preserves the current page on failure and starts afresh on every successful request', async () => {
     const { rpc, sent } = connect()
     const failed = newConversationFrom(source)
@@ -137,6 +147,20 @@ describe('send to a new conversation', () => {
     await vi.waitFor(() => expect(sent[3]?.method).toBe('conversations.send'))
     reply(3, { ok: true })
     await vi.waitFor(() => expect(useInitialMessages.getState()[created.id]).toBeUndefined())
+  })
+
+  it.each([
+    { features: [], marker: false },
+    { features: ['antigravity-client-bypass'], marker: true }
+  ])('reuses the source Core’s meaning of bypass when sending to a new Line ($features)', async ({ features, marker }) => {
+    const { rpc, sent } = connect(['conversation-configuration', 'chat-options', ...features])
+    const sending = sendToNewConversation(source, 'next', [])
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...configuration, agent: 'antigravity', permissionMode: 'bypass' } }))
+    await vi.waitFor(() => expect(sent[1]?.params).toMatchObject({ permissionMode: 'bypass', clientBypass: marker }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: created }))
+    await vi.waitFor(() => expect(sent[2]?.method).toBe('conversations.send'))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[2]?.id, result: { ok: true } }))
+    expect(await sending).toBe(true)
   })
 
   it('opens immediately and submits for durable acceptance without waiting for agent startup', async () => {

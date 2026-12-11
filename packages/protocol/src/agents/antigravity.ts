@@ -1,14 +1,14 @@
 import type { AgentDescriptor } from './agent-descriptor'
 
-// Google's Antigravity ACP server, the one its Zed and JetBrains extensions run: its three session
-// modes are Conclave's ask, acceptEdits and bypass. Group discussions run it in ask mode.
+// Group discussions use the native default review mode.
 export const antigravity: AgentDescriptor = {
   translations: { en: {
     modes: {
       ask: { label: 'Default', description: "Antigravity's default review: asks before editing files and running commands" },
       acceptEdits: { label: 'Accept Edits', description: 'Edits files without asking; still asks before running commands' },
       plan: { label: 'Plan', description: 'Plans carefully before executing a task' },
-      bypass: { label: 'Auto', description: 'Approves edits and safe commands automatically' }
+      auto: { label: 'Auto', description: 'Approves edits and safe commands automatically' },
+      bypass: { label: 'Allow everything', description: 'Auto-approves all tool calls and web requests without prompting' }
     },
     environment: {
       role: 'Runs the official `agy acp --stdio` CLI directly (following `agy update` automatically).',
@@ -25,15 +25,17 @@ export const antigravity: AgentDescriptor = {
     ask: { label: 'Default', description: 'Antigravity 默认的审批流程：修改文件和运行命令前先问你' },
     acceptEdits: { label: 'Accept Edits', description: '直接修改文件，运行命令前仍先问你' },
     plan: { label: 'Plan', description: '先仔细规划方案，确认后再执行' },
-    bypass: { label: 'Auto', description: '自动批准文件修改与常规命令' }
+    auto: { label: 'Auto', description: '自动批准文件修改与常规命令' },
+    bypass: { label: '全部放行', description: '自动批准所有工具调用与联网请求，不再询问' }
   },
-  startModes: ['ask', 'acceptEdits', 'plan', 'bypass'],
+  startModes: ['ask', 'acceptEdits', 'plan', 'auto'],
+  legacyPermissionModes: { bypass: 'auto' },
   defaultStartMode: 'ask',
   discussionMode: 'ask',
   readOnlyMode: 'ask',
   // Signed in with a personal account, its file tools refuse anything outside its cwd.
   primaryOnlyFiles: true,
-  capabilities: { unattended: false, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, accounts: true },
+  capabilities: { unattended: false, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, accounts: true },
   environment: {
     role: '直接运行官方 `agy acp --stdio` CLI（跟随 `agy update` 自动获得最新模型与能力）。',
     install: '在 设置 → 外部智能体 安装 `agy` CLI（`>= 1.5.0`）',

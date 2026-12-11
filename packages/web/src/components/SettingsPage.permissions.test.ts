@@ -1,7 +1,7 @@
 import { Environment, agentDescriptor, agentModeText, type AgentKind } from '@conclave/protocol'
 import { isValidElement, type ComponentProps } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { render } from '../../test/workbench-fixture'
+import { render, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { setLocale, t } from '../i18n'
 import { agentLabel } from '../labels'
@@ -30,9 +30,10 @@ vi.mock('react/jsx-dev-runtime', async (importOriginal) => {
   return { ...runtime, jsxDEV: (...args: Parameters<typeof runtime.jsxDEV>) => capture(runtime.jsxDEV(...args)) }
 })
 
-const agents = ['claude', 'codex', 'cursor'] as const
+const agents = ['claude', 'codex', 'cursor', 'antigravity'] as const
 
 beforeEach(() => {
+  wire(['antigravity-client-bypass'])
   useCore.setState({
     settingsSection: 'permissions',
     environment: Environment.parse({
@@ -107,6 +108,8 @@ it('resolves inherited modes against agent capabilities and marks bypass', () =>
   for (const agent of agents) expectInherited(agent, defaultStartMode(agent, startModes(agent, undefined)))
   expectInherited('claude', 'ask')
   expectInherited('codex', 'acceptEdits')
+  expectInherited('antigravity', 'auto')
+  expect(picker('antigravity').options.slice(1).map(option => option.label)).toEqual(['Default', 'Accept Edits', 'Plan', 'Auto', 'Allow everything'])
   expect(picker('cursor').options.map(({ value }) => value)).not.toContain('bypass')
 
   usePreferences.setState({ globalDefaultPermission: 'bypass' })
@@ -153,4 +156,12 @@ it('saves a custom mode and clears overrides individually or all at once', () =>
   expect(picker('claude').value).toBe('__inherit__')
   expect(picker('codex').value).toBe('__inherit__')
   expect(resetButton()).toBeUndefined()
+})
+
+it('keeps native Auto selectable on a Core with legacy permission modes', () => {
+  wire(['chat-options'])
+  permissionsPage()
+  expect(picker('antigravity').options.slice(1).map(option => option.label)).toEqual(['Default', 'Accept Edits', 'Plan', 'Auto'])
+  picker('antigravity').onChange('auto')
+  expect(usePreferences.getState().agentDefaultPermissions.antigravity).toBe('auto')
 })

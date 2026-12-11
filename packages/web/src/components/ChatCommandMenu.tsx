@@ -1,3 +1,4 @@
+import { ComposerMenu } from './Popover'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { commandQuery, expandPrompt, matchCommands, typedConclaveCommand, type CommandEntry } from '../chat-commands'
@@ -127,13 +128,13 @@ export function useChatCommandMenu({ text, entries, agentLabel, setText, sendCom
   }
 
   const menu = open ? (
-    <div className="menu menu-up chat-command-menu">
+    <ComposerMenu className="chat-command-menu">
       <ul id={listId} role="listbox" aria-label={t('ChatCommandMenu.slashCommands')} className="menu-list">
         {group('conclave', CONCLAVE_LABEL())}
         {group('agent', t('ChatCommandMenu.commands', { agentLabel: agentLabel }))}
       </ul>
       <div className="chat-command-keys" aria-hidden="true">{tr('ChatCommandMenu.navigateSelectCompleteClose', { value1: <kbd>↑↓</kbd>, value2: <kbd>Enter</kbd>, value3: <kbd>Tab</kbd>, value4: <kbd>Esc</kbd> })}</div>
-    </div>
+    </ComposerMenu>
   ) : null
 
   const inputProps: InputProps = {

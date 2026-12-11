@@ -67,7 +67,7 @@ export const CORE_FEATURES = [
   'git-push-target', 'git-favorites', 'project-files', 'project-config',
   'project-config-edit', 'terminal-commands', 'agent-terminals', 'terminal-color-prompt',
   'ports', 'keep-awake', 'rust-daemon', 'native-io', 'environment', 'agent-cli-installation',
-  'agent-cli-maintenance', 'node-agent-cli-maintenance', 'agent-compatibility', 'freehand-agent', 'acp-registry', 'agent-accounts',
+  'agent-cli-maintenance', 'node-agent-cli-maintenance', 'agent-compatibility', 'antigravity-client-bypass', 'freehand-agent', 'acp-registry', 'agent-accounts',
   'usage-limit', 'agent-stats', 'small-model-stats', 'usage-analytics',
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
@@ -79,7 +79,7 @@ export const CORE_FEATURES = [
 // keeps what its latest start said.
 const AllowBypass = z.boolean().optional()
 // The mode, model and effort an agent takes over with; absent keeps what it last ran in this chat.
-const HandoffOptions = ChatStageOptions.pick({ permissionMode: true, model: true, effort: true }).extend({ references: z.array(ChatReference).max(1000).optional() })
+const HandoffOptions = ChatStageOptions.pick({ permissionMode: true, model: true, effort: true }).extend({ clientBypass: z.boolean().optional(), references: z.array(ChatReference).max(1000).optional() })
 // One page of a conversation's chat history; `before` fetches the page older than it, null when none is left.
 const ChatPage = z.object({ items: ChatItemList, before: z.string().nullable() })
 
@@ -254,6 +254,8 @@ export const rpcMethods = {
       // conversation-start-branch.
       branch: z.string().trim().max(500).regex(/^(?:HEAD|refs\/(?:heads|remotes)\/\S+)$/).optional(),
       allowBypass: AllowBypass,
+      // Older clients sent 'bypass' for the Antigravity option labelled Auto.
+      clientBypass: z.boolean().optional(),
       permissionMode: ChatPermissionMode.optional(),
       deferStart: z.boolean().optional(),
       lineEntry: z.boolean().optional(),
@@ -364,7 +366,7 @@ export const rpcMethods = {
   },
   // Switches one of the stage's options to a value its state item offers. The
   // conversation remembers it for its next start.
-  'conversations.setOption': { params: ConversationRef.extend({ option: ChatOption, value: z.string().trim().min(1).max(200) }), result: Ok },
+  'conversations.setOption': { params: ConversationRef.extend({ option: ChatOption, value: z.string().trim().min(1).max(200), clientBypass: z.boolean().optional() }), result: Ok },
   // Ends the running turn. Cursor's process goes with it; the next message starts another.
   'conversations.interrupt': { params: ConversationRef, result: Ok },
   // Stops one piece of background work, apart from the turn: a tool item marked stoppable.

@@ -133,6 +133,11 @@ function inspectNode(rpc: RpcConnection, nodeId: string, status: Node['status'] 
   return request
 }
 
+export async function readNodeInspection(rpc: RpcConnection, nodeId: string) {
+  return inspectionCaches.get(rpc)?.results.get(nodeId)
+    ?? inspectNode(rpc, nodeId, useCore.getState().nodes.find(node => node.id === nodeId)?.status)
+}
+
 export function useNodeInspection(nodeId?: string, includeLocal = false) {
   const rpc = useCore(s => s.rpc)
   const status = useCore(s => s.nodes.find(node => node.id === nodeId)?.status)

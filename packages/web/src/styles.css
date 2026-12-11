@@ -3171,7 +3171,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   --corner-statusbar-clearance: calc(36px + max(var(--space-3), env(safe-area-inset-bottom)));
 }
 
-.app:has(> .statusbar[data-variant='corner']) .line-workspace .chat-dock {
+.app:has(> .statusbar[data-variant='corner']) .line-workspace .chat-view:not(.chat-draft) .chat-dock {
   margin-block-end: var(--corner-statusbar-clearance);
 }
 
@@ -5582,8 +5582,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-view[data-font-size='19'] { --chat-font-size: 19px; }
 .chat-view[data-font-size='20'] { --chat-font-size: 20px; }
 
-.chat-view[data-width='narrow'] { --chat-width: 960px; }
-.chat-view[data-width='medium'] { --chat-width: 1400px; }
+.chat-view[data-width='narrow'] { --chat-width: var(--page-reading); }
+.chat-view[data-width='medium'] { --chat-width: 1200px; }
 .chat-view[data-width='full'] { --chat-width: 100%; }
 
 .chat-find { flex-shrink: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -6962,6 +6962,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-projects-item > svg:first-child { flex-shrink: 0; width: 16px; height: 16px; color: var(--text-muted); }
 /* Parts the projects from the activity chips, and goes when none follow. */
 .chat-dock-sep { flex-shrink: 0; width: 1px; height: 12px; background: var(--border-2); }
+.chat-options > .chat-dock-sep { margin-inline: 2px; }
 .chat-dock-sep:has(+ .chat-dock-spacer) { display: none; }
 
 /* A request in the composer's place: the same shell as the input, a tab bar across the top when
@@ -7042,8 +7043,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* Slash commands: as wide as the input, above it. */
 .chat-command-menu {
   right: 0;
-  width: auto;
+  width: var(--composer-menu-width, auto);
+  min-width: 0;
   max-width: none;
+  max-height: min(340px, var(--composer-menu-height, 100vh));
   padding: 4px 4px 0;
 }
 .chat-command-group + .chat-command-group { margin-top: 4px; }
@@ -7131,7 +7134,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* Send, or stop: round, at the end of the toolbar. One turns into the other as the turn starts
    and ends. */
 /* Sends a handoff: worded, not an arrow, as it changes who the chat is with. As tall as the send. */
-.button.chat-handoff-send { flex-shrink: 0; height: 28px; margin-left: auto; padding: 0 12px; font-size: 12px; }
+.button.chat-handoff-send { flex-shrink: 0; height: 28px; padding: 0 12px; font-size: 12px; }
 .button.chat-handoff-send[aria-disabled='true'] { background: var(--fill); border-color: var(--border-2); color: var(--text-muted); cursor: help; }
 
 .chat-input-button {
@@ -7141,7 +7144,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
   place-items: center;
   width: 28px;
   height: 28px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: var(--radius);
@@ -7150,26 +7152,22 @@ div.inspector-empty > p { margin: 0 0 8px; }
   cursor: pointer;
 }
 
-/* The row's 2px gap is right between the option pills, but a filled button needs air before it:
-   the context ring and the steer button, which sit last before it, keep their distance. */
-.chat-options > .chat-context,
-.chat-options > .chat-steer-button { margin-right: 8px; }
-/* Beside the send button, which then keeps to it rather than to the far edge. */
-.chat-suggestion-hint { margin-left: auto; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+/* The spacer owns the blank click target. The actions stay together at the end of the row. */
+.chat-options > .chat-dock-spacer { align-self: stretch; }
+.chat-dock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.chat-suggestion-hint { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .chat-suggestion-hint kbd { padding: 0 4px; border: 1px solid var(--border-2); border-radius: var(--radius-xs); font-family: var(--mono); font-size: 11px; }
-.chat-suggestion-hint ~ .chat-input-button { margin-left: 8px; }
-/* Scheduling sits with sending at the far end, a step apart from it. */
-.chat-options > .chat-schedule-anchor { margin-left: auto; margin-right: 6px; }
-.chat-suggestion-hint ~ .chat-schedule-anchor,
-.chat-schedule-anchor ~ .chat-input-button { margin-left: 8px; }
-.chat-suggestion-hint ~ .chat-schedule-anchor ~ .chat-input-button { margin-left: 0; }
 .chat-schedule-button svg { width: 15px; height: 15px; }
 .chat-input-button svg { width: 16px; height: 16px; }
-/* Send or stop, wrapped with the card of ways to send: the wrapper takes the button's place in the row. */
-.chat-send-anchor { position: relative; display: flex; flex-shrink: 0; margin-left: auto; }
-.chat-suggestion-hint ~ .chat-send-anchor,
-.chat-schedule-anchor ~ .chat-send-anchor { margin-left: 8px; }
-.chat-suggestion-hint ~ .chat-schedule-anchor ~ .chat-send-anchor { margin-left: 0; }
+.chat-send-anchor { position: relative; display: flex; flex-shrink: 0; }
 /* A tooltip grown into rows, so it takes the tooltip's inverted colours. */
 .chat-send-card {
   position: absolute;
@@ -7856,20 +7854,31 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-plan-view-actions .tool-button svg { width: 14px; height: 14px; }
 .chat-plan-view-actions .tool-button[data-copied] { color: var(--status-done); }
 
-/* A new conversation before its first message: the agent in the middle, the projects above the
-   input they go with. */
-.chat-draft { justify-content: center; }
-
-.chat-draft-start {
+/* Auto margins collapse on short windows so the whole launchpad can scroll. */
+.chat-draft {
+  overflow-y: auto;
+  padding-block: max(var(--space-6), var(--corner-statusbar-clearance, 0px));
+}
+.chat-draft-launchpad {
+  flex: none;
+  margin-block: auto;
+}
+.chat-draft-start,
+.chat-draft-footer {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  margin-inline: auto;
+  width: min(calc(100% - 2 * var(--space-4)), var(--chat-width), var(--page-wide));
   text-align: center;
 }
+.chat-draft [data-tooltip]:not(:hover, :focus-visible)::after { content: none; }
+.chat-draft-start { gap: var(--space-4); }
+.chat-draft .chat-dock { margin-block-start: var(--space-6); padding-block: 0; }
+.chat-draft-footer:not(:empty) { gap: var(--space-2); margin-block-start: var(--space-3); }
 
 .chat-draft-title { margin: 0; font-size: 16px; font-weight: 600; }
-.chat-draft-agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.chat-draft-agents { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); }
 
 .chat-draft-agent, .chat-draft-agent-skeleton {
   width: 140px;
@@ -7931,11 +7940,16 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-issue-key:hover { color: var(--accent); text-decoration: underline; }
 .chat-draft-issue-title { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .chat-draft-projects { flex-wrap: wrap; font-size: 12px; }
-/* Opens into the page: below it is only the input and the window's edge. */
-.chat-draft-projects .menu { top: auto; bottom: calc(100% + 4px); }
 .chat-draft-worktree { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); cursor: pointer; }
 .chat-draft-worktree input { margin: 0; accent-color: var(--accent); }
 .chat-draft-worktree:has(input:checked) { color: var(--text); }
+/* Keep a project tooltip inside the scroller when the project controls wrap. */
+@container (max-width: 600px) {
+  .chat-draft-projects { position: relative; }
+  .chat-draft-projects :is([data-tooltip], .menu-anchor:has(> .chat-draft-branch[aria-expanded='false'])) { position: static; }
+  .chat-draft-projects [data-tooltip]::after { max-width: min(280px, 100%); }
+}
+
 /* The primary project's branch, between the projects and the worktree box: a chip like theirs. */
 .chat-draft-branch {
   display: inline-flex;
@@ -8983,8 +8997,7 @@ button.squad-member-main { cursor: pointer; }
 .chat-view[data-variant='compact'] .chat-dock { padding: 8px 12px 12px; }
 .chat-view[data-variant='compact'] .chat-user { max-width: 90%; }
 .chat-view[data-variant='compact'] .chat-options { flex-wrap: wrap; gap: 4px; }
-.chat-view[data-variant='compact'] .chat-options > .chat-dock-spacer { display: none; }
-.chat-view[data-variant='compact'] .chat-input-button { margin-left: auto; }
+.chat-view[data-variant='compact'] .chat-options > .chat-dock-sep { display: none; }
 .chat-view[data-variant='compact'] .chat-message-actions { flex-wrap: wrap; }
 .helper-quote-button { flex-shrink: 0; white-space: nowrap; font-size: var(--chat-font-small); }
 
@@ -9438,9 +9451,7 @@ button.squad-member-main { cursor: pointer; }
     padding: 4px 6px 6px !important;
   }
 
-  .chat-options > .chat-dock-spacer {
-    display: none !important;
-  }
+  .chat-options > .chat-dock-sep { display: none; }
 
   .chat-options .chat-picker {
     max-width: 140px !important;
@@ -9449,10 +9460,6 @@ button.squad-member-main { cursor: pointer; }
     background: var(--surface-muted) !important;
     padding: 0 8px !important;
     border-radius: 6px !important;
-  }
-
-  .chat-send-anchor {
-    margin-left: auto !important;
   }
 
   .chat-composer {

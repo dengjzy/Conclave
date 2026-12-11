@@ -12,7 +12,7 @@ import { confirmQuota, modelText } from './AgentQuota'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
 import { AgentIcon } from './icons'
 import { effortLabel, modeOptions, modeTone } from './ChatOptionsBar'
-import { defaultStartMode, startModes } from '../start-permissions'
+import { defaultStartMode, displayedPermissionMode, legacyPermissionModes, startModes, wirePermissionMode, type LegacyPermissionModes } from '../start-permissions'
 import { startOptions } from './ConversationActions'
 import { askConfirm } from '../confirm-dialog'
 import { localNodeLabel, useCoreNodes, useNodeInspection } from '../workspace-nodes'
@@ -33,7 +33,7 @@ export type ComposerHandoff = {
     catalog: ChatCatalog | null | undefined
     modes: readonly ChatPermissionMode[]
     mode: ChatPermissionMode | null
-    options: Pick<RpcParams<'conversations.handoff'>, 'permissionMode' | 'model' | 'effort'>
+    options: Pick<RpcParams<'conversations.handoff'>, 'permissionMode' | 'model' | 'effort' | 'clientBypass'>
   } | null
   blocker: string | null
   // A free conversation's agent mid-turn is stopped for it, once the user agrees.
@@ -50,10 +50,11 @@ export function handoffMode(agent: AgentKind, offered: readonly ChatPermissionMo
 
 // The composer's switch of agent: picking another agent readies a handoff, which the next send
 // carries out; picking the agent at work again calls it off.
-export function useComposerHandoff(conversation: Conversation): ComposerHandoff {
+export function useComposerHandoff(conversation: Conversation, originModes: LegacyPermissionModes): ComposerHandoff {
   const { id } = conversation
-  const modelsSupported = useCore((s) => s.rpc?.features.includes('handoff-model') ?? false)
-  const modesSupported = useCore((s) => s.rpc?.features.includes('handoff-mode') ?? false)
+  const rpc = useCore(s => s.rpc)
+  const modelsSupported = rpc?.features.includes('handoff-model') ?? false
+  const modesSupported = rpc?.features.includes('handoff-mode') ?? false
   const local = useInstalledAgents()
   const nodes = useCoreNodes().filter(node => node.supportsAgentHost)
   const pending = useHandoffs((s) => s[id])
@@ -75,15 +76,16 @@ export function useComposerHandoff(conversation: Conversation): ComposerHandoff 
   const { model, modelId, effort } = resolveModel(catalog, picked ?? {})
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   const stopsRunning = conversation.sessionId !== null && turn !== 'idle'
-  const modes = targetAgent && modesSupported ? startModes(targetAgent, model) : []
-  const mode = picked && targetAgent && modes.length > 0 ? handoffMode(targetAgent, modes, picked.permissionMode, conversation.chatOptions?.permissionMode) : null
+  const targetModes = legacyPermissionModes(targetAgent, rpc, nodeId, inspection?.core?.features)
+  const modes = targetAgent && modesSupported ? startModes(targetAgent, model, targetModes) : []
+  const mode = picked && targetAgent && modes.length > 0 ? handoffMode(targetAgent, modes, picked.permissionMode, displayedPermissionMode(conversation.chatOptions?.permissionMode, originModes)) : null
   const target = targetAgent && {
     agent: targetAgent,
     model,
     catalog,
     modes,
     mode,
-    options: { ...(mode ? { permissionMode: mode } : {}), ...(modelsSupported ? { model: modelId ?? null, effort: effort ?? null } : {}) }
+    options: { ...(mode ? wirePermissionMode(mode, targetModes) : {}), ...(modelsSupported ? { model: modelId ?? null, effort: effort ?? null } : {}) }
   }
   const blocker = !online || conversation.nodeOffline ? t('Nodes.offlineHistory') : null
   const pickNode = (next: string) => {
@@ -180,6 +182,7 @@ export function HandoffModelPicker({ conversationId, catalog }: { conversationId
   if (!catalog?.models.length) return null
   return (
     <ChatModelPicker
+      align="start"
       models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
       model={modelId ?? defaultModel?.id ?? null}
       effort={effort ?? null}

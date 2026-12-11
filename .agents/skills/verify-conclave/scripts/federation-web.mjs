@@ -128,7 +128,7 @@ const primary = await json(path.join(evidence, 'primary', 'db-and-git-snapshot.j
 const secondary = await json(path.join(evidence, 'secondary', 'db-and-git-snapshot.json'))
 const persistedCatalog = secondary.database.tables.agent_catalogs.rows.find(row => row.agent === 'opencode' && row.account === 'default')
 assert.deepEqual(JSON.parse(persistedCatalog.data).models.map(model => model.id), ['fixture/recovered'])
-assert.equal(secondary.database.version, 82)
+assert.equal(secondary.database.version, 83)
 assert.ok(primary.database.tables.federated_routes.rows.some((row) => JSON.stringify(row).includes(ids.chatId)))
 assert.ok(primary.database.tables.conversations.rows.some((row) => row.id === ids.handoffId))
 assert.ok(secondary.database.tables.conversations.rows.some((row) => row.id === ids.chatId))

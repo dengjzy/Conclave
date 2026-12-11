@@ -22,8 +22,8 @@ import { useChatMentionMenu } from './ChatMentionMenu'
 import { MentionField, useMentionedText } from './ChatMentionField'
 import { focusComposerOnMouseDown } from './composer-card-focus'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { effortLabel, modeOptions, modeTone } from './ChatOptionsBar'
-import { defaultStartMode, startModes } from '../start-permissions'
+import { ComposerActions, effortLabel, modeOptions, modeTone } from './ChatOptionsBar'
+import { defaultStartMode, startModes, useLegacyPermissionModes, wirePermissionMode } from '../start-permissions'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
 import { AgentIcon, CloseIcon, EnterIcon, FolderIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
@@ -196,7 +196,8 @@ export function ConversationDraft() {
   const pick = (agent ? picks[agent] : undefined) ?? {}
   const { model, modelId: pickedModelId, effort } = resolveModel(catalog, pick)
   // A mode the model or settings no longer allow falls back to that agent's available default.
-  const offeredModes = agent ? startModes(agent, model) : []
+  const legacyModes = useLegacyPermissionModes(agent, nodeId)
+  const offeredModes = agent ? startModes(agent, model, legacyModes) : []
   const chosenMode = agent ? modes[agent] : undefined
   // Looking into an issue starts where the agent only reads, as a group chat member does.
   const mode = agent ? (chosenMode && offeredModes.includes(chosenMode) ? chosenMode : defaultStartMode(agent, offeredModes)) : null
@@ -215,7 +216,7 @@ export function ConversationDraft() {
   }
 
   const chosen = {
-    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(pickedModelId ? { model: pickedModelId } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {})
+    ...(optionsSupported ? { ...(mode ? wirePermissionMode(mode, legacyModes) : {}), ...(pickedModelId ? { model: pickedModelId } : {}), ...(effort ? { effort } : {}), ...(preset ? { agentPreset: preset } : {}) } : {})
   }
   const quotaAllows = (kind: AgentKind) => Boolean(remote) || confirmQuota(kind, modelFor(kind))
   const where = { spaceId: space.id, projectPaths, ...(remote ? { nodeId: remote } : {}), ...(worktree ? { worktree: true } : {}), ...(startBranch ? { branch: startBranch } : {}) }
@@ -279,8 +280,8 @@ export function ConversationDraft() {
         </div>
       </header>
       <div className="terminal-body">
-        <div className="chat-view" data-width={width} {...typeface}>
-          <div className="chat-list chat-draft">
+        <div className="chat-view chat-draft" data-width={width} {...typeface}>
+          <div className="chat-draft-launchpad">
             <div className="chat-draft-start">
               <h2 className="chat-draft-title">{from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart')}</h2>
               {agentsLoading ? (
@@ -315,150 +316,155 @@ export function ConversationDraft() {
                 {t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title })}
               </p>}
               <OtherProjectsHint agent={agent} projectCount={projectPaths.length} />
-              {<ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
+            </div>
+            <div className="chat-dock">
+              <div className="chat-dock-header chat-draft-projects">
+                {remote ? <div className="draft-remote-directory">
+                  <input className="input mono" aria-label={t('Nodes.remoteDirectory')} placeholder={t('Nodes.remoteDirectory')} value={remoteDirectory} disabled={busy} onChange={event => setRemoteDirectory(event.target.value)} />
+                  {remoteWorkspaceSupported && <button type="button" className="button" disabled={busy} onClick={() => setBrowsing(true)}>
+                    <FolderIcon />{t('Nodes.browseRemoteDirectory')}
+                  </button>}
+                  {browsing && remoteWorkspaceSupported && <FolderBrowserModal initialPath={remoteDirectory.trim()} nodeId={remote} spaceId={space.id} nodeLabel={node?.label ?? remote}
+                    onSelect={path => { setRemoteDirectory(path); setBrowsing(false) }} onClose={() => setBrowsing(false)} />}
+                </div>
+                  : <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />}
+                {branches.options?.git && (
+                  <DraftBranchPicker
+                    options={branches.options}
+                    picked={branch}
+                    worktree={worktree}
+                    locked={busy}
+                    onOpen={branches.refresh}
+                    onPick={setBranch}
+                  />
+                )}
+                {(worktree || (!remote && projectPaths.length > 0 && worktreesSupported)) && (
+                  <label
+                    className="chat-draft-worktree"
+                    data-tooltip-side="top"
+                    data-tooltip={startBranchSupported
+                      ? t('ConversationDraft.createABranchAndWorktreeForEachProject')
+                      : t('ConversationDraft.createABranchAndWorktreeFromEachProject')}
+                  >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={worktree} disabled={busy} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
+                )}
+              </div>
+              <div
+                className="chat-input-card"
+                data-working={busy || undefined}
+                onMouseDown={(event) => focusComposerOnMouseDown(event, mentionMenu.inputProps.input.current)}
+                onDragOver={imagesSupported ? attached.handlers.onDragOver : undefined}
+                onDrop={imagesSupported ? attached.handlers.onDrop : undefined}
+              >
+                {commandMenu.menu}
+                {mentionMenu.menu}
+                {imagesSupported && <ChatImageStrip images={attached.images} uploading={attached.uploading} onRemove={attached.remove} />}
+                <MentionField
+                  value={value}
+                  setValue={setValue}
+                  {...commandMenu.inputProps}
+                  {...mentionMenu.inputProps}
+                  autoFocus
+                  readOnly={busy}
+                  aria-label={t('ConversationDraft.firstMessage')}
+                  placeholder={!agent ? t('ConversationDraft.chooseAnAgentAboveFirst') : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: agentLabel(agent) })}
+                  onPasteCapture={imagesSupported ? attached.handlers.onPaste : undefined}
+                  onKeyDownCapture={(event) => {
+                    if (commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event) || !sendsMessage(event)) return
+                    event.preventDefault()
+                    void send()
+                  }}
+                />
+                <div className="chat-options">
+                  {imagesSupported && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
+                  {(nodes.length > 0 || remote) && <select className="input node-picker composer-node-picker" aria-label={t('Nodes.target')} data-testid="draft-node" value={nodeId} disabled={busy} onChange={event => pickNode(event.target.value)}>
+                    <option value="local">{localNodeLabel()}</option>
+                    {remote && !node && <option value={remote} disabled>{remote}</option>}
+                    {nodes.map(entry => <option key={entry.id} value={entry.id} disabled={entry.status !== 'online'}>{entry.label + (entry.status === 'online' ? '' : ' · ' + t(`Nodes.status.${entry.status}`))}</option>)}
+                  </select>}
+                  {agent && optionsSupported && (
+                    <>
+                      {!catalog && loading && <span className="chat-options-note muted">{t('AgentModelPicker.loadingModels')}</span>}
+                      {!catalog && unavailable && (
+                        <button type="button" className="chat-picker" onClick={refresh} disabled={busy || !catalogEnabled}>
+                          {t('AgentModelPicker.retryDefaultModel')}
+                        </button>
+                      )}
+                      {catalog && (
+                        <ChatModelPicker
+                          align="start"
+                          models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
+                          model={model?.id ?? null}
+                          effort={effort ?? null}
+                          disabled={busy}
+                          onModel={(value) => {
+                            const next = catalog.models.find((each) => each.id === value)
+                            // An effort the new model does not take goes with the old one.
+                            if (next) choose({ model: next.id, effort: pick.effort && next.efforts.includes(pick.effort) ? pick.effort : undefined })
+                          }}
+                          onEffort={(value) => choose({ ...pick, effort: value })}
+                        />
+                      )}
+                      {(catalog || loading || unavailable) && <span className="chat-dock-sep" aria-hidden="true" />}
+                      <ChatPicker
+                        label={t('ChatHandoff.permissionMode')}
+                        value={mode}
+                        placeholder={t('ChatHandoff.permissionMode')}
+                        options={modeOptions(agent, offeredModes)}
+                        tone={modeTone(mode)}
+                        disabled={busy}
+                        onChange={(value) => {
+                          const picked = ChatPermissionMode.safeParse(value)
+                          if (picked.success) setModes({ ...modes, [agent]: picked.data })
+                        }}
+                      />
+                      {agentPresets && (
+                        <ChatPicker
+                          label={t('ChatOptionsBar.agentPreset')}
+                          value={preset}
+                          placeholder={t('ChatOptionsBar.agentPreset')}
+                          options={agentPresets.options.map((option) => ({ value: option.id, label: option.label, description: option.description }))}
+                          disabled={busy}
+                          onChange={(value) => setPresets({ ...presets, [agent]: value })}
+                        />
+                      )}
+                    </>
+                  )}
+                  <ComposerActions>
+                    {canSchedule && (
+                      <ScheduleSendButton
+                        text={written}
+                        references={writtenMessage.references}
+                        images={attached.images.map((img) => img.id)}
+                        disabledReason={
+                          busy && agent ? (worktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) }))
+                            : attached.uploading > 0 ? t('ChatComposer.imagesAreStillUploading')
+                            : attached.images.length > 0 && !scheduleImagesSupported ? t('ChatComposer.thisCoreCannotScheduleMessagesWithImagesYet')
+                            : null
+                        }
+                        open={scheduleOpen}
+                        onOpenChange={setScheduleOpen}
+                        onScheduleCustom={handleSchedule}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="chat-input-button" data-tooltip-side="top-end"
+                      aria-label={t('ChatComposer.sendEnter')}
+                      data-tooltip={busy && agent ? (worktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : t('ChatComposer.sendEnter')}
+                      disabled={!canSend}
+                      onClick={() => void send()}
+                    >
+                      <EnterIcon />
+                    </button>
+                  </ComposerActions>
+                </div>
+              </div>
+            </div>
+            <div className="chat-draft-footer">
+              <ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />
               {sessionImportSupported && (
                 <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} nodeId={remote} />
               )}
-            </div>
-          </div>
-          <div className="chat-dock">
-            <div className="chat-dock-header chat-draft-projects">
-              {remote ? <div className="draft-remote-directory">
-                <input className="input mono" aria-label={t('Nodes.remoteDirectory')} placeholder={t('Nodes.remoteDirectory')} value={remoteDirectory} disabled={busy} onChange={event => setRemoteDirectory(event.target.value)} />
-                {remoteWorkspaceSupported && <button type="button" className="button" disabled={busy} onClick={() => setBrowsing(true)}>
-                  <FolderIcon />{t('Nodes.browseRemoteDirectory')}
-                </button>}
-                {browsing && remoteWorkspaceSupported && <FolderBrowserModal initialPath={remoteDirectory.trim()} nodeId={remote} spaceId={space.id} nodeLabel={node?.label ?? remote}
-                  onSelect={path => { setRemoteDirectory(path); setBrowsing(false) }} onClose={() => setBrowsing(false)} />}
-              </div>
-                : <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />}
-              {branches.options?.git && (
-                <DraftBranchPicker
-                  options={branches.options}
-                  picked={branch}
-                  worktree={worktree}
-                  locked={busy}
-                  onOpen={branches.refresh}
-                  onPick={setBranch}
-                />
-              )}
-              {(worktree || (!remote && projectPaths.length > 0 && worktreesSupported)) && (
-                <label
-                  className="chat-draft-worktree"
-                  data-tooltip-side="top"
-                  data-tooltip={startBranchSupported
-                    ? t('ConversationDraft.createABranchAndWorktreeForEachProject')
-                    : t('ConversationDraft.createABranchAndWorktreeFromEachProject')}
-                >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={worktree} disabled={busy} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
-              )}
-            </div>
-            <div
-              className="chat-input-card"
-              data-working={busy || undefined}
-              onMouseDown={(event) => focusComposerOnMouseDown(event, mentionMenu.inputProps.input.current)}
-              onDragOver={imagesSupported ? attached.handlers.onDragOver : undefined}
-              onDrop={imagesSupported ? attached.handlers.onDrop : undefined}
-            >
-              {commandMenu.menu}
-              {mentionMenu.menu}
-              {imagesSupported && <ChatImageStrip images={attached.images} uploading={attached.uploading} onRemove={attached.remove} />}
-              <MentionField
-                value={value}
-                setValue={setValue}
-                {...commandMenu.inputProps}
-                {...mentionMenu.inputProps}
-                autoFocus
-                readOnly={busy}
-                aria-label={t('ConversationDraft.firstMessage')}
-                placeholder={!agent ? t('ConversationDraft.chooseAnAgentAboveFirst') : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: agentLabel(agent) })}
-                onPasteCapture={imagesSupported ? attached.handlers.onPaste : undefined}
-                onKeyDownCapture={(event) => {
-                  if (commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event) || !sendsMessage(event)) return
-                  event.preventDefault()
-                  void send()
-                }}
-              />
-              <div className="chat-options">
-                {imagesSupported && <ChatAddMenu disabled={busy} onAdd={attached.add} />}
-                {(nodes.length > 0 || remote) && <select className="input node-picker composer-node-picker" aria-label={t('Nodes.target')} data-testid="draft-node" value={nodeId} disabled={busy} onChange={event => pickNode(event.target.value)}>
-                  <option value="local">{localNodeLabel()}</option>
-                  {remote && !node && <option value={remote} disabled>{remote}</option>}
-                  {nodes.map(entry => <option key={entry.id} value={entry.id} disabled={entry.status !== 'online'}>{entry.label + (entry.status === 'online' ? '' : ' · ' + t(`Nodes.status.${entry.status}`))}</option>)}
-                </select>}
-                {agent && optionsSupported && (
-                  <>
-                    <ChatPicker
-                      label={t('ChatHandoff.permissionMode')}
-                      value={mode}
-                      placeholder={t('ChatHandoff.permissionMode')}
-                      options={modeOptions(agent, offeredModes)}
-                      tone={modeTone(mode)}
-                      disabled={busy}
-                      onChange={(value) => {
-                        const picked = ChatPermissionMode.safeParse(value)
-                        if (picked.success) setModes({ ...modes, [agent]: picked.data })
-                      }}
-                    />
-                    {agentPresets && (
-                      <ChatPicker
-                        label={t('ChatOptionsBar.agentPreset')}
-                        value={preset}
-                        placeholder={t('ChatOptionsBar.agentPreset')}
-                        options={agentPresets.options.map((option) => ({ value: option.id, label: option.label, description: option.description }))}
-                        disabled={busy}
-                        onChange={(value) => setPresets({ ...presets, [agent]: value })}
-                      />
-                    )}
-                    <span className="chat-dock-spacer" />
-                    {!catalog && loading && <span className="chat-options-note muted">{t('AgentModelPicker.loadingModels')}</span>}
-                    {!catalog && unavailable && (
-                      <button type="button" className="chat-picker" onClick={refresh} disabled={busy || !catalogEnabled}>
-                        {t('AgentModelPicker.retryDefaultModel')}
-                      </button>
-                    )}
-                    {catalog && (
-                      <ChatModelPicker
-                        models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
-                        model={model?.id ?? null}
-                        effort={effort ?? null}
-                        disabled={busy}
-                        onModel={(value) => {
-                          const next = catalog.models.find((each) => each.id === value)
-                          // An effort the new model does not take goes with the old one.
-                          if (next) choose({ model: next.id, effort: pick.effort && next.efforts.includes(pick.effort) ? pick.effort : undefined })
-                        }}
-                        onEffort={(value) => choose({ ...pick, effort: value })}
-                      />
-                    )}
-                  </>
-                )}
-                {canSchedule && (
-                  <ScheduleSendButton
-                    text={written}
-                    references={writtenMessage.references}
-                    images={attached.images.map((img) => img.id)}
-                    disabledReason={
-                      busy && agent ? (worktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) }))
-                        : attached.uploading > 0 ? t('ChatComposer.imagesAreStillUploading')
-                        : attached.images.length > 0 && !scheduleImagesSupported ? t('ChatComposer.thisCoreCannotScheduleMessagesWithImagesYet')
-                        : null
-                    }
-                    open={scheduleOpen}
-                    onOpenChange={setScheduleOpen}
-                    onScheduleCustom={handleSchedule}
-                  />
-                )}
-                <button
-                  type="button"
-                  className="chat-input-button" data-tooltip-side="top-end"
-                  aria-label={t('ChatComposer.sendEnter')}
-                  data-tooltip={busy && agent ? (worktree ? t('ConversationDraft.creatingWorktreeAndStarting', { value1: agentLabel(agent) }) : t('ChatComposer.starting', { value1: agentLabel(agent) })) : t('ChatComposer.sendEnter')}
-                  disabled={!canSend}
-                  onClick={() => void send()}
-                >
-                  <EnterIcon />
-                </button>
-              </div>
             </div>
           </div>
         </div>

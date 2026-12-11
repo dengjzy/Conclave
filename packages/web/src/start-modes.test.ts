@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { getLocale, setLocale } from './i18n'
 import { modeLabel } from './components/ChatOptionsBar'
 import { defaultStartMode, startModes } from './start-permissions'
 import { handoffMode } from './components/ChatHandoff'
@@ -18,6 +19,24 @@ describe('startModes', () => {
     expect(startModes('claude', undefined)).toEqual(['ask', 'acceptEdits', 'plan', 'bypass'])
     expect(startModes('codex', model())).toEqual(['acceptEdits', 'ask', 'plan', 'readOnly', 'bypass'])
     expect(startModes('codex', model(true))).toEqual(['acceptEdits', 'ask', 'plan', 'readOnly', 'bypass'])
+  })
+
+  it.each([['zh-CN', '全部放行'], ['en', 'Allow everything']] as const)('lists native Auto and client bypass once each in %s', (locale, bypass) => {
+    const previous = getLocale()
+    try {
+      setLocale(locale)
+      for (const catalogModel of [undefined, model(true)]) {
+        const modes = startModes('antigravity', catalogModel)
+        expect(modes).toEqual(['ask', 'acceptEdits', 'plan', 'auto', 'bypass'])
+        expect(modes.map(mode => modeLabel('antigravity', mode))).toEqual(['Default', 'Accept Edits', 'Plan', 'Auto', bypass])
+      }
+    } finally {
+      setLocale(previous)
+    }
+  })
+
+  it.each(['grok', 'kimi'] as const)('keeps the native Auto entry in place for %s', agent => {
+    expect(startModes(agent, model(true))).toEqual(['ask', 'plan', 'auto', 'bypass'])
   })
 
   it('defaults each agent independently and falls back when Claude auto is unavailable', () => {

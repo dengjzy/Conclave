@@ -9,6 +9,9 @@ const Images = z.array(ChatImage).optional()
 const PeerTurn = z.object({ ref: z.string(), settled: z.boolean(), failed: z.boolean(), quota: z.boolean().optional() })
 export type PeerTurn = z.infer<typeof PeerTurn>
 const LogLine = z.discriminatedUnion('dir', [
+  z.object({ dir: z.literal('start'), at: z.number(), allowBypass: z.boolean(), preferred: z.object({
+    permissionMode: z.string().optional(), model: z.string().optional(), effort: z.string().optional(), agentPreset: z.string().optional()
+  }).optional() }),
   // end: the output offset just past this frame's line, so a restart knows where to pick up.
   z.object({ dir: z.literal('in'), at: z.number(), frame: z.unknown(), end: z.number().optional(), peerTurn: PeerTurn.optional() }),
   z.object({ dir: z.literal('out'), at: z.number(), frame: z.unknown(), ref: z.string().optional(), images: Images, references: z.array(ChatReference).optional() }),

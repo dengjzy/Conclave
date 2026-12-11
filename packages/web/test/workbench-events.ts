@@ -3,7 +3,7 @@ import { beforeEach, vi } from 'vitest'
 const captured = vi.hoisted(() => {
   const nodes: { type: unknown; props: Record<string, unknown> }[] = []
   const effects: { run: () => void | (() => void); deps?: readonly unknown[] }[] = []
-  return { nodes, effects, values: new Map<number, unknown>(), cursor: 0 }
+  return { nodes, effects, values: new Map<string, unknown>() }
 })
 
 vi.mock('react', async (importOriginal) => {
@@ -12,13 +12,14 @@ vi.mock('react', async (importOriginal) => {
     ...react,
     useEffect: (run: () => void | (() => void), deps?: readonly unknown[]) => { captured.effects.push({ run, deps }) },
     useId: () => 'wb-test',
+    // Server IDs keep each hook with its component when a sibling menu opens or closes.
     useRef: (initial: unknown) => {
-      const index = captured.cursor++
+      const index = react.useId()
       if (!captured.values.has(index)) captured.values.set(index, { current: initial })
       return captured.values.get(index)
     },
     useState: (initial: unknown) => {
-      const index = captured.cursor++
+      const index = react.useId()
       if (!captured.values.has(index)) captured.values.set(index, typeof initial === 'function' ? initial() : initial)
       return [
         captured.values.get(index),
@@ -56,7 +57,6 @@ export function beginRender({ fresh = false } = {}) {
   if (fresh) captured.values.clear()
   captured.nodes.length = 0
   captured.effects.length = 0
-  captured.cursor = 0
 }
 
 export function mountEffect(matches: (deps: readonly unknown[]) => boolean) {

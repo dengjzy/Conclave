@@ -38,3 +38,10 @@ export function agentModeText(kind: AgentKind, mode: string, locale: UiLocale = 
   const known = ChatPermissionMode.safeParse(mode)
   return known.success ? agentDescriptor(kind, locale).modes[known.data] : undefined
 }
+
+export function upgradeLegacyPermissionMode(kind: AgentKind, mode: ChatPermissionMode): ChatPermissionMode
+export function upgradeLegacyPermissionMode(kind: AgentKind, mode: string): string
+export function upgradeLegacyPermissionMode(kind: AgentKind, mode: string): string {
+  const known = ChatPermissionMode.safeParse(mode)
+  return known.success ? agentDescriptor(kind).legacyPermissionModes?.[known.data] ?? mode : mode
+}

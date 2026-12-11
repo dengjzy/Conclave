@@ -266,7 +266,7 @@ it('upgrades v78 terminal rows and marks legacy CLI maintenance without changing
       ('c', 'interactive', '/', '升级 Pi CLI', 3, NULL)`)
     migrateCoreDatabase(db)
     migrateCoreDatabase(db)
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 82 })
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 83 })
     expect(db.prepare('SELECT session_id, maintenance FROM terminals ORDER BY created_at').all()).toEqual([
       { session_id: 'upgrade', maintenance: 1 }, { session_id: 'install', maintenance: 0 }, { session_id: 'interactive', maintenance: 0 }
     ])
@@ -343,5 +343,24 @@ it('upgrades v81 with one durable catalog per agent and account', () => {
     db.prepare('INSERT INTO agent_catalogs VALUES (?, ?, ?, ?)').run('pi', 'default', '{"models":[]}', 123)
     migrateCoreDatabase(db)
     expect(db.prepare('SELECT updated_at FROM agent_catalogs').get()).toEqual({ updated_at: 123 })
+  } finally { db.close() }
+})
+
+it('preserves native Auto for existing Antigravity Lines across the permission split', () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    migrateCoreDatabase(db, 82)
+    const insert = db.prepare(`INSERT INTO conversations (id, title, title_locked, agent, workspace_path, managed_workspace, created_at, updated_at, chat_options)
+      VALUES (?, 'Existing', 0, ?, '/repo', 0, 1, 1, ?)`)
+    const legacy = { permissionMode: 'bypass', allowBypass: true, antigravity: { model: 'gemini' } }
+    insert.run('agy', 'antigravity', JSON.stringify(legacy))
+    insert.run('other', 'kimi', JSON.stringify(legacy))
+    migrateCoreDatabase(db)
+    const read = (id: string) => JSON.parse(String(db.prepare('SELECT chat_options FROM conversations WHERE id = ?').get(id)?.chat_options))
+    expect(read('agy')).toEqual({ ...legacy, permissionMode: 'auto' })
+    expect(read('other')).toEqual(legacy)
+    insert.run('new', 'antigravity', JSON.stringify(legacy))
+    migrateCoreDatabase(db)
+    expect(read('new')).toEqual(legacy)
   } finally { db.close() }
 })

@@ -5793,8 +5793,8 @@ export const MESSAGES = {
     "en": "Page width"
   },
   "SettingsPage.maximumMessageAndComposerWidthNarrow800pxMedium": {
-    "zh": "消息和输入框的最大宽度：满宽 100%（默认），中等 1400px，窄 960px。",
-    "en": "Maximum message and composer width: full width 100% (default), medium 1400px, narrow 960px."
+    "zh": "消息和输入框的最大宽度：满宽 100%（默认），中等 1200px，窄 800px。",
+    "en": "Maximum message and composer width: full width 100% (default), medium 1200px, narrow 800px."
   },
   "SettingsPage.narrow": {
     "zh": "窄",

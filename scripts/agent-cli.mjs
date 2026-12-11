@@ -93,7 +93,8 @@ function launchOptions(args) {
     permissionMode: args.mode === 'autoEdit' ? 'acceptEdits' : args.mode,
     model: args.model,
     effort: args.effort,
-    allowBypass: args.mode === 'bypass'
+    allowBypass: args.mode === 'bypass',
+    ...(args.mode === 'bypass' ? { clientBypass: true } : {})
   }
 }
 

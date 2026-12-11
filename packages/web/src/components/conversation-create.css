@@ -108,10 +108,10 @@
   gap: 8px;
   font-size: 13px;
   color: var(--text-muted);
-  margin: 8px auto;
-  padding: 6px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--fill);
-  border: 1px dashed var(--border-2);
-  max-width: 520px;
+  flex-wrap: wrap;
+  max-width: min(520px, 100%);
+}
+.conversation-draft-resumable-hint .link-button {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

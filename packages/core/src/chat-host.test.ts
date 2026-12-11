@@ -152,6 +152,63 @@ describe('ChatHost', () => {
     expect(restarted.items(STAGE).find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'allowed' })
   })
 
+  it('restores Antigravity approvals across a local-only switch from Auto to bypass', async () => {
+    const stage: ChatStage = { ...STAGE, agent: 'antigravity', options: { ...STAGE.options, preferred: { permissionMode: 'auto' }, allowBypass: true } }
+    const { sessionId } = await daemon.request('spawnPipe', { command: 'agy', args: [], cwd: root, env: {} })
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    const connect = (current: ChatHost) => {
+      daemon.deliver = (event) => {
+        if (event.event === 'data') current.handleData(event.sessionId, event.offset, event.data)
+      }
+    }
+    connect(host)
+    const opening = host.open(stage, sessionId, 0, true)
+    await vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method: 'initialize' })))
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1 } })
+    daemon.emit(sessionId, { id: 'antigravity-session', result: { sessionId: 's', modes: {
+      currentModeId: 'auto', availableModes: [{ id: 'default', name: 'Default' }, { id: 'auto', name: 'Auto' }]
+    } } })
+    await opening
+    const request = (id: number) => daemon.emit(sessionId, { id, method: 'session/request_permission', params: {
+      sessionId: 's', toolCall: { title: 'search_web' }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }]
+    } })
+    await host.send(stage.conversationId, 'first search')
+    request(1)
+    await host.respond(stage.conversationId, 'number:1', { decision: 'allow' })
+    daemon.emit(sessionId, { id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    const original = ChatLog.of(root, stage.conversationId, stage.stageId).read().records
+    expect(original[0]).toMatchObject({ dir: 'start', preferred: { permissionMode: 'auto' } })
+    const before = daemon.written(sessionId).length
+    await host.setOption(stage.conversationId, 'permissionMode', 'bypass')
+    expect(daemon.written(sessionId)).toHaveLength(before)
+    await host.send(stage.conversationId, 'second search')
+    request(2)
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ id: 2, result: { outcome: { optionId: 'yes' } } })
+    const writes = daemon.written(sessionId).length
+    const restored = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    connect(restored)
+    await restored.open({ ...stage, options: { ...stage.options, preferred: { permissionMode: 'bypass' } } }, sessionId, 0, false)
+    expect(restored.items(stage)).toEqual(host.items(stage))
+    expect(restored.items(stage).filter((item) => item.kind === 'approval')).toMatchObject([{ requestId: 'number:1', resolution: 'allowed' }])
+    expect(daemon.written(sessionId)).toHaveLength(writes)
+    const historyHost = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    const closed = historyHost.items({ ...stage, ended: true, options: { ...stage.options, allowBypass: false } })
+    expect(closed.find((item) => item.kind === 'state')).toMatchObject({ permissionMode: 'bypass' })
+    expect(closed.filter((item) => item.kind === 'approval')).toMatchObject([{ requestId: 'number:1', resolution: 'allowed' }])
+    const legacyStage = { ...stage, stageId: 'before-upgrade' }
+    const legacy = ChatLog.of(root, stage.conversationId, legacyStage.stageId)
+    for (const record of original) {
+      if (record.dir === 'start') continue
+      if (record.dir === 'out' && record.ref) legacy.append([{ dir: 'option', at: record.at, option: 'permissionMode', value: 'bypass' }])
+      legacy.append([record])
+    }
+    const history = restored.items(legacyStage)
+    expect(history.find((item) => item.kind === 'state')).toMatchObject({ permissionMode: 'auto' })
+    expect(history.filter((item) => item.kind === 'approval')).toMatchObject([{ resolution: 'allowed' }])
+    restored.forget(sessionId, stage.stageId)
+    host.forget(sessionId, stage.stageId)
+  })
+
   it('tells of a stage it picks up after a restart even when it is idle as it was', async () => {
     const first = recordingSink()
     const { host, sessionId } = await started(first.sink)

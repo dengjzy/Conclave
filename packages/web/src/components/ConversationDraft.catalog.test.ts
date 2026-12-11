@@ -6,6 +6,7 @@ import { loadCachedAgentCatalog, saveCachedAgentCatalog } from '../agent-catalog
 import { saveCachedNodeAgents } from '../agent-detection-cache'
 import { agentCatalogStateKey, openConversationDraft, useCore } from '../core-store'
 import { saveComposerDraft } from '../composer-drafts'
+import { readNodeInspection } from '../workspace-nodes'
 import { ConversationDraft } from './ConversationDraft'
 
 const nodeId = 'dell'
@@ -95,7 +96,24 @@ it('can send using the default model when both the cache and the probe are unava
   await expect.poll(() => draft()).toContain('Default model · Retry')
   dispatch(control('button', 'className', 'chat-input-button'), 'onClick')
   const create = sent.find(frame => frame.method === 'conversations.create')
-  expect(create?.params).toMatchObject({ agent, spaceId: space.id, nodeId })
+  expect(create?.params).toMatchObject({ agent, spaceId: space.id, nodeId, permissionMode: 'bypass', clientBypass: false })
   expect(create?.params).not.toHaveProperty('model')
   expect(create?.params).not.toHaveProperty('effort')
+})
+
+it.each([
+  { features: ['antigravity-client-bypass'], expected: { permissionMode: 'auto' } },
+  { features: [], expected: { permissionMode: 'bypass', clientBypass: false } }
+])('uses the paired Core’s advertised permission modes ($features)', async ({ features, expected }) => {
+  const { rpc, sent, respond } = wire(['chat-options', 'core-node-federation', 'node-connection-test', 'antigravity-client-bypass'])
+  draft()
+  mountEffect(deps => deps.includes(rpc) && deps.includes(nodeId) && deps.includes('online') && deps.includes(false))
+  respond('nodes.inspect', { ...useCore.getState().nodes[0], core: {
+    daemon: true, pty: true, serverVersion: 'test', protocolVersion: 19, compatible: true, environment: null, features
+  } })
+  expect((await readNodeInspection(rpc, nodeId)).core?.features).toEqual(features)
+  expect(draft()).toContain('Permission mode：Auto')
+  dispatch(control('button', 'className', 'chat-input-button'), 'onClick')
+  const frame = sent.find(entry => entry.method === 'conversations.create')
+  expect(frame?.params).toMatchObject({ agent, nodeId, ...expected })
 })

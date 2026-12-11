@@ -488,7 +488,7 @@ export const MIGRATIONS = [
 ]
 
 
-export function migrateCoreDatabase(db: DatabaseSync, target = 82): void {
+export function migrateCoreDatabase(db: DatabaseSync, target = 83): void {
   runInTransaction(db, () => {
     let version = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
     // Parallel development builds used version 50 for either auto-run or session imports.
@@ -570,6 +570,10 @@ export function migrateCoreDatabase(db: DatabaseSync, target = 82): void {
       PRIMARY KEY (agent, account)
     );
     PRAGMA user_version = 82`)
+    // The old Antigravity picker stored native Auto under the name "bypass".
+    if (target >= 83 && version < 83) db.exec(`UPDATE conversations SET chat_options = json_set(chat_options, '$.permissionMode', 'auto')
+      WHERE agent = 'antigravity' AND json_valid(chat_options) AND json_extract(chat_options, '$.permissionMode') = 'bypass';
+      PRAGMA user_version = 83`)
   })
 }
 

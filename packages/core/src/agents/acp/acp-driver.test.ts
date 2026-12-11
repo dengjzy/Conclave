@@ -19,8 +19,8 @@ const due = (driver: AcpDriver) => {
 }
 const items = <K extends ChatItem['kind']>(driver: AcpDriver, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
 
-function opened(options: ChatStageOptions = OPTIONS): AcpDriver {
-  const driver = new AcpDriver(plain, 'stage', options)
+function opened(options: ChatStageOptions = OPTIONS, dialect = plain): AcpDriver {
+  const driver = new AcpDriver(dialect, 'stage', options)
   due(driver)
   // Listing auth methods asks nothing of a dialect that names none: the CLI is signed in on its own.
   receive(driver, { id: 'plain-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth' }] } })
@@ -119,6 +119,21 @@ describe('ACP without a dialect of its own', () => {
     ask(9, { toolCallId: 'other', title: 'Edit', kind: 'edit', rawInput: { filePath: '/refs/docs-v2/README.md' } })
     expect(due(driver)).toEqual([])
     expect(items(driver, 'approval').filter((item) => item.resolution === null)).toHaveLength(2)
+  })
+
+  it('still asks for a recognized plan review when its diff references a read-only project in bypass', () => {
+    const driver = opened({ ...OPTIONS, references: ['/reference'], allowBypass: true, preferred: { permissionMode: 'bypass' } }, {
+      ...plain, clientBypass: { baseMode: 'ask' }, permissionPrompt: () => ({ kind: 'plan', text: 'Review the proposed changes', runMode: 'ask' })
+    })
+    expect(items(driver, 'state')).toMatchObject([{ permissionMode: 'bypass' }])
+    driver.apply({ dir: 'out', at: 3, frame: driver.send('review').logged })
+    receive(driver, { id: 7, method: 'session/request_permission', params: { sessionId: 'session',
+      toolCall: { title: 'Review plan', content: [{ type: 'diff', path: '/reference/design.md', oldText: 'before', newText: 'after' }] },
+      options: [{ optionId: 'go', name: 'Proceed', kind: 'allow_once' }, { optionId: 'no', name: 'Deny', kind: 'reject_once' }]
+    } })
+    expect(driver.due()).toEqual([])
+    expect(driver.activity()).toBe('awaiting')
+    expect(items(driver, 'approval')).toMatchObject([{ tool: 'ExitPlanMode', resolution: null }])
   })
 
   it('answers a bare decision with the option of its kind, and refuses one it offers none of', () => {

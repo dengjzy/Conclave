@@ -1,10 +1,10 @@
 .menu.chat-mention-menu {
   display: flex;
   flex-direction: column;
-  width: min(560px, 100%);
+  width: min(560px, var(--composer-menu-width, 100%));
   min-width: 0;
   max-width: none;
-  max-height: min(400px, 50vh);
+  max-height: min(400px, 50vh, var(--composer-menu-height, 100vh));
   padding: 4px;
   overflow: hidden;
   border-radius: var(--radius-lg);

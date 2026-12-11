@@ -107,7 +107,7 @@ Conclave 深度适配 13 款主流本机编程 Agent CLI（新增 [Freehand](doc
 | **Claude Code** | `claude -p`（stream-json） | 逐项确认 · 自动接受编辑 · 规划模式 | ✓ | ✓ |
 | **Codex** | `codex app-server` | 逐项确认 · 自动 · 规划 · 只读 | ✓ | ✓ |
 | **Freehand** | `freehand -p - --json` | 默认 · 全部放行（遵循 Freehand 原生权限模型） | ✓ | ✓ |
-| **Antigravity** | 本机 Antigravity CLI / ACP | 默认 · 自动编辑 · 免授权模式（Bypass） | ✓ | ✓ |
+| **Antigravity** | 本机 Antigravity CLI / ACP | Default · Accept Edits · Plan · Auto · 全部放行 | ✓ | ✓ |
 | **Pi** | `pi --mode rpc` | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ |
 | **OpenCode** | `opencode acp` | Build · 自动 · Plan · 只读 | ✓ | ✓ |
 | **Cursor** | `cursor-agent acp` | Agent · Plan · Ask | ✓ | ✓ |

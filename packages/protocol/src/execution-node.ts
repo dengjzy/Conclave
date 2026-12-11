@@ -121,6 +121,7 @@ export const NodeRuntimeHealth = z.object({
 export const NodeCoreInspection = NodeRuntimeHealth.extend({
   serverVersion: z.string(),
   protocolVersion: z.number().int(),
+  features: z.array(z.string()).optional(),
   compatible: z.boolean(),
   activeUrl: CoreNodeUrl.optional(),
   environment: Environment.nullable(),

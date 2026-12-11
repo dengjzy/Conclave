@@ -316,7 +316,7 @@ Claude 和 Codex 扫描会话文件头并缓存摘要；其他格式由各 adapt
 
 DeepSeek Harness 使用同一 ACP driver；`packages/dsh-runtime` 在官方导出的 ACP `apply` 上接入消息 stream，保留官方会话、模型、MCP 和取消实现，补充权限模式、提问及计划审批。技能作为启动覆盖层，文件与命令提供者按当前模式和项目范围实施限制；恢复会话先重设权限再交给 driver。插件随构建打包成 tarball，首次使用时准备 DSH 的专用 `conclave` profile，按内容摘要更新，不修改其他 profile。安装和兼容边界见 [DeepSeek Harness](DEEPSEEK.md)。
 
-Antigravity 也只是一份 dialect（`agents/antigravity/`）：Conclave 直接调用官方 `agy acp --stdio`（`>= 1.5.0`），终端执行 `agy update` 后即可自动跟进最新模型、斜杠命令与原生能力；详见 [Antigravity](ANTIGRAVITY.md)。ACP 恢复优先使用已声明的 `loadSession`，仅声明 `resume` 时使用 `session/resume`。
+Antigravity 也只是一份 dialect（`agents/antigravity/`）：Conclave 直接调用官方 `agy acp --stdio`（`>= 1.5.0`），终端执行 `agy update` 后即可自动跟进最新模型、斜杠命令与原生能力；详见 [Antigravity](ANTIGRAVITY.md)。原生 Auto 将仍需审批的工具交给用户。「全部放行」使用同一原生模式，由 Core 应答常规工具审批，保留提问、计划审核和只读参考项目保护。该能力随 `antigravity-client-bypass` 发布。原始 RPC 或 Line Entry 调用方明确选择时传 `permissionMode: 'bypass', clientBypass: true`（切换使用 `option: 'permissionMode', value: 'bypass'`）；旧客户端和旧会话保存的 Auto 继续使用原生 Auto。ACP 恢复优先使用已声明的 `loadSession`，仅声明 `resume` 时使用 `session/resume`。
 
 Gemini CLI 也复用通用 ACP driver（`agents/gemini/`）：文本模式通知、缺少 rawInput 的工具摘要、按文件路径审批的计划、缓存已包含在输入 token 的用量口径由 dialect 声明。计划正文从已完成工具 diff 保留的完整 newText 取，不读磁盘。adapter 的 `session.nativeResume: false` 让停止后继续和重启走历史移交，避免 CLI 的晚到历史重放混进新回合；其他 Agent 缺省沿用原生恢复。源码运行的 MCP 使用当前 Node 和 tsx；每日额度按模型读取 Code Assist API，客户端声明支持 daily 后才接收。细节见 [Gemini CLI](GEMINI.md)。
 

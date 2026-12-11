@@ -93,7 +93,7 @@ export const antigravity: AgentAdapter = {
   },
   createDriver: (stageId, options) => new AcpDriver(antigravityDialect, stageId, options),
   command: (launch) => command(launch.account?.env),
-  permissionModes: Object.keys(antigravityDialect.modes),
+  permissionModes: [...Object.keys(antigravityDialect.modes), 'bypass'],
   fallbackMode: 'ask',
   session: { preassignedId: false, folderBound: true, nativeFork: 'none' },
   // Its first start unpacks itself, and a first sign-in waits up to five minutes on the browser.

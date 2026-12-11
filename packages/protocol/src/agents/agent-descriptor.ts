@@ -17,6 +17,8 @@ export type AgentDescriptor = {
   setup: 'account' | 'provider' | 'first-use'
   // Conclave's permission modes as this agent's users know them; a mode left out is one it lacks.
   modes: Partial<Record<ChatPermissionMode, AgentModeText>>
+  // Persisted choices and clients that predate distinct Auto and Allow everything.
+  legacyPermissionModes?: Partial<Record<ChatPermissionMode, ChatPermissionMode>>
   // What a new conversation can start in, before the catalog adds auto and the settings bypass.
   // The first is the fallback when defaultStartMode is unavailable.
   startModes: readonly ChatPermissionMode[]

@@ -41,6 +41,7 @@ try {
     assert.equal(daemonSession?.exited, false)
     const launch = (await events()).find(event => event.id === id && event.event === 'launch')
     assert.ok(launch && alive(launch.pid))
+    assert.deepEqual(launch.args, ['acp', '--stdio', '--include-default-customizations=false'])
     const sql = db.prepare("SELECT data FROM agent_catalogs WHERE agent='antigravity' AND account='default'").get()
     assert.deepEqual(JSON.parse(sql.data), catalog)
     const file = path.join(native, 'conversations', id + '.db')

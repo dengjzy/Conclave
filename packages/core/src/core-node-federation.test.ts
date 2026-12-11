@@ -131,11 +131,13 @@ it('reports the paired Core build identity and reads an older node without one',
     commit: 'abc1234', builtAt: '2026-01-02T03:04:05.000Z', daemonSha256: null, pendingRestart: false
   })
   if (!inspection.core) throw new Error('Expected the paired Core inspection')
+  expect(inspection.core.features).toContain('antigravity-client-bypass')
   const legacy = NodeInspection.parse({
     ...inspection,
-    core: { ...inspection.core, commit: undefined, builtAt: undefined, daemonSha256: undefined, pendingRestart: undefined }
+    core: { ...inspection.core, features: undefined, commit: undefined, builtAt: undefined, daemonSha256: undefined, pendingRestart: undefined }
   })
   expect(legacy.core?.commit).toBeUndefined()
+  expect(legacy.core?.features).toBeUndefined()
   expect(legacy.core?.pendingRestart).toBeUndefined()
 })
 

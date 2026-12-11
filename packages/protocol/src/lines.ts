@@ -16,6 +16,7 @@ export const LineEntryRequest = z.object({
   origin: LineOrigin.optional(),
   agent: AgentKind.optional(),
   permissionMode: ChatPermissionMode.optional(),
+  clientBypass: z.boolean().optional(),
   autoStart: z.boolean().optional()
 })
 export type LineEntryRequest = z.infer<typeof LineEntryRequest>
