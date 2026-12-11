@@ -12,6 +12,7 @@ import {
   antigravitySignedIn,
   decodeGoKeyringSecret,
   detectAntigravity,
+  extractOAuthClientsFromBinary,
   isSystemDefaultGeminiHome,
   readAntigravityKeyringToken,
   requireAntigravity
@@ -44,6 +45,37 @@ async function writeFakeAgy(dir: string, versionOutput: string, helpOutput: stri
 }
 
 describe('Antigravity runtime', () => {
+  it('extracts OAuth clients from adjacent Go constants and tries all standard-length secrets first', () => {
+    const ids = ['1234567890', '23456789012', '345678901234567'].map((project) =>
+      `${project}-${'a'.repeat(32)}.apps.googleusercontent.com`)
+    const standard = ['aB-_', '0deF', '7ghI'].map((chunk) => `GOCSPX-${chunk.repeat(7)}`)
+    const raw = [
+      `prefix${ids.join('next')}${ids[0]}suffix`,
+      `d${standard[0]}http:t${standard[1]}false v${standard[2]}anotherGoConstant`
+    ].join(' ')
+
+    const pairs = extractOAuthClientsFromBinary(raw)
+    expect(pairs.slice(0, ids.length * standard.length).every(({ clientSecret }) => clientSecret.length === 35)).toBe(true)
+    expect([...new Set(pairs.map(({ clientId }) => clientId))]).toEqual(ids)
+    for (const id of ids) {
+      expect(pairs.filter(({ clientId }) => clientId === id).map(({ clientSecret }) => clientSecret))
+        .toEqual([...standard, `${standard[0]}http`, `${standard[1]}false`])
+    }
+  })
+
+  it('preserves distinct nonstandard secrets in delimited fixtures and rejects overlong project numbers', () => {
+    const project = '123456789012345'
+    const id = `${project}-${'b'.repeat(20)}.apps.googleusercontent.com`
+    const short = `GOCSPX-${'a'.repeat(20)}`
+    const standard = `GOCSPX-${'z'.repeat(28)}`
+    const long = `${standard}${'b'.repeat(12)}`
+    const raw = `"${id}" ${short} "${long}" "${standard}" ${short}`
+    expect(extractOAuthClientsFromBinary(raw)).toEqual([standard, short, long].map((clientSecret) => ({
+      clientId: id, clientSecret
+    })))
+    expect(extractOAuthClientsFromBinary(`9${id} ${standard}`)).toEqual([])
+  })
+
   it('offers the official agy CLI installer on macOS, Linux, and Windows', () => {
     expect(antigravityInstallation('darwin')).toEqual({
       agent: 'antigravity',

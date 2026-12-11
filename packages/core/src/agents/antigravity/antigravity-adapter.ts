@@ -8,7 +8,10 @@ import { antigravityAccounts, antigravityDefaultHome, antigravityLaunchArgs, mar
 import { readAntigravityUsage } from './antigravity-usage'
 import { antigravityTranscripts } from './antigravity-transcripts'
 import { antigravityNativeSessions } from './antigravity-native-sessions'
-import { antigravityCatalogLaunch, antigravityHomeSignedIn, antigravityInstallation, detectAntigravity, requireAntigravity } from './antigravity-runtime'
+import {
+  antigravityCatalogLaunch, antigravityCliTokenFile, antigravityHomeSignedIn, antigravityInstallation, antigravitySignedIn,
+  detectAntigravity, isSystemDefaultGeminiHome, readAntigravityKeyringToken, requireAntigravity
+} from './antigravity-runtime'
 
 const CATALOG_TIMEOUT_MS = 45_000
 
@@ -18,12 +21,28 @@ const command = (env?: Record<string, string>): AgentCommand => ({
   env: { ...env }
 })
 
-async function prepareServerLaunch(geminiHome?: string, catalog = false): Promise<{ command: string; args: string[] }> {
+async function prepareServerLaunch(geminiHome?: string, catalog = false): Promise<AgentCommand> {
   const launch = catalog ? await antigravityCatalogLaunch() : { command: await requireAntigravity(), args: [] }
-  if (geminiHome && geminiHome !== antigravityDefaultHome()) {
-    await markAntigravityKeyringBypass(geminiHome)
+  const systemDefault = isSystemDefaultGeminiHome(geminiHome)
+  const launchHome = systemDefault ? undefined : geminiHome
+  const prepared: AgentCommand = { command: launch.command, args: [...antigravityLaunchArgs(launchHome), ...launch.args] }
+  if (launchHome && launchHome !== antigravityDefaultHome()) {
+    await markAntigravityKeyringBypass(launchHome)
   }
-  return { command: launch.command, args: [...antigravityLaunchArgs(geminiHome), ...launch.args] }
+  if (!systemDefault
+    || await antigravitySignedIn(antigravityCliTokenFile())
+    || !await readAntigravityKeyringToken()) return prepared
+
+  // agy bypasses the desktop keyring when it inherits an SSH session from the daemon.
+  prepared.unsetEnv = ['SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY']
+  if (process.platform === 'linux') {
+    prepared.env = {}
+    for (const key of ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR']) {
+      const value = process.env[key]
+      if (value !== undefined) prepared.env[key] = value
+    }
+  }
+  return prepared
 }
 
 async function cleanupCatalogSession(executor: NativeSessionExecutor, session: NativeSession): Promise<void> {
@@ -42,7 +61,7 @@ async function antigravityCatalog(cwd: string, executor?: NativeSessionExecutor,
   try {
     catalog = await executor.catalog(
       new AcpDriver(antigravityDialect, 'catalog', { cwd, extraDirs: [], resume: null }),
-      { ...command(env), ...resolved },
+      { ...resolved, env: { ...env, ...resolved.env } },
       cwd,
       async (id, processSessionId) => {
         const initial = { providerSessionId: id, cwd, home: env?.GEMINI_HOME }

@@ -13,7 +13,9 @@ let own: string
 let account: string
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'conclave-antigravity-catalog-')))
-  own = path.join(root, 'own'); account = path.join(root, 'account')
+  own = path.join(root, '.gemini'); account = path.join(root, 'account')
+  vi.stubEnv('HOME', root)
+  vi.stubEnv('USERPROFILE', root)
   vi.stubEnv('GEMINI_HOME', own)
   await antigravityAccounts.prepare(account)
   writeFileSync(path.join(account, 'antigravity-cli', 'antigravity-oauth-token'), '{}')
@@ -21,6 +23,69 @@ beforeEach(async () => {
   vi.spyOn(runtime, 'antigravityCatalogLaunch').mockResolvedValue({ command: '/usr/local/bin/agy', args: [] })
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
+
+function prepareChat(home?: string) {
+  return antigravity.launch!.prepare(
+    { sessionsRoot: root, conversationId: 'conv', stageId: 'stage', planOnly: false },
+    undefined,
+    {
+      providerSessionId: null, resume: false, handoffPath: null, extraProjects: [],
+      account: home ? { id: 'managed', env: antigravityAccounts.env(home) } : undefined
+    }
+  )
+}
+
+async function catalogCommand(env: Record<string, string>) {
+  const catalog = vi.fn<NonNullable<NativeSessionExecutor['catalog']>>().mockResolvedValue({ models: [] })
+  await antigravity.catalog!(root, {
+    command: async () => '', acp: async () => null, register: async () => {}, cleanup: async () => {}, catalog
+  }, env)
+  return catalog.mock.calls[0]?.[1]
+}
+
+it.each(['linux', 'darwin'] as const)('uses the default account keyring for chat and catalog on %s', async (platform) => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
+  vi.spyOn(runtime, 'antigravityHomeSignedIn').mockResolvedValue(true)
+  vi.spyOn(runtime, 'readAntigravityKeyringToken').mockResolvedValue('keyring-fixture')
+  const bus = { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/test/bus', XDG_RUNTIME_DIR: '/test/runtime' }
+  for (const [key, value] of Object.entries(bus)) vi.stubEnv(key, value)
+  const env = { GEMINI_HOME: own + path.sep + '.' }
+  const unsetEnv = ['SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY']
+  const expected = { command: '/usr/local/bin/agy', args: ['acp', '--stdio'], unsetEnv }
+  const desktopEnv = platform === 'linux' ? bus : undefined
+  const chat = { ...expected, ...(desktopEnv ? { env: desktopEnv } : {}) }
+  expect(await prepareChat()).toEqual(chat)
+  expect(await prepareChat(env.GEMINI_HOME)).toEqual(chat)
+  expect(await catalogCommand(env)).toEqual({ ...expected, env: { ...env, ...desktopEnv } })
+  expect(existsSync(path.join(own, 'antigravity-cli', 'cache', 'antigravity-keyring-unavailable'))).toBe(false)
+})
+
+it.each(['managed', 'default'])('keeps SSH variables with a %s account token file', async (kind) => {
+  const keyring = vi.spyOn(runtime, 'readAntigravityKeyringToken').mockResolvedValue('keyring-fixture')
+  const managed = kind === 'managed'
+  if (!managed) writeFileSync(runtime.antigravityCliTokenFile(own), '{}')
+  const env = antigravityAccounts.env(managed ? account : own)
+  const expected = { command: '/usr/local/bin/agy', args: managed ? ['acp', '--stdio', '--gemini-dir', account] : ['acp', '--stdio'] }
+  expect(await prepareChat(managed ? account : undefined)).toEqual(expected)
+  expect(await catalogCommand(env)).toEqual({ ...expected, env })
+  expect(keyring).not.toHaveBeenCalled()
+})
+
+it('keeps SSH variables when the default account has no file or keyring credential', async () => {
+  const keyring = vi.spyOn(runtime, 'readAntigravityKeyringToken').mockResolvedValue(null)
+  expect(await prepareChat()).toEqual({ command: '/usr/local/bin/agy', args: ['acp', '--stdio'] })
+  expect(keyring).toHaveBeenCalledOnce()
+})
+
+it('keeps a custom GEMINI_HOME independent from the system keyring', async () => {
+  vi.stubEnv('GEMINI_HOME', account)
+  const keyring = vi.spyOn(runtime, 'readAntigravityKeyringToken').mockResolvedValue('keyring-fixture')
+  const expected = { command: '/usr/local/bin/agy', args: ['acp', '--stdio'] }
+  const env = { GEMINI_HOME: account }
+  expect(await prepareChat()).toEqual(expected)
+  expect(await catalogCommand(env)).toEqual({ ...expected, env })
+  expect(keyring).not.toHaveBeenCalled()
+})
 
 it.each([false, true])('registers and cleans the daemon probe in its selected account before files are flushed (failure=%s)', async (fail) => {
   const events: string[] = []

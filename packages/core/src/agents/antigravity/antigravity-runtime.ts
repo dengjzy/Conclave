@@ -231,11 +231,18 @@ export type AntigravityOAuthClient = { clientId: string; clientSecret: string }
 const oauthClientCache = new Map<string, readonly AntigravityOAuthClient[]>()
 
 export function extractOAuthClientsFromBinary(rawLatin1: string): readonly AntigravityOAuthClient[] {
-  const ids = [...new Set([...rawLatin1.matchAll(/\b\d{10,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com\b/g)].map((m) => m[0]))]
-  const secrets = [...new Set([...rawLatin1.matchAll(/\bGOCSPX-[A-Za-z0-9_-]{20,40}\b/g)].map((m) => m[0]))]
+  const ids = new Set([...rawLatin1.matchAll(/(?<!\d)\d{10,15}-[a-z0-9]{20,40}\.apps\.googleusercontent\.com/g)].map((m) => m[0]))
+  const standardSecrets = new Set<string>()
+  const otherSecrets = new Set<string>()
+  for (const [secret, body] of rawLatin1.matchAll(/GOCSPX-([A-Za-z0-9_-]{20,})/g)) {
+    if (!body) continue
+    // Go can concatenate the next constant directly after the 28-character desktop secret body.
+    if (body.length >= 28) standardSecrets.add(`GOCSPX-${body.slice(0, 28)}`)
+    if (body.length <= 40 && body.length !== 28) otherSecrets.add(secret)
+  }
   const pairs: AntigravityOAuthClient[] = []
-  for (const clientId of ids) {
-    for (const clientSecret of secrets) {
+  for (const clientSecret of [...standardSecrets, ...otherSecrets]) {
+    for (const clientId of ids) {
       pairs.push({ clientId, clientSecret })
     }
   }

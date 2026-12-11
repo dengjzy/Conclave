@@ -145,7 +145,9 @@ export interface AgentAdapter {
     // arguments naming files the step wrote, and variables pointing at them. A file that must not
     // outlive the process goes in the stage's own private folder (stage-launch.ts), which core
     // removes once the process is gone.
-    prepare(stage: AgentStage, mcp: McpServer | undefined, launch: AgentLaunch): Promise<{ command?: string; args?: readonly string[]; env?: Record<string, string> }>
+    prepare(stage: AgentStage, mcp: McpServer | undefined, launch: AgentLaunch): Promise<{
+      command?: string; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[]
+    }>
     // After its handshake, before its first message.
     ready(stage: AgentStage): Promise<void>
   }

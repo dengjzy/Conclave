@@ -52,6 +52,18 @@ function daemon(options: { capability?: boolean; silent?: boolean; unanswered?: 
 const launch = { command: 'fake-agent', args: ['acp'] }
 
 describe('daemon-managed native session cleanup', () => {
+  it('forwards environment removals to spawnPipe and omits an empty list', async () => {
+    const fake = daemon({ commandOutput: '' })
+    const request = vi.spyOn(fake.host, 'request')
+    const runner = new NativeSessionRunner(fake.host)
+    const params = { ...launch, cwd: '/project', env: {} }
+    await runner.command({ ...launch, unsetEnv: ['SSH_CLIENT', 'SSH_TTY'] }, '/project')
+    expect(request.mock.calls[0]).toStrictEqual(['spawnPipe', { ...params, unsetEnv: ['SSH_CLIENT', 'SSH_TTY'] }])
+    request.mockClear()
+    await runner.command({ ...launch, unsetEnv: [] }, '/project')
+    expect(request.mock.calls[0]).toStrictEqual(['spawnPipe', params])
+  })
+
   it('deletes over ACP without opening or resuming a model session and releases the process', async () => {
     const fake = daemon()
     await new NativeSessionRunner(fake.host).acp(launch, '/project', 'session/delete', { sessionId: 'native' })

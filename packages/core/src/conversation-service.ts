@@ -1252,13 +1252,10 @@ export class ConversationService {
     this.preparing.add(stage.id)
     try {
       await this.rememberNativeSession(stage.id)
-      let env = command.env ?? {}
-      if (launch) {
-        const prepared = await launch.prepare(agentStage, options.mcp, agentLaunch)
-        if (prepared.command) command.command = prepared.command
-        if (prepared.args) command.args = [...command.args, ...prepared.args]
-        if (prepared.env) env = { ...env, ...prepared.env }
-      }
+      const prepared = await launch?.prepare(agentStage, options.mcp, agentLaunch)
+      if (prepared?.command) command.command = prepared.command
+      if (prepared?.args) command.args = [...command.args, ...prepared.args]
+      let env = { ...command.env, ...prepared?.env }
       const userMcpNames = userMcp.map(server => server.name)
       receipt = buildContextReceipt({ conversationId: id, stageId: stage.id, agent, parts: {
         ...instructions,
@@ -1276,7 +1273,9 @@ export class ConversationService {
         const currentConv = this.store.get(id)
         const peerCli = currentConv ? peerCliActive(currentConv) : false
         const targets = currentConv?.peerCliTargets ?? null
-        const unsetEnv = peerCli ? [] : [...PEER_CLI_ENV_KEYS]
+        const unsetEnv = new Set([
+          ...(command.unsetEnv ?? []), ...(prepared?.unsetEnv ?? []), ...(peerCli ? [] : PEER_CLI_ENV_KEYS)
+        ])
         if (peerCli) {
           const home = path.dirname(this.sessionsRoot)
           const cliEntry = resolveConclaveCliEntry()
@@ -1286,7 +1285,7 @@ export class ConversationService {
             env.CONCLAVE_BIN = cliEntry
             env.PATH = appendPathDir(env.PATH ?? process.env.PATH, shimDir)
           }
-          if (targets === null) unsetEnv.push('CONCLAVE_PEER_TARGETS')
+          if (targets === null) unsetEnv.add('CONCLAVE_PEER_TARGETS')
           else env.CONCLAVE_PEER_TARGETS = JSON.stringify(targets)
         }
         return this.daemon.request('spawnPipe', {
@@ -1296,7 +1295,7 @@ export class ConversationService {
             [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id }),
             [NATIVE_SESSION_LOG_ENV]: ownedSessionLog(this.sessionsRoot, id)
           },
-          ...(unsetEnv.length ? { unsetEnv } : {})
+          ...(unsetEnv.size ? { unsetEnv: [...unsetEnv] } : {})
         })
       })
       sessionId = spawned.sessionId

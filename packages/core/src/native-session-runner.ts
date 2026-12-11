@@ -48,7 +48,10 @@ export class NativeSessionRunner implements NativeSessionExecutor {
   }
 
   private async run(command: AgentCommand, cwd: string, rpc: { method: string; params: Record<string, unknown> } | null, driver?: ChatDriver, onSession?: (id: string, daemonSessionId: string) => Promise<void>, timeoutMs = this.timeoutMs): Promise<unknown> {
-    const { sessionId } = await this.daemon.request('spawnPipe', { command: command.command, args: command.args, cwd, env: command.env ?? {} })
+    const { sessionId } = await this.daemon.request('spawnPipe', {
+      command: command.command, args: command.args, cwd, env: command.env ?? {},
+      ...(command.unsetEnv?.length ? { unsetEnv: [...command.unsetEnv] } : {})
+    })
     let output = '', stderr = '', offset = 0, attached = false, exited = false, settled = false
     let persisting = false, registered: string | null = null
     let catalogReady = false

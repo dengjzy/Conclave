@@ -1,7 +1,7 @@
 import { HISTORY_TOOLS, historyToolName, SHOW_PREVIEW_TOOL, terminalToolName } from '@conclave/protocol'
 
 // env is added to what the agent runs with, for an agent configured through its environment.
-export type AgentCommand = { command: string; args: string[]; env?: Record<string, string> }
+export type AgentCommand = { command: string; args: string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
 
 // An MCP server the agent starts over stdio.
 // env is added to what the agent starts the server with.

@@ -108,6 +108,34 @@ describe('Antigravity usage', () => {
     expect(await readFile(token, 'utf8')).toBe(before)
   })
 
+  it('retries extracted OAuth pairs after a 401 and prefers the successful pair on the next refresh', async () => {
+    const id = `1234567890-${'a'.repeat(20)}.apps.googleusercontent.com`
+    const first = `GOCSPX-${'x'.repeat(28)}`
+    const valid = `GOCSPX-${'y'.repeat(28)}`
+    const clients = runtime.extractOAuthClientsFromBinary(`prefix${id}suffix d${first}http:t${valid}false `)
+    vi.mocked(runtime.readAntigravityOAuthClients).mockResolvedValue(clients)
+    const attempts: URLSearchParams[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/v1internal:loadCodeAssist')) return Response.json({ cloudaicompanionProject: 'test-project' })
+      if (url.endsWith('/v1internal:retrieveUserQuotaSummary')) return Response.json(summary)
+      const form = new URLSearchParams(String(init.body))
+      attempts.push(form)
+      if (form.get('client_id') === id && form.get('client_secret') === valid) {
+        return Response.json({ access_token: 'fresh-access' })
+      }
+      return new Response(null, { status: 401 })
+    }))
+
+    for (const refresh of ['test-refresh-one', 'test-refresh-two']) {
+      await signIn(nestedToken(refresh, { auth_method: 'test-extracted-pairs' }))
+      const reading = await readAntigravityUsage()
+      expect(reading.signedIn && reading.windows).toHaveLength(4)
+    }
+    expect(attempts.map((form) => [form.get('refresh_token'), form.get('client_secret')])).toEqual([
+      ['test-refresh-one', first], ['test-refresh-one', valid], ['test-refresh-two', valid]
+    ])
+  })
+
   it('reads id_token_email directly and falls back to userinfo when absent', async () => {
     await signIn(nestedToken())
     const fetchSpy = vi.fn()

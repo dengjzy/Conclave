@@ -41,6 +41,18 @@ beforeEach(() => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); projects.close(); store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
 
+it('merges command, prepared launch and peer CLI environment removals when spawning a conversation', async () => {
+  vi.spyOn(antigravity, 'command').mockReturnValue({ command: 'agy', args: [], unsetEnv: ['SSH_CLIENT', 'SSH_CONNECTION'] })
+  vi.spyOn(antigravity.launch!, 'prepare').mockResolvedValue({ unsetEnv: ['SSH_CONNECTION', 'SSH_TTY', 'CONCLAVE_HOME'] })
+  const chat = await service.create('antigravity', [], false, { deferStart: true })
+  service.setPeerCli(chat.id, false)
+  const request = vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Error('fixture spawn refused'))
+  await expect(service.continue(chat.id)).rejects.toThrow('fixture spawn refused')
+  expect(request).toHaveBeenCalledWith('spawnPipe', expect.objectContaining({
+    unsetEnv: ['SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY', 'CONCLAVE_HOME', 'CONCLAVE_CONVERSATION_ID', 'CONCLAVE_BIN', 'CONCLAVE_PEER_TARGETS']
+  }))
+})
+
 it('probes Antigravity models in the selected account and refreshes them after switching', async () => {
   const adapter = antigravity
   const executor = { command: async () => '', acp: async () => null }
