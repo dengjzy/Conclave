@@ -93,7 +93,9 @@ function launchOptions(args) {
     permissionMode: args.mode === 'autoEdit' ? 'acceptEdits' : args.mode,
     model: args.model,
     effort: args.effort,
-    allowBypass: args.mode === 'bypass',
+    // Match Web conversations so a running child Line can still switch to bypass from the UI
+    // while starting in the requested or agent-default mode.
+    allowBypass: true,
     ...(args.mode === 'bypass' ? { clientBypass: true } : {})
   }
 }

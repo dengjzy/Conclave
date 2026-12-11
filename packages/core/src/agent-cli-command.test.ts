@@ -332,7 +332,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
       expect(JSON.parse(stdout)).toEqual({ conversationId: ID, nodeId: 'local', agent: 'codex', status: 'completed', reply: 'Reply from Codex', messages })
       expect(stderr).toBe('')
       expect(requestSequence(requests)).toEqual([
-        { method: 'conversations.create', params: { agent: 'codex', projectPaths: [process.cwd()], permissionMode: 'acceptEdits', model: 'model', effort: 'high', allowBypass: false, deferStart: true } },
+        { method: 'conversations.create', params: { agent: 'codex', projectPaths: [process.cwd()], permissionMode: 'acceptEdits', model: 'model', effort: 'high', allowBypass: true, deferStart: true } },
         { method: 'conversations.watchChat', params: { id: ID } },
         { method: 'conversations.submit', params: { id: ID, text: '--prompt text', ref: expect.stringMatching(/^[\da-f-]{36}$/) } },
         { method: 'conversations.messages', params: { id: ID } }
@@ -376,7 +376,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
       const { stdout } = await run('ask', ['--agent', 'pi', '--node', 'peer', '--no-wait', '--json'], 'stdin prompt\n')
       expect(JSON.parse(stdout)).toMatchObject({ conversationId: REMOTE_ID, nodeId: 'peer', agent: 'pi', status: 'submitted' })
       expect(requestSequence(requests)).toEqual([
-        { method: 'conversations.create', params: { agent: 'pi', nodeId: 'peer', projectPaths: [], allowBypass: false, deferStart: true } },
+        { method: 'conversations.create', params: { agent: 'pi', nodeId: 'peer', projectPaths: [], allowBypass: true, deferStart: true } },
         { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
         { method: 'conversations.submit', params: { id: REMOTE_ID, text: 'stdin prompt', ref: expect.stringMatching(/^[\da-f-]{36}$/) } }
       ])
@@ -406,7 +406,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
       expect(requestSequence(requests)).toEqual([
         { method: 'conversations.get', params: { id: ID } },
         { method: 'conversations.create', params: {
-          agent: 'codex', nodeId: destination, projectPaths: destination === 'local' ? [process.cwd()] : [], allowBypass: false, deferStart: true,
+          agent: 'codex', nodeId: destination, projectPaths: destination === 'local' ? [process.cwd()] : [], allowBypass: true, deferStart: true,
           origin: { source: 'conclave://line', externalId: ID, ...expected }
         } },
         { method: 'conversations.watchChat', params: { id: REMOTE_ID } },
@@ -654,7 +654,7 @@ describe('Agent CLI over Core WebSocket RPC', () => {
       expect(requestSequence(requests)).toEqual([
         ...(args.length ? [] : [{ method: 'conversations.get', params: { id: ID } }]),
         { method: 'conversations.handoff', params: {
-          id: ID, agent: 'pi', allowBypass: false, stopRunning: false, note: '', ...(args.length ? { nodeId: destination } : {})
+          id: ID, agent: 'pi', allowBypass: true, stopRunning: false, note: '', ...(args.length ? { nodeId: destination } : {})
         } }
       ])
     })
