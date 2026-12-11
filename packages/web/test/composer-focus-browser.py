@@ -11,7 +11,8 @@ import uuid
 
 from playwright.sync_api import expect, sync_playwright
 
-SANDBOX = Path(__file__).resolve().parents[3] / ".agents/skills/verify-conclave/scripts/sandbox.mjs"
+ROOT = Path(__file__).resolve().parents[3]
+SANDBOX = ROOT / ".agents/skills/verify-conclave/scripts/sandbox.mjs"
 NEW = re.compile(r"^(New conversation|新会话)$")
 PERMISSION_MODE = re.compile(r"^(Permission mode|权限模式)")
 MODEL = re.compile(r"^(Model:|模型：)")
@@ -22,6 +23,30 @@ FOLLOW_UP = "Unsent follow-up"
 
 def sandbox(*args):
     return subprocess.check_output(["node", str(SANDBOX), *map(str, args)], text=True)
+
+
+def seed_launchpad(info):
+    # Three additional detection-only CLIs complete the row beside the three runnable fixtures.
+    extra = {"codex": "0.130.0", "gemini": "0.40.0", "opencode": "2.0.29"}
+    for name, version in extra.items():
+        command = Path(info["scratchDir"], "bin", name)
+        command.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n")
+        command.chmod(0o755)
+    detected = subprocess.check_output(["node", "--input-type=module", "-e", """
+      import { connectLocalCore, readLocalCore } from './scripts/local-core-rpc.mjs'
+      const rpc = await connectLocalCore(await readLocalCore(process.argv[1]))
+      try {
+        await rpc.request('nodes.save', {id: 'ubuntu-build', label: 'ubuntu-build', supportsAgentHost: true,
+          transport: {kind: 'core', url: 'http://127.0.0.1:1'}})
+        const peer = await rpc.request('nodes.testConnection', {id: 'ubuntu-build'})
+        if (peer.status !== 'offline') throw new Error('Expected an offline node')
+        const {checks} = await rpc.request('system.environment', {refresh: true}, 60_000)
+        console.log(JSON.stringify(checks.filter(check => check.status !== 'missing').map(check => check.tool)))
+      } finally {
+        rpc.close()
+      }
+    """, info["home"]], cwd=ROOT, text=True)
+    return [name for name in json.loads(detected) if name not in {"git", "claude", "pi", "antigravity", *extra}]
 
 
 def verify_blank_focus(page, card, editor):
@@ -100,14 +125,22 @@ def verify_toolbar(page, card, action, out, name, *, context=False):
 
 def verify_launchpad(page, draft, out, width, height):
     page.set_viewport_size({"width": width, "height": height})
-    tip = draft.locator(".chat-draft-tip")
-    resume = draft.locator(".conversation-draft-resumable-hint")
-    expect(resume).to_contain_text("Review sample project")
+    page.mouse.move(0, 0)
+    expect(draft.locator(".chat-draft")).to_have_attribute("data-width", "full")
+    expect(draft.locator(".chat-draft-tip, .conversation-draft-resumable-hint, .chat-draft-footer")).to_have_count(0)
+    radios = draft.get_by_role("radio")
+    expect(radios).to_have_count(6)
+    buttons = [radio.bounding_box() for radio in radios.all()]
+    node = draft.get_by_test_id("draft-node")
+    expect(node).to_have_value("local")
+    expect(node.get_by_role("option", name=re.compile("^ubuntu-build"))).to_be_disabled()
+    node_width = node.bounding_box()["width"]
+    assert node_width < 80, node_width
     boxes = [el.bounding_box() for el in [
         draft.locator(".chat-draft"), draft.locator(".chat-draft-title"), draft.get_by_role("radiogroup"),
-        draft.locator(".chat-draft-projects"), draft.locator(".chat-input-card"), tip, resume,
+        draft.locator(".chat-draft-projects"), draft.locator(".chat-input-card"), draft.locator(".chat-input"),
     ]]
-    view, title, agents, projects, card, hint, last = boxes
+    view, title, agents, projects, card, editor = boxes
 
     def bottom(box):
         return box["y"] + box["height"]
@@ -117,13 +150,23 @@ def verify_launchpad(page, draft, out, width, height):
 
     gap = projects["y"] - bottom(agents)
     assert 12 <= gap <= 32, boxes
-    assert bottom(projects) <= card["y"] and bottom(card) <= hint["y"] and bottom(hint) <= last["y"], boxes
-    assert all(abs(center(box) - center(view)) < 2 for box in [title, agents, card, hint, last]), boxes
-    if bottom(last) - title["y"] <= view["height"]:
-        assert abs((title["y"] - view["y"]) - (bottom(view) - bottom(last))) < 8, boxes
+    assert bottom(projects) <= card["y"] and editor["height"] >= 52, boxes
+    assert all(abs(center(box) - center(view)) < 2 for box in [title, agents, projects, card]), boxes
+    assert abs(card["width"] - min(view["width"] - 32, 896)) < 1, boxes
+    rows = len({round(button["y"]) for button in buttons})
+    if card["width"] == 896:
+        assert rows == 1, buttons
+        assert abs(buttons[0]["x"] - card["x"]) < 1, buttons
+        assert abs(buttons[-1]["x"] + buttons[-1]["width"] - card["x"] - card["width"]) < 1, buttons
+    else:
+        assert rows > 1, buttons
+    top_space = title["y"] - view["y"]
+    bottom_space = bottom(view) - bottom(card)
+    assert top_space >= 0 and bottom_space >= 0 and abs(top_space - bottom_space) < 8, boxes
     page.screenshot(path=out / f"launchpad-{width}x{height}.png")
-    return {"viewport": [width, height], "cardsToProjectRow": gap, "topSpace": title["y"] - view["y"],
-            "bottomSpace": bottom(view) - bottom(last), "card": card}
+    return {"viewport": [width, height], "cardsToProjectRow": gap, "topSpace": top_space,
+            "bottomSpace": bottom_space, "card": card, "agentRows": rows, "agentCards": buttons,
+            "editorHeight": editor["height"], "nodePickerWidth": node_width}
 
 
 def verify_short_launchpad(page, draft):
@@ -131,14 +174,14 @@ def verify_short_launchpad(page, draft):
     scroller = draft.locator(".chat-draft")
     dimensions = scroller.evaluate("el => [el.clientWidth, el.scrollWidth, el.clientHeight, el.scrollHeight]")
     assert dimensions[0] == dimensions[1] and dimensions[2] < dimensions[3], dimensions
-    for target in [draft.locator(".conversation-draft-resumable-hint"), draft.locator(".chat-draft-title")]:
+    for target in [draft.locator(".chat-input-card"), draft.locator(".chat-draft-title")]:
         target.scroll_into_view_if_needed()
         expect(target).to_be_in_viewport(ratio=1)
 
 
-def composer_widths(page, card):
+def composer_widths(page, card, *, draft):
     # Follow the same preference updates the page receives from a second settings window.
-    page.set_viewport_size({"width": 1920, "height": 900})
+    page.set_viewport_size({"width": 2560, "height": 1440})
     widths = {}
     for width in ["narrow", "medium", "full"]:
         page.evaluate("""width => {
@@ -146,9 +189,14 @@ def composer_widths(page, card):
           localStorage.setItem(key, JSON.stringify({...JSON.parse(localStorage.getItem(key) || '{}'), chatWidth: width}))
           window.dispatchEvent(new StorageEvent('storage', {key}))
         }""", width)
-        expect(page.locator(".chat-view:visible")).to_have_attribute("data-width", width)
+        view = page.locator(".chat-view:visible")
+        expect(view).to_have_attribute("data-width", width)
         widths[width] = round(card.bounding_box()["width"])
-    assert widths["narrow"] == 800 and widths["medium"] == 1200 and widths["full"] > 1200, widths
+        if draft:
+            assert round(view.locator(".chat-draft-start").bounding_box()["width"]) == widths[width], widths
+    expected = {"narrow": 800, "medium": 896, "full": 896} if draft else {
+        "narrow": 800, "medium": 1200, "full": round(view.bounding_box()["width"]) - 48}
+    assert widths == expected, (widths, expected)
     page.set_viewport_size({"width": 1440, "height": 900})
     return widths
 
@@ -186,8 +234,8 @@ def drive(page, info, out, locale, project):
     expect(schedule).to_have_count(0)
     expect(card.get_by_role("button", name=MODEL)).to_be_visible(timeout=25_000)
     verify_short_launchpad(page, draft)
-    layouts = [verify_launchpad(page, draft, out, width, height) for width, height in [(900, 640), (1440, 900)]]
-    draft_widths = composer_widths(page, card)
+    layouts = [verify_launchpad(page, draft, out, width, height) for width, height in [(900, 640), (1440, 900), (2560, 1440)]]
+    draft_widths = composer_widths(page, card, draft=True)
     verify_toolbar(page, card, send, out, "draft")
     editor.fill(FIRST_MESSAGE)
     expect(send).to_be_enabled()
@@ -224,8 +272,7 @@ def drive(page, info, out, locale, project):
     editor.focus()
     verify_blank_focus(page, card, editor)
     page.screenshot(path=out / "existing-composer-focus.png")
-    active_widths = composer_widths(page, card)
-    assert active_widths == draft_widths
+    active_widths = composer_widths(page, card, draft=False)
     (out / "composer-layout.json").write_text(json.dumps({
         "launchpad": layouts, "draftWidths": draft_widths, "activeWidths": active_widths
     }, indent=2))
@@ -259,12 +306,14 @@ def main():
     try:
         (out / "doctor.json").write_text(sandbox("doctor", "--sandbox", descriptor))
         info = json.loads(descriptor.read_text())
+        preferences = {"disabledAgents": seed_launchpad(info)}
+        if args.locale == "en-US":
+            preferences["language"] = "en"
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 900}, locale=args.locale)
-            if args.locale == "en-US":
-                page.add_init_script("if (!localStorage.getItem('conclave.preferences')) "
-                                     "localStorage.setItem('conclave.preferences', JSON.stringify({language: 'en'}))")
+            page.add_init_script("if (!localStorage.getItem('conclave.preferences')) "
+                                 f"localStorage.setItem('conclave.preferences', JSON.stringify({json.dumps(preferences)}))")
             page.on("console", lambda event: errors.append(event.text) if event.type == "error" else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("requestfailed", lambda req: errors.append([req.url, req.failure]))

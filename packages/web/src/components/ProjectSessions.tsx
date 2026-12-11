@@ -3,7 +3,6 @@ import { AgentKind, spaceProjects, type Conversation, type ExternalSession, type
 import { activeSpaceSnapshot, openConversationDraft, perform, saveWorkbench, selectConversation, useActiveSpace, useCore } from '../core-store'
 import { t } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
-import { useExternalSessions } from '../external-sessions'
 import { agentLabel, messageTime } from '../labels'
 import { CopyButton } from './CopyButton'
 import { SpaceFormDialog } from './SpaceFormDialog'
@@ -159,10 +158,8 @@ function SessionsByFolder({ nodeId }: { nodeId: string }) {
         else failed.add(key)
       }
       for (const key of removed) deletedKeys.current.add(key)
-      const remaining = (current: ExternalSession[] | null) => current?.filter(session => !removed.has(sessionKey(session))) ?? null
-      setSessions(remaining)
+      setSessions(current => current?.filter(session => !removed.has(sessionKey(session))) ?? null)
       setPreview(current => current && removed.has(sessionKey(current)) ? undefined : current)
-      if (local) useExternalSessions.setState(({ sessions }) => ({ sessions: remaining(sessions) }))
       setSelectedKeys(keys => new Set([...keys, ...failed].filter(key => !removed.has(key))))
       setDeletion({ deleted: removed.size, failed: failed.size })
     } finally { setOperation(null) }

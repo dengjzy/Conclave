@@ -5,7 +5,6 @@ import { captureWorkbenchEffects } from '../../test/workbench-effects'
 import { chat, id, node, render, seedSpace, space, wire } from '../../test/workbench-fixture'
 import { useCore } from '../core-store'
 import { useConfirmDialog } from '../confirm-dialog'
-import { useExternalSessions } from '../external-sessions'
 
 const local = Node.parse({ ...node, id: 'local' })
 const peer = Node.parse({ ...node, transport: { kind: 'core', url: 'http://127.0.0.1:4444' } })
@@ -21,10 +20,7 @@ function imported(n: number) {
 const withEffects = await captureWorkbenchEffects()
 const { isTempOrMissingFolder, ProjectSessions } = await import('./ProjectSessions')
 
-beforeEach(() => {
-  seedSpace()
-  useExternalSessions.setState(useExternalSessions.getInitialState(), true)
-})
+beforeEach(() => seedSpace())
 
 function view(target = peer) {
   return withEffects(() => render(ProjectSessions, { node: target }))
@@ -223,13 +219,11 @@ it('keeps temp folders visible by default, filters invalid folders, and sorts wi
   expect(displayedFolders()).toEqual([birch])
 })
 
-it('deletes selected remote sources, including imported and missing sessions, without touching Lines or the local cache', async () => {
+it('deletes selected remote sources, including imported and missing sessions, and keeps their Lines', async () => {
   const remoteChat = { ...chat, nodeId: peer.id, remoteId: id(30) }
   const importedSource = session('done', '/projects/atlas', { status: 'imported', conversationId: remoteChat.id })
   const missingSource = session('gone', '/projects/gone', { agent: 'codex', problem: 'missing-cwd' })
-  const localSessions = [session('done'), session('gone', '/projects/local', { agent: 'codex' })]
   useCore.setState({ conversations: { [remoteChat.id]: remoteChat } })
-  useExternalSessions.setState({ sessions: localSessions })
   const client = await scanned([session('ready'), importedSource, missingSource])
   expect(view()).not.toContain('project-sessions-delete-selected')
   expect(controls().filter(({ props }) => props['data-testid'] === 'project-folder-delete-visible')).toHaveLength(2)
@@ -259,7 +253,6 @@ it('deletes selected remote sources, including imported and missing sessions, wi
   expect(remaining).not.toContain(importedSource.title)
   expect(remaining).not.toContain(missingSource.title)
   expect(remaining).not.toContain('project-sessions-delete-selected')
-  expect(useExternalSessions.getState().sessions).toBe(localSessions)
   expect(useCore.getState().conversations).toEqual({ [remoteChat.id]: remoteChat })
 })
 
@@ -319,7 +312,6 @@ it('counts hidden selections and retains failed, unsupported, and missing source
 
 it('deletes a single missing-folder source without touching other selections', async () => {
   const entries = [session('missing', '/projects/atlas', { problem: 'missing-cwd' }), session('keep')]
-  useExternalSessions.setState({ sessions: entries })
   const client = await scanned(entries, local)
   change(control('input', 'aria-label', 'Select Session keep'), { checked: true })
   view(local)
@@ -335,6 +327,6 @@ it('deletes a single missing-folder source without touching other selections', a
   client.respond('sessionImports.delete', { ok: true })
   await vi.waitFor(() => expect(view(local)).toContain('Deleted 1 external session file'))
   expect(view(local)).not.toContain('Session missing')
-  expect(useExternalSessions.getState().sessions).toEqual([entries[1]])
+  expect(controls().filter(({ props }) => props['data-testid'] === 'project-session-delete')).toHaveLength(1)
   expect(control('input', 'aria-label', 'Select Session keep').checked).toBe(true)
 })

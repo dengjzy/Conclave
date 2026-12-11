@@ -1,10 +1,8 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { agentDescriptor, ChatPermissionMode, quotaVerdict, usageLevel, type AgentUsage, type ExternalSession, type AgentKind } from '@conclave/protocol'
-import { closeConversationDraft, completeConversationDraft, perform, showProjectSessions, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported, useSessionImportSupported, useStartBranchSupported } from '../core-store'
-import { resumeSession, useExternalSessionsWhen } from '../external-sessions'
+import { agentDescriptor, ChatPermissionMode, quotaVerdict, usageLevel, type AgentUsage, type AgentKind } from '@conclave/protocol'
+import { closeConversationDraft, completeConversationDraft, perform, useActiveSpace, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useRemoteWorkspaceSupported, useScheduleImagesSupported, useSchedulesSupported, useStartBranchSupported } from '../core-store'
 import { OtherProjectsHint } from './OtherProjectsHint'
-import { ConversationTip } from './ConversationTip'
 import { defaultAgent } from '../default-agent'
 import { useInstalledAgents, useNodeAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
@@ -45,24 +43,6 @@ function RemoteAgentQuotaHint({ usage, model }: { usage: AgentUsage | undefined;
   if (!text || !verdict.window) return null
   const level = verdict.state === 'exhausted' || verdict.state === 'tight' ? 'critical' : usageLevel(verdict.window.usedPercent)
   return <span className="agent-quota" data-level={level}>{text}</span>
-}
-
-function ResumableDraftHint({ sessions, projectPaths, nodeId }: { sessions: readonly ExternalSession[] | null; projectPaths: readonly string[]; nodeId?: string }) {
-  if (!sessions) return null
-  const matched = sessions.filter((s) => s.status === 'new' && s.problem === null && (projectPaths.length === 0 || projectPaths.some((p) => p === s.cwd || s.cwd.startsWith(p + '/') || p.startsWith(s.cwd + '/'))))
-  const target = matched[0] ?? (projectPaths.length === 0 ? sessions.find((s) => s.status === 'new' && s.problem === null) : null)
-  if (!target) return null
-  return (
-    <div className="conversation-draft-resumable-hint">
-      <span className="muted">{t('ResumableSessions.title')}：</span>
-      <button type="button" className="link-button" onClick={() => void resumeSession(target, nodeId)}>
-        {target.title || target.sessionId}（{agentLabel(target.agent)}）
-      </button>
-      <button type="button" className="link-button muted" onClick={() => showProjectSessions(nodeId)}>
-        {t('ResumableSessions.viewAll')}
-      </button>
-    </div>
-  )
 }
 
 // A new conversation while chats are the default: the agent and projects are picked on the page,
@@ -128,8 +108,6 @@ export function ConversationDraft() {
   const optionsSupported = useChatOptionsSupported()
   const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
   const imagesSupported = useChatImagesSupported(remote)
-  const sessionImportSupported = useSessionImportSupported()
-  const externalSessions = useExternalSessionsWhen(sessionImportSupported && (!remote || node?.status === 'online'), remote)
   const worktreesSupported = useConversationWorktreesSupported()
   // The primary project's branch: where its worktree starts, or what it is switched to; null keeps
   // the one checked out. Picked again for each primary.
@@ -459,12 +437,6 @@ export function ConversationDraft() {
                   </ComposerActions>
                 </div>
               </div>
-            </div>
-            <div className="chat-draft-footer">
-              <ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />
-              {sessionImportSupported && (
-                <ResumableDraftHint sessions={externalSessions} projectPaths={projectPaths} nodeId={remote} />
-              )}
             </div>
           </div>
         </div>

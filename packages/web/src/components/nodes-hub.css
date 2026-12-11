@@ -134,6 +134,7 @@
 .node-picker { max-width: 12rem; min-width: 0; width: auto; }
 .terminal-node-picker { max-width: 9rem; min-height: 28px; padding-block: 0; font-size: 12px; }
 .input.composer-node-picker {
+  field-sizing: content;
   width: auto;
   max-width: 9rem;
   height: 24px;

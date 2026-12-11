@@ -494,12 +494,6 @@ export const MESSAGES = {
   "SupportSettings.communityDescription": {"zh": "交流入口将在开放后显示在这里。", "en": "Community links will appear here when available."},
   "SupportSettings.comingSoon": {"zh": "即将开放", "en": "Coming soon"},
   "Readiness.unknownProvider": { "zh": "已安装，原生服务商配置尚未确认", "en": "Installed; native provider setup is not yet confirmed" },
-  "ResumableSessions.title": {"zh": "接着聊", "en": "Pick up where you left off"},
-  "ResumableSessions.found": {"zh": "在这台电脑上找到 {count} 个 {agents} 会话，挑一个接着聊吧。", "en": "Found {count} {agents} {count, plural, one {session} other {sessions}} on this computer. Pick one to continue."},
-  "ResumableSessions.resume": {"zh": "接着聊", "en": "Continue"},
-  "ResumableSessions.resumeLabel": {"zh": "接着聊「{title}」", "en": "Continue “{title}”"},
-  "ResumableSessions.resuming": {"zh": "正在导入…", "en": "Importing…"},
-  "ResumableSessions.viewAll": {"zh": "查看全部", "en": "View all"},
   "Readiness.checking": {"zh": "正在读取 Agent 状态", "en": "Reading agent status"},
   "Readiness.unsupported": {"zh": "当前工作台尚未提供这个 Agent 的检测结果", "en": "This workspace has not reported this agent’s status"},
   "Readiness.disabled": {"zh": "Agent 已停用，请先启用", "en": "Agent disabled; enable it first"},
@@ -3287,13 +3281,6 @@ export const MESSAGES = {
     "zh": "开始新的会话",
     "en": "Start a new conversation"
   },
-  "ConversationTip.referenceConversation": {"zh": "输入 @ 选择「会话」，让 Agent 参考之前的讨论。", "en": "Type @ and pick a conversation to let the agent build on an earlier discussion."},
-  "ConversationTip.delegate": {"zh": "会话开始后，在消息里 @ 你的智能体，Agent 会把子任务交给它。", "en": "Once the conversation starts, @ one of your agents in a message to hand it a subtask."},
-  "ConversationTip.handOff": {"zh": "额度用完或想换个思路时，可在会话菜单里「移交」给另一个 Agent 接着做。", "en": "Out of quota or want a second take? Hand off from the conversation menu and another agent picks up here."},
-  "ConversationTip.images": {"zh": "截图可以直接粘贴，图片也能拖进输入框。", "en": "Paste a screenshot straight in, or drag images into the input."},
-  "ConversationTip.sendWays": {"zh": "Agent 工作时发的消息会等这一回合结束再送达，按 {keys} 可立刻插入；鼠标停在发送按钮上能看到全部发送方式。", "en": "A message sent while the agent works waits for the turn to end; {keys} inserts it now. Hover the send button for every way to send."},
-  "ConversationTip.sendToNewConversation": {"zh": "会话中按 {keys}，可把消息发到一个新会话，沿用原会话的 Agent 和设置。", "en": "In a conversation, {keys} sends the message to a new one with the same agent and settings."},
-  "ConversationTip.schedule": {"zh": "额度不够或想晚点再做？会话中点输入框里的时钟「预约发送」，额度恢复后或到点自动发出。", "en": "Out of quota or want it later? In a conversation, click the clock in the input to schedule it for when quota resets or a time you pick."},
   "ConversationDraft.chooseAnAgentToStart": {
     "zh": "用哪个开始呢？",
     "en": "Which one to start with?"
