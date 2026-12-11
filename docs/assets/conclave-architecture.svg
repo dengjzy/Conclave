@@ -1,105 +1,183 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
-  <title id="title">Conclave architecture</title>
-  <desc id="desc">The Web and CLI workbench connects to local and remote Agents through Core and the Rust Daemon. When peer CLI is enabled, Core supplies instructions at Agent launch without changing chat input. The standalone Bridge subscribes to Core, answers pending requests, and indexes completed Lines. Its SQLite board and project vault are separate from Core state. Agents read and write the workspace and Git. Upstream CLI versions are checked against a verified baseline without blocking launch.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 680" width="1040" height="680" role="img" aria-labelledby="title desc">
+  <title id="title">Conclave &amp; conclave-bridge</title>
+  <desc id="desc">Conclave and conclave-bridge architecture: the standalone Bridge owns the task board, Inbox, DAG and Council orchestration, Docs Vault, Autopilots, stats, and external channels, while Conclave Core and the Rust Daemon own Lines, approvals, Git worktrees, and multi-node execution.</desc>
   <defs>
-    <marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#4678bc"/></marker>
-    <marker id="purple" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#8164b4"/></marker>
-    <marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#348371"/></marker>
-    <marker id="amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8Z" fill="#a17a40"/></marker>
+    <marker id="ab" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#4678bc"/></marker>
+    <marker id="abs" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#4678bc"/></marker>
+    <marker id="ap" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#7c5eb5"/></marker>
+    <marker id="aps" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#7c5eb5"/></marker>
+    <marker id="at" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#2d7d6b"/></marker>
+    <marker id="ats" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#2d7d6b"/></marker>
+    <marker id="aa" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#a87932"/></marker>
+    <marker id="aas" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#a87932"/></marker>
+    <marker id="as" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#64748b"/></marker>
+    <marker id="ass" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#64748b"/></marker>
     <style>
-      text { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #22324a; }
-      .heading { font-size: 21px; font-weight: 700; }
-      .sub { font-size: 12.5px; fill: #485970; }
-      .kicker { font-size: 10px; font-weight: 700; letter-spacing: 1.5px; }
-      .mono { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 12px; font-weight: 600; }
-      .pill { font-size: 11px; font-weight: 650; text-anchor: middle; }
-      .edge { stroke-width: 1.5px; }
-      .route { fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "Liberation Sans", sans-serif; fill: #1e293b; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h2 { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .h3 { font-size: 13.5px; font-weight: 700; fill: #1e293b; }
+      .sub { font-size: 11.5px; fill: #475569; }
+      .mono { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 11px; font-weight: 600; fill: #334155; }
+      .pill { font-size: 11px; font-weight: 600; text-anchor: middle; fill: #1e293b; }
+      .tag { font-size: 10.5px; font-weight: 600; text-anchor: middle; fill: #475569; }
+      .box { stroke-width: 1.5px; }
+      .thin { stroke-width: 1.1px; }
+      .line { fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
     </style>
   </defs>
 
-  <rect x="1" y="1" width="958" height="558" rx="24" fill="#fbfcfe" stroke="#e2e8f0"/>
+  <rect x="1" y="1" width="1038" height="678" rx="20" fill="#fbfcfe" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text class="title" x="36" y="45">Conclave &amp; conclave-bridge</text>
 
-  <g class="route">
-    <path d="M126 118v24H50v229h53" stroke="#4678bc" marker-end="url(#blue)"/>
-    <g stroke="#8164b4" marker-end="url(#purple)">
-      <path d="M336 118v60"/><path d="M336 262v64"/>
-      <path d="M336 299H225v27"/><path d="M336 299H447v27"/>
-    </g>
-    <path d="M571 78h49v145h-49" stroke="#348371" marker-start="url(#teal)" marker-end="url(#teal)"/>
-    <path d="M620 78h50" stroke="#348371" marker-end="url(#teal)"/>
-    <path d="M571 370h76q12 0 12-12v-64q0-8 8-8h3" stroke="#348371" marker-start="url(#teal)" marker-end="url(#teal)"/>
-    <path d="M336 437v45" stroke="#a17a40" marker-start="url(#amber)" marker-end="url(#amber)"/>
+  <rect class="box" x="36" y="68" width="230" height="82" rx="13" fill="#f8fafc" stroke="#94a3b8"/>
+  <text class="h2" x="54" y="100">External Inputs</text>
+  <text class="sub" x="54" y="124">Feishu / TG · GitHub · RSS · CLI</text>
+
+  <rect class="box" x="284" y="68" width="366" height="82" rx="13" fill="#eaf3ff" stroke="#7ca4d6"/>
+  <text class="h2" x="302" y="98">Bridge UI</text>
+  <text class="sub" x="384" y="98">Web</text>
+  <text class="sub" x="302" y="124">Inbox · Board · DAG · Vault · Stats</text>
+
+  <path class="line" d="M650 109h36" stroke="#4678bc" stroke-dasharray="3 3" marker-end="url(#ab)"/>
+  <text class="tag" x="668" y="100" fill="#31588f">Open</text>
+
+  <rect class="box" x="688" y="68" width="316" height="82" rx="13" fill="#eef2ff" stroke="#8592e0"/>
+  <text class="h2" x="706" y="98">Conclave Web &amp; CLI</text>
+  <text class="sub" x="706" y="124">Lines · Diff · Git Graph · Terminal · ask</text>
+
+  <path class="line" d="M151 150v40" stroke="#64748b" marker-end="url(#as)"/>
+  <rect class="thin" x="98" y="160" width="106" height="20" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+  <text class="tag" x="151" y="174">Webhook / CLI</text>
+
+  <path class="line" d="M396 152v38" stroke="#4678bc" marker-start="url(#abs)" marker-end="url(#ab)"/>
+  <rect class="thin" x="346" y="160" width="100" height="20" rx="10" fill="#ffffff" stroke="#84a7d4"/>
+  <text class="tag" x="396" y="174">HTTP + SSE</text>
+
+  <path class="line" d="M846 152v38" stroke="#7c5eb5" marker-start="url(#aps)" marker-end="url(#ap)"/>
+  <rect class="thin" x="802" y="160" width="88" height="20" rx="10" fill="#ffffff" stroke="#a28bcb"/>
+  <text class="tag" x="846" y="174">WS RPC</text>
+
+  <rect class="box" x="36" y="192" width="456" height="310" rx="15" fill="#eaf8f2" stroke="#5fa38e"/>
+  <text class="h2" x="54" y="224">conclave-bridge</text>
+  <text class="mono" x="196" y="223">:43600 · Node + SQLite</text>
+
+  <g class="thin" fill="#ffffff" stroke="#9fd1c0">
+    <rect x="54" y="242" width="204" height="70" rx="10"/>
+    <rect x="270" y="242" width="204" height="70" rx="10"/>
+    <rect x="54" y="324" width="204" height="70" rx="10"/>
+    <rect x="270" y="324" width="204" height="70" rx="10"/>
+    <rect x="54" y="406" width="204" height="78" rx="10"/>
+    <rect x="270" y="406" width="204" height="78" rx="10"/>
   </g>
 
-  <g>
-    <rect class="edge" x="104" y="34" width="466" height="84" rx="14" fill="#eaf3ff" stroke="#84a7d4"/>
-    <text class="kicker" x="125" y="57" fill="#395f96">WORKBENCH</text>
-    <text class="heading" x="125" y="82">Conclave Web &amp; CLI</text>
-    <text class="sub" x="125" y="102">Sessions · Git Graph · Nodes</text>
+  <text class="h3" x="68" y="268">Inbox</text>
+  <text class="sub" x="68" y="292">Approvals · Questions · Snooze</text>
 
-    <rect class="edge" x="104" y="180" width="466" height="82" rx="14" fill="#f2edfc" stroke="#a28bcb"/>
-    <text class="kicker" x="125" y="202" fill="#684991">EXECUTION &amp; ROUTING</text>
-    <text class="heading" x="125" y="226">Conclave Core + Rust Daemon</text>
-    <text class="sub" x="125" y="246">PTY / Process Host · Multi-Node Federation · SSH Tunnel &amp; Failover</text>
+  <text class="h3" x="284" y="268">Task Board</text>
+  <text class="sub" x="284" y="292">1:N Runs · Cross-Review · Fixes</text>
 
-    <rect class="edge" x="104" y="328" width="466" height="108" rx="14" fill="#f5f7fa" stroke="#65748a"/>
-    <text class="sub" x="348" y="285">Peer CLI instructions at launch</text>
-    <text class="heading" x="125" y="358">Agents &amp; Nodes</text>
-    <text class="sub" x="125" y="378">Local · Remote Nodes (SSH / LAN / VPN)</text>
-    <g fill="#ffffff" stroke="#c8d2df">
-      <rect x="125" y="393" width="58" height="24" rx="12"/><rect x="191" y="393" width="56" height="24" rx="12"/>
-      <rect x="255" y="393" width="70" height="24" rx="12"/><rect x="333" y="393" width="87" height="24" rx="12"/>
-      <rect x="428" y="393" width="34" height="24" rx="12"/><rect x="470" y="393" width="65" height="24" rx="12"/>
-    </g>
-    <g class="pill">
-      <text x="154" y="409">Claude</text><text x="219" y="409">Codex</text><text x="290" y="409">Freehand</text>
-      <text x="376.5" y="409">Antigravity</text><text x="445" y="409">Pi</text><text x="502.5" y="409">+8 CLIs</text>
-    </g>
+  <text class="h3" x="68" y="350">DAG Canvas</text>
+  <text class="sub" x="68" y="374">Deps · Gates · Rework · Council</text>
 
-    <path class="edge" d="M104 485q0-10 10-10h87q5 0 9 4l9 8h341q10 0 10 10v25q0 10-10 10H114q-10 0-10-10Z" fill="#fff3dd" stroke="#c49b56"/>
-    <text class="heading" x="125" y="514">Workspace &amp; Git</text>
-    <text class="sub" x="322" y="514">code · branches · worktrees</text>
+  <text class="h3" x="284" y="350">Vault &amp; Context</text>
+  <text class="sub" x="284" y="374">Distill · Fresh Resume (512K)</text>
+
+  <text class="h3" x="68" y="434">Autopilot &amp; Sync</text>
+  <text class="sub" x="68" y="458">Cron Runbook · CLI Tracking</text>
+
+  <text class="h3" x="284" y="434">Sync &amp; Stats</text>
+  <text class="sub" x="284" y="458">WS Sync · Pass Rate &amp; Cost</text>
+
+  <path class="line" d="M492 276h144" stroke="#2d7d6b" marker-end="url(#at)"/>
+  <rect class="thin" x="506" y="250" width="118" height="22" rx="11" fill="#ffffff" stroke="#79b8a5"/>
+  <text class="mono" x="565" y="265" text-anchor="middle">POST /api/lines</text>
+
+  <path class="line" d="M638 346H494" stroke="#7c5eb5" marker-end="url(#ap)"/>
+  <rect class="thin" x="506" y="320" width="118" height="22" rx="11" fill="#ffffff" stroke="#b69ee0"/>
+  <text class="tag" x="565" y="335">WS State Events</text>
+
+  <path class="line" d="M494 416h142" stroke="#2d7d6b" marker-start="url(#ats)" marker-end="url(#at)"/>
+  <rect class="thin" x="500" y="390" width="130" height="22" rx="11" fill="#ffffff" stroke="#79b8a5"/>
+  <text class="tag" x="565" y="405">RPC Respond / Index</text>
+
+  <path class="line" d="M638 474H494" stroke="#64748b" stroke-dasharray="4 4" marker-end="url(#as)"/>
+  <rect class="thin" x="524" y="450" width="82" height="20" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text class="tag" x="565" y="464">Exit Hook</text>
+
+  <rect class="box" x="638" y="192" width="366" height="310" rx="15" fill="#f3eefc" stroke="#967bc4"/>
+  <text class="h2" x="656" y="224">Conclave</text>
+  <text class="mono" x="742" y="223">:43551</text>
+
+  <rect class="box" x="656" y="242" width="330" height="122" rx="10" fill="#ffffff" stroke="#bda6e3"/>
+  <text class="h3" x="670" y="266">Core</text>
+  <g class="thin" fill="#faf8ff" stroke="#d5c6f0">
+    <rect x="670" y="278" width="146" height="34" rx="8"/>
+    <rect x="826" y="278" width="146" height="34" rx="8"/>
+    <rect x="670" y="320" width="146" height="34" rx="8"/>
+    <rect x="826" y="320" width="146" height="34" rx="8"/>
+  </g>
+  <g class="pill">
+    <text x="743" y="299">Lines &amp; Approvals</text>
+    <text x="899" y="299">Entry / Exit</text>
+    <text x="743" y="341">Git &amp; Worktree</text>
+    <text x="899" y="341">Nodes &amp; Resume</text>
   </g>
 
-  <g>
-    <rect class="edge" x="672" y="34" width="256" height="402" rx="14" fill="#eaf8f2" stroke="#79ad9e"/>
-    <text class="kicker" x="691" y="57" fill="#306e60">THIN CORE CONTRACT</text>
-    <text class="heading" x="691" y="82">Context · Entry · Exit</text>
-    <g fill="#ffffff" stroke="#afd3c6">
-      <rect x="690" y="101" width="220" height="53" rx="9"/>
-      <rect x="690" y="163" width="220" height="53" rx="9"/>
-      <rect x="690" y="225" width="220" height="53" rx="9"/>
-    </g>
-    <text class="mono" x="704" y="123">.conclave/lines/*.md</text>
-    <text class="sub" x="704" y="141">Work index · reported usage</text>
-    <text class="mono" x="704" y="185">conversations.changed</text>
-    <text class="sub" x="704" y="203">Turn state · pending requests</text>
-    <text class="mono" x="704" y="247">lines.create / lines.index</text>
-    <text class="sub" x="704" y="265">Line options · worktree routing</text>
-    <path d="M800 278v55" class="route" stroke="#348371" stroke-dasharray="3 5" marker-end="url(#teal)" marker-start="url(#teal)"/>
-    <rect x="748" y="294" width="104" height="23" rx="11.5" fill="#eaf8f2" stroke="#afd3c6"/>
-    <text class="pill" x="800" y="309">RPC / Exit</text>
-    <rect class="edge" x="690" y="335" width="220" height="82" rx="9" fill="#f7fdfb" stroke="#79ad9e" stroke-dasharray="5 4"/>
-    <text x="704" y="359" font-size="14" font-weight="700">conclave-bridge</text>
-    <text class="sub" x="704" y="379">Board · Inbox · DAG · Council</text>
-    <text class="sub" x="704" y="399">Vault · Autopilot · Channels</text>
+  <path class="line" d="M821 366v30" stroke="#7c5eb5" marker-start="url(#aps)" marker-end="url(#ap)"/>
+  <rect class="thin" x="772" y="370" width="98" height="20" rx="10" fill="#ffffff" stroke="#bda6e3"/>
+  <text class="tag" x="821" y="384">Socket / Pipe</text>
 
-    <rect class="edge" x="672" y="459" width="256" height="73" rx="14" fill="#f5f7fa" stroke="#aebccc"/>
-    <text class="kicker" x="691" y="481" fill="#485970">CLI COMPATIBILITY</text>
-    <text class="mono" x="691" y="501">pnpm agent:compat</text>
-    <text class="sub" x="691" y="519">Verified baseline · Advisory only</text>
+  <rect class="box" x="656" y="398" width="330" height="86" rx="10" fill="#faf7ff" stroke="#8b6bb8"/>
+  <text class="h3" x="670" y="422">Daemon</text>
+  <text class="sub" x="736" y="422">Agent Processes · PTY</text>
+  <g class="thin" fill="#ffffff" stroke="#c8b7e6">
+    <rect x="670" y="440" width="50" height="24" rx="12"/>
+    <rect x="726" y="440" width="46" height="24" rx="12"/>
+    <rect x="778" y="440" width="36" height="24" rx="12"/>
+    <rect x="820" y="440" width="26" height="24" rx="12"/>
+    <rect x="852" y="440" width="38" height="24" rx="12"/>
+    <rect x="896" y="440" width="38" height="24" rx="12"/>
+    <rect x="940" y="440" width="32" height="24" rx="12"/>
+  </g>
+  <g class="pill">
+    <text x="695" y="456">Claude</text>
+    <text x="749" y="456">Codex</text>
+    <text x="796" y="456">Agy</text>
+    <text x="833" y="456">Pi</text>
+    <text x="871" y="456">DSH</text>
+    <text x="915" y="456">Kimi</text>
+    <text x="956" y="456">+7</text>
   </g>
 
-  <g stroke-width="1">
-    <rect x="9" y="284" width="82" height="24" rx="12" fill="#eaf3ff" stroke="#84a7d4"/>
-    <rect x="279" y="137" width="114" height="24" rx="12" fill="#f2edfc" stroke="#a28bcb"/>
-    <rect x="289" y="448" width="94" height="22" rx="11" fill="#fff3dd" stroke="#c49b56"/>
-    <rect x="576" y="66" width="88" height="24" rx="12" fill="#eaf8f2" stroke="#79ad9e"/>
-    <rect x="576" y="358" width="88" height="24" rx="12" fill="#eaf8f2" stroke="#79ad9e"/>
-    <g class="pill">
-      <text x="50" y="300">Direct Line</text><text x="336" y="153">WebSocket RPC</text>
-      <text x="336" y="463">read / write</text><text x="620" y="82">Lines · Indexes</text><text x="620" y="374">read / update</text>
-    </g>
-  </g>
+  <path class="line" d="M146 504v40" stroke="#a87932" marker-start="url(#aas)" marker-end="url(#aa)"/>
+  <path class="line" d="M382 504v40" stroke="#2d7d6b" marker-start="url(#ats)" marker-end="url(#at)"/>
+  <path class="line" d="M476 502v22h92v20" stroke="#a87932" stroke-dasharray="4 3" marker-end="url(#aa)"/>
+  <path class="line" d="M712 504v40" stroke="#a87932" marker-start="url(#aas)" marker-end="url(#aa)"/>
+  <path class="line" d="M905 504v40" stroke="#64748b" marker-start="url(#ass)" marker-end="url(#as)"/>
+
+  <rect class="thin" x="504" y="513" width="88" height="20" rx="10" fill="#ffffff" stroke="#cfa157"/>
+  <text class="tag" x="548" y="527">inbox / index</text>
+  <rect class="thin" x="873" y="514" width="64" height="20" rx="10" fill="#ffffff" stroke="#94a3b8"/>
+  <text class="tag" x="905" y="528">SSH</text>
+
+  <rect class="box" x="36" y="546" width="220" height="98" rx="13" fill="#fff8eb" stroke="#cfa157"/>
+  <text class="h2" x="54" y="576">state.sqlite</text>
+  <text class="sub" x="54" y="600">Tasks · Runs · DAG Edges</text>
+  <text class="sub" x="54" y="622">Inbox · Autopilots · Receipts</text>
+
+  <rect class="box" x="272" y="546" width="220" height="98" rx="13" fill="#f0fdf9" stroke="#5fa38e"/>
+  <text class="h2" x="290" y="576">Docs Vault</text>
+  <text class="mono" x="290" y="600">~/.conclave-bridge/vaults</text>
+  <text class="sub" x="290" y="622">MEMORY · topics · Decisions</text>
+
+  <rect class="box" x="508" y="546" width="282" height="98" rx="13" fill="#fff3dd" stroke="#c49b56"/>
+  <text class="h2" x="526" y="576">Workspace &amp; Git</text>
+  <text class="sub" x="526" y="600">Repos · Worktrees · Branches</text>
+  <text class="mono" x="526" y="622">.conclave/{inbox,lines,works}</text>
+
+  <rect class="box" x="806" y="546" width="198" height="98" rx="13" fill="#f1f5f9" stroke="#64748b"/>
+  <text class="h2" x="824" y="576">Remote Nodes</text>
+  <text class="sub" x="824" y="600">Mac · Linux</text>
+  <text class="sub" x="824" y="622">Remote Core + Daemon</text>
 </svg>

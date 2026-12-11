@@ -29,8 +29,8 @@ Claude Code · Codex · Freehand · Antigravity · Pi · OpenCode · Cursor · D
    没有预定义项目类型或繁琐配置，一切直接从一条对话开始。每条工作线自动在工作区沉淀极薄的 `.conclave/lines/<slug>.md` 索引和按轮拆分的 Work 摘要，配合「Git Graph」与「无仓库会话」区，清晰呈现多线并行与分支脉络。
 3. **位置透明的多节点执行**  
    无论 Agent 跑在本机还是远端机器（通过联邦 Core 节点），选目录、建目录、文件编辑、`@` 搜索、图片附件、Git diff 和分支检查保持一致体验。
-4. **外围集成彻底抽离到 `conclave-bridge`**  
-   Webhook、GitHub Issues、RSS/Atom 采集、通知回写、归档与自动化规则不属于核心工作台，全部放到零依赖独立组件 [`conclave-bridge/`](conclave-bridge/README.md)，通过清晰稳定的契约（[`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)）与 Conclave 对接。
+4. **上层任务管控与外部集成抽离到 `conclave-bridge`**  
+   个人任务看板、收件箱、DAG / Council 编排、独立 Markdown 文档库（Vault）、周期任务与飞书 / Telegram / GitHub / RSS 等外部渠道不属于核心执行层，全部放在独立进程 [`conclave-bridge/`](conclave-bridge/README.md)，通过清晰稳定的薄契约（[`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)）与 Conclave 对接。
 
 ---
 
@@ -77,22 +77,30 @@ node ./bin/conclave.mjs stop <conversationId>
 
 ## 外围解耦：`conclave-bridge`
 
-外围信息输入与产物交付由独立的 [`conclave-bridge/`](conclave-bridge/README.md) 承担（零外部依赖，纯 Node.js ≥ 22.13 + 内置 SQLite）：
+任务管控、多步编排、项目知识库与外部渠道集成由独立的 [`conclave-bridge/`](conclave-bridge/README.md) 承担（后端为零外部依赖 Node.js ≥ 22.13 + 内置 `node:sqlite`，托管独立构建的 Web 工作台；安装后提供 `conclave-bridge` 与短别名 `ccb`）：
 
-- **Entry（入口）**：将 Webhook、GitHub Issues、RSS/Atom 或本地 CLI 输入写入目标工作区的 `.conclave/inbox/<slug>-<digest>.md`，并调用 Core 的 `POST /api/lines` 创建带 `origin` 元数据的工作线（默认只生成草稿，人工审核后再启动）。
-- **Exit（出口）**：在 `~/.conclave/exits.json` 注册自定义命令或 Webhook，或将完成事件转发至 `conclave-bridge` 进行幂等投递、外部通知与产物归档。
+- **任务看板与 1:N 运行**：默认浅色 / 深色双主题、可折叠 56px 图标窄栏；单张任务卡可关联多次实现、审查与沉淀 Run，支持按节点 / Agent / 模型 / 起始分支 / 独立 Worktree 派活、一句话建卡、回合完成后经 Core WebSocket 自动进入待验收，以及一键交叉审查与定向打回。
+- **收件箱与实时审批条**：聚合待审批、提问、Gate 放行、运行失败与自动任务停用告警；顶部实时审批条支持在看板等页面直接放行或重试，双栏收件箱支持 `J/K` 切换、`E` 归档、`H` Snooze、`U` 已读与 `Z` 撤销。
+- **DAG 编排与 Council**：父任务可切入拖拽 DAG 画布配置显式依赖、阶段并发、人工 / 自动 Gate、模板复用与定向返工（不重跑已通过的兄弟分支），并支持多 Agent Relay / Debate 评审团与断点续跑。
+- **独立 Docs Vault、Fresh Resume 与 Stats**：项目知识（`MEMORY.md`、`understanding.md`、`topics/*.md`）存放在代码仓外的独立目录（默认 `~/.conclave-bridge/vaults/`），验收后可一键提炼沉淀；支持基于厂商实报上下文水位手动带摘要新开会话（自动切换默认关闭，开启后默认 512K 可调）；Stats 按执行节点、Agent、模型和角色汇总一次通过率、耗时、成本与上下文节省。
+- **周期任务、外部会话跟踪与多渠道**：Autopilot v2 支持 SQLite 持久化定时任务（建卡或仅运行 Line、Markdown Runbook、连续失败自动熔断）、按项目同步外部 CLI 会话，以及 GitHub HMAC 验签、飞书、Telegram、Webhook、RSS/Atom 入口与幂等 Exit 投递归档。
 
-Bridge 的看板和收件箱按任务记录多次 Run。实现回合完成后自动进入审查，审批、问题和修改意见直接回到原 Line。父任务可使用 DAG、人工 Gate 与多成员 Council。项目知识保存在独立 Markdown Vault。Stats 按执行节点、Agent、模型和角色汇总用量。周期任务由 Bridge Autopilot 管理，项目也可以启用外部 CLI 会话跟踪。
+```bash
+# 从源码目录构建并启动 Bridge（默认监听 http://127.0.0.1:43600/）
+pnpm --dir conclave-bridge/web-app install --frozen-lockfile
+pnpm --dir conclave-bridge/web-app build
+node ./conclave-bridge/bin/conclave-bridge.mjs start --config bridge.json
+```
 
-完整契约见 [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)，运行与配置示例见 [`conclave-bridge/README.md`](conclave-bridge/README.md)。
+完整契约见 [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)，配置、CLI 与验收说明见 [`conclave-bridge/README.md`](conclave-bridge/README.md)。
 
 ---
 
 ## 架构设计
 
-![Conclave Architecture](docs/assets/conclave-architecture.svg)
+![Conclave & conclave-bridge 架构图](docs/assets/conclave-architecture.zh.svg)
 
-- **薄桥契约**：Core 只提供 Entry / Context / Exit；Webhook、GitHub、RSS 接入与结果发布由外部 `conclave-bridge` 负责。
+- **薄桥契约**：Core 通过 `POST /api/lines`（含可选 `model` / `effort` / `worktree` / `branch` / `referencePaths` 路由透传）、`conversations.changed` 状态事件、`lines.index`（含厂商实报 `usage`）、`conversations.respond` 与 Exit Hook 与独立的 `conclave-bridge` 协作；看板、收件箱、DAG、Vault、Autopilot 与外部渠道全部留在 Bridge。
 - **上游兼容性**：运行 `pnpm agent:compat` 查看 CLI 版本与已验证基线；设置里的「新版未验证」提示不会阻止运行。
 - **单协议真相源**：`packages/protocol` 定义全部 Zod schema（Core 协议 19，Daemon 协议 3）。
 - **严格进程边界**：`daemon` 独占 Agent 进程与 PTY；`core` 管理工作线、索引、联邦节点、Git 与 SQLite 持久化；`web` 为纯浏览器客户端，不含 Electron 依赖。

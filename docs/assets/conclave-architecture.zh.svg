@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 680" width="1040" height="680" role="img" aria-labelledby="title desc">
+  <title id="title">Conclave &amp; conclave-bridge</title>
+  <desc id="desc">Conclave 与 conclave-bridge 架构图：左侧独立进程 conclave-bridge 承载收件箱、任务看板、DAG 编排、Docs Vault、Autopilot、统计与外部渠道，右侧 Conclave Core 与 Rust Daemon 负责会话执行、审批、Git Worktree 与多节点路由。</desc>
+  <defs>
+    <marker id="ab" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#4678bc"/></marker>
+    <marker id="abs" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#4678bc"/></marker>
+    <marker id="ap" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#7c5eb5"/></marker>
+    <marker id="aps" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#7c5eb5"/></marker>
+    <marker id="at" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#2d7d6b"/></marker>
+    <marker id="ats" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#2d7d6b"/></marker>
+    <marker id="aa" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#a87932"/></marker>
+    <marker id="aas" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#a87932"/></marker>
+    <marker id="as" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 7 3.5 0 7Z" fill="#64748b"/></marker>
+    <marker id="ass" markerWidth="7" markerHeight="7" refX="1" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M7 0 0 3.5 7 7Z" fill="#64748b"/></marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, "Liberation Sans", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #1e293b; }
+      .title { font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .h2 { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .h3 { font-size: 13.5px; font-weight: 700; fill: #1e293b; }
+      .sub { font-size: 11.5px; fill: #475569; }
+      .mono { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 11px; font-weight: 600; fill: #334155; }
+      .pill { font-size: 11px; font-weight: 600; text-anchor: middle; fill: #1e293b; }
+      .tag { font-size: 10.5px; font-weight: 600; text-anchor: middle; fill: #475569; }
+      .box { stroke-width: 1.5px; }
+      .thin { stroke-width: 1.1px; }
+      .line { fill: none; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1038" height="678" rx="20" fill="#fbfcfe" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text class="title" x="36" y="45">Conclave &amp; conclave-bridge</text>
+
+  <rect class="box" x="36" y="68" width="230" height="82" rx="13" fill="#f8fafc" stroke="#94a3b8"/>
+  <text class="h2" x="54" y="100">外部输入</text>
+  <text class="sub" x="54" y="124">飞书 / TG · GitHub · RSS · CLI</text>
+
+  <rect class="box" x="284" y="68" width="366" height="82" rx="13" fill="#eaf3ff" stroke="#7ca4d6"/>
+  <text class="h2" x="302" y="98">Bridge 界面</text>
+  <text class="sub" x="404" y="98">Web</text>
+  <text class="sub" x="302" y="124">收件箱 · 看板 · DAG 编排 · Vault · 统计</text>
+
+  <path class="line" d="M650 109h36" stroke="#4678bc" stroke-dasharray="3 3" marker-end="url(#ab)"/>
+  <text class="tag" x="668" y="100" fill="#31588f">打开</text>
+
+  <rect class="box" x="688" y="68" width="316" height="82" rx="13" fill="#eef2ff" stroke="#8592e0"/>
+  <text class="h2" x="706" y="98">Conclave 界面 &amp; CLI</text>
+  <text class="sub" x="706" y="124">会话 · Diff · Git Graph · 终端 · conclave ask</text>
+
+  <path class="line" d="M151 150v40" stroke="#64748b" marker-end="url(#as)"/>
+  <rect class="thin" x="98" y="160" width="106" height="20" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+  <text class="tag" x="151" y="174">Webhook / CLI</text>
+
+  <path class="line" d="M396 152v38" stroke="#4678bc" marker-start="url(#abs)" marker-end="url(#ab)"/>
+  <rect class="thin" x="346" y="160" width="100" height="20" rx="10" fill="#ffffff" stroke="#84a7d4"/>
+  <text class="tag" x="396" y="174">HTTP + SSE</text>
+
+  <path class="line" d="M846 152v38" stroke="#7c5eb5" marker-start="url(#aps)" marker-end="url(#ap)"/>
+  <rect class="thin" x="802" y="160" width="88" height="20" rx="10" fill="#ffffff" stroke="#a28bcb"/>
+  <text class="tag" x="846" y="174">WS RPC</text>
+
+  <rect class="box" x="36" y="192" width="456" height="310" rx="15" fill="#eaf8f2" stroke="#5fa38e"/>
+  <text class="h2" x="54" y="224">conclave-bridge</text>
+  <text class="mono" x="196" y="223">:43600 · Node + SQLite</text>
+
+  <g class="thin" fill="#ffffff" stroke="#9fd1c0">
+    <rect x="54" y="242" width="204" height="70" rx="10"/>
+    <rect x="270" y="242" width="204" height="70" rx="10"/>
+    <rect x="54" y="324" width="204" height="70" rx="10"/>
+    <rect x="270" y="324" width="204" height="70" rx="10"/>
+    <rect x="54" y="406" width="204" height="78" rx="10"/>
+    <rect x="270" y="406" width="204" height="78" rx="10"/>
+  </g>
+
+  <text class="h3" x="68" y="268">收件箱</text>
+  <text class="sub" x="68" y="292">审批 · 提问 · 失败 · Snooze</text>
+
+  <text class="h3" x="284" y="268">任务看板</text>
+  <text class="sub" x="284" y="292">1:N 运行 · 交叉审查 · 打回</text>
+
+  <text class="h3" x="68" y="350">DAG 编排</text>
+  <text class="sub" x="68" y="374">依赖 · Gate · 返工 · Council</text>
+
+  <text class="h3" x="284" y="350">Vault 与省 Token</text>
+  <text class="sub" x="284" y="374">文档沉淀 · 512K 可调新开</text>
+
+  <text class="h3" x="68" y="434">定时与补录</text>
+  <text class="sub" x="68" y="458">Cron Runbook · 外部会话跟踪</text>
+
+  <text class="h3" x="284" y="434">实时同步与统计</text>
+  <text class="sub" x="284" y="458">WS 同步 · 通过率与成本</text>
+
+  <path class="line" d="M492 276h144" stroke="#2d7d6b" marker-end="url(#at)"/>
+  <rect class="thin" x="506" y="250" width="118" height="22" rx="11" fill="#ffffff" stroke="#79b8a5"/>
+  <text class="mono" x="565" y="265" text-anchor="middle">POST /api/lines</text>
+
+  <path class="line" d="M638 346H494" stroke="#7c5eb5" marker-end="url(#ap)"/>
+  <rect class="thin" x="514" y="320" width="102" height="22" rx="11" fill="#ffffff" stroke="#b69ee0"/>
+  <text class="tag" x="565" y="335">WS 状态事件</text>
+
+  <path class="line" d="M494 416h142" stroke="#2d7d6b" marker-start="url(#ats)" marker-end="url(#at)"/>
+  <rect class="thin" x="506" y="390" width="118" height="22" rx="11" fill="#ffffff" stroke="#79b8a5"/>
+  <text class="tag" x="565" y="405">RPC 审批 / 摘要</text>
+
+  <path class="line" d="M638 474H494" stroke="#64748b" stroke-dasharray="4 4" marker-end="url(#as)"/>
+  <rect class="thin" x="524" y="450" width="82" height="20" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text class="tag" x="565" y="464">Exit Hook</text>
+
+  <rect class="box" x="638" y="192" width="366" height="310" rx="15" fill="#f3eefc" stroke="#967bc4"/>
+  <text class="h2" x="656" y="224">Conclave</text>
+  <text class="mono" x="742" y="223">:43551</text>
+
+  <rect class="box" x="656" y="242" width="330" height="122" rx="10" fill="#ffffff" stroke="#bda6e3"/>
+  <text class="h3" x="670" y="266">Core</text>
+  <g class="thin" fill="#faf8ff" stroke="#d5c6f0">
+    <rect x="670" y="278" width="146" height="34" rx="8"/>
+    <rect x="826" y="278" width="146" height="34" rx="8"/>
+    <rect x="670" y="320" width="146" height="34" rx="8"/>
+    <rect x="826" y="320" width="146" height="34" rx="8"/>
+  </g>
+  <g class="pill">
+    <text x="743" y="299">会话与审批</text>
+    <text x="899" y="299">Entry / Exit</text>
+    <text x="743" y="341">Git &amp; Worktree</text>
+    <text x="899" y="341">多机路由 &amp; 续跑</text>
+  </g>
+
+  <path class="line" d="M821 366v30" stroke="#7c5eb5" marker-start="url(#aps)" marker-end="url(#ap)"/>
+  <rect class="thin" x="772" y="370" width="98" height="20" rx="10" fill="#ffffff" stroke="#bda6e3"/>
+  <text class="tag" x="821" y="384">Socket / Pipe</text>
+
+  <rect class="box" x="656" y="398" width="330" height="86" rx="10" fill="#faf7ff" stroke="#8b6bb8"/>
+  <text class="h3" x="670" y="422">Daemon</text>
+  <text class="sub" x="736" y="422">Agent 进程 · 终端 PTY</text>
+  <g class="thin" fill="#ffffff" stroke="#c8b7e6">
+    <rect x="670" y="440" width="50" height="24" rx="12"/>
+    <rect x="726" y="440" width="46" height="24" rx="12"/>
+    <rect x="778" y="440" width="36" height="24" rx="12"/>
+    <rect x="820" y="440" width="26" height="24" rx="12"/>
+    <rect x="852" y="440" width="38" height="24" rx="12"/>
+    <rect x="896" y="440" width="38" height="24" rx="12"/>
+    <rect x="940" y="440" width="32" height="24" rx="12"/>
+  </g>
+  <g class="pill">
+    <text x="695" y="456">Claude</text>
+    <text x="749" y="456">Codex</text>
+    <text x="796" y="456">Agy</text>
+    <text x="833" y="456">Pi</text>
+    <text x="871" y="456">DSH</text>
+    <text x="915" y="456">Kimi</text>
+    <text x="956" y="456">+7</text>
+  </g>
+
+  <path class="line" d="M146 504v40" stroke="#a87932" marker-start="url(#aas)" marker-end="url(#aa)"/>
+  <path class="line" d="M382 504v40" stroke="#2d7d6b" marker-start="url(#ats)" marker-end="url(#at)"/>
+  <path class="line" d="M476 502v22h92v20" stroke="#a87932" stroke-dasharray="4 3" marker-end="url(#aa)"/>
+  <path class="line" d="M712 504v40" stroke="#a87932" marker-start="url(#aas)" marker-end="url(#aa)"/>
+  <path class="line" d="M905 504v40" stroke="#64748b" marker-start="url(#ass)" marker-end="url(#as)"/>
+
+  <rect class="thin" x="506" y="513" width="84" height="20" rx="10" fill="#ffffff" stroke="#cfa157"/>
+  <text class="tag" x="548" y="527">inbox / 摘要</text>
+  <rect class="thin" x="873" y="514" width="64" height="20" rx="10" fill="#ffffff" stroke="#94a3b8"/>
+  <text class="tag" x="905" y="528">SSH</text>
+
+  <rect class="box" x="36" y="546" width="220" height="98" rx="13" fill="#fff8eb" stroke="#cfa157"/>
+  <text class="h2" x="54" y="576">state.sqlite</text>
+  <text class="sub" x="54" y="600">任务 · 运行记录 · 依赖图</text>
+  <text class="sub" x="54" y="622">收件箱 · 定时任务 · 回执</text>
+
+  <rect class="box" x="272" y="546" width="220" height="98" rx="13" fill="#f0fdf9" stroke="#5fa38e"/>
+  <text class="h2" x="290" y="576">文档目录</text>
+  <text class="mono" x="290" y="600">~/.conclave-bridge/vaults</text>
+  <text class="sub" x="290" y="622">MEMORY · topics · 决策</text>
+
+  <rect class="box" x="508" y="546" width="282" height="98" rx="13" fill="#fff3dd" stroke="#c49b56"/>
+  <text class="h2" x="526" y="576">代码与 Git</text>
+  <text class="sub" x="526" y="600">代码仓库 · 隔离 Worktree · 分支</text>
+  <text class="mono" x="526" y="622">.conclave/{inbox,lines,works}</text>
+
+  <rect class="box" x="806" y="546" width="198" height="98" rx="13" fill="#f1f5f9" stroke="#64748b"/>
+  <text class="h2" x="824" y="576">远程机器</text>
+  <text class="sub" x="824" y="600">Mac · Linux</text>
+  <text class="sub" x="824" y="622">远端 Core + Daemon</text>
+</svg>

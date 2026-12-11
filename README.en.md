@@ -29,8 +29,8 @@ As models and native coding agents keep getting stronger, a connector/orchestrat
    No project templates or mandatory ticket types—every task starts directly as a **Line**. Each Line automatically maintains a lightweight `.conclave/lines/<slug>.md` index with per-turn Work summaries, paired with **Git Graph** and a **Sessions outside Git** area for non-code research and discussion.
 3. **Location-Transparent Multi-Node Execution**  
    Whether an agent runs locally or on a federated remote Core node, browsing and creating directories, editing files, `@` mentions, image uploads, Git diffs, and branch checks work consistently.
-4. **External Integrations Live Outside Core in `conclave-bridge`**  
-   Webhooks, GitHub Issues, RSS/Atom intake, outbound notifications, and artifact archiving are decoupled into the standalone, zero-dependency [`conclave-bridge/`](conclave-bridge/README.md) package speaking a tiny contract ([`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)).
+4. **Task Workflows & External Integrations Live Outside Core in `conclave-bridge`**  
+   The personal task board, attention-first Inbox, DAG & Council orchestration, standalone Markdown Docs Vault, recurring Autopilots, and Feishu / Telegram / GitHub / RSS channels stay out of Core inside the independent [`conclave-bridge/`](conclave-bridge/README.md) process, speaking a thin contract ([`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md)).
 
 ---
 
@@ -77,22 +77,30 @@ Click **Agent peer CLI** in a Line header to toggle interop, switch between **Al
 
 ## Decoupled Bridge: `conclave-bridge`
 
-External intake and delivery live in [`conclave-bridge/`](conclave-bridge/README.md) (zero external dependencies, Node.js ≥ 22.13 with built-in SQLite):
+Task tracking, multi-step orchestration, project knowledge, and external channels live in the standalone [`conclave-bridge/`](conclave-bridge/README.md) process (zero-dependency Node.js ≥ 22.13 + built-in `node:sqlite` server hosting a separately built React Web workbench; installed packages expose both `conclave-bridge` and `ccb`):
 
-- **Entry**: Writes incoming webhooks, GitHub Issues, RSS/Atom items, or local CLI intake into `.conclave/inbox/<slug>-<digest>.md` and calls `POST /api/lines` on Core to create a Line with `origin` metadata (draft-first by default so humans review untrusted input before starting an agent).
-- **Exit**: Registers command or webhook exits in `~/.conclave/exits.json`, or forwards `line.completed` events to `conclave-bridge` for idempotent outbound webhooks, scripts, and local artifact archiving.
+- **Task Board & 1:N Runs**: Light-first UI with dark theme toggle and collapsible 56px icon rail. Each task tracks multiple implementation, review, and distillation Runs with per-dispatch node / Agent / model / branch / isolated worktree routing, Agent-assisted task creation, automatic transition into review over Core's WebSocket, cross-Agent review, and direct fixes back to the originating Line.
+- **Inbox & Live Approval Bar**: Aggregates pending approvals, questions, manual Gates, failed runs, and tripped Autopilots. Approve or retry directly from the top bar without leaving the board, or triage in the split-pane Inbox with `J/K` navigation, `E` archive, `H` snooze, `U` read toggle, and `Z` undo.
+- **DAG & Council Orchestration**: Open any parent task in the draggable DAG canvas for explicit edges, parallel stages, manual/auto Gates, reusable templates, selective upstream rework (preserving completed sibling branches), and checkpointed multi-Agent Relay/Debate Councils.
+- **Standalone Docs Vault, Fresh Resume & Stats**: Project knowledge (`MEMORY.md`, `understanding.md`, `topics/*.md`) lives outside code checkouts (default `~/.conclave-bridge/vaults/`) with one-click distillation on accepted work. Manual fresh resume starts a clean Line from the thin index using provider-reported context usage (automatic switching is off by default; 512K configurable threshold when enabled). Stats summarize first-pass rate, latency, cost, and saved context by node, Agent, model, and role.
+- **Autopilot v2, External CLI Tracking & Channels**: SQLite-backed cron jobs (`create_task` or `run_only`, Markdown runbooks, consecutive-failure circuit breaker), per-project external CLI session tracking, GitHub HMAC-verified webhooks, Feishu and Telegram adapters, generic webhooks, RSS/Atom intake, and idempotent Exit delivery & archiving.
 
-The Bridge board and Inbox track multiple Runs per task. A completed implementation turn enters review automatically. Approvals, questions and requested changes go back to the originating Line. Parent tasks can use a DAG, manual gates and multi-agent Councils. Each project can keep a separate Markdown vault and opt into external CLI session tracking. Stats groups usage by node, Agent, model and role. Bridge Autopilot runs recurring jobs.
+```bash
+# Build and start Bridge from a source checkout (default http://127.0.0.1:43600/)
+pnpm --dir conclave-bridge/web-app install --frozen-lockfile
+pnpm --dir conclave-bridge/web-app build
+node ./conclave-bridge/bin/conclave-bridge.mjs start --config bridge.json
+```
 
-See [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md) for the contract and [`conclave-bridge/README.md`](conclave-bridge/README.md) for setup.
+See [`docs/CONCLAVE-BRIDGE-SPEC.md`](docs/CONCLAVE-BRIDGE-SPEC.md) for the contract and [`conclave-bridge/README.md`](conclave-bridge/README.md) for configuration, CLI, and verification.
 
 ---
 
 ## Architecture
 
-![Conclave Architecture](docs/assets/conclave-architecture.svg)
+![Conclave & conclave-bridge Architecture](docs/assets/conclave-architecture.svg)
 
-- **Thin bridge contract**: Core exposes Entry / Context / Exit. The external `conclave-bridge` handles webhook, GitHub, and RSS intake and publishes results.
+- **Thin bridge contract**: Core communicates with standalone `conclave-bridge` through `POST /api/lines` (with optional `model`, `effort`, `worktree`, `branch`, and `referencePaths` routing), `conversations.changed` WebSocket events, `lines.index` (with provider-reported `usage`), `conversations.respond`, and Exit hooks. Boards, Inbox, DAGs, Vaults, Autopilots, and external channels live in Bridge.
 - **Upstream compatibility**: Run `pnpm agent:compat` to compare installed CLIs with the verified baseline. Settings reports newer unverified versions without blocking launch.
 - **Single protocol source of truth**: `packages/protocol` defines all Zod schemas (Core protocol v19, Daemon protocol v3).
 - **Strict process boundaries**: `daemon` owns every agent process and PTY; `core` owns Lines, thin indexes, federated routing, Git, and SQLite persistence; `web` is a pure browser client with no Electron dependency.
