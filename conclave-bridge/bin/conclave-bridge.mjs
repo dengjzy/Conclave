@@ -77,7 +77,10 @@ async function start(values) {
     store.close()
     throw error
   }
-  const shutdown = () => server.close()
+  const shutdown = () => {
+    server.stopEvents()
+    server.close()
+  }
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown)
   server.once('close', async () => {
     for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, shutdown)

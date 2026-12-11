@@ -134,6 +134,57 @@ describe('line bridge', () => {
     expect(replacement.conversation.id).not.toBe(conversation.id)
   })
 
+  it('persists isolated start options and references through HTTP and RPC', async () => {
+    await core.close()
+    core = openCore(home, { worktreeIsolation: true })
+    git('init', '-b', 'main')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '--allow-empty', '-m', 'base')
+    const references = [path.join(root, 'notes')]
+    mkdirSync(references[0]!)
+    const catalogLine = await core.rpc('conversations.create', { agent: 'claude', projectPaths: [root] })
+    await core.rpc('conversations.send', { id: catalogLine.id, text: 'List the catalog' })
+    await expect.poll(() => core.rpc('conversations.chatCatalog', { agent: 'claude' })).toMatchObject({ models: expect.arrayContaining([expect.objectContaining({ id: 'sonnet' })]) })
+    const options = entry({ model: 'sonnet', effort: 'high', branch: 'refs/heads/main', worktree: true, referencePaths: references, peerCliEnabled: true })
+    expect((await post(core.http, JSON.stringify({ ...options, branch: '-invalid' }), token)).status).toBe(400)
+    const created = await post(core.http, JSON.stringify(options), token)
+    expect(created.status).toBe(201)
+    const { conversation } = LineEntryResult.parse(JSON.parse(created.body))
+    expect(conversation.workspacePath).not.toBe(workspace)
+    expect(execFileSync('git', ['-C', conversation.workspacePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()).toBe(git('rev-parse', 'HEAD'))
+    await core.close()
+    core = openCore(home)
+    expect(await core.rpc('conversations.get', { id: conversation.id })).toMatchObject({
+      workspacePath: conversation.workspacePath, referencePaths: references, peerCliEnabled: true, chatOptions: { model: 'sonnet', effort: 'high' }
+    })
+  })
+
+  it('distinguishes cumulative turn totals from the latest request context', async () => {
+    const { conversation: { id } } = await core.rpc('lines.create', entry())
+    const index = () => core.rpc('lines.index', { id })
+    expect((await index()).usage).toEqual({ inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0, contextUsedTokens: null, contextWindowTokens: null })
+    core.daemon.reply = (session, text) => {
+      core.daemon.emit(session, { type: 'system', subtype: 'init', model: 'fixture[1m]' })
+      core.daemon.emit(session, { type: 'assistant', message: {
+        id: text, content: [{ type: 'text', text }], usage: { input_tokens: 12, cache_creation_input_tokens: 3, cache_read_input_tokens: 5 }
+      } })
+      core.daemon.emit(session, { type: 'result', subtype: 'success', result: text,
+        usage: { input_tokens: 10, cache_read_input_tokens: 70, output_tokens: 30 },
+        ...(text === 'second' ? { modelUsage: { 'fixture[1m]': { contextWindow: 400000 } } } : {})
+      })
+    }
+    await core.rpc('conversations.submit', { id, ref: randomUUID(), text: 'first' })
+    await expect.poll(async () => (await index()).usage).toEqual({
+      inputTokens: 80, outputTokens: 30, totalTokens: 110, turns: 1, contextUsedTokens: 20, contextWindowTokens: null
+    })
+    await core.rpc('conversations.send', { id, text: 'second' })
+    const usage = { inputTokens: 160, outputTokens: 60, totalTokens: 220, turns: 2, contextUsedTokens: 20, contextWindowTokens: 400000 }
+    await expect.poll(async () => (await index()).usage).toEqual(usage)
+    await core.rpc('conversations.stop', { id })
+    await core.close()
+    core = openCore(home)
+    expect((await index()).usage).toEqual(usage)
+  })
+
   it('submits a plain entry file and hands off only the index path and the user note', async () => {
     const entryFile = '.conclave/inbox/auto.md'
     mkdirSync(path.dirname(path.join(workspace, entryFile)), { recursive: true })
@@ -299,7 +350,7 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
 
   it('persists peer CLI settings and targets across restarts and applies them on launch', async () => {
     expect(await core.rpc('system.hello', { protocolVersion: PROTOCOL_VERSION }))
-      .toMatchObject({ protocolVersion: PROTOCOL_VERSION, features: expect.arrayContaining(['line-bridge']) })
+      .toMatchObject({ protocolVersion: PROTOCOL_VERSION, features: expect.arrayContaining(['line-bridge', 'line-bridge-options']) })
     const { conversation } = await core.rpc('lines.create', entry({ title: 'Peer CLI' }))
     expect(conversation.peerCliEnabled).toBeFalsy()
     expect(await core.rpc('conversations.setPeerCli', { id: conversation.id, enabled: true })).toMatchObject({ peerCliEnabled: true })

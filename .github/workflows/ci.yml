@@ -67,6 +67,8 @@ jobs:
         run: node --import tsx .agents/skills/verify-conclave/scripts/antigravity-catalog-rpc.mjs "$RUNNER_TEMP/antigravity-catalog-evidence"
       - name: Round-trip real Bridge intake and a persisted exit receipt
         run: node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs "$RUNNER_TEMP/bridge-evidence"
+      - name: Verify Bridge approvals, review, and restart recovery
+        run: node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs "$RUNNER_TEMP/bridge-workbench"
       - name: Install Playwright Chromium
         run: |
           sudo apt-get update
@@ -102,6 +104,8 @@ jobs:
         with:
           name: line-evidence-${{ matrix.backend }}
           path: |
+            ${{ runner.temp }}/bridge-workbench/workbench-result.json
+            ${{ runner.temp }}/bridge-workbench/db-and-git-snapshot.json
             ${{ runner.temp }}/bridge-evidence/bridge-result.json
             ${{ runner.temp }}/antigravity-catalog-evidence/catalog-result.json
             ${{ runner.temp }}/antigravity-catalog-evidence/doctor.json

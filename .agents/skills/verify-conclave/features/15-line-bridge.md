@@ -18,6 +18,8 @@ The restricted PATH cases start a conversation with peer CLI enabled and disable
 pnpm exec vitest run packages/core/src/conversation-service.test.ts packages/core/src/runtime-path.test.ts
 ```
 
+A Core advertising `line-bridge-options` accepts model, effort, worktree, start branch, reference paths and the peer CLI switch. Verify persisted settings after restart, isolated worktree creation and refusal by an unsupported remote node. Check cumulative turn totals and the latest stage’s vendor-reported context in `lines.index.usage`; missing context is null, including before the first turn.
+
 The focused tests run with isolated database and workspace folders. They also check CLI discovery, allowed and rejected asks and handoffs, and automatic caller provenance. The smoke command exercises the live Core and daemon over loopback. Use the sandbox's Core log and SQLite snapshot when driving the browser with the existing composer.
 
 Use the [Line workbench journey](16-line-workbench.md) to verify the Web controls: enable Agent peer CLI for a bridged Line, uncheck a local target, reload, and use Apply now to release an idle Agent. Open a peer-spawned Line’s caller from the header and from Entry/Exit. View `line.md` and explicitly run a configured exit. The [federation journey](10-core-node-federation.md) reads the remote index and runs an action configured only on the remote Core.
@@ -25,3 +27,5 @@ Use the [Line workbench journey](16-line-workbench.md) to verify the Web control
 The live Bridge journey starts both processes on loopback and records the actual exit receipt in `bridge-result.json`. Run `pnpm build` first.
 
 In a regular conversation, verify **Agent 自由互通** starts on with all targets available. Select specific targets and reload to check the saved list. In a fresh draft and the enabled conversation, open the slash menu: saved commands still work, with no built-in `/peer` or CLI instructions added to the composer. The federation browser journey records `default-node-draft.png`, `federated-peer-targets.png`, and `restricted-peer-composer.png`.
+
+Run `node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs /tmp/bridge-workbench-evidence` to dispatch a worktree Line, restart the Bridge while Claude waits on a real protocol approval, answer it through Inbox, review the result on a Pi Line, and send fixes to Claude. Inspect `workbench-result.json` for elapsed time, usage, commit range and Run identities.

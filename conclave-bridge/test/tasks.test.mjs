@@ -58,7 +58,7 @@ async function fixture(t, { configure = () => ({}), runConclave, respond } = {})
     assert.equal(result.status, 201, JSON.stringify(result.data))
     return result.data.task
   }
-  return { root, workspace, filename, config, calls, bridge, api, post, create }
+  return { root, workspace, filename, config, calls, bridge, store, api, post, create }
 }
 
 test('HTTP board dispatches one Line, records Exit review, sends feedback, approves and archives', async (t) => {
@@ -245,5 +245,55 @@ test('bridge package has no dependencies', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   for (const key of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
     assert.deepEqual(Object.keys(manifest[key] ?? {}), [])
+  }
+})
+
+test('worktree entries carry routing and a readable brief, and projects and run history survive reopening', async (t) => {
+  const f = await fixture(t)
+  const { data: { project } } = await f.post('/api/projects', { name: 'Compiler', projectDir: f.workspace })
+  const { data: { task } } = await f.post('/api/tasks', { title: 'Independent checkout', description: 'Keep this brief.',
+    projectId: project.id, branch: 'HEAD', model: 'fixture-model', effort: 'high', useWorktree: true, referencePaths: [f.workspace] })
+  const response = await f.post(`/api/tasks/${task.id}/dispatch`)
+  assert.equal(response.status, 200, JSON.stringify(response.data))
+  const [run] = (await f.api(`/api/tasks/${task.id}/runs`)).data.runs
+  assert.equal(run.line_id, response.data.lineId)
+  assert.equal(run.role, 'implement')
+  assert.equal(run.model, 'fixture-model')
+  assert.deepEqual(f.calls[0].body.referencePaths, [f.workspace])
+  assert.equal(f.calls[0].body.worktree, true)
+  assert.match(f.calls[0].body.prompt, /Keep this brief/)
+  assert.equal(f.calls[0].body.effort, 'high')
+  assert.equal(f.calls[0].body.branch, 'HEAD')
+  const reopened = openStore(f.filename)
+  try {
+    assert.equal(reopened.listProjects()[0].name, 'Compiler')
+    assert.equal(reopened.getTask(task.id).project_id, project.id)
+    assert.equal(reopened.listRuns(task.id)[0].line_id, run.line_id)
+  } finally { reopened.close() }
+})
+
+test('SSE signals committed mutations and inbox bulk archive and restore operate on saved events', async (t) => {
+  const f = await fixture(t)
+  const first = f.store.addInbox({ key: 'a', kind: 'in_review', title: 'Review A' })
+  const second = f.store.addInbox({ key: 'b', kind: 'in_review', title: 'Review B' })
+  assert.equal((await f.api('/api/events', { authenticated: false })).status, 401)
+  const controller = new AbortController()
+  const events = await fetch(`${f.bridge}/api/events`, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+  const reader = events.body.getReader()
+  try {
+    assert.equal(events.headers.get('content-type'), 'text/event-stream')
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"ready"/)
+    const ids = [first.id, second.id]
+    assert.equal((await f.post('/api/inbox/bulk', { ids, action: 'archive' })).status, 200)
+    assert.match(new TextDecoder().decode((await reader.read()).value), /"changed"/)
+    assert.deepEqual((await f.api('/api/inbox')).data.events, [])
+    assert.equal((await f.api('/api/inbox?view=archived')).data.events.length, 2)
+    await f.post('/api/inbox/bulk', { ids, action: 'restore' })
+    await f.post(`/api/inbox/${first.id}/snooze`, { until: Date.now() + 60000 })
+    assert.equal((await f.api('/api/inbox?view=snoozed')).data.events[0].id, first.id)
+    assert.equal((await f.api('/api/inbox')).data.events[0].id, second.id)
+  } finally {
+    controller.abort()
+    await reader.cancel().catch(() => {})
   }
 })

@@ -70,7 +70,7 @@ export function prepareConfig(config) {
   const conclaveToken = bearer(config.conclaveToken, config.conclaveTokenEnv, 'Conclave') ??
     bearer(process.env.CONCLAVE_TOKEN, undefined, 'Conclave')
   const conclaveUrl = httpUrl(config.conclaveUrl ?? process.env.CONCLAVE_URL ?? DEFAULT_CONCLAVE_URL, 'conclaveUrl').href
-  const { conclaveHome: configuredHome = join(homedir(), '.conclave'), autopilots: jobs = [] } = config
+  const { conclaveHome: configuredHome = process.env.CONCLAVE_HOME ?? join(homedir(), '.conclave'), autopilots: jobs = [] } = config
   const conclaveHome = directory(configuredHome, 'conclaveHome')
   const connectors = new Map()
   const sources = config.connectors ?? {}
@@ -123,5 +123,5 @@ export function prepareConfig(config) {
     throw new Error(`Invalid exit kind for ${id}`)
   })
   const autopilots = prepareAutopilots(jobs, workspaceRoots)
-  return { token, conclaveToken, conclaveUrl, conclaveHome, connectors, exitTargets, workspaceRoots, autopilots }
+  return { token, conclaveToken, conclaveUrl, explicitConclaveUrl: Boolean(config.conclaveUrl ?? process.env.CONCLAVE_URL), conclaveHome, connectors, exitTargets, workspaceRoots, autopilots }
 }

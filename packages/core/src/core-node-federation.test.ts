@@ -149,6 +149,10 @@ it('refuses a worktree request before forwarding a create to an unsupported node
     error: { message: expect.stringContaining('Upgrade the remote Core'), data: { reason: 'worktree-unavailable' } }
   })
   expect(await peer.rpc('conversations.list', {})).toEqual([])
+  await expect(hub.frame('lines.create', { dir: peerProject, nodeId, worktree: true })).resolves.toMatchObject({
+    error: { message: expect.stringContaining('Upgrade the remote Core'), data: { reason: 'worktree-unavailable' } }
+  })
+  expect(await peer.rpc('conversations.list', {})).toEqual([])
   const created = await hub.rpc('conversations.create', start)
   expect(created).toMatchObject({ nodeId, workspacePath: peerProject })
 })

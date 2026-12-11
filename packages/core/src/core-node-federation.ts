@@ -1,7 +1,7 @@
 import { canReuseConversation, CoreNodeUrl, DEFAULT_SPACE_ID, rpcNotifications, type AgentCliStatus, type AgentKind, type ChatItem, type Conversation, type Node, type NodeInspection, type RpcMethod, type RpcNotificationName, type RpcNotificationParams, type RpcParsedParams, type RpcResult, type Terminal } from '@conclave/protocol'
 import { z } from 'zod'
 import type { CredentialStore } from './credential-store'
-import { CoreNodeClient } from './core-node-client'
+import { CoreNodeClient, type RequiredFeature } from './core-node-client'
 import { coreUrls, isCoreNode, type RoutedNode } from './core-node-endpoints'
 import { CoreNodeTunnelSupervisor } from './core-node-tunnel'
 import { FederatedRoutes, type FederatedRoute } from './federated-routes'
@@ -207,7 +207,7 @@ export class CoreNodeFederation {
     return client.preview(input.path, method, signal)
   }
 
-  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown, required?: { feature: string; rejection: Rejection }): Promise<RpcResult<M>> {
+  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown, required?: readonly RequiredFeature[]): Promise<RpcResult<M>> {
     const client = await this.pairedClient(node)
     return client.call(method, params, required)
   }

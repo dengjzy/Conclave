@@ -31,7 +31,8 @@ export async function createLineEntry(
     const allowBypass = permissionMode === 'bypass' ? true : undefined
     const draft = await conversations.create(agent, [input.dir], allowBypass, {
       title: input.title, origin: input.origin, spaceId: input.spaceId, permissionMode,
-      draftText: text, deferStart: true, lineEntry: true
+      draftText: text, deferStart: true, lineEntry: true, model: input.model, effort: input.effort,
+      worktree: input.worktree, branch: input.branch, referencePaths: input.referencePaths, peerCliEnabled: input.peerCliEnabled
     })
     const conversation = input.autoStart && text
       ? await conversations.submit(draft.id, { ref: randomUUID(), text })

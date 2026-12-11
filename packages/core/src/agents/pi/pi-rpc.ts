@@ -531,7 +531,8 @@ export class PiRpc implements ChatDriver {
         }
         this.model = state?.model && state.model.provider !== 'unknown' ? state.model : null
         this.effort = state?.thinkingLevel ?? null
-        if (this.model?.contextWindow) this.state.setContext({ used: this.state.current.context?.used ?? 0, window: this.model.contextWindow })
+        const context = this.state.current.context
+        if (this.model?.contextWindow && context) this.state.setContext({ used: context.used, window: this.model.contextWindow })
         this.afterHandshake(at)
         return
       }

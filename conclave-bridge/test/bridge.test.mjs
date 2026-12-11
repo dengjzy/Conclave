@@ -44,7 +44,7 @@ async function fixture(t) {
     async bridge(config) {
       const store = openStore(state)
       stores.add(store)
-      const server = await listening(t, createBridgeServer({ store, config: { token, ...config } }))
+      const server = await listening(t, createBridgeServer({ store, config: { token, conclaveHome: join(root, 'core-home'), ...config } }))
       return {
         url: server.url,
         async stop() {
@@ -70,6 +70,7 @@ async function request(base, path, { token, data, raw } = {}) {
 async function mockConclave(t, respond = (response, calls) => response.end(JSON.stringify({ lineId: `line-${calls.length}` }))) {
   const calls = []
   const { url } = await listening(t, createServer(async (request, response) => {
+    if (request.method !== 'POST') return response.writeHead(404).end()
     calls.push({ path: request.url, method: request.method, token: request.headers.authorization, body: await readJson(request) })
     respond(response, calls)
   }))

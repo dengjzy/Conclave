@@ -5,6 +5,8 @@ import { createServer } from 'node:http'
 import { startAutopilot } from './autopilot.mjs'
 import { createBoard } from './board.mjs'
 import { discoverConclaveAgents, readConclaveUiUrl } from './conclave.mjs'
+import { createCoreSync } from './core-sync.mjs'
+import { createWorkbenchRoutes, createEventStream } from './workbench-routes.mjs'
 import { prepareConfig } from './config.mjs'
 import { normalizeGitHubIssue, normalizeWebhookEvent, parseFeedItems, submitIntake } from './entry.mjs'
 import { dispatchExit } from './exit.mjs'
@@ -93,13 +95,29 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   if (!store) throw new Error('A Bridge store is required')
   const settings = prepareConfig(config)
   const { token, connectors, conclaveUrl, conclaveToken, exitTargets, workspaceRoots, autopilots } = settings
-  const board = createBoard({ ...settings, store, runConclave })
+  const events = createEventStream()
+  const core = createCoreSync({ ...settings, store, onChange: events.publish })
+  const board = createBoard({ ...settings, store, runConclave, core })
+  const workbench = createWorkbenchRoutes({ store, core, workspaceRoots })
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     try {
       const path = request.url.split('?', 1)[0]
       const method = request.method
       if (method === 'GET' && path === '/health') return send(response, 200, { ok: true })
       if (method === 'GET' && assets.has(path)) return await serveAsset(response, assets.get(path))
+
+      if (method !== 'GET') response.once('finish', () => {
+        if (response.statusCode < 300) events.publish()
+      })
+      if (method === 'GET' && path === '/api/events') {
+        authenticate(request, token)
+        return events.connect(response)
+      }
+      if (/^\/api\/(projects|inbox)(?:\/|$)/.test(path)) {
+        authenticate(request, token)
+        const result = await workbench({ path, method, query: new URLSearchParams(request.url.slice(path.length)), body: () => requestJson(request) })
+        return send(response, method === 'POST' && path === '/api/projects' ? 201 : 200, result)
+      }
 
       if (path === '/api/tasks' && (method === 'GET' || method === 'POST')) {
         authenticate(request, token)
@@ -110,27 +128,37 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         }
         const input = await requestJson(request)
         if (!isObject(input)) throw new HttpError(400, 'Task must be an object')
-        const { title, description, priority, projectDir, nodeId, agent, permissionMode, source, externalUrl } = input
-        const task = await board.createTask({ title, description, priority, projectDir, nodeId, agent, permissionMode, source, externalUrl })
+        const { externalId, ...fields } = input
+        if (fields.status !== undefined && !['backlog', 'todo'].includes(fields.status)) throw new HttpError(400, 'New tasks must be Backlog or Todo')
+        const task = await board.createTask(fields)
         return send(response, 201, { task })
       }
 
-      const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|approve|archive|summary))?$/.exec(path)
+      const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|send-fixes|review|runs|approve|archive|summary))?$/.exec(path)
       if (taskRoute) {
         const [, id, action] = taskRoute
-        if (method !== (action === 'summary' ? 'GET' : action ? 'POST' : 'PATCH')) {
+        if (method !== (['runs', 'summary'].includes(action) ? 'GET' : action ? 'POST' : 'PATCH')) {
           throw new HttpError(404, 'Not found')
         }
         authenticate(request, token)
         const task = store.getTask(id)
         if (!task) throw new HttpError(404, 'Task not found')
+        if (action === 'runs') return send(response, 200, { runs: store.listRuns(task.id) })
         if (action === 'dispatch') return send(response, 200, await board.dispatchTask(task))
         if (action === 'approve') return send(response, 200, { task: await board.approveTask(task) })
         if (action === 'archive') return send(response, 200, { task: await board.archiveTask(task) })
-        if (action === 'summary') return send(response, 200, await taskSummary(task, workspaceRoots))
+        if (action === 'summary') {
+          const run = task.line_id && store.getRunByLineId(task.line_id)
+          if (run && (run.node_id !== 'local' || run.workspace_path !== task.project_dir)) {
+            const index = await core.request('lines.index', { id: run.line_id })
+            return send(response, 200, { summary: index.content })
+          }
+          return send(response, 200, await taskSummary(task, workspaceRoots))
+        }
         const input = await requestJson(request)
         if (!isObject(input)) throw new HttpError(400, 'Task update must be an object')
-        const updated = action === 'feedback' ? await board.requestChanges(task, input.note) : await board.patchTask(task, input)
+        if (action === 'review') return send(response, 200, await board.reviewTask(task, input))
+        const updated = ['feedback', 'send-fixes'].includes(action) ? await board.requestChanges(task, input.note) : await board.patchTask(task, input)
         return send(response, 200, { task: updated })
       }
 
@@ -191,16 +219,32 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
     } catch (error) {
       if (response.destroyed) return
       if (error instanceof HttpError) return send(response, error.status, { error: error.message })
+      if (error.code?.toString().startsWith('CORE_') || Number.isInteger(error.code)) {
+        return send(response, error.code === 'CORE_OFFLINE' ? 503 : 502, { error: error.message })
+      }
+      onError(error)
       send(response, 500, { error: 'Bridge could not complete the request' })
     }
   })
   let autopilot
+  let wakeTimer
   server.once('listening', () => {
+    core.start()
+    wakeTimer = setInterval(() => {
+      if (store.wakeSnoozed()) events.publish()
+    }, 30_000)
+    wakeTimer.unref()
     autopilot = startAutopilot({
       autopilots, board, store, now, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
     })
   })
   server.stopAutopilot = () => autopilot?.close()
+  server.stopEvents = () => events.close()
+  server.once('close', () => {
+    clearInterval(wakeTimer)
+    events.close()
+    core.close()
+  })
   server.once('close', server.stopAutopilot)
   return server
 }

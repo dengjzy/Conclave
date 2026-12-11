@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { absoluteDirectory, localArtifact } from './paths.mjs'
 import { httpUrl } from './http.mjs'
 
 async function readHomeJson(home, name) {
-  return JSON.parse(await readFile(join(home, name), 'utf8'))
+  const root = await absoluteDirectory(home, 'Conclave home')
+  return JSON.parse(await readFile(await localArtifact(root, name), 'utf8'))
 }
 
 export async function readConclaveUiUrl({ conclaveHome, conclaveUrl }) {
@@ -19,23 +20,27 @@ export async function readConclaveUiUrl({ conclaveHome, conclaveUrl }) {
   return null
 }
 
-async function discoveryEndpoint({ conclaveHome, conclaveUrl, conclaveToken }) {
-  const endpoint = new URL(conclaveUrl)
-  const isLocal = ['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)
-  if (isLocal && conclaveToken) {
-    endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
-    endpoint.pathname = '/'
-    endpoint.search = endpoint.hash = ''
-    endpoint.searchParams.set('token', conclaveToken)
-    return endpoint
+export async function resolveCoreConnection({ conclaveHome, conclaveUrl, conclaveToken, explicitConclaveUrl }) {
+  const url = httpUrl(conclaveUrl, 'conclaveUrl')
+  if (conclaveToken) return { url, token: conclaveToken }
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+  if (!local) return { url, token: undefined }
+  const descriptor = await readHomeJson(conclaveHome, 'core.json').catch(() => null)
+  const port = descriptor?.port
+  if (Number.isInteger(port) && port > 0 && port <= 65535 && typeof descriptor.token === 'string') {
+    if (!explicitConclaveUrl) return { url: new URL(`http://127.0.0.1:${port}`), token: descriptor.token }
+    if (url.protocol === 'http:' && Number(url.port || 80) === port) return { url, token: descriptor.token }
   }
-  const { port, token } = await readHomeJson(conclaveHome, 'core.json').catch(() => ({})) ?? {}
-  if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !token) {
-    throw new Error('Local Conclave endpoint is unavailable')
-  }
-  const local = new URL(`ws://127.0.0.1:${port}`)
-  local.searchParams.set('token', token)
-  return local
+  return { url, token: undefined }
+}
+
+async function discoveryEndpoint(config) {
+  const { url, token } = await resolveCoreConnection(config)
+  if (!token) throw new Error('Local Conclave endpoint is unavailable')
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.search = url.hash = ''
+  url.searchParams.set('token', token)
+  return url
 }
 
 function readCatalog(endpoint, discover) {

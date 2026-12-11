@@ -23,7 +23,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'line-bridge-options', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -128,7 +128,7 @@ async function main() {
     await assert.rejects(call('conversations.create', { agent: 'claude', projectPaths: [dir], worktree: true, deferStart: true }), /Choose a Git checkout.*\(worktree-not-git\)$/)
     assert.deepEqual(await call('conversations.list'), [])
     await writeFile(path.join(dir, entryFile), '# Smoke entry\n')
-    const entry = { dir, entryFile, origin: { source: 'smoke', externalId: 'line-smoke' } }
+    const entry = { dir, entryFile, referencePaths: [dir], peerCliEnabled: false, origin: { source: 'smoke', externalId: 'line-smoke' } }
     const url = `http://127.0.0.1:${endpoint.port}/api/lines`
     const body = JSON.stringify(entry)
     if ((await fetch(url, { method: 'POST', body })).status !== 401) throw new Error('line entry accepted an unauthenticated request')
@@ -140,6 +140,8 @@ async function main() {
     const duplicate = await call('lines.create', entry)
     if (!duplicate.deduplicated || duplicate.conversation.id !== line.id) throw new Error('line entry duplicated across HTTP and RPC')
     const index = await call('lines.index', { id: line.id })
+    assert.deepEqual(line.referencePaths, [dir])
+    assert.deepEqual(index.usage, { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0, contextUsedTokens: null, contextWindowTokens: null })
     if (await readFile(index.indexPath, 'utf8') !== index.content) throw new Error('line index was not written')
     await call('conversations.setPeerCli', { id: line.id, enabled: true })
     if (!(await call('conversations.get', { id: line.id })).peerCliEnabled) throw new Error('line peer CLI setting was not stored')

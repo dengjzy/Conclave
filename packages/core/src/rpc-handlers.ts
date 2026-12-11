@@ -278,6 +278,10 @@ export function createRpcHandlers(
     'agent-accounts': Boolean(accounts),
     'acp-registry': Boolean(acpRegistry)
   }
+  const worktreeRequirements = (worktree?: boolean) => worktree ? [{
+    feature: 'conversation-worktrees',
+    rejection: new Rejection('worktree-unavailable', 'This node does not support worktree isolation. Upgrade the remote Core, choose another node, or turn off isolation.')
+  }] : []
   const lineCreations = new Map<string, Promise<LineEntryResult>>()
   const createLine: RpcHandlers['lines.create'] = async ({ nodeId, spaceId, ...input }, connection) => {
     const node = target({ nodeId, spaceId }, connection)
@@ -293,7 +297,11 @@ export function createRpcHandlers(
         return createLineEntry({ ...input, spaceId, agent }, conversations)
       }
       return federation.withConversationRoutes(node.id, async () => {
-        const result = await federation.onNode(node, 'lines.create', input)
+        const required = worktreeRequirements(input.worktree)
+        if ([input.model, input.effort, input.worktree, input.branch, input.referencePaths, input.peerCliEnabled].some(value => value !== undefined)) {
+          required.push({ feature: 'line-bridge-options', rejection: new Rejection('line-bridge-options-unavailable', 'Upgrade the remote Core to use these Line options.') })
+        }
+        const result = await federation.onNode(node, 'lines.create', input, required)
         return { ...result, conversation: federation.saveConversation(node.id, spaceId, result.conversation) }
       })
     }
@@ -306,7 +314,11 @@ export function createRpcHandlers(
   }
   const lineIndex: RpcHandlers['lines.index'] = (input, connection) => routed('lines.index', input, connection, async () => {
     const context = await conversationLineContext(conversations, input.id)
-    return syncLineIndex(context.conversation, context.messages, context.location.branch, context)
+    const snapshot = await syncLineIndex(context.conversation, context.messages, context.location.branch, context)
+    const fill = conversations.stageFacts(input.id)?.context
+    return { ...snapshot, usage: {
+      ...turns.conversationUsage(input.id), contextUsedTokens: fill?.used ?? null, contextWindowTokens: fill?.window ?? null
+    } }
   })
   return {
     ...retiredRpcHandlers,
@@ -665,10 +677,7 @@ export function createRpcHandlers(
       if (!node || !federation) return conversations.create(agent, projectPaths, allowBypass, { ...options, permissionMode: startPermission(agent, start.permissionMode, start.clientBypass), spaceId })
       if (options.helperOf) throw new Rejection('node-remote-helper-unsupported')
       return federation.withConversationRoutes(node.id, async () => {
-        const required = options.worktree ? {
-          feature: 'conversation-worktrees',
-          rejection: new Rejection('worktree-unavailable', 'This node does not support worktree isolation. Upgrade the remote Core, choose another node, or turn off isolation.')
-        } : undefined
+        const required = worktreeRequirements(options.worktree)
         const remote = await federation.onNode(node, 'conversations.create', { agent, projectPaths, allowBypass, ...options, modelProvider: null }, required).catch((error: unknown) => {
           if (options.worktree && error instanceof Rejection) {
             if (error.reason === 'worktree-not-git') throw new Rejection(error.reason, 'Choose a Git checkout on the remote node or turn off worktree isolation.')

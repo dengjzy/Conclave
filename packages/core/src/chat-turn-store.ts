@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { AGENT_KINDS, AgentKind, type ChatItem, type ConversationStats } from '@conclave/protocol'
+import { AGENT_KINDS, AgentKind, LineUsage, type ChatItem, type ConversationStats } from '@conclave/protocol'
 import type { ChatStageRef } from './conversation-service'
 import { median } from './median'
 
@@ -14,6 +14,8 @@ export type TurnSource = {
   stages(): ChatStageRef[]
   items(conversationId: string, stageId: string): ChatItem[]
 }
+
+const TurnTotals = LineUsage.pick({ inputTokens: true, outputTokens: true, totalTokens: true, turns: true })
 
 const Row = z.object({
   conversationId: z.string(),
@@ -77,6 +79,12 @@ export class ChatTurnStore {
       this.db.prepare('INSERT OR IGNORE INTO chat_turn_stages (stage_id, counted_at) VALUES (?, ?)').run(stage.stageId, this.now())
       await new Promise((resolve) => setImmediate(resolve))
     }
+  }
+
+  conversationUsage(conversationId: string) {
+    return TurnTotals.parse(this.db.prepare(`SELECT coalesce(sum(input_tokens), 0) AS inputTokens,
+      coalesce(sum(output_tokens), 0) AS outputTokens, coalesce(sum(total_tokens), 0) AS totalTokens,
+      count(*) AS turns FROM chat_turns WHERE conversation_id = ?`).get(conversationId))
   }
 
   // Free conversations only: a task chat's turns are its task's runs, which agent_runs judges.

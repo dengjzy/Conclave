@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs'
+import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { lstat, mkdir, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { HttpError } from './http.mjs'
@@ -67,4 +67,23 @@ export async function localArtifact(root, name) {
   }
   if (!isWithin(root, await realpath(path))) throw new Error('Artifact is outside the workspace')
   return path
+}
+
+export function workspaceReference(path, roots) {
+  const root = roots.find((candidate) => isWithin(candidate, path))
+  if (!root || path.split(/[/\\]/).includes('..')) throw new HttpError(403, 'Reference is outside allowed roots')
+  const base = workspaceDirectory(root, roots)
+  let file = base
+  try {
+    for (const part of relative(root, path).split(sep).filter(Boolean)) {
+      file = join(file, part)
+      if (lstatSync(file).isSymbolicLink()) throw new HttpError(403, 'Reference symlinks are not allowed')
+    }
+    const resolved = realpathSync(file)
+    if (!isWithin(base, resolved)) throw new HttpError(403, 'Reference is outside allowed roots')
+    return resolved
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, 'Reference path is unavailable')
+  }
 }

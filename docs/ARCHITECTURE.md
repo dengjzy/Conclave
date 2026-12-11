@@ -268,6 +268,8 @@ Web 按 RPC 连接缓存 Git 读取和已载入的历史页，按空间保存仓
 
 Core 通过 `system.hello` 公布 `line-bridge`。外部桥接可以用 Bearer 认证的 `POST /api/lines` 或 `lines.create` 导入工作区。`origin.externalId` 使同一 Core 已知的未归档 Line 可以去重。用过的工作区也可以在 `.conclave/inbox/` 放入 Markdown 文件，由所在节点登记。默认首条内容留在输入框，等待用户提交。指定 `autoStart` 时通过 `conversations.submit` 投递正文或原始文件路径。
 
+`line-bridge-options` 提供可选的模型、推理级别、Worktree、起始分支、只读引用路径及 Agent 互通设置。联邦节点在派发前检查所需能力。`lines.index.usage` 汇总已记录回合的输入、输出与总 token 数，当前上下文取自最新阶段的驱动实报，缺失值为 `null`。
+
 `lines.index` 在工作区写入 `.conclave/lines/<slug>.md` 和独立的 `.conclave/works/<slug>/work-N.md`。索引保留提问、工作摘要与链接，工作记录保留完整回复和能取得的 Git 信息。Line 移交将索引路径交给接手的 Agent。跨节点时接手的 Agent 需要能读取该路径。
 
 `lines.exits` 读取 `exits.json`；传入会话 `id` 时由会话所在 Core 读取。`lines.runExit` 在会话所在节点运行配置的动作，将 `line.exit` JSON 发送到 webhook 或写入 argv 命令的标准输入。命令在 30 秒后超时。完整格式见 [桥接规范](CONCLAVE-BRIDGE-SPEC.md)。

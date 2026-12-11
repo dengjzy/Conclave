@@ -45,6 +45,8 @@ External sources enter Conclave as plain workspace artifacts plus a lightweight 
 - When `autoStart` is `true`, Conclave creates the Line and dispatches the first turn with only the file reference (no hidden wrapper prompts).
 - Idempotency: `origin.externalId` (optional) prevents duplicate Line creation on repeated bridge deliveries.
 
+Core advertises `line-bridge-options` for optional `model`, `effort`, `worktree`, `branch`, `referencePaths`, and `peerCliEnabled`. Branches use `HEAD` or a full `refs/heads/…` or `refs/remotes/…` ref. Paths refer to the execution node. A remote worktree also requires `conversation-worktrees`.
+
 ### 2.2 File-Drop Entry (`.conclave/inbox/*.md`)
 
 For zero-API local scripts, dropping a Markdown file with optional YAML front matter into `<workspace>/.conclave/inbox/` registers a pending Line in Conclave:
@@ -76,6 +78,8 @@ Every active Line maintains a compact human- and agent-readable index file (insp
 - Conclave Core SQLite remains an operational index (routing, active sessions, UI state), never a lock-in vault.
 
 ---
+
+With `line-bridge-options`, `lines.index` includes optional `usage`. `inputTokens`, `outputTokens`, `totalTokens`, and `turns` aggregate recorded turns. `contextUsedTokens` and `contextWindowTokens` come from the latest stage’s driver and each may be `null`.
 
 ## 4. Exit Contract (Conclave → `conclave-bridge`)
 

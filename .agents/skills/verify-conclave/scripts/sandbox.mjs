@@ -16,7 +16,7 @@ import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'line-bridge-options', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
 const START_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 
@@ -140,6 +140,7 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 const sessionId = crypto.randomUUID()
 let initialized = false
 let firstTurn = true
+let pending = null
 
 function emit(obj) {
   process.stdout.write(JSON.stringify(obj) + '\\n')
@@ -173,26 +174,37 @@ rl.on('line', (line) => {
   if (frame.type === 'user') {
     if (frame.message?.content === 'Hold the child turn.') return
     const fixture = path.join(process.env.CLAUDE_CONFIG_DIR, 'reply.json')
-    const { text, frames = [] } = existsSync(fixture) ? JSON.parse(readFileSync(fixture, 'utf8')) : { text: 'Fake Claude sandbox response.' }
-    if (firstTurn) for (const frame of frames) emit(frame)
+    const reply = existsSync(fixture) ? JSON.parse(readFileSync(fixture, 'utf8')) : { text: 'Fake Claude sandbox response.' }
+    if (firstTurn) for (const frame of reply.frames ?? []) emit(frame)
     firstTurn = false
-    emit({
-      type: 'assistant',
-      uuid: 'fake-msg-' + Date.now(),
-      message: { id: 'fake-msg', model: 'claude-sonnet-4-6', role: 'assistant', content: [{ type: 'text', text }] }
-    })
-    emit({
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      duration_ms: 10,
-      num_turns: 1,
-      session_id: sessionId,
-      total_cost_usd: 0,
-      usage: { input_tokens: 10, output_tokens: 10 }
-    })
+    if (reply.waitForRequest) {
+      pending = reply
+      return
+    }
+    finish(reply)
+  } else if (frame.type === 'control_response' && pending && frame.response?.request_id === pending.waitForRequest) {
+    finish(pending)
+    pending = null
   }
 })
+
+function finish({ text, assistantUsage, resultUsage = { input_tokens: 10, output_tokens: 10 } }) {
+  emit({
+    type: 'assistant',
+    uuid: 'fake-msg-' + Date.now(),
+    message: { id: 'fake-msg', model: 'claude-sonnet-4-6', role: 'assistant', usage: assistantUsage, content: [{ type: 'text', text }] }
+  })
+  emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    duration_ms: 10,
+    num_turns: 1,
+    session_id: sessionId,
+    total_cost_usd: 0,
+    usage: resultUsage
+  })
+}
 `
   await writeFile(shimPath, script, { mode: 0o755 })
   await chmod(shimPath, 0o755)

@@ -122,9 +122,10 @@ async function callRpc<M extends RpcMethod>(server: Server, method: M, params: R
 
 export type CoreFixtureServices = { store: ConversationStore; conversations: ConversationService; home: string }
 
-export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false, imports, agentCliMaintenance = false }: {
+export function openCore(home: string, { usage = new UsageService({}, () => {}), federate = false, worktreeIsolation = false, imports, agentCliMaintenance = false }: {
   usage?: UsageService
   federate?: boolean
+  worktreeIsolation?: boolean
   agentCliMaintenance?: boolean
   imports?: (services: CoreFixtureServices) => SessionImports
 } = {}) {
@@ -142,7 +143,8 @@ export function openCore(home: string, { usage = new UsageService({}, () => {}),
   const conversations = new ConversationService(store, daemon, sessions, event => {
     if (event.type === 'changed') broadcast('conversations.changed', { conversation: event.conversation })
     if (event.type === 'deleted') broadcast('conversations.deleted', { id: event.id })
-  }, projects, attachments)
+    if (event.type === 'chatItems') turns.observe(event.conversationId, event.items)
+  }, projects, attachments, null, worktreeIsolation ? path.join(home, 'worktrees') : null)
   daemon.deliver = (event) => {
     if (event.event === 'data') conversations.handleData(event)
     else if (event.event === 'exit') conversations.handleExit(event.sessionId, event.exitCode)
