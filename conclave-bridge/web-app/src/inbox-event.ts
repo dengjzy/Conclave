@@ -4,6 +4,8 @@ export const eventNames: Record<string, string> = {
   in_review: '待验收',
   review_completed: '审查完成',
   distill_completed: '提炼完成',
+  draft_completed: '草稿已生成',
+  council_completed: 'Council 发言完成',
   unblocked: '等待 Gate 放行',
   needs_approval: '请求授权',
   needs_question: '等待回答',

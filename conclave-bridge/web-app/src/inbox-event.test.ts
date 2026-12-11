@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approvalDecisions, approvalDescription, eventPreview, eventQuestions } from './inbox-event'
+import { approvalDecisions, approvalDescription, eventNames, eventPreview, eventQuestions } from './inbox-event'
 import type { InboxEvent } from './workbench'
 
 function event(kind: string, data: unknown): InboxEvent {
@@ -73,5 +73,24 @@ describe('attention previews', () => {
     const incomplete = event('needs_approval', { request: null })
     expect(eventPreview(incomplete)).toBe('Example event')
     expect(eventQuestions({ ...incomplete, payload_json: '{' })).toEqual([])
+  })
+  it('provides localized labels for every backend inbox event kind', () => {
+    for (const kind of [
+      'in_review',
+      'review_completed',
+      'distill_completed',
+      'draft_completed',
+      'council_completed',
+      'unblocked',
+      'needs_approval',
+      'needs_question',
+      'run_failed',
+      'task_created',
+      'external_imported',
+      'autopilot_disabled',
+    ]) {
+      expect(eventNames[kind]).toBeTruthy()
+      expect(eventNames[kind]).not.toBe(kind)
+    }
   })
 })
