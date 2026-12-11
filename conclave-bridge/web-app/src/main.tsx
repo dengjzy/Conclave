@@ -323,13 +323,15 @@ function App() {
               toggleEmpty={() => setHideEmpty(!hideEmpty)}
             />
           )}
-          <div className="topbar-end">
-            {isBoard && <BoardViews list={list} change={showList} />}
-            <button className="primary new-task" onClick={() => create('backlog')}>
-              <Icon name="plus" />
-              新建任务 <kbd>C</kbd>
-            </button>
-          </div>
+          {isBoard && (
+            <div className="topbar-end">
+              <BoardViews list={list} change={showList} />
+              <button className="primary new-task" onClick={() => create('backlog')}>
+                <Icon name="plus" />
+                新建任务 <kbd>C</kbd>
+              </button>
+            </div>
+          )}
         </header>
         <PulseBar
           openInbox={(id) => navigate(id ? `inbox/${id}` : 'inbox')}
