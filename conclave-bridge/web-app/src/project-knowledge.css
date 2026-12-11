@@ -1,31 +1,398 @@
-.knowledge-page {display:grid; gap:var(--space-5)}
-.knowledge-controls {display:flex; align-items:end; gap:var(--space-3); flex-wrap:wrap}
-.knowledge-controls select {min-width:12em}
-.vault-settings {border-bottom:1px solid var(--border); padding:0 0 var(--space-3)}
-.vault-settings summary {cursor:pointer; width:fit-content; color:var(--text-muted)}
-.vault-settings form,.vault-form,.vault-document form {display:grid; gap:var(--space-3); max-width:var(--page-reading); margin-top:var(--space-3)}
-.vault-settings form>button,.vault-form>button {justify-self:start}
-.vault-reader {display:grid; grid-template-columns:minmax(12rem,22%) minmax(0,1fr); align-items:start; gap:var(--space-5)}
-.vault-reader>nav {display:grid; align-content:start; gap:var(--space-1); border-right:1px solid var(--border); padding-right:var(--space-3)}
-.vault-reader>nav button {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left; font:inherit; overflow-wrap:anywhere; border:0; background:transparent}
-.vault-reader>nav button[aria-current] {background:var(--fill-2); font-weight:600}
-.vault-document {max-width:var(--page-reading); min-width:0}
-.vault-document h2 {overflow-wrap:anywhere}
-.vault-document pre {font:inherit; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere}
-.stats-scroll {overflow:auto}
-.stats-table {font-variant-numeric:tabular-nums}
-.stats-table caption {text-align:left; font-weight:600; padding:var(--space-3) 0}
-.stats-table th,.stats-table td {white-space:nowrap}
-.stats-table small {display:block; font-weight:normal; margin-top:var(--space-1); color:var(--text-muted)}
-.run-knowledge {display:grid; justify-items:start; gap:var(--space-2)}
-.run-knowledge strong {font:600 1em var(--mono)}
-.rate-run {display:flex; align-items:center; gap:var(--space-2); margin-top:var(--space-2)}
-.routing-hint {grid-column:1/-1; color:var(--text-muted); font-size:12px}
-@media (max-width:720px) {.vault-reader {grid-template-columns:minmax(0,1fr)}.vault-reader>nav {display:flex; overflow:auto; border:0; border-bottom:1px solid var(--border); padding-bottom:var(--space-2)}.vault-reader>nav button {white-space:nowrap}}
-
-.vault-prose {display:grid; gap:var(--space-3); max-width:70ch; line-height:1.7; overflow-wrap:anywhere}
-.vault-prose h3 {font-size:1.25rem}
-.vault-prose h4 {margin:var(--space-2) 0 0}
-.vault-prose ul {margin:0; padding-left:var(--space-5)}
-.vault-prose p {white-space:pre-line}
-.vault-link {padding:0; border:0; color:var(--accent); background:transparent; text-decoration:underline}
+.knowledge-page {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 20px clamp(14px, 2vw, 28px) 32px;
+}
+.knowledge-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.knowledge-controls button,
+.knowledge-controls .project-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.knowledge-controls .project-picker {
+  flex-direction: row;
+  color: var(--muted);
+}
+.project-picker select {
+  min-width: 128px;
+  max-width: 240px;
+}
+.knowledge-empty {
+  padding: 25px;
+  color: var(--muted);
+  margin: 0;
+}
+.vault-reader,
+.stats-report,
+.stats-metrics,
+.vault-form,
+.vault-settings {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.vault-reader {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(180px, 22%) minmax(0, 1fr);
+  min-height: min(440px, 57dvh);
+}
+.vault-reader > nav {
+  min-width: 0;
+  background: var(--surface-2);
+  border-right: 1px solid var(--border);
+  border-radius: 10px 0 0 10px;
+  padding: 16px 10px;
+}
+.vault-reader > nav h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 7px;
+  margin: 0 0 12px;
+}
+.vault-reader > nav h2 small {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.vault-folder {
+  min-width: 0;
+}
+.vault-folder + .vault-folder {
+  margin-top: 12px;
+}
+.vault-folder-name,
+.vault-folder button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+}
+.vault-folder-name {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11px;
+}
+.vault-folder-name ~ button {
+  padding-left: 20px;
+}
+.vault-folder button:hover {
+  background: var(--bg);
+}
+.vault-folder button[aria-current] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.vault-folder button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-folder svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+}
+.vault-folder button[aria-current] svg {
+  color: var(--accent);
+}
+.vault-document {
+  min-width: 0;
+  padding: 0 0 22px;
+  overflow: hidden;
+}
+.document-toolbar {
+  min-height: 49px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  padding: 8px 22px;
+  margin: 0;
+}
+.document-name {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 12px var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.vault-document .vault-prose,
+.vault-document form {
+  margin: 24px clamp(14px, 2vw, 32px);
+  max-width: var(--page-reading);
+}
+.vault-prose {
+  display: grid;
+  gap: 12px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.vault-prose h3,
+.vault-prose h4,
+.vault-prose ul,
+.vault-prose p,
+.vault-prose pre {
+  margin: 0;
+}
+.vault-prose h3 {
+  font-size: 18px;
+}
+.vault-prose h4 {
+  font-size: 14px;
+}
+.vault-prose ul {
+  padding-left: 20px;
+}
+.vault-prose p {
+  white-space: pre-line;
+}
+.vault-prose blockquote {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: pre-line;
+}
+.vault-prose pre {
+  font: 12px/1.65 var(--mono);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  white-space: pre-wrap;
+}
+.vault-link {
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: transparent;
+  text-decoration: underline;
+}
+.document-metadata summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.document-metadata[open] pre {
+  margin-top: 8px;
+}
+.vault-document form,
+.vault-form,
+.vault-settings form {
+  display: grid;
+  gap: 12px;
+}
+.vault-document form textarea,
+.vault-settings textarea {
+  font: 12px/1.65 var(--mono);
+}
+.vault-document footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.vault-form {
+  padding: 18px;
+  width: 100%;
+  max-width: 650px;
+}
+.vault-form h2,
+.stats-report h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.vault-form button,
+.vault-settings form > button {
+  justify-self: start;
+}
+.vault-settings {
+  max-width: 100%;
+  flex: none;
+}
+.vault-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+}
+.vault-settings summary::-webkit-details-marker {
+  display: none;
+}
+.vault-settings summary svg:last-child {
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+}
+.vault-settings[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.vault-settings form {
+  max-width: 640px;
+  padding: 0 16px 16px;
+}
+.fresh-settings form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.fresh-settings form .check,
+.fresh-settings form label:has(textarea),
+.fresh-settings form > button {
+  grid-column: 1/-1;
+}
+.stats-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 16px 0;
+  margin: 0;
+}
+.stats-metrics div {
+  padding: 0 clamp(10px, 2vw, 28px);
+  border-inline-start: 1px solid var(--border);
+}
+.stats-metrics div:first-child {
+  border: 0;
+}
+.stats-metrics dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.stats-metrics dd {
+  font-size: clamp(18px, 2.3vw, 30px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.stats-report {
+  min-width: 0;
+  overflow: hidden;
+  flex: none;
+}
+.stats-report h2 {
+  padding: 15px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.stats-scroll {
+  overflow: auto;
+}
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.stats-table thead {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.stats-table th,
+.stats-table td {
+  white-space: nowrap;
+  text-align: right;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.stats-table th:first-child,
+.stats-table :is(th, td):nth-child(2) {
+  text-align: left;
+}
+.stats-table th {
+  font-weight: 600;
+}
+.stats-table tbody tr:last-child > * {
+  border: 0;
+}
+.stats-table tbody tr:hover {
+  background: var(--surface-2);
+}
+.stats-table small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.rate-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.routing-hint {
+  grid-column: 1/-1;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 768px) {
+  .knowledge-page {
+    padding: 12px;
+    gap: 12px;
+  }
+  .vault-reader {
+    grid-template-columns: minmax(136px, 28%) minmax(0, 1fr);
+  }
+  .vault-reader > nav {
+    padding: 12px 5px;
+  }
+  .document-toolbar {
+    padding: 8px 12px;
+  }
+  .vault-document .vault-prose,
+  .vault-document form {
+    margin: 16px 12px;
+  }
+}
+@media (max-width: 480px) {
+  .vault-reader {
+    display: block;
+  }
+  .vault-reader > nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    max-height: 160px;
+    overflow: auto;
+    border-radius: 10px 10px 0 0;
+  }
+  .stats-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+  .stats-metrics div:nth-child(3) {
+    border: 0;
+  }
+  .fresh-settings form {
+    grid-template-columns: 1fr;
+  }
+}

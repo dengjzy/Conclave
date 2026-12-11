@@ -1,43 +1,86 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import './style.css'
 import { AutopilotsPage } from './AutopilotsPage'
 import { Board } from './Board'
+import { BoardFilters, BoardViews } from './BoardControls'
 import { DagCanvas } from './DagCanvas'
 import { VaultPage, StatsPage } from './ProjectKnowledge'
 import { Inbox } from './Inbox'
+import { Icon } from './Icons'
+import { BrandMark, destinations, Sidebar, TaskSearch, type Page } from './Navigation'
+import { PulseBar } from './PulseBar'
 import { TaskForm } from './TaskForm'
 import { TaskPreview } from './TaskPreview'
 import { host } from './host'
-import type { Catalog, InboxEvent, InboxView, Task, UI } from './workbench'
-import './style.css'
+import {
+  filterTasks,
+  type Catalog,
+  type Filters,
+  type InboxEvent,
+  type InboxView,
+  type Status,
+  type Task,
+  type UI,
+} from './workbench'
 
-type Page = 'board' | 'inbox' | 'vault' | 'stats' | 'autopilots'
-const nav: Record<Page, string> = { board: '看板', inbox: '收件箱', vault: 'Vault', stats: 'Stats', autopilots: '自动任务' }
-function readPage(): Page {
-  const page = location.hash.slice(1)
-  return page === 'inbox' || page === 'vault' || page === 'stats' || page === 'autopilots' ? page : 'board'
+function route() {
+  const [name, id] = location.hash.slice(1).split('/')
+  const page: Page = destinations.find(([key]) => key === name)?.[0] ?? 'board'
+  return { page, dagId: name === 'dag' ? id : '', focusId: page === 'inbox' ? id || '' : '' }
 }
-function readDagId() {
-  return /^#dag\/([\w-]+)$/.exec(location.hash)?.[1] ?? ''
+
+const emptyFilters: Filters = { project: '', node: '', status: '', priority: '' }
+const narrowScreen = window.matchMedia('(max-width: 768px)')
+const pageNames: Record<Page, string> = {
+  inbox: '收件箱',
+  board: '任务看板',
+  vault: 'Vault',
+  autopilots: '自动任务',
+  stats: 'Stats',
 }
+
 function App() {
-  const [dagId, setDagId] = useState(readDagId)
+  const [currentRoute, setRoute] = useState(route)
+  const { page, dagId } = currentRoute
   const [authenticated, login] = useState(Boolean(host.token()))
-  const [page, setPage] = useState<Page>(readPage)
+  const [dark, setDark] = useState(() => localStorage.getItem('bridge.theme') === 'dark')
+  const [compact, setCompact] = useState(() => localStorage.getItem('bridge.sidebar') === 'collapsed')
+  const [narrow, setNarrow] = useState(narrowScreen.matches)
+  const [mobileExpanded, setMobileExpanded] = useState(false)
+  const collapsed = narrow ? !mobileExpanded : compact
+  const toggleSidebar = () => (narrow ? setMobileExpanded(!mobileExpanded) : setCompact(!compact))
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    localStorage.setItem('bridge.theme', dark ? 'dark' : 'light')
+  }, [dark])
+  useEffect(() => {
+    localStorage.setItem('bridge.sidebar', compact ? 'collapsed' : 'expanded')
+  }, [compact])
+  useEffect(() => {
+    const changed = () => {
+      setNarrow(narrowScreen.matches)
+      setMobileExpanded(false)
+    }
+    narrowScreen.addEventListener('change', changed)
+    return () => narrowScreen.removeEventListener('change', changed)
+  }, [])
+
   const [view, setView] = useState<InboxView>('inbox')
-  const [catalog, setCatalog] = useState<Catalog>({
-    workspaceRoots: [],
-    conclaveUrl: '',
-    nodes: [],
-    agents: [],
-  })
+  const [catalog, setCatalog] = useState<Catalog>({ workspaceRoots: [], conclaveUrl: '', nodes: [], agents: [] })
+  const [registered, setRegistered] = useState<{ project_dir: string; name: string }[]>([])
   const [tasks, setTasks] = useState<Task[]>([])
   const [events, setEvents] = useState<InboxEvent[]>([])
-  const [unread, setUnread] = useState(0)
+  const [pending, setPending] = useState<InboxEvent[]>([])
+  const unread = pending.filter((e) => !e.is_read).length
   const knownEvents = useRef<Set<string> | undefined>(undefined)
   const [revision, refresh] = useState(0)
   const [selected, select] = useState('')
-  const [creating, create] = useState(false)
+  const [creating, create] = useState<Status | null>(null)
+  const [searching, search] = useState(false)
+  const [filters, setFilters] = useState(emptyFilters)
+  const [list, showList] = useState(false)
+  const [hideEmpty, setHideEmpty] = useState(false)
   const [error, setError] = useState('')
   const [online, setOnline] = useState(false)
   const [toast, setToast] = useState<{ message: string; revert: () => Promise<void> } | null>(null)
@@ -46,7 +89,7 @@ function App() {
     clearTimeout(timer.current)
     timer.current = setTimeout(() => refresh((n) => n + 1), 40)
   }, [])
-  const report = (error: unknown) => setError(error instanceof Error ? error.message : String(error))
+  const report = (err: unknown) => setError(err instanceof Error ? err.message : String(err))
   const ui: UI = {
     refresh: refreshAll,
     act: (fn) => {
@@ -55,7 +98,7 @@ function App() {
     },
     undo: (message, revert) => setToast({ message, revert }),
   }
-  const undo = () => {
+  function undo() {
     if (toast) {
       ui.act(toast.revert)
       setToast(null)
@@ -63,14 +106,24 @@ function App() {
   }
   useEffect(() => {
     if (!toast) return
-    const id = setTimeout(() => setToast(null), 10000)
-    return () => clearTimeout(id)
+    const timeout = setTimeout(() => setToast(null), 10000)
+    return () => clearTimeout(timeout)
   }, [toast])
-  useEffect(() => {
-    const changed = () => { setPage(readPage()); setDagId(readDagId()) }
-    window.addEventListener('hashchange', changed)
-    return () => window.removeEventListener('hashchange', changed)
+  const changeRoute = useCallback(() => {
+    const next = route()
+    select('')
+    create(null)
+    search(false)
+    setMobileExpanded(false)
+    setError('')
+    if (next.page === 'inbox') setView('inbox')
+    setRoute(next)
   }, [])
+  useEffect(() => {
+    window.addEventListener('hashchange', changeRoute)
+    return () => window.removeEventListener('hashchange', changeRoute)
+  }, [changeRoute])
+
   useEffect(() => {
     if (!authenticated) return
     let live = true
@@ -92,45 +145,89 @@ function App() {
       host.request<{ tasks: Task[] }>('tasks'),
       inbox,
       view === 'inbox' ? inbox : host.request<{ events: InboxEvent[] }>('inbox?view=' + view),
-    ]).then(([t, i, v]) => {
-      if (!live) return
-      setTasks(t.tasks)
-      setEvents(v.events)
-      const n = i.events.filter((e) => !e.is_read).length
-      setUnread(n)
-      host.setUnread(n)
-      if (document.hidden && knownEvents.current) {
-        const attention = i.events.find(event => !knownEvents.current?.has(event.id) && !event.is_read &&
-          ['needs_approval', 'needs_question', 'run_failed', 'autopilot_disabled'].includes(event.kind))
-        if (attention) host.notify(attention.title)
-      }
-      knownEvents.current = new Set(i.events.map(event => event.id))
-    }, report)
+      host.request<{ projects: typeof registered }>('projects'),
+    ]).then(
+      ([t, i, v, p]) => {
+        if (!live) return
+        setTasks(t.tasks)
+        setPending(i.events)
+        setEvents(v.events)
+        setRegistered(p.projects)
+        host.setUnread(i.events.filter((e) => !e.is_read).length)
+        if (document.hidden && knownEvents.current) {
+          const attention = i.events.find(
+            (e) =>
+              !knownEvents.current?.has(e.id) &&
+              !e.is_read &&
+              ['needs_approval', 'needs_question', 'unblocked', 'run_failed', 'autopilot_disabled'].includes(
+                e.kind,
+              ),
+          )
+          if (attention) host.notify(attention.title)
+        }
+        knownEvents.current = new Set(i.events.map((event) => event.id))
+      },
+      (err) => {
+        if (live) report(err)
+      },
+    )
     return () => {
       live = false
     }
   }, [view, revision, authenticated])
+
+  function navigate(next: Page | `inbox/${string}`) {
+    if (location.hash !== '#' + next) history.pushState(null, '', '#' + next)
+    changeRoute()
+  }
+  function logout() {
+    knownEvents.current = undefined
+    host.setUnread(0)
+    host.logout()
+    login(false)
+    setOnline(false)
+    setTasks([])
+    setEvents([])
+    setPending([])
+    setRegistered([])
+    setToast(null)
+    setError('')
+    setFilters(emptyFilters)
+    navigate('board')
+  }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (!authenticated || e.isComposing) return
       if (e.key === 'Escape') {
-        select('')
-        create(false)
+        if (searching) search(false)
+        else if (creating) create(null)
+        else if (selected) select('')
+        else setMobileExpanded(false)
         setError('')
         return
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !creating) {
+        e.preventDefault()
+        search((s) => !s)
+        return
+      }
       if (
-        !authenticated ||
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
         creating ||
-        selected ||
+        searching ||
         (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true]'))
       )
         return
+      if (e.key === '[') {
+        e.preventDefault()
+        toggleSidebar()
+      }
+      if (selected) return
       if (e.key.toLowerCase() === 'c') {
         e.preventDefault()
-        create(true)
+        create('backlog')
       }
       if (e.key.toLowerCase() === 'z') {
         e.preventDefault()
@@ -140,8 +237,18 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const dagParent = tasks.find(t => t.id === dagId)
+
+  const dagParent = tasks.find((t) => t.id === dagId)
   const task = tasks.find((t) => t.id === selected)
+  const isBoard = page === 'board' && !dagId
+  const projects = [...new Set([...registered.map((p) => p.project_dir), ...catalog.workspaceRoots])].map(
+    (dir) => ({
+      dir,
+      name:
+        registered.find((p) => p.project_dir === dir)?.name ?? dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir,
+    }),
+  )
+
   if (!authenticated)
     return (
       <main className="login">
@@ -155,95 +262,153 @@ function App() {
             })
           }}
         >
-          <h1>Conclave Bridge</h1>
+          <div className="login-brand">
+            <BrandMark />
+            <h1>Conclave Bridge</h1>
+          </div>
           <label>
             Bridge Token
             <input autoFocus name="token" type="password" required autoComplete="current-password" />
           </label>
           {error && <p role="alert">{error}</p>}
-          <button className="primary">登录</button>
+          <button className="primary">
+            登录
+            <Icon name="arrow-right" />
+          </button>
         </form>
       </main>
     )
+
   return (
-    <div className="shell">
-      <aside className="rail">
-        <strong className="brand">
-          Conclave <span>Bridge</span>
-        </strong>
-        <nav>
-          {(Object.keys(nav) as Page[]).map((p) => (
-            <button
-              key={p}
-              aria-current={p === page ? 'page' : undefined}
-              onClick={() => {
-                location.hash = p
-                select('')
-              }}
-            >
-              {nav[p]} {p === 'inbox' && unread > 0 && <small>{unread}</small>}
-            </button>
-          ))}
-        </nav>
-        <footer>
-          <small>{online ? '● 已连接' : '正在连接…'}</small>
-          <button
-            onClick={() => {
-              knownEvents.current = undefined
-              host.setUnread(0)
-              host.logout()
-              login(false)
-            }}
-          >
-            退出
-          </button>
-        </footer>
-      </aside>
-      <main>
-        <div className="toolbar">
-          <span>工作台 / {dagId ? 'DAG' : nav[page]}</span>
-          <button className="primary" onClick={() => create(true)}>
-            新建任务 <kbd>C</kbd>
-          </button>
-        </div>
-        {dagParent && <DagCanvas key={dagParent.id} parent={dagParent} revision={revision} catalog={catalog} ui={ui}/>}
-        {page === 'board' && !dagId && <Board tasks={tasks} catalog={catalog} open={select} ui={ui} />}
-        {page === 'vault' && <VaultPage revision={revision} ui={ui} />}
-        {page === 'autopilots' && <AutopilotsPage catalog={catalog} revision={revision} ui={ui} />}
-        {page === 'stats' && <StatsPage revision={revision} ui={ui} />}
-        {page === 'inbox' && <Inbox events={events.filter(event => event.state === view)} view={view} setView={setView} open={select} ui={ui} />}
-      </main>
-      {(creating || task) && (
-        <div
-          className="backdrop"
-          onClick={() => {
-            create(false)
-            select('')
-          }}
-        />
+    <div className="shell" data-collapsed={collapsed} data-mobile-menu={narrow && mobileExpanded}>
+      {narrow && mobileExpanded && (
+        <button className="mobile-scrim" onClick={() => setMobileExpanded(false)} aria-label="关闭导航" />
       )}
-      {creating ? (
+      <Sidebar
+        collapsed={collapsed}
+        toggle={toggleSidebar}
+        dark={dark}
+        theme={() => setDark(!dark)}
+        page={page}
+        dagTitle={dagId ? dagParent?.title || 'DAG' : undefined}
+        navigate={navigate}
+        search={() => {
+          setMobileExpanded(false)
+          search(true)
+        }}
+        unread={unread}
+        tasks={tasks}
+        projects={projects}
+        nodes={catalog.nodes}
+        project={filters.project}
+        filterProject={(dir) => {
+          setFilters({ ...filters, project: dir })
+          navigate('board')
+        }}
+        online={online}
+        logout={logout}
+      />
+      <main className="workspace">
+        <header className="topbar">
+          <h1 title={dagParent?.title}>{dagId ? (dagParent?.title ?? 'DAG') : pageNames[page]}</h1>
+          {dagId && <span className="dag-caption">DAG</span>}
+          {isBoard && (
+            <BoardFilters
+              filters={filters}
+              change={setFilters}
+              projects={projects}
+              nodes={catalog.nodes}
+              list={list}
+              hideEmpty={hideEmpty}
+              toggleEmpty={() => setHideEmpty(!hideEmpty)}
+            />
+          )}
+          <div className="topbar-end">
+            {isBoard && <BoardViews list={list} change={showList} />}
+            <button className="primary new-task" onClick={() => create('backlog')}>
+              <Icon name="plus" />
+              新建任务 <kbd>C</kbd>
+            </button>
+          </div>
+        </header>
+        <PulseBar
+          openInbox={(id) => navigate(id ? `inbox/${id}` : 'inbox')}
+          events={pending}
+          tasks={tasks}
+          ui={ui}
+          handled={(id) => setPending((previous) => previous.filter((e) => e.id !== id))}
+        />
+        <div className="workspace-body">
+          <div className="page-content">
+            {dagParent && (
+              <DagCanvas key={dagParent.id} parent={dagParent} revision={revision} catalog={catalog} ui={ui} />
+            )}
+            {dagId && !dagParent && <p className="empty">未找到 DAG 任务</p>}
+            {isBoard && (
+              <Board
+                tasks={filterTasks(tasks, filters)}
+                allTasks={tasks}
+                selected={selected}
+                catalog={catalog}
+                open={select}
+                ui={ui}
+                list={list}
+                hideEmpty={hideEmpty}
+                status={filters.status}
+                create={create}
+                revision={revision}
+              />
+            )}
+            {page === 'vault' && <VaultPage revision={revision} ui={ui} />}
+            {page === 'autopilots' && <AutopilotsPage catalog={catalog} revision={revision} ui={ui} />}
+            {page === 'stats' && <StatsPage revision={revision} ui={ui} />}
+            {page === 'inbox' && (
+              <Inbox
+                events={events.filter((e) => e.state === view)}
+                tasks={tasks}
+                arrival={currentRoute}
+                view={view}
+                setView={setView}
+                open={select}
+                ui={ui}
+              />
+            )}
+          </div>
+          {task && (
+            <TaskPreview
+              key={task.id}
+              task={task}
+              catalog={catalog}
+              close={() => select('')}
+              revision={revision}
+              ui={ui}
+            />
+          )}
+        </div>
+      </main>
+      {creating && (
         <TaskForm
           catalog={catalog}
-          close={() => create(false)}
+          initialStatus={creating}
+          initialProject={filters.project}
+          close={() => create(null)}
           created={(t) => {
             setTasks((ts) => [t, ...ts.filter((x) => x.id !== t.id)])
-            create(false)
+            create(null)
             select(t.id)
             refreshAll()
           }}
         />
-      ) : (
-        task && (
-          <TaskPreview
-            key={task.id}
-            task={task}
-            catalog={catalog}
-            close={() => select('')}
-            revision={revision}
-            ui={ui}
-          />
-        )
+      )}
+      {searching && (
+        <TaskSearch
+          tasks={tasks}
+          close={() => search(false)}
+          open={(id) => {
+            search(false)
+            select(id)
+          }}
+        />
       )}
       {error && (
         <div className="toast" role="alert">

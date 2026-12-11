@@ -1,32 +1,255 @@
-.automation-row {
+.automations {
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: 20px clamp(14px, 2vw, 28px) 32px;
+}
+.automation-page {
+  max-width: var(--page-wide);
+  margin: 0 auto;
+}
+.automation-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  padding-block: var(--space-3);
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  margin: 0 0 14px;
 }
-.automation-row code,
-.automation-row small {
-  display: block;
+.automation-heading button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.automation-heading h2,
+.automation-editor h2,
+.automation-tracking h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.automation-heading small {
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.automation-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 12px;
+}
+.automation-row,
+.automation-editor,
+.tracking-row {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.automation-row {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+.job-top,
+.tracking-row,
+.job-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.automation-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--muted);
+}
+.job-title,
+.tracking-project {
+  min-width: 0;
+  flex: 1;
+}
+.job-title h3,
+.tracking-project strong {
+  font-size: 14px;
+  line-height: 1.4;
+  margin: 0;
   overflow-wrap: anywhere;
+}
+.job-title small,
+.tracking-project small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font: 11px/1.6 var(--mono);
+}
+.job-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.job-metadata > * {
+  padding: 2px 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.job-metadata code {
+  font-family: var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.job-alarm {
+  display: grid;
+  gap: 5px;
+}
+.job-alarm strong {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  border-radius: var(--radius-xs);
+  padding: 2px 7px;
+  width: fit-content;
+  font-size: 11px;
+}
+.job-alarm p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.job-footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+}
+.job-footer small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.job-footer .actions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.job-footer button {
+  font-size: 12px;
+  padding: 3px 8px;
+}
+.job-footer .delete-job {
+  color: var(--danger);
+  background: transparent;
+  border-color: transparent;
+}
+.automation-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.automation-switch input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  margin: 0;
+  flex: none;
+  width: 26px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--subtle);
+  background: var(--surface-2);
+  border-radius: 99px;
+  cursor: pointer;
+}
+.automation-switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--subtle);
+  transition: transform 120ms ease-in-out;
+}
+.automation-switch input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.automation-switch input:checked::after {
+  background: var(--surface);
+  transform: translateX(11px);
 }
 .automation-editor {
   display: grid;
-  gap: var(--space-3);
-  max-width: var(--page-form);
-  margin-block: var(--space-4);
-  padding: var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  gap: 14px;
+  max-width: 800px;
+  padding: 18px;
+  margin-bottom: 16px;
 }
 .automation-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+}
+.automation-editor .actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
 }
 .automation-tracking {
-  margin-top: var(--space-8);
+  margin-top: 28px;
+  display: grid;
+  gap: 8px;
+}
+.automation-tracking h2 {
+  margin-bottom: 3px;
+}
+.tracking-row {
+  padding: 12px 16px;
+}
+.automations .empty {
+  color: var(--muted);
+  background: var(--surface);
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+@media (max-width: 768px) {
+  .automations {
+    padding: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .automation-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tracking-row {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .automation-switch input::after {
+    transition: none;
+  }
 }

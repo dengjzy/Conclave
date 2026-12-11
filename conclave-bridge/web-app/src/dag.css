@@ -1,94 +1,564 @@
-.dag-tools,
-.dag-tools form {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+.dag-page,
+.dag-workspace,
+.dag-stage-area {
+  min-height: 0;
+  min-width: 0;
 }
-.dag-tools {
-  margin-block: var(--space-4);
+.dag-page {
+  height: 100%;
+  flex: 1;
 }
 .dag-workspace {
+  height: 100%;
   display: flex;
-  align-items: stretch;
-  min-width: 0;
-  gap: var(--space-3);
+}
+.dag-stage-area {
+  position: relative;
+  flex: 1;
+  isolation: isolate;
 }
 .dag-canvas,
 .dag-board {
-  flex: 1;
-  min-width: 0;
-  min-height: 420px;
-  height: min(65dvh, 720px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
+  height: 100%;
+  width: 100%;
 }
-.dag-board {
-  overflow: auto;
+.dag-canvas {
+  position: relative;
 }
 .dag-canvas .react-flow {
+  --xy-background-color: var(--bg);
   --xy-node-color: var(--text);
-  --xy-node-background-color: var(--surface);
-  --xy-node-border: 1px solid var(--border-2);
-  --xy-edge-stroke: var(--text-muted);
-  --xy-handle-background-color: var(--accent);
-  --xy-background-pattern-color: var(--border);
+  --xy-edge-stroke: var(--subtle);
+  --xy-edge-stroke-width: 1.7;
+  --xy-background-pattern-color: var(--border-2);
   --xy-controls-button-background-color: var(--surface);
-  --xy-controls-button-color: var(--text);
-  --xy-attribution-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-2);
+  --xy-controls-button-color: var(--muted);
+  --xy-controls-button-border-color: var(--border);
+  --xy-attribution-background-color: var(--surface-2);
 }
-.dag-canvas .react-flow__node {
+.dag-page .stage-backlog,
+.dag-page .stage-todo {
+  --node-tone: var(--muted);
+}
+.dag-page .stage-blocked {
+  --node-tone: var(--danger);
+}
+.dag-page .stage-in_progress {
+  --node-tone: var(--accent);
+}
+.dag-page .stage-in_review {
+  --node-tone: var(--warning);
+}
+.dag-page .stage-done {
+  --node-tone: var(--success);
+}
+.dag-page .stage-archived {
+  --node-tone: var(--subtle);
+}
+.dag-canvas .react-flow__node-task {
+  width: 194px;
+  padding: 12px 13px 10px;
+  border: 1px solid color-mix(in srgb, var(--node-tone) 35%, var(--border));
+  background: var(--surface);
+  border-radius: 9px;
+  font-variant-numeric: tabular-nums;
+}
+.dag-canvas .react-flow__node-task.selected,
+.dag-canvas .react-flow__node-task:focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.dag-node-meta,
+.dag-node-foot,
+.dag-stage,
+.dag-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dag-node-meta {
+  justify-content: space-between;
+  font-size: 10.5px;
+}
+.dag-stage {
+  color: var(--node-tone);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dag-stage i,
+.dag-state i,
+.dag-lane h3 i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--node-tone);
+  border-radius: 50%;
+}
+.dag-gate {
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 0 4px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.dag-canvas .title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 8px 0;
+  padding: 0;
+  color: var(--text);
+  font: 600 14px/1.4 var(--font);
   text-align: left;
-  border-radius: var(--radius);
-  padding: var(--space-3);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  min-height: 0;
 }
-.dag-canvas .react-flow__node small {
-  display: block;
-  margin-top: var(--space-1);
+.dag-canvas .title:hover {
+  color: var(--accent);
 }
-.dag-canvas .stage-in_progress {
-  border-color: var(--status-running);
+.dag-node-foot {
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
 }
-.dag-canvas .stage-blocked {
-  border-color: var(--danger);
+.dag-node-foot span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.dag-canvas .stage-edge path {
-  stroke-dasharray: 4 3;
+.dag-canvas .react-flow__handle {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--subtle);
+  background: var(--surface);
+}
+.dag-canvas .react-flow__handle.source {
+  border-color: var(--accent);
+}
+.dag-canvas .stage-edge .react-flow__edge-path {
+  stroke-dasharray: 5 4;
+}
+.dag-canvas .dependency-edge .react-flow__edge-path {
+  stroke: var(--muted);
+}
+.dag-canvas .live-edge .react-flow__edge-path {
+  stroke: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dag-canvas .stage-in_progress .dag-stage i {
+    animation: dag-running 1600ms ease-in-out infinite alternate;
+  }
+}
+@keyframes dag-running {
+  to {
+    opacity: 0.45;
+  }
+}
+.dag-canvas .react-flow__controls,
+.dag-switch,
+.dag-tools,
+.dag-template-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+}
+.dag-canvas .react-flow__controls {
+  overflow: hidden;
+  margin: 16px;
+}
+.dag-canvas .react-flow__controls-button {
+  min-height: 28px;
+  width: 28px;
+  border-radius: 0;
+}
+.dag-canvas .react-flow__controls-button:focus-visible {
+  outline-offset: -3px;
+}
+.dag-canvas .react-flow__attribution a {
+  color: var(--muted);
+}
+.dag-switch,
+.dag-tools {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  gap: 3px;
+}
+.dag-switch {
+  top: 16px;
+  left: 16px;
+}
+.dag-tools {
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 100px);
+  box-shadow: var(--shadow-float);
+}
+.dag-switch button,
+.dag-tools > button,
+.dag-tools summary,
+.dag-tools > form > button,
+.dag-template-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  min-height: 30px;
+  font-size: 12px;
+}
+.dag-switch button,
+.dag-tools > button,
+.dag-tools summary {
+  background: none;
+  color: var(--muted);
+  border: 0;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+}
+.dag-switch [aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.dag-switch button:hover,
+.dag-tools > button:hover,
+.dag-tools summary:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.dag-tools > form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-right: 1px solid var(--border);
+  padding-right: 8px;
+}
+.dag-tools > form input {
+  width: clamp(80px, 10vw, 132px);
+  min-height: 30px;
+  font-size: 12px;
+}
+.dag-action {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
+}
+.dag-action:hover {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+}
+.dag-template-menu {
+  position: relative;
+}
+.dag-template-menu summary {
+  cursor: pointer;
+  list-style: none;
+}
+.dag-template-menu summary::-webkit-details-marker {
+  display: none;
+}
+.dag-template-menu summary svg:last-child {
+  width: 12px;
+}
+.dag-template-panel {
+  position: absolute;
+  right: -4px;
+  bottom: calc(100% + 12px);
+  width: 238px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  box-shadow: var(--shadow-float);
+}
+.dag-template-panel form {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.dag-template-panel .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dag-empty {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  text-align: center;
+  pointer-events: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.dag-empty strong {
+  color: var(--text);
+  font-size: 15px;
+}
+.dag-empty > svg {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 6px;
 }
 .node-editor {
-  width: min(280px, 35%);
+  width: 310px;
+  flex: none;
+  padding: 16px;
   overflow: auto;
-  padding: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  scrollbar-gutter: stable;
   background: var(--surface);
-  max-height: 65dvh;
+  border-left: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
-.node-editor form,
-.node-editor details[open],
+.node-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.node-editor-head .icon-btn {
+  margin-left: auto;
+}
+.dag-state {
+  width: fit-content;
+  padding: 3px 8px;
+  color: var(--node-tone);
+  background: color-mix(in srgb, var(--node-tone) 10%, var(--surface));
+  border-radius: 20px;
+  font-weight: 600;
+  font-size: 11px;
+  margin-right: auto;
+}
+.node-editor h2 {
+  font-size: 17px;
+  line-height: 1.45;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.node-editor label,
+.dag-template-panel label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.node-editor input,
+.node-editor select,
+.node-editor textarea,
+.dag-template-panel select {
+  min-width: 0;
+  width: 100%;
+  color: var(--text);
+  font-size: 13px;
+}
+.node-editor textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+.node-editor [role='alert'] {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.dag-properties,
+.node-editor details[open] {
+  display: grid;
+  gap: 10px;
+}
+.dag-properties {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.dag-properties button {
+  justify-self: end;
+}
+.dag-property-pair,
+.dag-upstream {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.dag-upstream {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  margin-bottom: 16px;
+}
+.node-editor h3 {
+  font-size: 13px;
+  margin: 16px 0 8px;
+}
+.dag-dependencies,
+.council-editor ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.dag-dependencies {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dag-dependencies li {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.dag-dependencies small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dag-dependencies span {
+  overflow-wrap: anywhere;
+}
+.dag-dependencies .icon-btn {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+}
+.node-editor details {
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+}
+.node-editor summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dag-count {
+  color: var(--muted);
+  background: var(--surface-2);
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+}
+.council-editor ol {
+  display: grid;
+  gap: 8px;
+}
 .council-editor li {
   display: grid;
-  gap: var(--space-2);
-  margin-block: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
 }
-.node-editor ul,
-.council-editor ol {
-  padding-inline-start: var(--space-4);
+.council-editor li label:last-of-type,
+.council-editor li .actions {
+  grid-column: 2;
 }
-.node-editor h3,
-.node-editor h2 {
-  margin-top: var(--space-3);
+.council-grip {
+  cursor: grab;
 }
-@media (max-width: 800px) {
+.council-editor li .actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.dag-board {
+  display: flex;
+  align-items: flex-start;
+  overflow: auto;
+  gap: 10px;
+  padding: 72px 16px;
+  scrollbar-gutter: stable;
+}
+.dag-lane {
+  flex: 1 0 180px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.dag-lane h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  font-size: 13px;
+}
+.dag-lane .dag-count {
+  margin-left: auto;
+}
+.dag-lane button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  gap: 5px;
+  padding: 8px;
+  margin-top: 8px;
+}
+.dag-lane button small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.dag-lane button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+@media (max-width: 1020px) {
+  .dag-tools {
+    max-width: calc(100% - 20px);
+    bottom: 10px;
+  }
+  .dag-canvas .react-flow__controls {
+    bottom: 52px;
+    margin: 10px;
+  }
+}
+@media (max-width: 768px) {
   .dag-workspace {
     flex-direction: column;
   }
   .node-editor {
     width: 100%;
-    max-height: none;
+    max-height: 42%;
+    border-left: 0;
+    border-top: 1px solid var(--border);
   }
-  .dag-canvas {
-    flex: auto;
+  .dag-switch {
+    top: 10px;
+    left: 10px;
+  }
+}
+@media (max-width: 500px) {
+  .dag-tools {
+    flex-wrap: wrap;
+    width: max-content;
+    justify-content: center;
+  }
+  .dag-tools > form {
+    border: none;
+    padding: 0;
+  }
+  .dag-tools > form input {
+    width: 76px;
+  }
+  .dag-tools button svg,
+  .dag-template-menu summary svg:first-child {
+    display: none;
   }
 }

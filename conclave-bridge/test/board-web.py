@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
+from studio_web import exercise_studio, watch_reads
 
 
 RPC_SCRIPT = """
@@ -75,15 +76,20 @@ def exercise(page, args, sandbox, token, evidence):
     title = "Browser worktree " + uuid4().hex[:8]
     project = sandbox["sampleRepo"]
     fixture = Path(sandbox["scratchDir"]) / "claude-config" / "reply.json"
+    settle = watch_reads(page)
     page.goto(args.bridge_url)
+    expect(page.get_by_label("Bridge Token")).to_be_focused()
+    page.screenshot(path=str(out / "login.png"))
     page.get_by_label("Bridge Token").fill(token)
     with page.expect_response(lambda res: res.url.endswith("/api/conclave/agents")) as metadata:
         page.get_by_role("button", name="登录", exact=True).click()
     assert any(a["id"] == args.agent for a in metadata.value.json()["agents"])
+    exercise_studio(page, args, sandbox, headers, evidence, settle)
     page.keyboard.press("c")
     create = page.get_by_role("dialog", name="新建任务")
     create.get_by_label("标题", exact=True).fill(title)
     create.get_by_label("描述", exact=True).fill("Confirm worktree routing in Chromium.")
+    page.screenshot(path=str(out / "task-form.png"))
     page.once("dialog", lambda dialog: dialog.accept(project))
     create.get_by_label("项目目录").select_option("__browse__")
     expect(create.get_by_label("项目目录")).to_have_value(project)
@@ -96,7 +102,9 @@ def exercise(page, args, sandbox, token, evidence):
     detail.get_by_role("button", name="编辑", exact=True).click()
     detail.get_by_label("独立 Worktree").check()
     detail.get_by_role("button", name="保存设置").click()
-    expect(detail.get_by_text("local / claude · 默认模型 · Worktree")).to_be_visible()
+    expect(detail.locator('[data-property="node"]')).to_have_attribute("title", "local")
+    expect(detail.locator('[data-property="agent"]')).to_have_text("claude · 默认模型")
+    expect(detail.locator('[data-property="branch"]')).to_contain_text("独立 Worktree")
     detail.get_by_role("button", name="关闭").click()
     card = page.locator(f'[data-task-id="{task_id}"]')
     card.drag_to(page.locator('[data-status="todo"]'))
@@ -110,15 +118,14 @@ def exercise(page, args, sandbox, token, evidence):
         detail.get_by_role("button",name="派活").click()
     line_id = dispatched.value.json()["lineId"]
     expect(detail.get_by_role("link", name="在 Conclave 中打开")).to_have_attribute("href", metadata.value.json()["conclaveUrl"]+"#/line/"+line_id)
-    expect(detail.get_by_text("In review", exact=True)).to_be_visible()
+    expect(detail.get_by_text("待验收", exact=True)).to_be_visible()
     expect(detail.locator("#detail-summary")).to_contain_text("Work 1")
     page.screenshot(path=str(out / "review-drawer.png"))
     detail.get_by_role("button",name="关闭").click()
     page.get_by_role("button",name="收件箱",exact=False).first.click()
     event = page.locator(f'article[data-task-id="{task_id}"]').first
     expect(event).to_be_visible()
-    # Let the SSE-triggered read finish before navigating away from this document.
-    page.wait_for_function("""() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/') && !r.name.endsWith('/events')).every(r => performance.now() - r.responseEnd > 300)""")
+    settle()
     page.reload()
     expect(page.get_by_label("Bridge Token")).to_be_hidden()
     expect(event).to_be_visible()
@@ -143,14 +150,15 @@ def exercise(page, args, sandbox, token, evidence):
     expect(event).to_be_visible()
     page.screenshot(path=str(out / "archived-inbox.png"))
     event.get_by_role("button",name=title,exact=True).click()
+    page.get_by_role("region", name="事件详情").get_by_role("button",name="查看摘要与审查").click()
     detail.get_by_label("修改意见").fill("Review fixes from the browser")
     detail.get_by_role("button",name="发送反馈").click()
     wait_for_index(sandbox,line_id,2)
     expect(detail.get_by_role("button",name="验收完成")).to_be_visible()
     detail.get_by_role("button",name="验收完成").click()
-    expect(detail.get_by_text("Done",exact=True)).to_be_visible()
+    expect(detail.get_by_text("已完成",exact=True)).to_be_visible()
     detail.get_by_role("button",name="归档",exact=True).click()
-    expect(detail.get_by_text("Archived",exact=True)).to_be_visible()
+    expect(detail.get_by_text("已归档",exact=True)).to_be_visible()
     detail.get_by_role("button",name="关闭").click()
     page.get_by_role("button",name="看板",exact=True).click()
     page.get_by_label("筛选状态").select_option("archived")
@@ -172,7 +180,7 @@ def exercise(page, args, sandbox, token, evidence):
     page.get_by_role("button",name="Inbox",exact=True).click()
     expect(page.get_by_role("button",name="Generated card",exact=True).first).to_be_visible()
     page.screenshot(path=str(out / "generated-inbox.png"))
-    page.emulate_media(color_scheme="dark")
+    page.get_by_role("button", name="切换深色模式").click()
     page.screenshot(path=str(out / "dark-inbox.png"))
 
 
@@ -193,7 +201,7 @@ def main():
     evidence = {"consoleErrors": [], "pageErrors": [], "requestFailures": [], "httpErrors": []}
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="light")
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="dark")
         page.on("console", lambda msg: evidence["consoleErrors"].append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda error: evidence["pageErrors"].append(str(error)))
         page.on("requestfailed", lambda request: evidence["requestFailures"].append({"url": request.url, "reason": request.failure}) if not (urlsplit(request.url).path == "/api/events" and request.failure == "net::ERR_ABORTED") else None)

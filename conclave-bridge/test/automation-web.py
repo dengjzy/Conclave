@@ -28,7 +28,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": 1360, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
         inflight = set()
         def started(request):
             if not request.url.endswith('/api/events'):
@@ -83,14 +83,36 @@ def main():
             expect(row.get_by_role("checkbox")).not_to_be_checked()
             expect(track).to_be_checked()
             page.screenshot(path=str(args.out / "autopilot-after-reload.png"))
+            row.get_by_role("button", name="编辑", exact=True).click()
+            editor = page.get_by_role("form", name="编辑自动任务")
+            expect(editor.get_by_label("名称")).to_have_value(name)
+            expect(editor.get_by_label("Cron 表达式")).to_have_value("0 0 31 2 *")
+            page.set_viewport_size({"width": 720, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(args.out / "autopilot-editor-720.png"))
+            editor.get_by_role("button", name="取消", exact=True).click()
+            page.set_viewport_size({"width": 1440, "height": 900})
             alarm_id = json.loads((args.out / "automation-result.json").read_text())["inboxAlarm"]
             page.get_by_role("navigation").get_by_role("button", name="收件箱").click()
             alarm = page.locator(f'article[data-event-id="{alarm_id}"]')
             expect(alarm).to_contain_text("自动任务因连续失败已停用")
             alarm.click()
-            expect(alarm).to_contain_text("missing.md")
-            alarm.get_by_role("link", name="打开自动任务").click()
+            detail = page.get_by_role("region", name="事件详情")
+            expect(detail).to_have_attribute("data-focused-id", alarm_id)
+            expect(detail).to_contain_text("missing.md")
+            detail.get_by_role("link", name="打开自动任务").click()
             expect(page.get_by_role("heading", name="自动任务", exact=True)).to_be_visible()
+            pulse = page.get_by_role("region", name="待处理提醒")
+            expect(pulse).to_be_visible()
+            seen = set()
+            while pulse.get_attribute("data-event-id") != alarm_id:
+                current = pulse.get_attribute("data-event-id")
+                assert current not in seen, "Disabled job is missing from the attention strip"
+                seen.add(current)
+                pulse.get_by_role("button", name="下一条提醒").click()
+            pulse.get_by_role("link", name="前往处理").click()
+            expect(detail).to_have_attribute("data-focused-id", alarm_id)
+            expect(detail.get_by_role("link", name="打开自动任务")).to_be_visible()
             evidence["persistedJob"] = name
             evidence["trackedProject"] = project["id"]
             for key in ["consoleErrors", "pageErrors", "httpErrors", "requestErrors"]:

@@ -1,77 +1,41 @@
-/* Studio palette distributed with the standalone Bridge client. */
-:root,
-[data-palette='studio'] {
-  --bg: light-dark(#f8f9fa, #000000);
-  --surface: light-dark(#ffffff, #0c0d0e);
-  /* Fills are translucent so they layer on any surface: a wash for hover and quiet boxes, a
-     second step for pressed and selected. */
-  --surface-muted: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%));
-  --fill: light-dark(rgb(0 0 0 / 3%), rgb(255 255 255 / 6%));
-  --fill-2: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
-  --border: light-dark(#e3e6eb, #1f2125);
-  --border-2: light-dark(#d3d8e0, #2c2f36);
-  --text: light-dark(#09090b, #fafafa);
-  --text-muted: light-dark(#64748b, #a1a1aa);
-  --text-3: light-dark(#94a3b8, #71717a);
+:root {
+  color-scheme: light;
+  --bg: light-dark(#f6f7f9, #0b0d11);
+  --surface: light-dark(#fff, #12151c);
+  --surface-2: light-dark(#fafbfc, #181c26);
+  --fill: light-dark(rgb(15 23 42 / 3.5%), rgb(233 239 249 / 5%));
+  --fill-2: light-dark(rgb(15 23 42 / 6.5%), rgb(233 239 249 / 9%));
+  --border: light-dark(#e5e7eb, #292e39);
+  --border-2: light-dark(#d1d5db, #3b4150);
+  --text: light-dark(#0f172a, #e9edf4);
+  --muted: light-dark(#526071, #a6b0bf);
+  --subtle: light-dark(#8a96a6, #8894a5);
   --accent: light-dark(#0284c7, #38bdf8);
-  --accent-text: light-dark(#ffffff, #09090b);
-  --accent-bg: light-dark(rgb(2 132 199 / 9%), rgb(56 189 248 / 14%));
-  --info: light-dark(#0284c7, #38bdf8);
-  --danger: light-dark(#dc2626, #f87171);
-  --focus: light-dark(#0284c755, #38bdf855);
-  --mark-mono: light-dark(#09090b, #fafafa);
-
-  /* Code in replies, coloured by kind of token: One Light and One Dark. */
-  --code-keyword: light-dark(#9333ea, #c084fc);
-  --code-string: light-dark(#16a34a, #4ade80);
-  --code-number: light-dark(#d97706, #fbbf24);
-  --code-comment: light-dark(#94a3b8, #71717a);
-  --code-title: light-dark(#0284c7, #38bdf8);
-  --code-type: light-dark(#d97706, #f59e0b);
-  --code-variable: light-dark(#e11d48, #fb7185);
-
-  --warning: light-dark(#d97706, #fbbf24);
-
-  --status-pending: light-dark(#64748b, #71717a);
-  --status-abandoned: light-dark(#cbd5e1, #3f3f46);
-  --status-running: light-dark(#0284c7, #38bdf8);
-  --status-done: light-dark(#16a34a, #34d399);
-  --status-review: var(--warning);
-
+  --accent-hover: light-dark(#0369a1, #7dd3fc);
+  --accent-text: light-dark(#fff, #08131b);
+  --accent-soft: light-dark(rgb(2 132 199 / 8%), rgb(56 189 248 / 12%));
+  --accent-border: color-mix(in srgb, var(--accent) 32%, var(--border));
+  --focus: var(--accent);
+  --success: light-dark(#16854a, #50d49a);
+  --danger: light-dark(#be3434, #fb8585);
+  --warning: light-dark(#b45309, #f59e0b);
+  --pulse-bg: light-dark(#fffbeb, #10141d);
+  --pulse-border: light-dark(#fde68a, #54402a);
   --radius: 8px;
   --radius-sm: 6px;
   --radius-xs: 4px;
   --radius-lg: 12px;
   --radius-full: 999px;
-
-  /* 4px spacing scale (DESIGN.md, 间距) */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-
-  /* Motion & timing (DESIGN.md, 焦点与动效) */
-  --duration-fast: 120ms;
-  --duration-normal: 200ms;
-  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
-
-  /* Dark has no shadows: a transparent one reads as none. */
-  --shadow: 0 1px 2px light-dark(rgb(0 0 0 / 6%), transparent);
-  /* Something floating over other apps' windows (the card of waiting requests). */
-  --shadow-float: 0 6px 20px light-dark(rgb(0 0 0 / 16%), transparent);
-  /* Latin fonts before Chinese ones: Microsoft YaHei has Latin letters of its own, and ahead of
-     Segoe UI it would set Windows' English in them. */
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'Liberation Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  /* Kept in step with code-font.ts, which overrides it when the user picks a font. */
-  --mono: 'Geist Mono Variable', Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
-  /* Page widths on a wide window, by what a page is for (DESIGN.md, 页面宽度): what is read keeps
-     to a measure, a form a little wider, the sidebar's pages wider still and all alike. Only the
-     board and true multi-column tables take the whole pane. */
-  --page-reading: 800px;
-  --page-form: 896px;
+  --shadow: 0 1px 2px light-dark(rgb(15 23 42 / 5%), transparent);
+  --shadow-float: 0 8px 24px light-dark(rgb(15 23 42 / 11%), rgb(0 0 0 / 24%));
+  --font:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'Liberation Sans', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  --mono:
+    ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei', monospace;
+  --page-reading: 68ch;
   --page-wide: 1152px;
-  color-scheme: light dark;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }

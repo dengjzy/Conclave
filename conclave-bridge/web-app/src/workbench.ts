@@ -9,15 +9,17 @@ export const statuses = [
 ] as const
 export type Status = (typeof statuses)[number]
 export const labels: Record<Status, string> = {
-  backlog: 'Backlog',
-  todo: 'Todo',
-  blocked: 'Blocked',
-  in_progress: 'In progress',
-  in_review: 'In review',
-  done: 'Done',
-  archived: 'Archived',
+  backlog: '待梳理',
+  todo: '待开始',
+  blocked: '已阻塞',
+  in_progress: '进行中',
+  in_review: '待验收',
+  done: '已完成',
+  archived: '已归档',
 }
 export interface Task {
+  parent_id?: string | null
+  updated_at?: string
   id: string
   title: string
   description: string

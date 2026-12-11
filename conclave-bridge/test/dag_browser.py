@@ -2,9 +2,11 @@
 from pathlib import Path
 import json
 from playwright.sync_api import expect
+from studio_web import exercise_attention, watch_reads
 
 
 def exercise_dag(page, args, sandbox, token, evidence):
+    settle = watch_reads(page)
     headers = {"Authorization": "Bearer " + token}
 
     def api(path, data=None):
@@ -13,10 +15,11 @@ def exercise_dag(page, args, sandbox, token, evidence):
         assert response.ok, response.text()
         return response.json()
 
-    parent = api("tasks", {"projectDir": sandbox["sampleRepo"], "title": "Browser DAG", "agent": "claude"})["task"]
+    parent = api("tasks", {"projectDir": sandbox["sampleRepo"], "title": "重构 Bridge 工作台视觉与交互", "agent": "claude"})["task"]
     route = "tasks/" + parent["id"]
-    page.goto(args.bridge_url + "/#dag/" + parent["id"])
-    expect(page.get_by_role("heading", name="Browser DAG", exact=True)).to_be_visible()
+    page.evaluate("id => {location.hash = 'dag/' + id}", parent["id"])
+    expect(page.get_by_role("heading", name=parent["title"], exact=True)).to_be_visible()
+    page.locator(".dag-template-menu > summary").click()
     page.get_by_label("DAG 模板").select_option("parallel-development")
     page.get_by_role("button", name="应用模板").click()
     nodes = page.locator(".react-flow__node")
@@ -33,11 +36,20 @@ def exercise_dag(page, args, sandbox, token, evidence):
         expect(editor.get_by_role("heading", name=task["title"], exact=True)).to_be_visible()
 
     def approve(task):
-        expect(node(task)).to_contain_text("In review", timeout=35000)
+        expect(node(task)).to_contain_text("待验收", timeout=35000)
         inspect(task)
         editor.get_by_role("button", name="验收节点").click()
-        expect(node(task)).to_contain_text("Done")
+        expect(node(task)).to_contain_text("已完成")
 
+    assert [t["title"] for t in graph["tasks"]] == ["Plan", "Implement A", "Implement B", "Integrate"]
+    for task, title in zip(graph["tasks"], ["梳理交互与验收标准", "重写看板与双栏收件箱", "实现节点卡与检查器面板", "交叉审查与截图验收"]):
+        inspect(task)
+        editor.get_by_label("节点名称", exact=True).fill(title)
+        with page.expect_response(lambda r: r.url.endswith("/tasks/" + task["id"]) and r.request.method == "PATCH") as edited:
+            editor.get_by_role("button", name="保存节点", exact=True).click()
+        assert edited.value.json()["task"]["title"] == title
+        task["title"] = title
+        expect(node(task).get_by_role("button", name=title, exact=True)).to_be_visible()
     inspect(plan)
     editor.get_by_role("button", name="Gate 放行").click()
     approve(plan)
@@ -46,7 +58,7 @@ def exercise_dag(page, args, sandbox, token, evidence):
     inspect(merge)
     assert len(api("tasks/" + merge["id"] + "/runs")["runs"]) == 0
     editor.get_by_role("button", name="Gate 放行").click()
-    expect(node(merge)).to_contain_text("In review", timeout=35000)
+    expect(node(merge)).to_contain_text("待验收", timeout=35000)
     before = len(api("tasks/" + sibling["id"] + "/runs")["runs"])
     editor.get_by_text("定向返工", exact=True).click()
     editor.get_by_label("返工节点").select_option(first["id"])
@@ -55,9 +67,24 @@ def exercise_dag(page, args, sandbox, token, evidence):
     approve(first)
     inspect(merge)
     editor.get_by_role("button", name="Gate 放行").click()
-    expect(node(merge)).to_contain_text("In review", timeout=35000)
+    expect(node(merge)).to_contain_text("待验收", timeout=35000)
     after = len(api("tasks/" + sibling["id"] + "/runs")["runs"])
     assert before == after == 1
+    with page.expect_response(lambda r: r.url.endswith("/tasks/" + first["id"]) and r.request.method == "PATCH"):
+        page.get_by_role("button", name="自动排布").click()
+    expect(page.get_by_role("button", name="自动排布")).to_be_enabled()
+    arranged = api(route + "/dag")["tasks"]
+    positions = {t["id"]: (t["layout_x"], t["layout_y"]) for t in arranged}
+    assert positions[plan["id"]][0] < positions[first["id"]][0] < positions[merge["id"]][0]
+    assert positions[first["id"]][0] == positions[sibling["id"]][0]
+    assert positions[first["id"]][1] != positions[sibling["id"]][1]
+    settle()
+    page.reload()
+    expect(nodes).to_have_count(4)
+    assert positions == {t["id"]: (t["layout_x"], t["layout_y"]) for t in api(route + "/dag")["tasks"]}
+    expect(node(first)).to_have_css("transform", f"matrix(1, 0, 0, 1, {int(positions[first['id']][0])}, {int(positions[first['id']][1])})")
+    inspect(merge)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.screenshot(path=str(args.out / "dag-selective-rework.png"))
 
     inspect(first)
@@ -71,13 +98,14 @@ def exercise_dag(page, args, sandbox, token, evidence):
         page.mouse.up()
     assert moved.value.ok
     saved = moved.value.json()["task"]
-    assert saved["layout_x"] != first["layout_x"]
+    assert saved["layout_x"] != positions[first["id"]][0]
+    settle()
     page.reload()
     expect(node(first)).to_be_visible()
     persisted = next(t for t in api(route + "/dag")["tasks"] if t["id"] == first["id"])
     assert (persisted["layout_x"], persisted["layout_y"]) == (saved["layout_x"], saved["layout_y"])
     page.get_by_role("button", name="子任务看板").click()
-    expect(page.locator(".dag-board").get_by_role("button", name="Implement A")).to_be_visible()
+    expect(page.locator(".dag-board").get_by_role("button", name=f"Stage {first['stage']} {first['title']}", exact=True)).to_be_visible()
     page.get_by_role("button", name="DAG 画布").click()
 
     # Connect two independent backlog nodes without starting either.
@@ -97,7 +125,7 @@ def exercise_dag(page, args, sandbox, token, evidence):
     assert connected.value.ok
     assert any(e["from_id"] == source["id"] and e["to_id"] == target["id"] for e in api(route + "/dag")["edges"])
     inspect(target)
-    editor.get_by_text("Council 成员", exact=True).click()
+    editor.locator(".council-editor > summary").click()
     editor.get_by_role("button", name="添加成员").click()
     editor.get_by_role("button", name="添加成员").click()
     editor.get_by_label("成员 1", exact=True).select_option(json.dumps(["local", "claude"], separators=(",", ":")))
@@ -107,11 +135,33 @@ def exercise_dag(page, args, sandbox, token, evidence):
         editor.get_by_role("button", name="保存 Council").click()
     config = next(t for t in api(route + "/dag")["tasks"] if t["id"] == target["id"])["council_config_json"]
     assert [m["agent"] for m in json.loads(config)["members"]] == ["pi","claude"]
+    settle()
     page.reload()
     inspect(target)
-    editor.get_by_text("Council 成员", exact=True).click()
+    editor.locator(".council-editor > summary").click()
     expect(editor.get_by_label("成员 1", exact=True)).to_have_value('["local","pi"]')
     page.screenshot(path=str(args.out / "dag-council-reload.png"))
+    page.locator(".dag-template-menu > summary").click()
+    page.get_by_role("button", name="保存为模板").click()
+    page.get_by_label("模板名", exact=True).fill("Browser delivery with Council")
+    with page.expect_response(lambda r: r.url.endswith("/dag/templates") and r.request.method == "POST") as stored:
+        page.get_by_role("button", name="保存模板", exact=True).click()
+    definition = json.loads(stored.value.json()["template"]["definition_json"])
+    assert len(definition["nodes"]) == 6 and len(definition["edges"]) == 1
+    page.set_viewport_size({"width": 720, "height": 900})
+    expect(editor).to_be_visible()
+    expect(page.get_by_role("button", name="自动排布")).to_be_in_viewport()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.screenshot(path=str(args.out / "dag-narrow.png"))
+    page.set_viewport_size({"width": 390, "height": 900})
+    page.get_by_role("button", name="适应画布", exact=True).click()
+    page.wait_for_function("""() => {
+        const canvas = document.querySelector('.dag-canvas').getBoundingClientRect()
+        return [...document.querySelectorAll('.react-flow__node')].every(element => {
+            const rect = element.getBoundingClientRect()
+            return rect.left >= canvas.left && rect.right <= canvas.right
+        })
+    }""")
     evidence["dag"] = {"parent": parent["id"], "siblingRunCountBefore": before, "siblingRunCountAfter": after,
                        "layout": [saved["layout_x"], saved["layout_y"]], "council": json.loads(config)}
     (args.out / "dag-browser-result.json").write_text(json.dumps(evidence["dag"], indent=2))
@@ -134,7 +184,7 @@ if __name__ == "__main__":
     evidence = {"consoleErrors": [], "pageErrors": [], "requestFailures": [], "httpErrors": []}
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        page = browser.new_page(viewport={"width": 1540, "height": 960})
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.on("console", lambda msg: evidence["consoleErrors"].append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda error: evidence["pageErrors"].append(str(error)))
         page.on("requestfailed", lambda req: evidence["requestFailures"].append(req.url) if not (urlsplit(req.url).path == "/api/events" and req.failure == "net::ERR_ABORTED") else None)
@@ -145,6 +195,7 @@ if __name__ == "__main__":
             page.get_by_role("button", name="登录", exact=True).click()
             expect(page.get_by_label("Bridge Token")).to_be_hidden()
             exercise_dag(page, args, sandbox, token, evidence)
+            exercise_attention(page, args, sandbox, token, evidence)
             for key in ["consoleErrors", "pageErrors", "requestFailures", "httpErrors"]:
                 assert not evidence[key], evidence[key]
         except Exception:

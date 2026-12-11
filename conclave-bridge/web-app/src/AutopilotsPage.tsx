@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Icon } from './Icons'
 import { host } from './host'
 import type { Catalog, UI } from './workbench'
 import './automation.css'
@@ -76,6 +77,7 @@ function JobEditor({
   }
   return (
     <form className="automation-editor" onSubmit={submit} aria-label={job ? '编辑自动任务' : '创建自动任务'}>
+      <h2>{job ? '编辑自动任务' : '创建自动任务'}</h2>
       <label>
         名称
         <input autoFocus required maxLength={500} name="title" defaultValue={job?.title} />
@@ -102,7 +104,14 @@ function JobEditor({
         </label>
         <label>
           连续失败上限
-          <input name="failureLimit" type="number" required min={1} max={100} defaultValue={job?.failureLimit ?? 3} />
+          <input
+            name="failureLimit"
+            type="number"
+            required
+            min={1}
+            max={100}
+            defaultValue={job?.failureLimit ?? 3}
+          />
         </label>
         <label>
           节点
@@ -168,12 +177,15 @@ export function ExternalSessionTracking({ projects, ui }: { projects: Project[];
         </p>
       )}
       {projects.map((project) => (
-        <div key={project.id} className="automation-row">
-          <div>
+        <div key={project.id} className="tracking-row">
+          <span className="automation-icon">
+            <Icon name="terminal" />
+          </span>
+          <div className="tracking-project">
             <strong>{project.name}</strong>
             <small>{project.project_dir}</small>
           </div>
-          <label className="check">
+          <label className="automation-switch">
             <input
               type="checkbox"
               checked={project.external_sync_since != null}
@@ -202,7 +214,10 @@ export function AutopilotsPage({ catalog, revision, ui }: { catalog: Catalog; re
   const [busy, setBusy] = useState('')
   useEffect(() => {
     let live = true
-    Promise.all([host.request<{ autopilots: Job[] }>('autopilots'), host.request<{ projects: Project[] }>('projects')])
+    Promise.all([
+      host.request<{ autopilots: Job[] }>('autopilots'),
+      host.request<{ projects: Project[] }>('projects'),
+    ])
       .then(([j, p]) => {
         if (live) {
           list(j.autopilots)
@@ -233,69 +248,95 @@ export function AutopilotsPage({ catalog, revision, ui }: { catalog: Catalog; re
     })
   }
   return (
-    <div className="reading automations">
-      <header>
-        <h1>自动任务</h1>
-        <button onClick={() => edit('')}>新建自动任务</button>
-      </header>
-      {error && <p role="alert">{error}</p>}
-      {status && <p role="status">{status}</p>}
-      {editing !== null && (
-        <JobEditor
-          key={editing}
-          projects={projects}
-          job={jobs.find((j) => j.id === editing)}
-          catalog={catalog}
-          ui={ui}
-          close={() => edit(null)}
-        />
-      )}
-      {jobs.length === 0 && editing === null && <p className="empty">还没有自动任务。</p>}
-      {jobs.map((job) => (
-        <section className="automation-row" key={job.id} aria-label={job.title}>
-          <div>
-            <h3>{job.title}</h3>
-            <code>{job.cron}</code>
-            <small>{job.mode === 'create_task' ? '创建任务并派活' : '仅运行 Line'}</small>
-            {job.lastError && (
-              <p role="status">
-                {job.consecutiveFailures} 次连续失败 · {job.lastError}
-              </p>
-            )}
-          </div>
-          <div className="actions">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={job.enabled}
-                aria-label={'启用 ' + job.title}
-                onChange={(e) => {
-                  const enabled = e.target.checked
-                  ui.act(async () => {
-                    await host.request('autopilots/' + job.id, { enabled }, 'PATCH')
-                  })
-                }}
-              />
-              启用
-            </label>
-            <button disabled={Boolean(busy)} onClick={() => run(job)}>
-              立即试跑
-            </button>
-            <button onClick={() => edit(job.id)}>编辑</button>
-            <button
-              onClick={() => {
-                if (window.confirm('删除自动任务「' + job.title + '」？'))
-                  ui.act(async () => {
-                    await host.request('autopilots/' + job.id, undefined, 'DELETE')
-                  })
-              }}
-            >
-              删除
-            </button>
-          </div>
-        </section>
-      ))}
-      <ExternalSessionTracking projects={projects} ui={ui} />
+    <div className="automations">
+      <div className="automation-page">
+        <header className="automation-heading">
+          <h2>
+            运行计划 <small>{jobs.length}</small>
+          </h2>
+          <button onClick={() => edit('')}>
+            <Icon name="plus" />
+            新建自动任务
+          </button>
+        </header>
+        {error && <p role="alert">{error}</p>}
+        {status && <p role="status">{status}</p>}
+        {editing !== null && (
+          <JobEditor
+            key={editing}
+            projects={projects}
+            job={jobs.find((j) => j.id === editing)}
+            catalog={catalog}
+            ui={ui}
+            close={() => edit(null)}
+          />
+        )}
+        {jobs.length === 0 && editing === null && <p className="empty">还没有自动任务。</p>}
+        <div className="automation-jobs">
+          {jobs.map((job) => (
+            <section className="automation-row" key={job.id} aria-label={job.title}>
+              <div className="job-top">
+                <span className="automation-icon">
+                  <Icon name="clock" />
+                </span>
+                <div className="job-title">
+                  <h3>{job.title}</h3>
+                  <small title={job.projectDir}>{job.projectDir}</small>
+                </div>
+                <label className="automation-switch">
+                  <input
+                    type="checkbox"
+                    checked={job.enabled}
+                    aria-label={'启用 ' + job.title}
+                    onChange={(e) => {
+                      const enabled = e.target.checked
+                      ui.act(async () => {
+                        await host.request('autopilots/' + job.id, { enabled }, 'PATCH')
+                      })
+                    }}
+                  />
+                  {job.enabled ? '启用' : '停用'}
+                </label>
+              </div>
+              <div className="job-metadata">
+                <code>{job.cron}</code>
+                <span>{job.mode === 'create_task' ? '创建任务并派活' : '仅运行 Line'}</span>
+              </div>
+              {job.lastError && (
+                <div className="job-alarm" role="status">
+                  <strong>连续失败 {job.consecutiveFailures} 次</strong>
+                  <p>{job.lastError}</p>
+                </div>
+              )}
+              <div className="job-footer">
+                <small>
+                  {[catalog.nodes.find((n) => n.id === job.nodeId)?.label || job.nodeId, job.agent, job.model]
+                    .filter(Boolean)
+                    .join(' / ')}
+                </small>
+                <div className="actions">
+                  <button disabled={Boolean(busy)} onClick={() => run(job)}>
+                    立即试跑
+                  </button>
+                  <button onClick={() => edit(job.id)}>编辑</button>
+                  <button
+                    className="delete-job"
+                    onClick={() => {
+                      if (window.confirm('删除自动任务「' + job.title + '」？'))
+                        ui.act(async () => {
+                          await host.request('autopilots/' + job.id, undefined, 'DELETE')
+                        })
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            </section>
+          ))}
+        </div>
+        <ExternalSessionTracking projects={projects} ui={ui} />
+      </div>
     </div>
   )
 }
