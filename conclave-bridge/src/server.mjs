@@ -3,6 +3,8 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { startAutopilot } from './autopilot.mjs'
+import { createDag, dagFields } from './dag.mjs'
+import { dagRequest } from './dag-routes.mjs'
 import { createBoard } from './board.mjs'
 import { discoverConclaveAgents, readConclaveUiUrl } from './conclave.mjs'
 import { createCoreSync } from './core-sync.mjs'
@@ -80,8 +82,14 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   const settings = prepareConfig(config)
   const { token, connectors, conclaveUrl, conclaveToken, exitTargets, workspaceRoots, autopilots } = settings
   const events = createEventStream()
-  const core = createCoreSync({ ...settings, store, onChange: events.publish })
+  let dag
+  function changed() {
+    events.publish()
+    dag?.schedule()
+  }
+  const core = createCoreSync({ ...settings, store, onChange: changed })
   const board = createBoard({ ...settings, store, runConclave, core })
+  dag = createDag({ store, board, core, maxConcurrentNodes: config.maxConcurrentNodes, onChange: events.publish, onError })
   const workbench = createWorkbenchRoutes({ store, core, workspaceRoots })
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     try {
@@ -91,7 +99,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       if (method === 'GET' && await serveWorkbench(path, response)) return
 
       if (method !== 'GET') response.once('finish', () => {
-        if (response.statusCode < 300) events.publish()
+        if (response.statusCode < 300) changed()
       })
       if (method === 'GET' && path === '/api/events') {
         authenticate(request, token)
@@ -101,6 +109,12 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         authenticate(request, token)
         const result = await workbench({ path, method, query: new URLSearchParams(request.url.slice(path.length)), body: () => requestJson(request) })
         return send(response, method === 'POST' && path === '/api/projects' ? 201 : 200, result)
+      }
+
+      if (path.startsWith('/api/dag/') || /^\/api\/tasks\/[\w-]+\/(dag|edges|release|rework|resume-council|apply-template)(?:\/|$)/.test(path)) {
+        authenticate(request, token)
+        const result = await dagRequest({ path, method, body: () => requestJson(request), store, board, dag })
+        return send(response, 200, result)
       }
 
       if (path === '/api/tasks' && (method === 'GET' || method === 'POST')) {
@@ -133,6 +147,8 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         const task = store.getTask(id)
         if (!task) throw new HttpError(404, 'Task not found')
         if (action === 'runs') return send(response, 200, { runs: store.listRuns(task.id) })
+        if ((task.parent_id || task.council_config_json) && action === 'dispatch') return send(response, 200, { task: dag.release(task) })
+        if ((task.parent_id || task.council_config_json) && action === 'approve' && task.status !== 'in_review') throw new HttpError(409, 'Complete this run before approval')
         if (action === 'dispatch') return send(response, 200, await board.dispatchTask(task))
         if (action === 'approve') return send(response, 200, { task: await board.approveTask(task) })
         if (action === 'archive') return send(response, 200, { task: await board.archiveTask(task) })
@@ -146,6 +162,13 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         }
         const input = await requestJson(request)
         if (!isObject(input)) throw new HttpError(400, 'Task update must be an object')
+        if (!action && (task.parent_id || task.council_config_json || input.councilConfig)) {
+          if (input.status === 'in_progress') return send(response, 200, { task: dag.release(task) })
+          if (input.status === 'done' && task.status !== 'in_review') throw new HttpError(409, 'Complete this run before approval')
+          const fields = dagFields(input)
+          const updated = await board.patchTask(task, input, (_, base) => dag.setFields(task, fields, base))
+          return send(response, 200, { task: updated })
+        }
         if (action === 'review') return send(response, 200, await board.reviewTask(task, input))
         const updated = ['feedback', 'send-fixes'].includes(action) ? await board.requestChanges(task, input.note) : await board.patchTask(task, input)
         return send(response, 200, { task: updated })
@@ -219,6 +242,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   let wakeTimer
   server.once('listening', () => {
     core.start()
+    dag.schedule()
     wakeTimer = setInterval(() => {
       if (store.wakeSnoozed()) events.publish()
     }, 30_000)
@@ -227,7 +251,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       autopilots, board, store, now, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
     })
   })
-  server.stopAutopilot = () => autopilot?.close()
+  server.stopAutopilot = () => Promise.all([autopilot?.close(), dag.close()])
   server.stopEvents = () => events.close()
   server.once('close', () => {
     clearInterval(wakeTimer)

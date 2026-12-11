@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 
+import { dagRecords } from './dag-records.mjs'
 import { migrateStore, timestamp } from './store-migrations.mjs'
 import { workbenchRecords } from './workbench-records.mjs'
 export { TASK_STATUSES, TASK_PRIORITIES } from './store-migrations.mjs'
@@ -81,6 +82,7 @@ export function openStore(filename = ':memory:') {
     }
     return {
       ...workbenchRecords(db),
+      ...dagRecords(db),
       claimIntake: (id, source, title, entryFile) => insertIntake.run(id, source, title, entryFile).changes === 1,
       getIntake: (id) => selectIntake.get(id),
       finishIntake: (id, status, lineId = null, error = null) => updateIntake.run(status, lineId, error, id),

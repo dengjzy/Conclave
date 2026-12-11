@@ -5,10 +5,10 @@ import { nextSelection, type InboxEvent, type InboxView, type UI } from './workb
 const names: Record<string, string> = {
   in_review: '待验收',
   review_completed: '审查完成',
+  unblocked: '等待 Gate 放行',
   needs_approval: '请求授权',
   needs_question: '等待回答',
   run_failed: '运行失败',
-  unblocked: '等待放行',
   task_created: '任务已创建',
 }
 interface Question {
@@ -194,6 +194,11 @@ export function Inbox({
               <>
                 {ev.state === 'inbox' && ['needs_question', 'needs_approval'].includes(ev.kind) && (
                   <ResponseForm event={ev} ui={ui} />
+                )}
+                {ev.kind === 'unblocked' && ev.state === 'inbox' && (
+                  <button onClick={() => ui.act(async () => { await host.request('tasks/' + ev.task_id + '/release', {}) })}>
+                    Gate 放行
+                  </button>
                 )}
                 {ev.kind === 'run_failed' && (
                   <button

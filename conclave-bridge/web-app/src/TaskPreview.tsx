@@ -59,6 +59,7 @@ export function TaskPreview({
       </header>
       <h2>{task.title}</h2>
       <p>{task.description}</p>
+      <button onClick={() => { location.hash = 'dag/' + task.id; close() }}>打开子任务与 DAG</button>
       {task.error && <p role="alert">{task.error}</p>}
       <section>
         <header>

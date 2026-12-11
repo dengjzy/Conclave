@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
+import { dagFields } from './dag.mjs'
 import { resolveCoreConnection } from './conclave.mjs'
 import { DEFAULT_CONCLAVE_URL } from './entry.mjs'
 import { HttpError, httpUrl, isObject, MAX_JSON_BYTES, postJson, readJson } from './http.mjs'
@@ -127,16 +128,27 @@ export function createBoard({
     } = input
     const project = input.projectId == null ? undefined : store.getProject(text(input.projectId, 'projectId', 200))
     if (input.projectId != null && !project) throw new HttpError(404, 'Project not found')
-    return store.createTask({
+    const extra = dagFields(input)
+    const parent = input.parentId && store.getTask(text(input.parentId, 'parentId', 200))
+    if (input.parentId && !parent) throw new HttpError(404, 'Parent task not found')
+    if (parent) {
+      extra.parent_id = parent.id
+      if (extra.layout_x == null && extra.layout_y == null) {
+        const siblings = store.childTasks(parent.id)
+        extra.layout_x = siblings.length % 3 * 220
+        extra.layout_y = siblings.length ? Math.max(...siblings.map(node => node.layout_y ?? 0)) + 100 : 0
+      }
+    }
+    const created = store.createTask({
       ...routingOptions(input),
-      projectId: project?.id,
+      projectId: project?.id ?? parent?.project_id,
       kind: text(input.kind ?? 'task', 'kind', 80),
       gateMode: choice(input.gateMode ?? 'manual', 'gateMode', ['manual', 'auto']),
       title: text(title, 'title', 500),
       description: text(description, 'description', MAX_JSON_BYTES, true),
       status: choice(status, 'status', TASK_STATUSES),
       priority: choice(priority, 'priority', TASK_PRIORITIES),
-      projectDir: workspaceDirectory(projectDir ?? project?.project_dir, workspaceRoots),
+      projectDir: workspaceDirectory(projectDir ?? project?.project_dir ?? parent?.project_dir, workspaceRoots),
       nodeId: text(input.nodeId ?? project?.node_id ?? nodeId, 'nodeId', 200),
       agent: agent === undefined ? null : text(agent, 'agent', 200),
       permissionMode: text(permissionMode, 'permissionMode', 200),
@@ -144,9 +156,10 @@ export function createBoard({
       externalId: externalId === undefined ? null : text(externalId, 'externalId', 1000),
       externalUrl: externalUrl === undefined ? null : httpUrl(externalUrl, 'externalUrl').href,
     })
+    return Object.keys(extra).length ? store.updateDagTask(created.id, extra) : created
   }
 
-  async function createLine(task, { role = 'implement', options = {}, prompt, externalId } = {}) {
+  async function createLine(task, { role = 'implement', options = {}, prompt, externalId, upstreamReferences = [] } = {}) {
     const dir = workspaceDirectory(task.project_dir, workspaceRoots)
     const origin = taskOrigin(task, externalId)
     const model = options.model ?? task.model
@@ -155,7 +168,7 @@ export function createBoard({
     const branch = options.branch ?? task.branch
     const peerCliEnabled = options.peerCliEnabled ?? task.peer_cli_enabled
     const requestedPaths = options.referencePaths ?? JSON.parse(task.reference_paths_json || '[]')
-    const referencePaths = requestedPaths.map((path) => workspaceReference(path, workspaceRoots))
+    const referencePaths = [...new Set([...requestedPaths.map((path) => workspaceReference(path, workspaceRoots)), ...upstreamReferences])]
     const nodeId = options.nodeId ?? task.node_id
     const agent = options.agent ?? task.agent
     // An inbox file in the primary checkout is absent in a new worktree or on another node.
@@ -194,6 +207,7 @@ export function createBoard({
 
   async function dispatchTask(task, override = {}) {
     const current = currentTask(task)
+    if ((current.parent_id || current.council_config_json) && !override.newRun) throw new HttpError(409, 'Release the task through its DAG gate')
     const previous = current.line_id && store.getRunByLineId(current.line_id)
     if (current.line_id && previous?.status !== 'failed' && !override.newRun) {
       return { task: current, lineId: current.line_id, run: previous, duplicate: true }
@@ -242,7 +256,7 @@ export function createBoard({
     try { return await operation } finally { dispatches.delete(key) }
   }
 
-  async function patchTask(task, patch) {
+  async function patchTask(task, patch, persist = store.updateTask) {
     const current = currentTask(task)
     if (!isObject(patch)) throw new HttpError(400, 'Task patch must be an object')
     const fields = {}
@@ -269,7 +283,7 @@ export function createBoard({
       }
       fields.status = status
     }
-    return store.updateTask(current.id, fields)
+    return persist(current.id, fields)
   }
 
   function onExit(payload) {

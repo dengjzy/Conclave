@@ -31,3 +31,6 @@ In a regular conversation, verify **Agent 自由互通** starts on with all targ
 Run `node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs /tmp/bridge-workbench-evidence` to dispatch a worktree Line, restart the Bridge while Claude waits on a real protocol approval, answer it through Inbox, review the result on a Pi Line, and send fixes to Claude. Inspect `workbench-result.json` for elapsed time, usage, commit range and Run identities.
 
 Build the separate client with `pnpm --dir conclave-bridge/web-app build`. Append the Playwright Python executable to the workbench verification command to exercise sign-in, authenticated SSE, routing edits, drag and undo, Inbox keyboard shortcuts, snooze expiry, reload, and Agent-drafted cards. Browser screenshots and `browser-result.json` are saved beside the RPC evidence.
+
+
+The same sandbox driver runs a four-node delivery graph, verifies two independent worktrees, holds the merge at a manual gate and requests rework on one branch. Compare the sibling Run count before and after in `dag-result.json`. A Council with an unavailable second speaker keeps its first speaker's checkpoint across a Bridge restart. The browser edits dependencies and node positions, reorders Council members and reloads the graph. See `dag-selective-rework.png`, `dag-council-reload.png` and `dag-browser-evidence.json`.

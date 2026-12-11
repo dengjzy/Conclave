@@ -1,3 +1,4 @@
+import { verifyDag } from './bridge-dag-journey.mjs'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -117,6 +118,13 @@ try {
   if (process.argv[3]) {
     const driver = fileURLToPath(new URL('../../../../conclave-bridge/test/board-web.py', import.meta.url))
     const result = await exec(process.argv[3], [driver, '--sandbox', descriptor, '--bridge-url', url, '--out', out], { env: { ...env, HOME: process.env.HOME }, timeout: 180000 })
+    process.stdout.write(result.stdout)
+  }
+  await verifyDag({ api, until, box, out, start, stop, rpc })
+  if (process.argv[3]) {
+    const driver = fileURLToPath(new URL('../../../../conclave-bridge/test/dag_browser.py', import.meta.url))
+    const result = await exec(process.argv[3], [driver, '--sandbox', descriptor, '--bridge-url', url, '--out', out],
+      { env: { ...env, HOME: process.env.HOME }, timeout: 180000 })
     process.stdout.write(result.stdout)
   }
   console.log('Bridge workbench journey passed · ' + out)

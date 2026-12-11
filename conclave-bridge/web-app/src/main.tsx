@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Board } from './Board'
+import { DagCanvas } from './DagCanvas'
 import { Inbox } from './Inbox'
 import { TaskForm } from './TaskForm'
 import { TaskPreview } from './TaskPreview'
@@ -13,7 +14,11 @@ const nav: Record<Page, string> = { board: '看板', inbox: '收件箱' }
 function readPage(): Page {
   return location.hash === '#inbox' ? 'inbox' : 'board'
 }
+function readDagId() {
+  return /^#dag\/([\w-]+)$/.exec(location.hash)?.[1] ?? ''
+}
 function App() {
+  const [dagId, setDagId] = useState(readDagId)
   const [authenticated, login] = useState(Boolean(host.token()))
   const [page, setPage] = useState<Page>(readPage)
   const [view, setView] = useState<InboxView>('inbox')
@@ -58,7 +63,7 @@ function App() {
     return () => clearTimeout(id)
   }, [toast])
   useEffect(() => {
-    const changed = () => setPage(readPage())
+    const changed = () => { setPage(readPage()); setDagId(readDagId()) }
     window.addEventListener('hashchange', changed)
     return () => window.removeEventListener('hashchange', changed)
   }, [])
@@ -125,6 +130,7 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  const dagParent = tasks.find(t => t.id === dagId)
   const task = tasks.find((t) => t.id === selected)
   if (!authenticated)
     return (
@@ -183,12 +189,13 @@ function App() {
       </aside>
       <main>
         <div className="toolbar">
-          <span>工作台 / {nav[page]}</span>
+          <span>工作台 / {dagId ? 'DAG' : nav[page]}</span>
           <button className="primary" onClick={() => create(true)}>
             新建任务 <kbd>C</kbd>
           </button>
         </div>
-        {page === 'board' && <Board tasks={tasks} catalog={catalog} open={select} ui={ui} />}
+        {dagParent && <DagCanvas key={dagParent.id} parent={dagParent} revision={revision} catalog={catalog} ui={ui}/>}
+        {page === 'board' && !dagId && <Board tasks={tasks} catalog={catalog} open={select} ui={ui} />}
         {page === 'inbox' && <Inbox events={events.filter(event => event.state === view)} view={view} setView={setView} open={select} ui={ui} />}
       </main>
       {(creating || task) && (
