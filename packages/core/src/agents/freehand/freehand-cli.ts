@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import semver from 'semver'
 import type { AgentCliInstallation, ChatCatalog, ChatModel } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { Rejection } from '../../rejection'
 import type { AgentDetection } from '../agent-adapter'
 
@@ -9,19 +10,19 @@ const execute = promisify(execFile)
 const MIN_VERSION = '0.1.3'
 export const FREEHAND_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
-async function freehandOnPath(pathEnv = process.env.PATH ?? '', platform = process.platform): Promise<string | null> {
+async function freehandOnPath(pathEnv?: string, platform = process.platform): Promise<string | null> {
   const { findOnPath } = await import('../../environment-check')
   return findOnPath('freehand', pathEnv, platform)
 }
 
 async function freehandVersion(command: string): Promise<string | null> {
-  const result = await execute(command, ['--version'], { timeout: 5_000, windowsHide: true }).catch(() => null)
+  const result = await execute(command, ['--version'], { env: await runtimeProcessEnv(), timeout: 5_000, windowsHide: true }).catch(() => null)
   const version = /^freehand\s+(\S+)/im.exec(result ? `${result.stdout}\n${result.stderr}` : '')?.[1]
   return version ? semver.valid(version) : null
 }
 
 async function signedIn(command: string): Promise<boolean> {
-  const args = { timeout: 5_000, windowsHide: true }
+  const args = { env: await runtimeProcessEnv(), timeout: 5_000, windowsHide: true }
   const output = await execute(command, ['status'], args).then(({ stdout }) => stdout, () => '')
   return /^Signed in with ChatGPT as |^API key [\w.-]+: (?:saved|environment)\s*$|^GitHub Copilot: configured/m.test(output)
 }
@@ -63,7 +64,7 @@ export function parseFreehandModels(output: string): ChatModel[] {
 
 export async function freehandCatalog(cwd: string): Promise<ChatCatalog | null> {
   const command = await requireFreehand()
-  const result = await execute(command, ['models'], { cwd, timeout: 15_000, maxBuffer: 512 * 1024, windowsHide: true }).catch(() => null)
+  const result = await execute(command, ['models'], { cwd, env: await runtimeProcessEnv(), timeout: 15_000, maxBuffer: 512 * 1024, windowsHide: true }).catch(() => null)
   return { models: result ? parseFreehandModels(result.stdout) : [] }
 }
 

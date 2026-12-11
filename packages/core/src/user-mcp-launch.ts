@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { runtimeLaunchEnv } from './runtime-path'
 import readline from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { conclavePaths, planLaunch } from '@conclave/protocol/node'
@@ -51,10 +52,10 @@ export function serverEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return rest
 }
 
-function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: McpFilter | null): Promise<void> {
+async function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: McpFilter | null): Promise<void> {
   const env = serverEnv(process.env)
   const cwd = transport.cwd ?? process.cwd()
-  const launch = planLaunch(transport.command, transport.args, cwd, { ...env, ...transport.env })
+  const launch = planLaunch(transport.command, transport.args, cwd, { ...env, ...await runtimeLaunchEnv(transport.env) })
   const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: filter ? ['pipe', 'pipe', 'inherit'] : 'inherit', windowsHide: true })
   if (filter && child.stdin && child.stdout) {
     relay(child.stdin, child.stdout, filter)

@@ -16,6 +16,8 @@ import { CoreDatabase } from './core-database'
 import { SpaceStore } from './space-store'
 import { WorkflowSpaceInput, type AgentKind } from '@conclave/protocol'
 import { adapterOf } from './agents'
+import { resolveCommand } from '@conclave/protocol/node'
+import { pathEnvKey } from './runtime-path'
 import { GitFavoriteStore } from './git-favorite-store'
 import { CheckpointStore } from './checkpoint-store'
 import { GitService } from './git-service'
@@ -100,6 +102,36 @@ describe('ConversationService', () => {
     expect(conversation.agent).toBe('antigravity')
     expect(conversation.workspaceReadOnly).toBe(true)
     expect(store.chatOptions(conversation.id).permissionMode).toBe('ask')
+  })
+
+  it.each([true, false])('launches a bare agent from a user bin under restricted PATH (peer CLI %s)', async (peerCli) => {
+    const key = pathEnvKey(process.env)
+    const bin = path.join(root, 'package-bin')
+    const custom = path.join(root, 'agent-bin')
+    const shim = path.join(root, 'bin')
+    const fixture = 'conclave-path-fixture'
+    const executable = path.join(bin, process.platform === 'win32' ? `${fixture}.exe` : fixture)
+    mkdirSync(bin)
+    writeFileSync(executable, '', { mode: 0o755 })
+    vi.stubEnv(key, path.dirname(process.execPath))
+    vi.stubEnv('PNPM_HOME', bin)
+    const command = vi.spyOn(adapterOf('claude'), 'command').mockReturnValue({ command: fixture, args: [], env: { [key]: custom } })
+    try {
+      expect(resolveCommand(fixture, root, process.env)).toBeNull()
+      const chat = await service.create('claude', [root], false, { deferStart: true })
+      service.setPeerCli(chat.id, peerCli)
+      await service.continue(chat.id)
+      const launch = daemon.spawns.at(-1)!
+      expect(resolveCommand(launch.command, launch.cwd, launch.env)).toBe(executable)
+      const dirs = launch.env[key]!.split(path.delimiter)
+      expect(dirs[0]).toBe(custom)
+      expect(dirs.filter(dir => dir === bin)).toHaveLength(1)
+      expect(dirs.filter(dir => dir === shim)).toHaveLength(peerCli ? 1 : 0)
+      if (peerCli) expect(dirs.at(-1)).toBe(shim)
+    } finally {
+      command.mockRestore()
+      vi.unstubAllEnvs()
+    }
   })
 
   it('launches its agents with the user MCP servers the conversation picked', async () => {

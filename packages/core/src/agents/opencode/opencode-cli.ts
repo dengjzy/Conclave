@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { findOnPath, parseVersion } from '../../environment-check'
 import { Rejection } from '../../rejection'
@@ -10,7 +11,7 @@ import type { AgentDetection } from '../agent-adapter'
 const execute = promisify(execFile)
 
 async function output(command: string, args: string[], cwd?: string, timeout = 10_000): Promise<string> {
-  const launch = launchFile(command, args, { ...process.env, OPENCODE_DISABLE_AUTOUPDATE: '1' })
+  const launch = launchFile(command, args, await runtimeProcessEnv({ OPENCODE_DISABLE_AUTOUPDATE: '1' }))
   const result = await execute(launch.file, launch.args, { cwd, env: launch.env, timeout, maxBuffer: 1024 * 1024, windowsHide: true })
   return result.stdout
 }
@@ -39,7 +40,7 @@ export async function detectOpenCode(pathEnv: string, platform: NodeJS.Platform)
 }
 
 export async function requireOpenCode(): Promise<string> {
-  const command = await findOnPath('opencode', process.env.PATH ?? '', process.platform)
+  const command = await findOnPath('opencode')
   if (!command) throw new Rejection('opencode-cli-missing', '未找到 OpenCode，请安装后重新检测')
   if (!opencodeCompatible(await opencodeVersion(command))) throw new Rejection('opencode-upgrade-required', '请升级 OpenCode，Conclave 需要 2.0 以上版本')
   return command

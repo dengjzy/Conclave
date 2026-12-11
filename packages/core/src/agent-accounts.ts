@@ -1,4 +1,5 @@
 import { agentCliAccess } from './agent-cli-access'
+import { runtimeProcessEnv } from './runtime-path'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { lstat, readdir, rm, unlink } from 'node:fs/promises'
@@ -394,10 +395,11 @@ function key(agent: AgentKind, id: string): string {
 }
 
 // The CLI's sign-out, which may find nothing to sign out of: whatever it says, the folder goes.
-function runQuietly(command: string, args: readonly string[], env: Record<string, string>): Promise<void> {
+async function runQuietly(command: string, args: readonly string[], env: Record<string, string>): Promise<void> {
+  const launchEnv = await runtimeProcessEnv(env)
   return new Promise((resolve) => {
     try {
-      const launch = planLaunch(command, [...args], process.cwd(), { ...process.env, ...env })
+      const launch = planLaunch(command, [...args], process.cwd(), launchEnv)
       execFile(launch.file, launch.args, { env: launch.env, timeout: LOGOUT_TIMEOUT_MS, windowsHide: true }, () => resolve())
     } catch {
       resolve()

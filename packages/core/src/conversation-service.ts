@@ -47,7 +47,8 @@ import { ConversationTitles, type TitleGenerator } from './conversation-titles'
 import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
 import { conversationLineContext } from './line-bridge'
 import { persistLineIndex } from './line-index'
-import { appendPathDir, ensurePeerCliShim, PEER_CLI_ENV_KEYS, resolveConclaveCliEntry } from './peer-cli-shim'
+import { appendPathDir, pathEnvKey, runtimeLaunchEnv } from './runtime-path'
+import { ensurePeerCliShim, PEER_CLI_ENV_KEYS, resolveConclaveCliEntry } from './peer-cli-shim'
 import { peerCliInstructions, type PeerCliInventory } from './peer-cli-instructions'
 import { buildContextReceipt, collectContextFiles } from './context-receipt'
 import type { SkillBundle } from './skill-bundle'
@@ -1255,7 +1256,7 @@ export class ConversationService {
       const prepared = await launch?.prepare(agentStage, options.mcp, agentLaunch)
       if (prepared?.command) command.command = prepared.command
       if (prepared?.args) command.args = [...command.args, ...prepared.args]
-      let env = { ...command.env, ...prepared?.env }
+      let env = await runtimeLaunchEnv(command.env, prepared?.env)
       const userMcpNames = userMcp.map(server => server.name)
       receipt = buildContextReceipt({ conversationId: id, stageId: stage.id, agent, parts: {
         ...instructions,
@@ -1283,7 +1284,8 @@ export class ConversationService {
           if (cliEntry) {
             const shimDir = ensurePeerCliShim(home, cliEntry)
             env.CONCLAVE_BIN = cliEntry
-            env.PATH = appendPathDir(env.PATH ?? process.env.PATH, shimDir)
+            const key = pathEnvKey(env)
+            env[key] = appendPathDir(env[key], shimDir)
           }
           if (targets === null) unsetEnv.add('CONCLAVE_PEER_TARGETS')
           else env.CONCLAVE_PEER_TARGETS = JSON.stringify(targets)

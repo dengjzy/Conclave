@@ -39,8 +39,3 @@ export function ensurePeerCliShim(home: string, cliEntry: string): string {
   }
   return dir
 }
-
-export function appendPathDir(currentPath: string | undefined, dir: string): string {
-  if (!currentPath) return dir
-  return currentPath.split(path.delimiter).includes(dir) ? currentPath : `${currentPath}${path.delimiter}${dir}`
-}

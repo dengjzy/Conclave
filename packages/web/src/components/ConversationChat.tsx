@@ -26,9 +26,10 @@ import { ChatDock } from './ChatDock'
 import { ChatTurnRail, buildTurnStops } from './ChatTurnRail'
 import { ProjectRunNotice } from './ProjectRunNotice'
 import { ChatImageStrip } from './ChatImages'
-import { ChatMarkdown, ChatRoots } from './ChatMarkdown'
+import { ChatMarkdown } from './ChatMarkdown'
 import { ChatUserText } from './ChatUserText'
-import { ChatFilesContext, useChatContextMenu } from './ChatContextMenu'
+import { ChatRoots, ConversationFileProvider, useChatFiles } from '../chat-file-scope'
+import { useChatContextMenu } from './ChatContextMenu'
 import { ChatCopyRegion } from './ChatCopyRegion'
 import { copyTextForItem } from '../message-copy'
 import { ChatRunScope } from './ChatCodeRun'
@@ -40,7 +41,7 @@ import { ChatUsageLimitEntry } from './ChatUsageLimit'
 import { ChatWorking, type WorkingPhase } from './ChatWorking'
 import { CopyButton } from './CopyButton'
 import { ChatEditsCard, ChatPaths, ChatToolCard, ChatToolRun, editDisclosures } from './ChatToolCard'
-import { ChatPreviewCard, ChatNode } from './ChatPreviewCard'
+import { ChatPreviewCard } from './ChatPreviewCard'
 import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatMessageRelay, useMessageRelay } from './chat-message-relay'
@@ -608,14 +609,20 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
 // A conversation whose latest stage runs in chat mode: every stage in order, then the composer.
 // What it does beyond itself comes from the surface it is shown on: a free conversation's own
 // unless another is given, as a task's chat does.
-export function ConversationChat({ conversation, surface, onHandoff, variant = 'full', autoShowPlan = true, renderSidePanel }: {
+type ConversationChatProps = {
   conversation: Conversation
   surface?: ChatSurface
   onHandoff?: (agent?: AgentKind) => void
   variant?: 'full' | 'compact'
   autoShowPlan?: boolean
   renderSidePanel?: (blocks: readonly ChatBlock[]) => ReactNode
-}) {
+}
+
+export function ConversationChat(props: ConversationChatProps) {
+  return <ConversationFileProvider conversation={props.conversation} inspector={props.surface?.inspector}><ChatTranscript {...props} /></ConversationFileProvider>
+}
+
+function ChatTranscript({ conversation, surface, onHandoff, variant = 'full', autoShowPlan = true, renderSidePanel }: ConversationChatProps) {
   const { id } = conversation
   const initialMessage = useInitialMessage(conversation)
   const remoteWorkspaceSupported = useRemoteWorkspaceSupported()
@@ -907,10 +914,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     return promise
   }, [id])
 
-  const roots = useMemo(
-    () => (conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]),
-    [conversation.projectPaths, conversation.workspacePath, getLocale()]
-  )
+  const roots = useContext(ChatRoots)
   const shorten = useMemo(() => pathShortener(roots), [roots, getLocale()])
   // A reply's shell blocks run in this conversation's own terminal tab, in its folder.
   const runScope = useMemo(() => ({ key: conversation.id, cwd: conversation.workspacePath, nodeId: conversation.nodeId }), [conversation.id, conversation.workspacePath, conversation.nodeId, getLocale()])
@@ -941,8 +945,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const since = useMemo(() => items.findLast((item) => item.kind === 'user')?.at ?? null, [items, getLocale()])
   const beginRelay = useMessageRelay(view, list, items, id)
   const lastUserKey = blocks.findLast((block) => userItem(block) !== null)?.key
-  const fileScope = useMemo(() => conversation.nodeId ? null : ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, conversation.nodeId, getLocale()])
-  const remoteNode = conversation.nodeId && conversation.nodeId !== 'local' ? conversation.nodeId : null
+  const fileScope = useChatFiles()
   const contextMenu = useChatContextMenu(list, fileScope)
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id])
   return <>
@@ -953,9 +956,6 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <ChatAgent.Provider value={agentInfo}>
     <ChatPaths.Provider value={shorten}>
     <StopBackground.Provider value={stopBackground}>
-    <ChatRoots.Provider value={fileScope ? roots : null}>
-    <ChatNode.Provider value={remoteNode}>
-    <ChatFilesContext.Provider value={fileScope}>
     <ChatRunScope.Provider value={runScope}>
     <Thoughts.Provider value={thoughts}>
     <Endings.Provider value={endings}>
@@ -1055,9 +1055,6 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </Endings.Provider>
     </Thoughts.Provider>
     </ChatRunScope.Provider>
-    </ChatFilesContext.Provider>
-    </ChatNode.Provider>
-    </ChatRoots.Provider>
     </StopBackground.Provider>
     </ChatPaths.Provider>
     </ChatAgent.Provider>

@@ -1,9 +1,11 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buffer } from 'node:stream/consumers'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { rpcSchemas } from '@conclave/protocol'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
+import { openFilePreview } from './file-preview'
 
 const TOKEN = 'preview-token'
 // A 1×1 PNG: enough for an image element, and its header is what the browser trusts.
@@ -95,6 +97,64 @@ describe('GET /api/preview', () => {
       expect(response.status).toBe(413)
     } finally {
       await small.close()
+    }
+  })
+
+  it('uses the paired node for an absolute Windows path and enforces viewer-side HTTP policy', async () => {
+    const file = 'D:\\Peer files\\shot %20#1.png'
+    const remotePreview = vi.fn(async () => new Response(PNG, { headers: {
+      'content-length': String(PNG.length), 'content-security-policy': 'sandbox', 'content-type': 'text/html', 'set-cookie': 'peer=private'
+    } }))
+    const viewer = await startRpcServer({ port: 0, token: TOKEN, handlers, remotePreview })
+    try {
+      const url = preview(viewer, file, '&nodeId=peer&spaceId=work')
+      expect((await fetch(url)).status).toBe(401)
+      const headers = { cookie: `conclave_token=${TOKEN}` }
+      expect((await fetch(url, { method: 'POST', headers })).status).toBe(405)
+      expect(remotePreview).not.toHaveBeenCalled()
+      const result = await fetch(url, { headers })
+      expect(remotePreview).toHaveBeenCalledWith({ path: file, nodeId: 'peer', spaceId: 'work' }, 'GET', expect.any(AbortSignal), false)
+      expect(result.status).toBe(200)
+      expect(result.headers.get('content-type')).toBe('image/png')
+      expect(result.headers.get('content-security-policy')).toContain('sandbox')
+      expect(result.headers.get('cache-control')).toBe('no-store')
+      expect(result.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(result.headers.has('set-cookie')).toBe(false)
+      expect(Buffer.from(await result.arrayBuffer())).toEqual(PNG)
+    } finally {
+      await viewer.close()
+    }
+  })
+
+  it('requires a bounded identity representation from the peer', async () => {
+    const remotePreview = vi.fn<() => Promise<Response>>()
+    const viewer = await startRpcServer({ port: 0, token: TOKEN, handlers, remotePreview, previewLimitBytes: 8 })
+    try {
+      const url = preview(viewer, image, `&nodeId=peer&token=${TOKEN}`)
+      const sandbox = { 'content-security-policy': 'sandbox' }
+      remotePreview.mockResolvedValueOnce(new Response(PNG, { headers: { ...sandbox, 'content-length': String(PNG.length) } }))
+      expect((await fetch(url)).status).toBe(413)
+      remotePreview.mockResolvedValueOnce(new Response(PNG, { headers: sandbox }))
+      expect((await fetch(url)).status).toBe(502)
+      remotePreview.mockResolvedValueOnce(new Response(PNG, { headers: { ...sandbox, 'content-length': '1', 'content-encoding': 'gzip' } }))
+      expect((await fetch(url)).status).toBe(502)
+      remotePreview.mockResolvedValueOnce(new Response('<html/>', { headers: { 'content-type': 'text/html', 'content-length': '7' } }))
+      expect((await fetch(url)).status).toBe(502)
+      remotePreview.mockResolvedValueOnce(new Response('private peer error', { status: 401 }))
+      const denied = await fetch(url)
+      expect(denied.status).toBe(502)
+      expect(await denied.json()).toEqual({ error: 'node-preview-failed' })
+    } finally {
+      await viewer.close()
+    }
+  })
+
+  it('stops streaming when the peer body disagrees with its advertised length', async () => {
+    for (const actual of [7, 9]) {
+      const read = await openFilePreview({ path: '/peer.png', nodeId: 'peer' }, 'GET', 8, async () =>
+        new Response(Buffer.alloc(actual), { headers: { 'content-security-policy': 'sandbox', 'content-length': '8' } }))
+      if (!read.body) throw new Error('Expected a preview body')
+      await expect(buffer(read.body)).rejects.toMatchObject({ reason: 'node-preview-failed' })
     }
   })
 })

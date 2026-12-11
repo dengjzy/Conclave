@@ -85,8 +85,15 @@ export async function saveOtherSpace(client) {
   return client.call('workbenchesV2.save', { ...spaces.find((space) => space.id === 'default'), ...otherSpace })
 }
 
+function runSandbox(flags, hiddenDirectory) {
+  const args = [sandboxScript, ...flags]
+  const command = hiddenDirectory ? 'bwrap' : process.execPath
+  const launch = hiddenDirectory ? ['--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--tmpfs', hiddenDirectory, '--', process.execPath, ...args] : args
+  return exec(command, launch, { timeout: 75_000 }).then(({ stdout }) => JSON.parse(stdout))
+}
+
 export function sandbox(...flags) {
-  return exec(process.execPath, [sandboxScript, ...flags], { timeout: 75_000 }).then(({ stdout }) => JSON.parse(stdout))
+  return runSandbox(flags)
 }
 
 export function nodeInput(target, token = target.token) {
@@ -100,12 +107,16 @@ export function nodeInput(target, token = target.token) {
   }
 }
 
-export async function runWithFederation(evidence, run, { fixtureAgentUpgrade = false } = {}) {
+export async function runWithFederation(evidence, run, { fixtureAgentUpgrade = false, coreInSampleRepo = false, isolateDisks = false } = {}) {
   await mkdir(evidence, { recursive: true })
   const sandboxFile = (name) => path.join(evidence, name, 'sandbox.json')
   const names = ['primary', 'secondary']
-  const results = await Promise.allSettled(names.map((name) => sandbox('start', '--out', path.join(evidence, name), '--fake-pi', '--fake-agents', '--fixture-quota',
-    ...(fixtureAgentUpgrade && name === 'secondary' ? ['--fixture-agent-upgrade'] : []))))
+  const launch = (name, hiddenDirectory) => runSandbox(['start', '--out', path.join(evidence, name), '--fake-pi', '--fake-agents', '--fixture-quota',
+    ...(coreInSampleRepo ? ['--core-in-sample-repo'] : []),
+    ...(fixtureAgentUpgrade && name === 'secondary' ? ['--fixture-agent-upgrade'] : [])], hiddenDirectory)
+  const secondary = launch('secondary')
+  const primary = isolateDisks ? secondary.then(b => launch('primary', b.scratchDir)) : launch('primary')
+  const results = await Promise.allSettled([primary, secondary])
   let externalProject
   let failed = false
   try {
@@ -125,7 +136,7 @@ export async function runWithFederation(evidence, run, { fixtureAgentUpgrade = f
       b,
       externalProject,
       async resume(name) {
-        return sandbox('resume-core', '--sandbox', sandboxFile(name))
+        return runSandbox(['resume-core', '--sandbox', sandboxFile(name)], isolateDisks && name === 'primary' ? b.scratchDir : undefined)
       },
       async refresh(name) {
         const state = JSON.parse(await readFile(sandboxFile(name), 'utf8'))

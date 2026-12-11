@@ -3,6 +3,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { gte, valid } from 'semver'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { findOnPath, parseVersion } from '../../environment-check'
 import { Rejection } from '../../rejection'
@@ -19,12 +20,12 @@ export function ompCompatible(version: string | null): boolean {
 }
 
 async function ompVersion(command: string): Promise<string | null> {
-  const launch = launchFile(command, ['--version'], process.env)
+  const launch = launchFile(command, ['--version'], await runtimeProcessEnv())
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => null)
   return result ? parseVersion(`${result.stdout}\n${result.stderr}`) : null
 }
 
-export async function findOmp(pathEnv = process.env.PATH ?? '', platform = process.platform): Promise<string | null> {
+export async function findOmp(pathEnv?: string, platform = process.platform): Promise<string | null> {
   return findOnPath('omp', pathEnv, platform)
 }
 
@@ -63,7 +64,7 @@ const Catalog = z.object({
 const Roles = z.record(z.string(), z.unknown())
 
 async function run(command: string, args: readonly string[], cwd: string): Promise<string> {
-  const launch = launchFile(command, [...args], process.env)
+  const launch = launchFile(command, [...args], await runtimeProcessEnv())
   const result = await execute(launch.file, launch.args, { cwd, env: launch.env, timeout: 20_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true })
   return result.stdout
 }

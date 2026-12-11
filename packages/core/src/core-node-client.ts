@@ -57,6 +57,19 @@ export class CoreNodeClient {
     return typeof body === 'object' && body !== null && 'ok' in body && body.ok === true
   }
 
+  async preview(path: string, method: 'GET' | 'HEAD', signal: AbortSignal): Promise<Response> {
+    const hello = await this.connect()
+    if (this.closed || !this.socket) throw new Rejection('node-offline')
+    if (!this.compatible) throw new Rejection('node-protocol-incompatible')
+    if (!hello.features?.includes('file-preview')) throw new Rejection('node-preview-unavailable')
+    const url = new URL('/api/preview', this.current.http)
+    url.searchParams.set('path', path)
+    return fetch(url, {
+      method, headers: { ...this.headers(), 'Accept-Encoding': 'identity' }, redirect: 'error',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+    })
+  }
+
   connect(): Promise<RpcResult<'system.hello'>> {
     if (this.closed) return Promise.reject(new Rejection('node-offline'))
     if (this.hello) return Promise.resolve(this.hello)

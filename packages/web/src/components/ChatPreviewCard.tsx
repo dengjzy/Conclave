@@ -1,7 +1,8 @@
 import { t, tr } from '../i18n'
-import { createContext, useContext, useState } from 'react'
+import { useContext, useState } from 'react'
 import { isPreviewImage, type ChatItem } from '@conclave/protocol'
 import { canRevealFile, revealFile } from '../desktop-bridge'
+import { ChatNode } from '../chat-file-scope'
 import { previewUrl } from '../file-links'
 import { LocalImageViewer } from './ChatMarkdown'
 import { ChatPaths } from './ChatToolCard'
@@ -9,10 +10,6 @@ import { RefreshIcon } from './icons'
 import { ChatToolIcon } from './ChatToolIcon'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
-
-// The node a conversation's files live on; null when they are on this machine. A remote node's
-// paths are not on this disk, so Core cannot serve them.
-export const ChatNode = createContext<string | null>(null)
 
 // What the agent asked to show: the file, and a title if it gave one.
 function previewArgs(item: ToolItem): { path: string; title: string | null } {
@@ -60,7 +57,7 @@ export function ChatPreviewCard({ item }: { conversationId?: string; item: ToolI
   // The call arrives before it runs, and the file it names may still be on its way (written by a
   // call beside it); the tool checks it is there, so the page loads once the call is done.
   const pending = item.status === 'running'
-  const src = previewUrl(path, generation)
+  const src = previewUrl(path, generation, node)
   return (
     <div className="chat-preview" data-status={item.status} onPointerEnter={() => setAwake(true)}>
       <div className="chat-preview-head">
@@ -78,10 +75,10 @@ export function ChatPreviewCard({ item }: { conversationId?: string; item: ToolI
         ? <p className="chat-preview-note muted">{item.output ?? t('ChatPreviewCard.couldNotDisplayThisFile')}</p>
         : pending
           ? <p className="chat-preview-note muted">{t('ChatPreviewCard.preparingPreview')}</p>
-          : node !== null
-            ? <p className="chat-preview-note muted">{tr('ChatPreviewCard.fileIsOnRemoteNode', { node: node })}</p>
+          : node && !node.preview
+            ? <p className="chat-preview-note muted">{tr('ChatPreviewCard.fileIsOnRemoteNode', { node: node.nodeId })}</p>
             : isPreviewImage(path)
-              ? <PreviewImage key={generation} path={path} src={src} label={title ?? path} />
+              ? <PreviewImage key={src} path={path} src={src} label={title ?? path} />
               : <iframe key={generation} className="chat-preview-frame" title={title ?? path} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" inert={!awake} />}
     </div>
   )

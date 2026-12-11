@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
-import { ATTACHMENT_CHUNK_BYTES, connectRpc, DEFAULT_SPACE_ID, type GitTarget } from '@conclave/protocol'
+import { ATTACHMENT_CHUNK_BYTES, connectRpc, DEFAULT_SPACE_ID, PROTOCOL_VERSION, type GitTarget } from '@conclave/protocol'
 import { readCoreEndpoint } from '@conclave/protocol/node'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AttachmentStore } from './attachment-store'
@@ -82,7 +82,9 @@ for await (const chunk of process.stdin) prompt += chunk
 console.log(JSON.stringify({ result: prompt.includes('+peer commit-message marker') ? 'Update peer file' : 'Wrong workspace' }))
 `, { mode: 0o755 })
   const env = sandboxEnvironment(home)
-  return { ...env, PATH: [bin, env.PATH ?? env.Path].filter(Boolean).join(delimiter) }
+  const toolImage = join(home, 'tool-image.png')
+  await writeFile(toolImage, pngAttachment(27, 21))
+  return { ...env, CONCLAVE_FIXTURE_TOOL_IMAGE: toolImage, PATH: [bin, env.PATH ?? env.Path].filter(Boolean).join(delimiter) }
 }
 
 function pngAttachment(width: number, height: number) {
@@ -269,6 +271,40 @@ describe('remote node workspace RPCs', () => {
     }
   })
 
+  it('streams an authenticated peer preview and applies node and space admission before reading any file', async () => {
+    const path = join(peerRepo.repo, 'preview #1.png')
+    const bytes = pngAttachment(16, 12)
+    await writeFile(path, bytes)
+    try {
+      const url = new URL('/api/preview', primary.url)
+      url.search = new URLSearchParams({ ...nodeScope, path }).toString()
+      const headers = { authorization: `Bearer ${primary.token}` }
+      expect((await primary.client.call('system.hello', { protocolVersion: PROTOCOL_VERSION })).features).toContain('remote-file-preview')
+      const head = await fetch(url, { method: 'HEAD', headers })
+      expect(head.status).toBe(200)
+      expect(head.headers.get('content-length')).toBe(String(bytes.length))
+      expect(await head.text()).toBe('')
+      const get = await fetch(url, { headers })
+      expect(get.status).toBe(200)
+      expect(Buffer.from(await get.arrayBuffer())).toEqual(bytes)
+      const nested = await fetch(url, { headers: { ...headers, 'X-Conclave-Federation': '1' } })
+      expect(nested.status).toBe(403)
+      expect(await nested.json()).toEqual({ error: 'nested-node-federation' })
+      url.searchParams.delete('spaceId')
+      expect((await fetch(url, { headers })).status).toBe(403)
+      url.searchParams.set('nodeId', 'unknown')
+      expect((await fetch(url, { headers })).status).toBe(404)
+      url.searchParams.set('nodeId', 'unpaired')
+      expect((await fetch(url, { headers })).status).toBe(503)
+      url.search = new URLSearchParams({ ...nodeScope, path: join(peerRepo.repo, 'missing.png') }).toString()
+      const missing = await fetch(url, { headers })
+      expect(missing.status).toBe(404)
+      expect(await missing.json()).toEqual({ error: 'not-found' })
+    } finally {
+      await rm(path)
+    }
+  })
+
   it('requires a reachable remote Core for explicit node file scopes', async () => {
     const { client } = primary
     const { repo, relative, file } = peerRepo
@@ -416,6 +452,15 @@ describe('remote node workspace RPCs', () => {
       expect.objectContaining({ id: `u:${submit.ref}`, images: [expect.objectContaining({ id: first.id })] }),
       expect.objectContaining({ id: `u:${send.ref}`, images: [expect.objectContaining({ id: second.id })] })
     ]))
+    const remoteChat = await client.call('conversations.watchChat', { id: draft.id })
+    const tool = remoteChat.items.find(item => item.kind === 'tool' && item.name === 'mcp__playwright__screenshot')
+    const screenshot = tool?.kind === 'tool' ? tool.images?.[0] : undefined
+    expect(screenshot).toMatchObject({ width: 27, height: 21 })
+    if (!screenshot) throw new Error('Expected a screenshot in the remote tool result')
+    await expect(client.call('attachments.stat', { id: screenshot.id })).rejects.toMatchObject(notFound)
+    const info = await client.call('attachments.stat', { ...nodeScope, id: screenshot.id })
+    const { data } = await client.call('attachments.read', { ...nodeScope, id: screenshot.id, offset: 0, length: info.size })
+    expect(Buffer.from(data, 'base64')).toEqual(pngAttachment(27, 21))
     for (const [image, expected] of [[first, firstBytes], [second, secondBytes]] as const) {
       await expect(peer.client.call('attachments.stat', { id: image.id })).resolves.toEqual(image)
       const chunks: Buffer[] = []

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { findOnPath, parseVersion } from '../../environment-check'
 import type { NativeSessionExecutor } from '../../native-session'
@@ -20,7 +21,7 @@ export function kimiCompatible(version: string | null): boolean {
 }
 
 async function kimiVersion(command: string): Promise<string | null> {
-  const launch = launchFile(command, ['--version'], process.env)
+  const launch = launchFile(command, ['--version'], await runtimeProcessEnv())
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => null)
   return parseVersion(result?.stdout ?? '')
 }
@@ -36,7 +37,7 @@ export async function detectKimi(pathEnv: string, platform: NodeJS.Platform): Pr
 }
 
 export async function requireKimi(): Promise<string> {
-  const command = await findOnPath('kimi', process.env.PATH ?? '', process.platform)
+  const command = await findOnPath('kimi')
   if (!command) throw new Rejection('kimi-cli-missing', '未找到 Kimi Code，请安装后重新检测')
   if (!kimiCompatible(await kimiVersion(command))) throw new Rejection('kimi-upgrade-required', '请升级到 Node.js 版 Kimi Code CLI 2.3.2 以上版本')
   return command

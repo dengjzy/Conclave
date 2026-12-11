@@ -42,11 +42,14 @@ async function refusedUrl() {
   return url
 }
 
-async function startPeer(serverVersion: string, rejectHello = false) {
+async function startPeer(serverVersion: string, rejectHello = false, features?: string[]) {
   const upgrades: (string | undefined)[] = []
   const healthRequests: (string | undefined)[] = []
   const methods: string[] = []
   const server = createServer((request, response) => {
+    if (request.url === '/api/preview?path=%2Fpeer.png' && request.headers.authorization === `Bearer ${token}`) {
+      return response.writeHead(200, { 'content-length': '4' }).end('peer')
+    }
     if (request.url !== '/health') return response.writeHead(404).end()
     healthRequests.push(request.headers.authorization)
     if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end()
@@ -59,7 +62,7 @@ async function startPeer(serverVersion: string, rejectHello = false) {
     sockets.handleUpgrade(request, socket, head, peer => sockets.emit('connection', peer, request))
   })
   const results: Record<string, unknown> = {
-    'system.hello': { serverVersion, protocolVersion: PROTOCOL_VERSION },
+    'system.hello': { serverVersion, protocolVersion: PROTOCOL_VERSION, features },
     'system.environment': { checks: [], searchPath: [], checkedAt: 0 },
     'system.nodeHealth': nodeHealth,
     'modelProviders.list': [],
@@ -123,13 +126,16 @@ async function waitForOnline(federation: CoreNodeFederation, nodes: NodeRegistry
 }
 
 it('fails over from a refused primary URL and uses the connected endpoint for RPC and health', async () => {
-  const peer = await startPeer('fallback')
+  const peer = await startPeer('fallback', false, ['file-preview'])
   const { federation, nodes } = await startFederation()
   const node = coreNode(await refusedUrl(), [peer.url, new URL(peer.url).href])
   const saved = await federation.save(node, token)
   expect(saved.hasCredential).toBe(true)
   await waitForOnline(federation, nodes, peer.url)
   expect(await federation.onNode(node, 'system.nodeHealth', {})).toEqual(nodeHealth)
+  const preview = await federation.preview({ nodeId: node.id, path: '/peer.png' }, 'GET', AbortSignal.timeout(2000), false)
+  expect(preview.status).toBe(200)
+  expect(await preview.text()).toBe('peer')
   expect(await federation.inspect(node)).toMatchObject({
     status: 'online', activeUrl: new URL(peer.url).href,
     core: { serverVersion: 'fallback', activeUrl: new URL(peer.url).href, pty: true }
@@ -165,6 +171,8 @@ it('preserves the credential on an explicit URL edit and reconnects after a rest
   expect(credentials.get('core-node', 'peer/peer')?.payload).toEqual({ token, url: replacement.url, urls: JSON.stringify(authorized) })
   await waitForOnline(federation, nodes, replacement.url)
   expect(replacement.upgrades).toEqual([`Bearer ${token}`])
+  await expect(federation.preview({ nodeId: replacementNode.id, path: '/peer.png' }, 'GET', AbortSignal.timeout(2000), false))
+    .rejects.toMatchObject({ reason: 'node-preview-unavailable' })
 
   close()
   const reopened = await open()

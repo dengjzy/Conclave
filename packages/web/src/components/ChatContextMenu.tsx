@@ -1,17 +1,15 @@
 import { t } from '../i18n'
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react'
 import type { ResolvedFile } from '@conclave/protocol'
 import { useCore } from '../core-store'
 import { canRevealFile } from '../desktop-bridge'
 import { copyFileText, filePreviewSupported, showChatFile, type ChatFileScope } from '../file-actions'
+import { fileScopeParams } from '../file-tabs'
 import { linkTarget, type FileReference } from '../file-links'
 import { copyRegionText } from './ChatCopyRegion'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { FileMenuItems } from './FileMenu'
 import { CodeIcon, CopyIcon, DocumentIcon, FolderIcon, LinkIcon } from './icons'
-
-export const ChatFilesContext = createContext<ChatFileScope | null>(null)
-export function useChatFiles(): ChatFileScope | null { return useContext(ChatFilesContext) }
 
 type Menu = { at: MenuPoint; selection: string; text: string; code: string | null; href: string | null; reference: FileReference | null; file: ResolvedFile | null; resolving: boolean; error: string | null }
 
@@ -41,7 +39,7 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
     const current = ++sequence.current
     setMenu(state)
     const rpc = useCore.getState().rpc
-    if (reference && state.resolving && rpc && scope) void rpc.call('files.resolve', { conversationId: scope.conversationId, path: reference.path }).then((file) => {
+    if (reference && state.resolving && rpc && scope) void rpc.call('files.resolve', { ...fileScopeParams(scope), path: reference.path }).then((file) => {
       if (sequence.current === current) setMenu({ ...state, file, resolving: false, error: file ? null : t('ChatContextMenu.fileNotFound') })
     }, () => { if (sequence.current === current) setMenu({ ...state, resolving: false, error: t('ChatContextMenu.cannotAccessFile') }) })
   }
@@ -68,7 +66,7 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
       {menu.code !== null && <MenuItem label={t('ChatContextMenu.copyCode')} icon={<CodeIcon />} onSelect={() => copy(menu.code ?? '')} />}
       {menu.href && <MenuItem label={t('ChatContextMenu.copyLink')} icon={<LinkIcon />} onSelect={() => copy(menu.href ?? '')} />}
       {scope && menu.file && <FileMenuItems scope={scope} file={menu.file} line={menu.reference?.line} onClose={close} />}
-      {scope && menu.reference && !filePreviewSupported() && canRevealFile() && <MenuItem label={t('ChatContextMenu.showInFileManager')} icon={<FolderIcon />} onSelect={() => { close(); if (menu.reference) void showChatFile(scope, menu.reference) }} />}
+      {scope && !scope.nodeId && menu.reference && !filePreviewSupported() && canRevealFile() && <MenuItem label={t('ChatContextMenu.showInFileManager')} icon={<FolderIcon />} onSelect={() => { close(); if (menu.reference) void showChatFile(scope, menu.reference) }} />}
       {menu.resolving && <div className="menu-label" role="status">{t('ChatContextMenu.findingFile')}</div>}
       {menu.error && <div className="menu-label" role="status">{menu.error}</div>}
       {!menu.selection && !menu.text && menu.code === null && !menu.reference && !menu.href && <MenuItem label={t('ChatContextMenu.nothingToCopy')} disabled onSelect={close} />}

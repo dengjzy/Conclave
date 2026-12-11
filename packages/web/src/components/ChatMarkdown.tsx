@@ -14,14 +14,11 @@ import { ChatDiagram } from './ChatDiagram'
 import { EvidenceCard } from './EvidenceCard'
 import { blockCommand } from '../code-commands'
 import { FILE_MANAGER, showChatFile, useFilePreviewSupported } from '../file-actions'
-import { useChatFiles } from './ChatContextMenu'
+import { ChatNode, ChatRoots, useChatFiles, type ChatFileNode } from '../chat-file-scope'
 import { ImageViewer, type ViewerImage } from './ImageViewer'
 import { ExternalIcon } from './icons'
 import { conversationReferenceId } from '@conclave/protocol'
 import { ConversationReferenceLink } from './ConversationReferenceLink'
-
-// The folders a conversation works in, the primary first: where a file a reply names is looked for.
-export const ChatRoots = createContext<readonly string[] | null>([])
 
 // Files open in the chat inspector; outside a chat, or on older cores, they are revealed.
 function FileLink({ reference, code = true, children }: { reference: FileReference; code?: boolean; children: ReactNode }) {
@@ -29,9 +26,10 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
   const searchable = useFindFileSupported()
   const scope = useChatFiles()
   const supported = useFilePreviewSupported()
-  if (!roots) return code ? <code>{children}</code> : <>{children}</>
+  const node = useContext(ChatNode)
   const candidates = fileCandidates(reference.path, roots)
-  if ((!canRevealFile() && !(scope && supported)) || candidates.length === 0) return code ? <code>{children}</code> : <>{children}</>
+  const canOpen = (scope && supported) || (!node && canRevealFile())
+  if (!canOpen || candidates.length === 0) return code ? <code>{children}</code> : <>{children}</>
   const reveal = async () => {
     if (scope) return showChatFile(scope, reference)
     if (await revealFile(candidates)) return
@@ -59,10 +57,10 @@ export type LocalImage = { path: string; src: string }
 
 // An image file a reply names: one with an absolute path, or a relative one under the
 // conversation's primary folder, where the agent works. A browser reads it through Core.
-function localImage(target: LinkTarget | null, roots: readonly string[] | null): LocalImage | null {
-  if (!roots || target?.kind !== 'file' || !isImagePath(target.path)) return null
+function localImage(target: LinkTarget | null, roots: readonly string[], node: ChatFileNode | null): LocalImage | null {
+  if ((node && !node.preview) || target?.kind !== 'file' || !isImagePath(target.path)) return null
   const [path] = fileCandidates(target.path, roots)
-  return path && isAbsolutePath(path) ? { path, src: previewUrl(path) } : null
+  return path && isAbsolutePath(path) ? { path, src: previewUrl(path, undefined, node) } : null
 }
 
 function viewerImage(image: LocalImage): ViewerImage {
@@ -115,22 +113,23 @@ function ImageLink({ image, children }: { image: LocalImage; children: ReactNode
 // Web links open in the browser, text files in the inspector, images in the viewer.
 function ChatLink({ href, title, className, children }: { href?: string; title?: string; className?: string; children: ReactNode }) {
   const roots = useContext(ChatRoots)
+  const node = useContext(ChatNode)
   const conversationId = href ? conversationReferenceId(href) : null
   if (conversationId) return <ConversationReferenceLink id={conversationId}>{children}</ConversationReferenceLink>
   const target = href ? linkTarget(href) : null
-  const image = localImage(target, roots)
+  const image = localImage(target, roots, node)
   if (image) return <ImageLink image={image}>{children}</ImageLink>
   if (target?.kind === 'file') return <FileLink reference={target} code={false}>{children}</FileLink>
   const standalone = className?.split(' ').includes('chat-link-standalone')
   return <a href={href} title={title ?? href} className={className} target="_blank" rel="noreferrer">{standalone ? <><span className="chat-web-link-label">{children}</span><ExternalIcon /></> : children}</a>
 }
 
-// An image a reply embeds. One on this machine is shown; one on the web is not fetched, which would
-// tell its server the reply was read, but offered as a link.
+// Show files from the conversation node. External images stay links so their server cannot track reads.
 function ReplyImage({ src, alt }: { src?: string; alt?: string }) {
   const roots = useContext(ChatRoots)
   const target = src ? linkTarget(src) : null
-  const image = localImage(target, roots)
+  const node = useContext(ChatNode)
+  const image = localImage(target, roots, node)
   if (image) return <LocalImageStrip images={[image]} />
   if (target?.kind === 'web') return <a href={target.href} title={target.href} target="_blank" rel="noreferrer">{tr('ChatMarkdown.image', { value1: alt || target.href })}</a>
   return <>{alt}</>
@@ -157,12 +156,13 @@ const BLOCKS = new Set(['p', 'ul', 'ol', 'pre', 'blockquote', 'table', 'div'])
 // The images a paragraph's links lead to, shown under it, so the link keeps its place in the sentence.
 function LinkedImages({ node }: { node: HastElement | undefined }) {
   const roots = useContext(ChatRoots)
+  const fileNode = useContext(ChatNode)
   const found = new Map<string, LocalImage>()
   const walk = (element: HastElement) => {
     for (const child of element.children) {
       if (child.type !== 'element' || BLOCKS.has(child.tagName)) continue
       const href = child.properties.href
-      const image = child.tagName === 'a' && typeof href === 'string' ? localImage(linkTarget(href), roots) : null
+      const image = child.tagName === 'a' && typeof href === 'string' ? localImage(linkTarget(href), roots, fileNode) : null
       if (image) found.set(image.src, image)
       walk(child)
     }

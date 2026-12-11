@@ -77,6 +77,13 @@ describe('images', () => {
     expect(previewUrl('/tmp/a.png', '7')).toBe('conclave-preview://file/tmp/a.png?v=7')
   })
 
+  it('requests remote files through the viewer origin even with a desktop bridge', () => {
+    vi.stubGlobal('window', { conclave: { revealFile: async () => null } })
+    expect(previewUrl('/repo/A B.png', 2, { nodeId: 'dell', spaceId: 'design' }))
+      .toBe('/api/preview?path=%2Frepo%2FA%20B.png&nodeId=dell&spaceId=design&v=2')
+    expect(previewUrl('/repo/A B.png', undefined, { nodeId: 'local' })).toBe('conclave-preview://file/repo/A%20B.png')
+  })
+
   it('asks Core on the same origin in a browser, with the whole path escaped', () => {
     vi.stubGlobal('window', { conclave: undefined })
     expect(previewUrl('/tmp/My Shots/#1.png')).toBe('/api/preview?path=%2Ftmp%2FMy%20Shots%2F%231.png')

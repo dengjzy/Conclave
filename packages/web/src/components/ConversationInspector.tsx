@@ -1,5 +1,6 @@
 import { canReuseConversation, type Conversation, type FolderChanges } from '@conclave/protocol'
 import { t } from '../i18n'
+import { ConversationFileProvider } from '../chat-file-scope'
 import { GitInspector } from './GitInspector'
 import { useEffect, useState, type ReactNode } from 'react'
 import { pathShortener, usePlans } from '../chat-state'
@@ -118,7 +119,9 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
         ) : tab === 'wire' ? (
           <WireLogView conversationId={conversation.id} />
         ) : tab === 'plan' ? (
-          <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={embedded?.onPlan ?? showConversationPlan} />
+          <ConversationFileProvider conversation={conversation}>
+            <ChatPlanView conversationId={conversation.id} plans={plans} selected={selectedPlan} onSelect={embedded?.onPlan ?? showConversationPlan} />
+          </ConversationFileProvider>
         ) : tab === 'branch' ? (
           <GitInspector target={{ kind: 'conversation', id: conversation.id }} heads={heads} updatedAt={conversation.updatedAt} refresh={refreshCount} maximized={gitMaximized} onMaximize={() => setGitMaximized((value) => !value)} />
         ) : selected && rpc ? (

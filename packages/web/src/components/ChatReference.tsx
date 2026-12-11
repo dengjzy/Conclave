@@ -1,5 +1,5 @@
 import type { ChatReferenceTarget } from '@conclave/protocol'
-import { useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
+import { useContext, useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { mentionLabel } from '../chat-mentions'
 import { shortLink } from '../text-links'
@@ -7,7 +7,7 @@ import { selectConversation, useCore } from '../core-store'
 import { revealFile } from '../desktop-bridge'
 import { showChatFile } from '../file-actions'
 import { t } from '../i18n'
-import { useChatFiles } from './ChatContextMenu'
+import { ChatNode, useChatFiles } from '../chat-file-scope'
 import { FileTypeIcon } from './FileTypeIcon'
 import { AgentIcon, ChatIcon, FolderIcon, GlobeIcon } from './icons'
 import './chat-reference.css'
@@ -43,13 +43,14 @@ export function ReferenceMark({ target, children, title, disabled, onClick, onMo
 
 export function useOpenReference(): (target: ChatReferenceTarget) => void {
   const scope = useChatFiles()
+  const node = useContext(ChatNode)
   return (target) => {
     if (target.kind === 'conversation') {
       if (useCore.getState().conversations[target.id]) selectConversation(target.id)
     }
     else if (target.kind === 'agent') return
     else if (target.kind === 'file' && scope) void showChatFile(scope, { path: target.path, line: null })
-    else void revealFile([target.path])
+    else if (!node) void revealFile([target.path])
   }
 }
 

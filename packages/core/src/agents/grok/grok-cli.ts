@@ -5,6 +5,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { gte, valid } from 'semver'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { findOnPath } from '../../environment-check'
 import { probeChatCatalog } from '../../chat-catalog'
@@ -29,12 +30,12 @@ export function grokCompatible(version: string | null): boolean {
 }
 
 async function grokVersion(command: string): Promise<string | null> {
-  const launch = launchFile(command, ['--version'], process.env)
+  const launch = launchFile(command, ['--version'], await runtimeProcessEnv())
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => null)
   return /\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(result?.stdout ?? '')?.[0] ?? null
 }
 
-export async function findGrokCli(pathEnv = process.env.PATH ?? '', platform = process.platform): Promise<string | null> {
+export async function findGrokCli(pathEnv?: string, platform = process.platform): Promise<string | null> {
   return findOnPath('grok', pathEnv, platform)
 }
 

@@ -28,8 +28,9 @@ describe('Kimi Code CLI', () => {
   })
 
   it.skipIf(process.platform === 'win32')('cleans up a temporary model probe even when the probe fails', async () => {
-    executable("console.log('2.3.2')")
-    vi.stubEnv('PATH', root)
+    writeFileSync(path.join(root, 'kimi'), "#!/usr/bin/env node\nconsole.log('2.3.2')", { mode: 0o755 })
+    vi.stubEnv('PATH', path.join(root, 'service-bin'))
+    vi.stubEnv('PNPM_HOME', root)
     vi.stubEnv('KIMI_CODE_HOME', root)
     expect(await kimiCatalog(root)).toBeNull()
     const cleanup = vi.fn(async () => {})

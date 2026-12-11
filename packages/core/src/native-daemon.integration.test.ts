@@ -1,13 +1,15 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { once } from 'node:events'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AGENT_KINDS } from '@conclave/protocol'
 import { conclavePaths, type DaemonEvent } from '@conclave/protocol/node'
+import { pathEnvKey } from './runtime-path'
+import { NativeSessionRunner } from './native-session-runner'
 import { connectDaemon, daemonBackends, launchDaemon, startDaemon } from './daemon-integration-host'
 
 const launch = (cwd: string, source: string) => ({ command: process.execPath, args: ['-e', source], cwd, env: {} })
@@ -21,6 +23,27 @@ function sessionEvents(events: DaemonEvent[], sessionId: string) {
 }
 
 describe.each(daemonBackends())('%s daemon v3 wire', backend => {
+  it('starts a bare native-session command found only in a discovered user bin', async () => {
+    const key = pathEnvKey(process.env)
+    const initial = path.dirname(process.execPath)
+    const daemon = await startDaemon(backend, { env: { [key]: initial } })
+    try {
+      const bin = path.join(daemon.home, 'package-bin')
+      const command = 'conclave-runtime-probe'
+      await mkdir(bin)
+      if (unix) await symlink(process.execPath, path.join(bin, command))
+      else await copyFile(process.execPath, path.join(bin, `${command}.exe`))
+      vi.stubEnv(key, initial)
+      vi.stubEnv('PNPM_HOME', bin)
+      const args = ['-e', "process.stdout.write('runtime path found')"]
+      await expect(daemon.client.request('spawnPipe', { command, args, cwd: daemon.home, env: {} })).rejects.toThrow('command-not-found')
+      await expect(new NativeSessionRunner(daemon.client).command({ command, args }, daemon.home)).resolves.toBe('runtime path found')
+    } finally {
+      vi.unstubAllEnvs()
+      await daemon.close()
+    }
+  })
+
   it('reports its identity, rejects unsupported and invalid requests, and clears the Electron flag', async () => {
     const daemon = await startDaemon(backend, { env: { ELECTRON_RUN_AS_NODE: '1' } })
     try {

@@ -1,6 +1,8 @@
 import { t } from '../i18n'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { FileScope } from '../file-tabs'
+import { useFileImageSupported } from '../file-actions'
 import { previewUrl } from '../file-links'
 import { ImageViewer } from './ImageViewer'
 
@@ -24,7 +26,8 @@ function ImagePreview({ path, src }: { path: string; src: string | undefined }) 
 }
 
 // SVG source stays an image, so scripts and document links cannot run in the app.
-export function FileImage({ path, version, text }: { path: string; version?: string; text?: string }) {
+export function FileImage({ path, version, text, scope }: { scope: FileScope; path: string; version?: string; text?: string }) {
+  const supported = useFileImageSupported(scope.nodeId)
   const [inline, setInline] = useState<{ text: string; url: string } | null>(null)
   useEffect(() => {
     if (text === undefined) return
@@ -32,6 +35,7 @@ export function FileImage({ path, version, text }: { path: string; version?: str
     setInline({ text, url })
     return () => URL.revokeObjectURL(url)
   }, [text])
-  const src = text === undefined ? previewUrl(path, version) : inline?.text === text ? inline.url : undefined
+  if (!supported && text === undefined) return <p className="inspector-empty muted">{t('ChatPreviewCard.fileIsOnRemoteNode', { node: scope.nodeId })}</p>
+  const src = text === undefined ? previewUrl(path, version, scope) : inline?.text === text ? inline.url : undefined
   return <ImagePreview key={src ?? ''} path={path} src={src} />
 }

@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { gte, valid } from 'semver'
 import { z } from 'zod'
 import { DSH_CONFIG_ENV, type AgentCliInstallation, type ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { findOnPath } from '../../environment-check'
 import { Rejection } from '../../rejection'
@@ -23,8 +24,8 @@ export const DSH_MIN_VERSION = '0.2.1-rc.2'
 export const DSH_INSTALL_VERSION = '0.2.2-rc.1'
 const prepares = new Map<string, Promise<void>>()
 
-async function output(command: string, args: string[], timeout = 10_000, env = process.env): Promise<string> {
-  const launch = launchFile(command, args, env)
+async function output(command: string, args: string[], timeout = 10_000, env?: Record<string, string>): Promise<string> {
+  const launch = launchFile(command, args, await runtimeProcessEnv(env))
   return (await execute(launch.file, launch.args, { env: launch.env, timeout, windowsHide: true, maxBuffer: 1024 * 1024 })).stdout
 }
 
@@ -49,7 +50,7 @@ export async function detectDsh(pathEnv: string, platform: NodeJS.Platform): Pro
 }
 
 export async function requireDsh(): Promise<string> {
-  const command = await findOnPath('dsh', process.env.PATH ?? '', process.platform)
+  const command = await findOnPath('dsh')
   if (!command) throw new Rejection('dsh-cli-missing', '未找到 DeepSeek Harness，请安装后重新检测')
   if (!dshCompatible(await versionOf(command))) throw new Rejection('dsh-version-incompatible', `请升级 DeepSeek Harness，Conclave 需要 ${DSH_MIN_VERSION} 以上版本`)
   return command
@@ -120,7 +121,7 @@ export async function prepareDshProfile(command: string, bundle = bundledDsh(), 
       await ensureProfileCompatibility(profile, command)
       return
     }
-    try { await output(command, ['plugin', '--profile', 'conclave', 'add', bundle], 180_000, { ...process.env, DSH_HOME: home }) } catch {
+    try { await output(command, ['plugin', '--profile', 'conclave', 'add', bundle], 180_000, { DSH_HOME: home }) } catch {
       throw new Rejection('dsh-runtime-install-failed', 'DeepSeek Harness 运行时准备失败，请检查网络和 pnpm 后重试；已有配置已保留')
     }
     const manifest = z.looseObject({ name: z.literal('@conclave/dsh-runtime') }).safeParse(JSON.parse(await readFile(installed, 'utf8')))

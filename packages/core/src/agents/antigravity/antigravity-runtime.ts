@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import type { AgentCliInstallation } from '@conclave/protocol'
 import { launchFile } from '@conclave/protocol/node'
 import { Rejection } from '../../rejection'
-import { pathEnvKey, resolveAugmentedRuntimePath } from '../../runtime-path'
+import { pathEnvKey, resolveAugmentedRuntimePath, runtimeProcessEnv, runtimeSearchPath } from '../../runtime-path'
 import type { AgentDetection } from '../agent-adapter'
 
 const execute = promisify(execFile)
@@ -52,7 +52,7 @@ export async function readAntigravityKeyringToken(
 
 export type Host = { platform: NodeJS.Platform; arch: string; home: string; pathEnv?: string }
 
-function defaultPathEnv(current = process.env.PATH ?? ''): string {
+function defaultPathEnv(current: string | undefined): string {
   const platform = process.platform, userHome = homedir()
   const delimiter = platform === 'win32' ? ';' : ':'
   const extra = platform === 'win32'
@@ -87,7 +87,7 @@ const cliProbeCache = new Map<string, Promise<CachedCliProbe>>()
 
 async function runReadOnly(file: string, args: readonly string[]): Promise<string> {
   try {
-    const launch = launchFile(file, args, process.env)
+    const launch = launchFile(file, args, await runtimeProcessEnv())
     const { stdout, stderr } = await execute(launch.file, launch.args, {
       env: launch.env,
       timeout: 4_000,
@@ -155,8 +155,8 @@ export async function probeAgyCli(pathEnv: string | undefined, platform: NodeJS.
   return incompatible ?? { status: 'missing' }
 }
 
-export async function antigravityCliVersion(pathEnv: string = defaultPathEnv(), platform: NodeJS.Platform = process.platform): Promise<string | null> {
-  const probe = await probeAgyCli(pathEnv, platform)
+export async function antigravityCliVersion(pathEnv?: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
+  const probe = await probeAgyCli(pathEnv ?? defaultPathEnv(await runtimeSearchPath()), platform)
   return probe.status === 'ok' || probe.status === 'incompatible' ? probe.version : null
 }
 
@@ -191,7 +191,7 @@ export async function antigravityHomeSignedIn(geminiHome?: string): Promise<bool
 }
 
 export async function detectAntigravity(pathEnv?: string, platform: NodeJS.Platform = process.platform, host?: Host): Promise<AgentDetection> {
-  const effectivePath = pathEnv !== undefined ? pathEnv : (host?.pathEnv ?? defaultPathEnv())
+  const effectivePath = pathEnv !== undefined ? pathEnv : (host?.pathEnv ?? defaultPathEnv(await runtimeSearchPath()))
   const probe = await probeAgyCli(effectivePath, platform)
   if (probe.status === 'ok') {
     return {

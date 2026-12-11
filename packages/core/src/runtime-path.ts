@@ -79,14 +79,18 @@ type AugmentOptions = UserBinOptions & {
   loginShellPath?: readonly string[]
 }
 
+function directoryKey(dir: string, platform: NodeJS.Platform): string {
+  const paths = platform === 'win32' ? path.win32 : path.posix
+  const normalized = paths.normalize(dir)
+  const key = normalized === paths.parse(normalized).root ? normalized : normalized.replace(platform === 'win32' ? /[\\/]+$/ : /\/+$/, '')
+  return platform === 'win32' ? key.toLowerCase() : key
+}
+
 export function buildAugmentedPath({ basePath, extraDirs = [], execPath, loginShellPath = [], ...options }: AugmentOptions): string {
   const { platform, files = disk } = options
   const paths = platform === 'win32' ? path.win32 : path.posix
   const entries = basePath ? basePath.split(paths.delimiter) : []
-  const key = (dir: string) => {
-    const normalized = paths.normalize(dir).replace(/[\\/]+$/, '')
-    return platform === 'win32' ? normalized.toLowerCase() : normalized
-  }
+  const key = (dir: string) => directoryKey(dir, platform)
   const seen = new Set(entries.filter(Boolean).map(key))
   for (const dir of [...extraDirs, ...(execPath ? [paths.dirname(execPath)] : []), ...discoverUserBinDirs(options), ...loginShellPath]) {
     if (!paths.isAbsolute(dir) || dir.includes(paths.delimiter) || seen.has(key(dir)) || !existingDir(files, dir)) continue
@@ -113,11 +117,55 @@ function loginPath(env: NodeJS.ProcessEnv): Promise<string[]> {
   return probe
 }
 
-export async function resolveAugmentedRuntimePath(extraDirs: readonly string[] = []): Promise<Record<string, string>> {
+export async function runtimeSearchPath(extraDirs: readonly string[] = []): Promise<string> {
   const env = process.env
   const key = pathEnvKey(env)
-  return { [key]: buildAugmentedPath({
+  return buildAugmentedPath({
     platform: process.platform, home: os.homedir(), env, basePath: env[key] ?? '', extraDirs,
     execPath: process.execPath, loginShellPath: await loginPath(env)
-  }) }
+  })
+}
+
+export async function resolveAugmentedRuntimePath(extraDirs: readonly string[] = []): Promise<Record<string, string>> {
+  return { [pathEnvKey(process.env)]: await runtimeSearchPath(extraDirs) }
+}
+
+type LaunchEnv = Record<string, string> | null | undefined
+
+// The daemon inherits its own environment. Only send launch overrides and Core's executable path.
+export function mergeRuntimeEnv(runtime: Record<string, string>, layers: readonly LaunchEnv[], platform = process.platform): Record<string, string> {
+  const key = pathEnvKey(runtime, platform)
+  const delimiter = platform === 'win32' ? ';' : ':'
+  const env: Record<string, string> = {}
+  const paths = [runtime[key] ?? '']
+  for (const layer of layers) {
+    if (!layer) continue
+    const pathKey = pathEnvKey(layer, platform)
+    if (layer[pathKey]) paths.unshift(layer[pathKey])
+    for (const [name, value] of Object.entries(layer)) {
+      if ((platform === 'win32' ? name.toUpperCase() : name) !== 'PATH') env[name] = value
+    }
+  }
+  const seen = new Set<string>()
+  env[key] = paths.flatMap(value => value.split(delimiter)).filter(dir => {
+    const id = directoryKey(dir, platform)
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  }).join(delimiter)
+  return env
+}
+
+export async function runtimeLaunchEnv(...layers: LaunchEnv[]): Promise<Record<string, string>> {
+  return mergeRuntimeEnv(await resolveAugmentedRuntimePath(), layers)
+}
+
+export async function runtimeProcessEnv(overrides?: Record<string, string>): Promise<NodeJS.ProcessEnv> {
+  return { ...process.env, ...await runtimeLaunchEnv(overrides) }
+}
+
+export function appendPathDir(currentPath: string | undefined, dir: string): string {
+  if (!currentPath) return dir
+  const key = directoryKey(dir, process.platform)
+  return currentPath.split(path.delimiter).some(each => directoryKey(each, process.platform) === key) ? currentPath : `${currentPath}${path.delimiter}${dir}`
 }

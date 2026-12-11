@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import semver from 'semver'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { probeChatCatalog } from '../../chat-catalog'
 import { findOnPath, parseVersion } from '../../environment-check'
@@ -20,7 +21,7 @@ export function piCompatible(version: string | null): boolean {
 }
 
 async function piVersion(command: string): Promise<string | null> {
-  const launch = launchFile(command, ['--version'], { ...process.env, ...PI_ENV, PI_OFFLINE: '1' })
+  const launch = launchFile(command, ['--version'], await runtimeProcessEnv({ ...PI_ENV, PI_OFFLINE: '1' }))
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => null)
   return result ? parseVersion(`${result.stdout}\n${result.stderr}`) : null
 }
@@ -39,7 +40,7 @@ export async function detectPi(pathEnv: string, platform: NodeJS.Platform): Prom
 }
 
 export async function requirePi(): Promise<string> {
-  const command = await findOnPath('pi', process.env.PATH ?? '', process.platform)
+  const command = await findOnPath('pi')
   if (!command) throw new Rejection('pi-cli-missing', '未找到 Pi，请安装后重新检测')
   if (!piCompatible(await piVersion(command))) throw new Rejection('pi-upgrade-required', `请升级 Pi，Conclave 需要 ${PI_MIN_VERSION} 以上版本`)
   return command

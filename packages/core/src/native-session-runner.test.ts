@@ -1,3 +1,4 @@
+import { runtimeLaunchEnv } from './runtime-path'
 import { describe, expect, it, vi } from 'vitest'
 import { daemonSchemas, type DaemonEvent, type DaemonMethod, type DaemonParams, type SessionInfo } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
@@ -56,7 +57,7 @@ describe('daemon-managed native session cleanup', () => {
     const fake = daemon({ commandOutput: '' })
     const request = vi.spyOn(fake.host, 'request')
     const runner = new NativeSessionRunner(fake.host)
-    const params = { ...launch, cwd: '/project', env: {} }
+    const params = { ...launch, cwd: '/project', env: await runtimeLaunchEnv() }
     await runner.command({ ...launch, unsetEnv: ['SSH_CLIENT', 'SSH_TTY'] }, '/project')
     expect(request.mock.calls[0]).toStrictEqual(['spawnPipe', { ...params, unsetEnv: ['SSH_CLIENT', 'SSH_TTY'] }])
     request.mockClear()

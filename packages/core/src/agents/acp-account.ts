@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { launchFile } from '@conclave/protocol/node'
+import { runtimeProcessEnv } from '../runtime-path'
 import type { AgentCommand } from '../agent-command'
 
 export type AcpAccountLoginOptions = {
@@ -10,13 +11,13 @@ export type AcpAccountLoginOptions = {
 }
 
 // Authentication alone, without opening a session or sending a model prompt.
-export function acpAccountLogin(
+export async function acpAccountLogin(
   command: string,
   args: readonly string[],
   credentials: readonly string[],
   options?: AcpAccountLoginOptions
-): AgentCommand {
-  const launch = launchFile(command, args, process.env)
+): Promise<AgentCommand> {
+  const launch = launchFile(command, args, await runtimeProcessEnv())
   return {
     command: process.execPath,
     args: [

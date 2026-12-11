@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolveCommand } from '@conclave/protocol/node'
-import { buildAugmentedPath, discoverUserBinDirs, pathEnvKey } from './runtime-path'
+import { buildAugmentedPath, discoverUserBinDirs, mergeRuntimeEnv, pathEnvKey } from './runtime-path'
 
 let home: string
 beforeEach(() => { home = mkdtempSync(path.join(os.tmpdir(), 'conclave-runtime-path-')) })
@@ -95,6 +95,15 @@ describe('user runtime directories', () => {
     const augmented = buildAugmentedPath({ ...linux(), basePath: node })
     expect(resolveCommand('npm', home, { PATH: augmented })).toBe(npm)
     expect(resolveCommand('node', home, { PATH: augmented })).toBe(path.join(node, 'node'))
+  })
+
+  it('keeps prepared, command and inherited Windows paths in precedence order under one key', () => {
+    const runtime = { Path: 'C:\\Runtime;C:\\Other' }
+    const command = { PATH: 'C:\\Command;c:\\runtime\\', CONFIG: 'command' }
+    const prepared = { Path: 'C:\\Prepared;c:\\COMMAND', CONFIG: 'prepared' }
+    expect(mergeRuntimeEnv(runtime, [command, prepared], 'win32')).toEqual({
+      Path: 'C:\\Prepared;c:\\COMMAND;c:\\runtime\\;C:\\Other', CONFIG: 'prepared'
+    })
   })
 
   it('preserves Windows Path spelling, spaces, and case-insensitive precedence', () => {

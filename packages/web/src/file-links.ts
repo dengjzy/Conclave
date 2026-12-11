@@ -1,3 +1,5 @@
+import type { FileNodeScope } from './file-tabs'
+
 // Which inline code in a reply names a file, and where that file may be.
 
 // What agents write file names with; a name with another extension, or none, is likely not a file
@@ -100,10 +102,14 @@ function desktopPreview(): boolean {
   return typeof window !== 'undefined' && window.conclave?.revealFile !== undefined
 }
 
-export function previewUrl(path: string, version?: string | number): string {
-  const base = desktopPreview()
-    ? `conclave-preview://file${urlPath(path)}`
-    : `/api/preview?path=${encodeURIComponent(path)}`
+export function previewUrl(path: string, version?: string | number, scope?: FileNodeScope | null): string {
+  const nodeId = scope?.nodeId
+  const remote = nodeId && nodeId !== 'local'
+  let base = !remote && desktopPreview() ? `conclave-preview://file${urlPath(path)}` : `/api/preview?path=${encodeURIComponent(path)}`
+  if (remote) {
+    base += `&nodeId=${encodeURIComponent(nodeId)}`
+    if (scope?.spaceId) base += `&spaceId=${encodeURIComponent(scope.spaceId)}`
+  }
   if (version === undefined) return base
   return `${base}${base.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}`
 }

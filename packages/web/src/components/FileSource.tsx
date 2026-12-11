@@ -241,7 +241,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
         : <button type="button" className="link-button" onClick={() => setNotice(null)}>{t('FileSource.keepMyChanges')}</button>}
     </div>}
     {preview && (/\.svg$/i.test(path)
-      ? <FileImage path={path} text={previewText} />
+      ? <FileImage scope={scope} path={path} text={previewText} />
       : <div className="file-markdown-scroll" tabIndex={0} role="region" aria-label={t('FileSource.markdownPreview')}><Suspense fallback={<p className="inspector-empty muted" role="status">{t('FileSource.renderingMarkdown')}</p>}><FileMarkdown text={previewText} file={tab.file} scope={scope} /></Suspense></div>)}
     <div className="file-source" hidden={preview} ref={host} onContextMenu={(event) => {
       event.preventDefault()

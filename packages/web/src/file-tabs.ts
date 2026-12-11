@@ -1,18 +1,28 @@
 import { create } from 'zustand'
-import type { ResolvedFile } from '@conclave/protocol'
+import { spaceIdOf, type Conversation, type ResolvedFile, type RpcParams } from '@conclave/protocol'
 
 // The folders the files panel shows, and the conversation they came from when there is one: a
 // core without project-files reads files only through a conversation.
-export type FileScope = { conversationId: string | null; roots: readonly string[] }
+export type FileNodeScope = Pick<RpcParams<'files.read'>, 'nodeId' | 'spaceId'>
+export type FileScope = FileNodeScope & { conversationId: string | null; roots: readonly string[] }
+
+export function conversationFileScope(conversation: Conversation, roots: readonly string[], remoteWorkspace: boolean) {
+  const { id: conversationId, nodeId } = conversation
+  if (!nodeId || nodeId === 'local') return { conversationId, roots }
+  if (!remoteWorkspace || conversation.nodeOffline) return null
+  return { conversationId, roots, nodeId, spaceId: spaceIdOf(conversation) }
+}
 
 // Open files belong to the folders, so chats on the same checkout share them; a chat with no
 // project folder of its own keeps its own.
 export function fileScopeKey(scope: FileScope): string {
+  if (scope.nodeId && scope.nodeId !== 'local' && scope.roots.length) return ['node', scope.nodeId, scope.spaceId, ...scope.roots].join('\0')
   return scope.roots.length ? scope.roots.join('\0') : `conversation:${scope.conversationId ?? ''}`
 }
 
-export function fileScopeParams(scope: FileScope): { conversationId: string } | { roots: string[] } {
-  return scope.conversationId ? { conversationId: scope.conversationId } : { roots: [...scope.roots] }
+export function fileScopeParams({ conversationId, roots, nodeId, spaceId }: FileScope) {
+  const target = nodeId ? { nodeId, spaceId } : {}
+  return conversationId ? { ...target, conversationId } : { ...target, roots: [...roots] }
 }
 
 // `dirty`: the editor holds changes not saved to disk.

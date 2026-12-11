@@ -10,6 +10,7 @@ import { peerLineParentId } from './peer-line-origin'
 import { Rejection } from './rejection'
 import { requireNativeModel } from './retired-rpc'
 import type { Connection } from './rpc-server'
+import type { RemoteFilePreview } from './file-preview'
 
 type Scope = { nodeId?: string; spaceId?: string }
 type TerminalChunk = { data: string; offset: number }
@@ -183,7 +184,7 @@ export class CoreNodeFederation {
     }
   }
 
-  target({ nodeId, spaceId }: Scope, connection: Connection): RoutedNode | undefined {
+  target({ nodeId, spaceId }: Scope, connection: Pick<Connection, 'federated'>): RoutedNode | undefined {
     if (!nodeId || nodeId === 'local') return undefined
     if (connection.federated) throw new Rejection('nested-node-federation')
     const node = this.nodes.get(nodeId)
@@ -192,10 +193,22 @@ export class CoreNodeFederation {
     return node
   }
 
-  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown, required?: { feature: string; rejection: Rejection }): Promise<RpcResult<M>> {
+  private async pairedClient(node: RoutedNode): Promise<CoreNodeClient> {
     const client = this.client(node)
     if (!client) throw new Rejection('node-credential-unavailable')
     if (!client.compatible && node.transport.sshTarget?.manageTunnel) await this.tunnels.ensure(node)
+    return client
+  }
+
+  readonly preview: RemoteFilePreview = async (input, method, signal, federated) => {
+    const node = this.target(input, { federated })
+    if (!node) throw new Rejection('node-not-core')
+    const client = await this.pairedClient(node)
+    return client.preview(input.path, method, signal)
+  }
+
+  async onNode<M extends RpcMethod>(node: RoutedNode, method: M, params: unknown, required?: { feature: string; rejection: Rejection }): Promise<RpcResult<M>> {
+    const client = await this.pairedClient(node)
     return client.call(method, params, required)
   }
 

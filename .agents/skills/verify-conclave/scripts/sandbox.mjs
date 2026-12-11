@@ -16,7 +16,7 @@ import { sandboxEnvironment } from './fixtures/sandbox-environment.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, '../../../..')
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace', 'session-retention', 'line-bridge', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
 const START_TIMEOUT_MS = 60_000
 const STOP_GRACE_MS = 3_000
 
@@ -128,6 +128,8 @@ async function writeFakeClaudeShim(scratchDir, version) {
   const shimPath = path.join(binDir, 'claude')
   const script = `#!/usr/bin/env node
 import readline from 'node:readline'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 
 if (process.argv.includes('--version')) {
   console.log(${JSON.stringify(`${version} (Claude Code)`)})
@@ -137,6 +139,7 @@ if (process.argv.includes('--version')) {
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
 const sessionId = crypto.randomUUID()
 let initialized = false
+let firstTurn = true
 
 function emit(obj) {
   process.stdout.write(JSON.stringify(obj) + '\\n')
@@ -169,7 +172,10 @@ rl.on('line', (line) => {
   }
   if (frame.type === 'user') {
     if (frame.message?.content === 'Hold the child turn.') return
-    const text = 'Fake Claude sandbox response.'
+    const fixture = path.join(process.env.CLAUDE_CONFIG_DIR, 'reply.json')
+    const { text, frames = [] } = existsSync(fixture) ? JSON.parse(readFileSync(fixture, 'utf8')) : { text: 'Fake Claude sandbox response.' }
+    if (firstTurn) for (const frame of frames) emit(frame)
+    firstTurn = false
     emit({
       type: 'assistant',
       uuid: 'fake-msg-' + Date.now(),
@@ -240,11 +246,11 @@ async function startCore(sandbox, outDir, env = processEnvironment(sandbox)) {
   const log = openSync(path.join(outDir, 'core.log'), 'a')
   const proc = spawn(
     process.execPath,
-    ['--import', 'tsx', ...(fixtureQuota ? ['--import', new URL('./fixtures/quota-responses.mjs', import.meta.url).href] : []),
+    ['--import', sandbox.coreInSampleRepo ? import.meta.resolve('tsx') : 'tsx', ...(fixtureQuota ? ['--import', new URL('./fixtures/quota-responses.mjs', import.meta.url).href] : []),
       ...(fixtureAgentUpgrade ? ['--import', new URL('./fixtures/agent-release-response.mjs', import.meta.url).href] : []),
-      'packages/core/src/main.ts', '--host', '127.0.0.1', '--port', String(port)],
+      path.join(repoRoot, 'packages/core/src/main.ts'), '--host', '127.0.0.1', '--port', String(port)],
     {
-      cwd: repoRoot,
+      cwd: sandbox.coreInSampleRepo ? sandbox.sampleRepo : repoRoot,
       env: { ...env, CONCLAVE_HOST: '127.0.0.1', CONCLAVE_PORT: String(port) },
       detached: true,
       stdio: ['ignore', log, log]
@@ -277,6 +283,7 @@ async function cmdStart(flags) {
   const fakeAgents = Boolean(flags['fake-agents'])
   const fakePi = Boolean(flags['fake-pi'])
   const fakeAgy = Boolean(flags['fake-agy'])
+  const coreInSampleRepo = Boolean(flags['core-in-sample-repo'])
   const fixtureQuota = Boolean(flags['fixture-quota'])
   const fixtureAgentUpgrade = Boolean(flags['fixture-agent-upgrade'])
 
@@ -353,7 +360,7 @@ async function cmdStart(flags) {
       throw new Error(`Unexpected daemon info for ${daemon.backend}: ${JSON.stringify(daemonInfo)}`)
     }
 
-    const started = await startCore({ home, repoRoot, port, fixtureQuota, fixtureAgentUpgrade }, outDir, env)
+    const started = await startCore({ home, repoRoot, sampleRepo, coreInSampleRepo, port, fixtureQuota, fixtureAgentUpgrade }, outDir, env)
     corePid = started.corePid
     const info = {
       scratchDir,
@@ -373,6 +380,7 @@ async function cmdStart(flags) {
       fakeAgy,
       fixtureQuota,
       fixtureAgentUpgrade,
+      coreInSampleRepo,
       repoRoot,
       startedAt: new Date().toISOString()
     }

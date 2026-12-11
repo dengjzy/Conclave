@@ -4,6 +4,7 @@ import { basename, delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv, runtimeSearchPath } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { Rejection } from '../../rejection'
 import { CursorAcp } from './cursor-acp'
@@ -15,16 +16,17 @@ const cache = new Map<string, Promise<{ version: string; compatible: boolean }>>
 const clean = (text: string) => text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
 
 async function output(command: string, args: string[]): Promise<string> {
-  const launch = launchFile(command, args, process.env)
+  const launch = launchFile(command, args, await runtimeProcessEnv())
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 128 * 1024, windowsHide: true })
   return clean(result.stdout)
 }
 
 // The generic `agent` name also belongs to unrelated programs.
-export async function findCursorCli(pathEnv = process.env.PATH ?? '', platform = process.platform): Promise<string | null> {
+export async function findCursorCli(pathEnv?: string, platform = process.platform): Promise<string | null> {
   const extensions = platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1'] : ['']
+  const searchPath = pathEnv ?? await runtimeSearchPath()
   for (const name of ['cursor-agent', 'agent']) {
-    for (const directory of pathEnv.split(delimiter).filter(Boolean)) {
+    for (const directory of searchPath.split(delimiter).filter(Boolean)) {
       for (const extension of extensions) {
         const file = join(directory, `${name}${extension}`)
         try {

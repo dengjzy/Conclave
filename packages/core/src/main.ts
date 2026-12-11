@@ -14,7 +14,7 @@ import { readCoreEndpoint, removeCoreEndpoint, conclavePaths, writeCoreEndpoint 
 import { adapterOf } from './agents'
 import { buildInfo, resolveBuildInfo } from './build-info'
 import { decideSelfReload, markPendingRestart, selfReloadInterval, selfReloadSupervised } from './self-reload'
-import { pathEnvKey, resolveAugmentedRuntimePath } from './runtime-path'
+import { runtimeSearchPath } from './runtime-path'
 import { EnvironmentService } from './environment-check'
 import { AgentRunStore } from './agent-run-store'
 import { ChatTurnStore } from './chat-turn-store'
@@ -254,7 +254,7 @@ conversations.setNativeDeletion({
   home: (agent, account) => account ? accounts.home(agent, account) : undefined
 }, (id) => terminals.stopForConversation(id))
 const environment = new EnvironmentService({
-  pathEnv: async () => (await resolveAugmentedRuntimePath())[pathEnvKey(process.env)] ?? '',
+  pathEnv: runtimeSearchPath,
   platform: process.platform,
   signedIn,
   changed: (environment, previous) => {
@@ -448,6 +448,7 @@ try {
     host: targetHost,
     port: targetPort,
     token,
+    remotePreview: federation.preview,
     handlers: createRpcHandlers(conversations, projects, gitFavorites, daemon, usage, {
       store: attachments,
       uploads: new AttachmentUploads(attachments)

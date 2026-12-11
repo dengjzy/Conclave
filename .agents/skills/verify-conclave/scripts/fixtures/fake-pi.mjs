@@ -58,6 +58,12 @@ async function prompt(request) {
   const user = { role: 'user', content: [{ type: 'text', text: request.message }] }
   sessionRow({ id: randomUUID(), type: 'message', message: user })
   emit({ type: 'message_end', message: user })
+  if (process.env.CONCLAVE_FIXTURE_TOOL_IMAGE) {
+    const tool = { toolCallId: randomUUID(), toolName: 'mcp__playwright__screenshot' }
+    emit({ type: 'tool_execution_start', ...tool, args: {} })
+    const data = readFileSync(process.env.CONCLAVE_FIXTURE_TOOL_IMAGE).toString('base64')
+    emit({ type: 'tool_execution_end', ...tool, result: { content: [{ type: 'image', mimeType: 'image/png', data }] }, isError: false })
+  }
   const assistant = { role: 'assistant', provider: model.provider, model: model.id, content: [], stopReason: 'stop' }
   emit({ type: 'message_start', message: assistant })
   let text = ''

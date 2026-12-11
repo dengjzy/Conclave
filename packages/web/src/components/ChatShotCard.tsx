@@ -8,7 +8,7 @@ import { itemKey } from '../chat-state'
 import { toolLabel } from '../chat-tools'
 import { ChatPaths, ChevronRightIcon, ToolStatus, clipped } from './chat-tool-parts'
 import { previewUrl } from '../file-links'
-import { ChatNode } from './ChatPreviewCard'
+import { ChatNode } from '../chat-file-scope'
 import { LocalImageViewer } from './ChatMarkdown'
 import { ImageViewer } from './ImageViewer'
 import { ChatToolIcon } from './ChatToolIcon'
@@ -46,9 +46,9 @@ function FileShot({ path }: { path: string }) {
   const [viewing, setViewing] = useState(false)
   const [missing, setMissing] = useState(false)
   const node = useContext(ChatNode)
-  if (node !== null) return <p className="chat-tool-io chat-file-shot-missing muted">{tr('ChatPreviewCard.fileIsOnRemoteNode', { node: node })}</p>
+  if (node && !node.preview) return <p className="chat-tool-io chat-file-shot-missing muted">{tr('ChatPreviewCard.fileIsOnRemoteNode', { node: node.nodeId })}</p>
   if (missing) return <p className="chat-tool-io chat-file-shot-missing muted">{tr('ChatBrowserCard.imageIsNoLongerAvailable', { path: path })}</p>
-  const src = previewUrl(path)
+  const src = previewUrl(path, undefined, node)
   return (
     <>
       <button type="button" className="chat-browser-shot chat-file-shot" aria-label={t('ChatBrowserCard.viewImage', { path: path })} onClick={() => setViewing(true)}>

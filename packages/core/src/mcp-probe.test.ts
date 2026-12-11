@@ -1,5 +1,8 @@
 import { createServer, type Server } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
+import path from 'node:path'
+import os from 'node:os'
+import { pathEnvKey } from './runtime-path'
 import { probeMcpServer } from './mcp-probe'
 
 // A server that answers as an MCP server does, and says on stderr which token it was given.
@@ -20,7 +23,7 @@ afterEach(() => { http?.close(); http = null })
 
 describe('probing an MCP server', () => {
   it('starts a command with its env and lists every page of its tools', async () => {
-    const probe = await probeMcpServer({ name: 'docs', transport: { type: 'stdio', command: process.execPath, args: ['-e', SERVER], cwd: null, env: { TOKEN: 'abc' } } }, () => 1)
+    const probe = await probeMcpServer({ name: 'docs', transport: { type: 'stdio', command: path.basename(process.execPath), args: ['-e', SERVER], cwd: null, env: { [pathEnvKey(process.env)]: os.tmpdir(), TOKEN: 'abc' } } }, () => 1)
     expect(probe).toEqual({ ok: true, tools: [{ name: 'search', description: 'Searches the docs' }, { name: 'read', description: '' }], error: null, stderr: 'token abc', at: 1 })
   })
 

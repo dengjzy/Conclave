@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { runtimeProcessEnv } from './runtime-path'
 import { z } from 'zod'
 import type { ChatCatalog, ChatItem } from '@conclave/protocol'
 import { createLineDecoder, planLaunch } from '@conclave/protocol/node'
@@ -28,11 +29,12 @@ export function catalogOf(items: readonly ChatItem[]): ChatCatalog | null {
 // Runs the agent's chat protocol only as far as it lists its models, then lets it go. A probe,
 // not a session: nothing is sent to the model and nothing needs to outlive core, so it runs here
 // rather than in the daemon, as `claude --version` does.
-export function probeChatCatalog(driver: ChatDriver, command: AgentCommand, cwd: string): Promise<ChatCatalog | null> {
+export async function probeChatCatalog(driver: ChatDriver, command: AgentCommand, cwd: string): Promise<ChatCatalog | null> {
+  const launchEnv = await runtimeProcessEnv(command.env)
   return new Promise((resolve) => {
     let launch
     try {
-      launch = planLaunch(command.command, command.args, cwd, { ...process.env, ...command.env })
+      launch = planLaunch(command.command, command.args, cwd, launchEnv)
     } catch {
       return resolve(null)
     }

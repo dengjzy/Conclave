@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { gte, valid } from 'semver'
 import { z } from 'zod'
 import type { AgentCliInstallation, ChatCatalog } from '@conclave/protocol'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { launchFile } from '@conclave/protocol/node'
 import { findOnPath } from '../../environment-check'
 import type { NativeSessionExecutor } from '../../native-session'
@@ -39,7 +40,7 @@ export function geminiCompatible(version: string | null): boolean {
 }
 
 async function geminiVersion(command: string): Promise<string | null> {
-  const launch = launchFile(command, ['--version'], process.env)
+  const launch = launchFile(command, ['--version'], await runtimeProcessEnv())
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => null)
   return /\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/.exec(result?.stdout ?? '')?.[0] ?? null
 }
@@ -53,7 +54,7 @@ export async function detectGemini(pathEnv: string, platform: NodeJS.Platform): 
 }
 
 export async function requireGemini(): Promise<string> {
-  const command = await findOnPath('gemini', process.env.PATH ?? '', process.platform)
+  const command = await findOnPath('gemini')
   if (!command) throw new Rejection('gemini-cli-missing', '未找到 Gemini CLI，请安装后重新检测')
   if (!geminiCompatible(await geminiVersion(command))) throw new Rejection('gemini-upgrade-required', '请升级到 Gemini CLI 0.66.0 以上版本')
   return command

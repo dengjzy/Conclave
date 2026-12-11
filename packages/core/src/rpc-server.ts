@@ -1,7 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
 import os from 'node:os'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -10,6 +9,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
 import {
   LEGACY_USAGE_WINDOW_KINDS,
+  FilePreviewRequest,
   LineEntryRequest,
   RPC_ERROR,
   RpcRequest,
@@ -22,6 +22,7 @@ import {
   type RpcResult
 } from '@conclave/protocol'
 import { Rejection } from './rejection'
+import { openFilePreview, previewErrorStatus, type RemoteFilePreview } from './file-preview'
 
 export type Connection = {
   readonly federated?: boolean
@@ -192,6 +193,7 @@ type RpcServerOptions = {
   port: number
   token: string
   handlers: RpcHandlers
+  remotePreview?: RemoteFilePreview
   // Lowered by tests so the size limit is proved without writing 64 MiB.
   previewLimitBytes?: number
 }
@@ -239,8 +241,11 @@ export function createRpcServer(options: RpcServerOptions) {
   // A file a reply points at, read by Core itself: a browser has no conclave-preview protocol, so
   // it asks over HTTP with the token the app already holds in its cookie.
   async function handlePreviewRequest(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Content-Security-Policy', PREVIEW_POLICY)
     const reply = (status: number, body: unknown) => {
-      res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.writeHead(status, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(body))
     }
     if (!(bearerMatches(req, token) || cookieMatches(req, token) || tokenMatches(req.url, token))) {
@@ -253,40 +258,34 @@ export function createRpcServer(options: RpcServerOptions) {
       return
     }
     // URLSearchParams already decoded the query; a second decode would turn a literal %20 into a space.
-    const requested = url.searchParams.get('path')
-    if (!requested || requested.includes('\0') || !path.isAbsolute(requested)) {
+    const parsed = FilePreviewRequest.safeParse(Object.fromEntries(url.searchParams))
+    if (!parsed.success) {
       reply(400, { error: 'invalid-path' })
       return
     }
-    const file = path.resolve(requested)
-    let info
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    const method = req.method
     try {
-      info = await stat(file)
-    } catch {
-      reply(404, { error: 'not-found' })
-      return
+      const { size, body } = await openFilePreview(parsed.data, method, previewLimitBytes, async () => {
+        if (!options.remotePreview) throw new Rejection('node-preview-unavailable')
+        return options.remotePreview(parsed.data, method, controller.signal, req.headers['x-conclave-federation'] === '1')
+      })
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[path.extname(parsed.data.path).toLowerCase()] ?? 'application/octet-stream',
+        'Content-Length': String(size)
+      })
+      if (body) await pipeline(body, res)
+      else res.end()
+    } catch (error) {
+      if (res.headersSent) res.destroy()
+      else {
+        const reason = error instanceof Rejection ? error.reason : 'node-preview-failed'
+        reply(previewErrorStatus[reason] ?? 502, { error: reason })
+      }
+    } finally {
+      controller.abort()
     }
-    if (!info.isFile()) {
-      reply(404, { error: 'not-found' })
-      return
-    }
-    if (info.size > previewLimitBytes) {
-      reply(413, { error: 'too-large' })
-      return
-    }
-    res.writeHead(200, {
-      'Content-Type': MIME_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'Content-Length': String(info.size),
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': PREVIEW_POLICY
-    })
-    if (req.method === 'HEAD') {
-      res.end()
-      return
-    }
-    // The file may be replaced or removed between stat and read; the response simply ends there.
-    await pipeline(createReadStream(file), res).catch(() => res.destroy())
   }
 
   async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {

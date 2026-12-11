@@ -70,7 +70,8 @@ jobs:
       - name: Install Playwright Chromium
         run: |
           sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
+          sudo apt-get install -y fonts-noto-cjk openssh-server
+          sudo install -d -m 0755 /run/sshd
           python3 -m venv "$RUNNER_TEMP/conclave-venv"
           "$RUNNER_TEMP/conclave-venv/bin/pip" install playwright==1.60.0
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
@@ -93,8 +94,8 @@ jobs:
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/freehand-web.py --out "$RUNNER_TEMP/freehand-evidence"'
       - name: Exercise pairing, remote PTY and Pi, project imports, context receipts and space isolation
         run: node --import tsx .agents/skills/verify-conclave/scripts/federation-web.mjs "$RUNNER_TEMP/federation-web-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
-      - name: Exercise remote free session folders, branches, mentions and images
-        run: node --import tsx scripts/remote-free-session-web.mjs "$RUNNER_TEMP/remote-free-session-evidence" "$RUNNER_TEMP/conclave-venv/bin/python"
+      - name: Exercise remote folders, attachments and file previews directly or over SSH
+        run: node --import tsx scripts/remote-free-session-web.mjs "$RUNNER_TEMP/remote-free-session-evidence" "$RUNNER_TEMP/conclave-venv/bin/python" ${{ matrix.backend == 'rust' && '--ssh' || '' }}
       - name: Save journey evidence
         if: always()
         uses: actions/upload-artifact@v4

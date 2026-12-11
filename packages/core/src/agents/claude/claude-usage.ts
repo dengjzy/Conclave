@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { ResetCredit, ResetCredits, UsageWindow } from '@conclave/protocol'
 import { planLaunch } from '@conclave/protocol/node'
+import { runtimeProcessEnv } from '../../runtime-path'
 import { fetchUsageJson, parseJson, type UsageReading, type UsageReport } from '../../usage-source'
 import { claudeDefaultHome, claudeKeychainService } from './claude-account'
 
@@ -258,7 +259,7 @@ async function claudeCliVersion(): Promise<string> {
   }
   let version = FALLBACK_CLI_VERSION
   try {
-    const launch = planLaunch('claude', ['--version'], os.homedir(), process.env)
+    const launch = planLaunch('claude', ['--version'], os.homedir(), await runtimeProcessEnv())
     const { stdout } = await execFileAsync(launch.file, launch.args, { env: launch.env, timeout: VERSION_TIMEOUT_MS, windowsHide: true })
     version = parseCliVersion(stdout) ?? FALLBACK_CLI_VERSION
   } catch {

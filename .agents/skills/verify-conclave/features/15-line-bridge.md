@@ -12,6 +12,12 @@ pnpm self:smoke
 node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs /tmp/conclave-bridge-evidence
 ```
 
+The restricted PATH cases start a conversation with peer CLI enabled and disabled. Both must find a bare Agent executable in a discovered package-manager bin, keep the Adapter's explicit directory first, and include the peer CLI shim once when enabled.
+
+```sh
+pnpm exec vitest run packages/core/src/conversation-service.test.ts packages/core/src/runtime-path.test.ts
+```
+
 The focused tests run with isolated database and workspace folders. They also check CLI discovery, allowed and rejected asks and handoffs, and automatic caller provenance. The smoke command exercises the live Core and daemon over loopback. Use the sandbox's Core log and SQLite snapshot when driving the browser with the existing composer.
 
 Use the [Line workbench journey](16-line-workbench.md) to verify the Web controls: enable Agent peer CLI for a bridged Line, uncheck a local target, reload, and use Apply now to release an idle Agent. Open a peer-spawned Line’s caller from the header and from Entry/Exit. View `line.md` and explicitly run a configured exit. The [federation journey](10-core-node-federation.md) reads the remote index and runs an action configured only on the remote Core.

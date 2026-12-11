@@ -266,6 +266,7 @@ export function createRpcHandlers(
     'node-agent-cli-maintenance': Boolean(federation),
     'core-node-endpoints': Boolean(federation),
     'remote-node-workspace': Boolean(federation),
+    'remote-file-preview': Boolean(federation),
     plugins: Boolean(plugins),
     'plugin-recommendations': Boolean(plugins),
     'git-plugins': Boolean(plugins),

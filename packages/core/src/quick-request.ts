@@ -1,4 +1,5 @@
 import { agentCliAccess } from './agent-cli-access'
+import { runtimeLaunchEnv } from './runtime-path'
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
@@ -58,7 +59,8 @@ export class QuickRequests {
       const account = await this.deps.account?.(agent)
       const startedAt = Date.now()
       const env = account?.env ?? await this.deps.accountEnv?.(agent)
-      const command = { ...await quick.command(prompt, model, outputFile), ...(env ? { env } : {}) }
+      const base = await quick.command(prompt, model, outputFile)
+      const command = { ...base, env: await runtimeLaunchEnv(base.env, env) }
       if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const output = await agentCliAccess.use(agent, () => (this.deps.run ?? runQuick)(command, dir))
       const printed = typeof output === 'string' ? output : output.stdout

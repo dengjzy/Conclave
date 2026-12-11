@@ -179,6 +179,10 @@ it('keeps a remote Line path out of the local file picker', () => {
   useCore.setState({ conversations: { [chat.id]: { ...chat, nodeId: node.id } } })
   selectConversation(chat.id)
   expect(filesContext(state()).scope).toBeNull()
+  wire(['remote-node-workspace'])
+  expect(filesContext(state()).scope).toMatchObject({ conversationId: chat.id, roots: chat.projectPaths, nodeId: node.id, spaceId: space.id })
+  useCore.setState({ conversations: { [chat.id]: { ...chat, nodeId: node.id, nodeOffline: true } } })
+  expect(filesScope(state())).toBeNull()
   expect(state().selectedConversationId).toBe(chat.id)
 })
 

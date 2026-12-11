@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { ChatNode, ChatRoots } from '../chat-file-scope'
 import { ChatMarkdown } from './ChatMarkdown'
 
 vi.hoisted(() => {
@@ -19,6 +20,15 @@ describe('chat link presentation', () => {
     expect(html.replace(/<[^>]+>/g, '')).toBe('参见设计方案写好了。')
     expect(html).toContain(`title="${url}"`)
     expect(html).toContain('target="_blank" rel="noreferrer"')
+  })
+
+  it('resolves linked and inline images on the conversation node', () => {
+    const html = renderToStaticMarkup(createElement(ChatNode.Provider, { value: { nodeId: 'peer', spaceId: 'work', preview: true } },
+      createElement(ChatRoots.Provider, { value: ['C:\\repo'] },
+        createElement(ChatMarkdown, { text: '[shot.png](file:///C:/temp/shot.png) and ![inline](img/detail.png)', highlight: false }))))
+    expect(html).toContain('class="chat-link" data-file-path="C:/temp/shot.png"')
+    expect(html).toContain('<img src="/api/preview?path=C%3A%2Ftemp%2Fshot.png&amp;nodeId=peer&amp;spaceId=work"')
+    expect(html).toContain('<img src="/api/preview?path=C%3A%5Crepo%5Cimg%5Cdetail.png&amp;nodeId=peer&amp;spaceId=work"')
   })
 
   it('keeps punctuation, existing whitespace and English spacing intact', () => {

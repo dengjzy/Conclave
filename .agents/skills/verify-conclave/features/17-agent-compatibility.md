@@ -25,3 +25,9 @@ The Antigravity catalog journey runs a fixture CLI against an isolated Gemini pr
 pnpm build
 node --import tsx .agents/skills/verify-conclave/scripts/antigravity-catalog-rpc.mjs /tmp/conclave-antigravity-catalog
 ```
+
+A Core and daemon started with a restricted service PATH must find the same user-installed CLIs as the environment check. The daemon wire test runs a bare executable from a fixture package-manager bin through native-session cleanup on each built daemon backend. The Kimi catalog test also starts a fixture whose Node interpreter needs the augmented PATH.
+
+```sh
+pnpm exec vitest run packages/core/src/native-daemon.integration.test.ts packages/core/src/agents/kimi/kimi-cli.test.ts
+```

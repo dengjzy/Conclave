@@ -504,11 +504,13 @@ pnpm verify:plugin-sdk  # 独立消费者验证 SDK 打包、类型和插件协�
 
 启用 `remote-node-workspace` 后，远端自由会话的草稿可以手输路径、从节点家目录浏览、新建文件夹、选择起始分支，也可以用 `@` 搜索所选项目的文件。图片先上传到主 Core，首条消息和后续消息发送前由主 Core 分块复制到会话所在节点，远端提交附件后再发送消息。已发送的图片可通过带节点和空间作用域的 `attachments.stat` 和 `attachments.read` 从会话所在节点读取。
 
-构建后运行 `node --import tsx scripts/remote-free-session-web.mjs /tmp/conclave-remote-free-session /path/to/playwright-python`，验证远端目录、分支选择、文件搜索、两次图片发送及刷新后的图片读取和工作台空间隔离。脚本也会读取副节点的文件、Git 和持久会话以核对结果。
+主 Core 通过 `system.hello` 声明 `remote-file-preview`。Web 和桌面客户端读取远端文件时向主 Core 请求 `GET/HEAD /api/preview?path=…&nodeId=…&spaceId=…`。主 Core 验证用户和节点所属空间，再用配对凭据从当前直连、备用或 SSH 转发端点读取副 Core 的 `file-preview`。副 Core 按自己的操作系统解析绝对路径。主 Core 检查响应大小，流式转发最多 64 MiB，并设置预览沙箱策略。回复、工具卡和 Files 面板共用该入口。附件仍按内容 ID 经联邦 RPC 读取。此能力沿用协议 19，复用已保存的节点配对和路由。
+
+构建后运行 `node --import tsx scripts/remote-free-session-web.mjs /tmp/conclave-remote-free-session /path/to/playwright-python`，验证远端目录、分支选择、文件搜索、两次图片发送及刷新后的图片读取和工作台空间隔离。在命令末尾加 `--ssh` 可通过真实的 SSH 本地转发运行同一旅程。脚本核对原始图片字节、远端 Files 和聊天预览，并在两个 Core 各自重启后重新读取图片。
 
 Linux x86-64 归档包含运行时、Web 资源及预编译 PTY。打包、解压自检、用户服务和配对命令见 [工作台与节点](WORKBENCH-NODES.md)。
 
-`conclave node autostart enable|disable|status` 按 `CONCLAVE_HOME` 哈希在 macOS LaunchAgent、Linux systemd --user（无 systemd 时 XDG autostart）或 Windows 当前用户 Run 注册表中管理独立入口。生成的 plist、unit、desktop 与 `autostart.env` 带 `com.conclave.node.managed` 归属标记，目标已存在但无标记时拒绝覆盖或删除；`disable` 只取消下次开机启动，不停止正在运行的 Core、Daemon 或 Agent。`PATH` 取自 `runtime-path.ts`，`systemctl`、`launchctl`、`reg` 全部以 argv 调用，不经 shell。
+`conclave node autostart enable|disable|status` 按 `CONCLAVE_HOME` 哈希在 macOS LaunchAgent、Linux systemd --user（无 systemd 时 XDG autostart）或 Windows 当前用户 Run 注册表中管理独立入口。生成的 plist、unit、desktop 与 `autostart.env` 带 `com.conclave.node.managed` 归属标记，目标已存在但无标记时拒绝覆盖或删除；`disable` 只取消下次开机启动，不停止正在运行的 Core、Daemon 或 Agent。Agent 启动、原生会话探测和预热同环境检查一样使用 `runtime-path.ts` 补全的可执行文件搜索路径。启动器显式设置的目录优先，启用 peer CLI 时再追加 shim 目录。`systemctl`、`launchctl`、`reg` 全部以 argv 调用，不经 shell。
 
 浏览器、Bridge 进出、远程节点与断线恢复的运行命令和证据见 [Feature Map](../.agents/skills/verify-conclave/features/README.md)。
 

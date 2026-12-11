@@ -55,10 +55,10 @@ export function FileTree({ scope, roots, expanded, active, refresh, onToggle, on
     if (query === null || !rpc || roots.length === 0) { setMatches(null); return }
     let current = true
     const timer = setTimeout(() => {
-      void rpc.call('projects.searchFiles', { roots: [...roots], query }).catch(() => []).then((found) => { if (current) setMatches(found) })
+      void rpc.call('projects.searchFiles', { nodeId: scope.nodeId, spaceId: scope.spaceId, roots: [...roots], query }).catch(() => []).then((found) => { if (current) setMatches(found) })
     }, SEARCH_DELAY_MS)
     return () => { current = false; clearTimeout(timer) }
-  }, [rpc, query, roots.join('\0')])
+  }, [rpc, query, scope.nodeId, scope.spaceId, roots.join('\0')])
 
   const shownRows: Row[] = query !== null
     ? (matches ?? []).map((match) => ({ path: match.path, name: baseName(match.path), kind: match.kind, depth: 0, root: match.root, detail: match.relative }))

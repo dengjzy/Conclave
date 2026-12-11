@@ -26,6 +26,10 @@ it('keys open files by their folders, so chats on one checkout share them', () =
   expect(fileScopeKey({ conversationId: 'a', roots: ['/wt/one'] })).not.toBe(fileScopeKey({ conversationId: 'a', roots: ['/wt/two'] }))
   expect(fileScopeKey({ conversationId: 'a', roots: [] })).not.toBe(fileScopeKey({ conversationId: 'b', roots: [] }))
   expect(fileScopeParams({ conversationId: 'a', roots: ['/wt/one'] })).toEqual({ conversationId: 'a' })
+  const remote = { conversationId: 'a', roots: ['/wt/one'], nodeId: 'peer', spaceId: 'work' }
+  expect(fileScopeKey(remote)).not.toBe(fileScopeKey({ ...remote, nodeId: 'local' }))
+  expect(fileScopeKey(remote)).not.toBe(fileScopeKey({ ...remote, spaceId: 'private' }))
+  expect(fileScopeParams(remote)).toEqual({ conversationId: 'a', nodeId: 'peer', spaceId: 'work' })
   expect(fileScopeParams({ conversationId: null, roots: ['/wt/one'] })).toEqual({ roots: ['/wt/one'] })
 })
 

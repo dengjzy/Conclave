@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { pathEnvKey } from './runtime-path'
 import { probeChatCatalog } from './chat-catalog'
 import { createDriver } from './chat-host'
 
@@ -45,7 +46,7 @@ describe('probeChatCatalog', () => {
     createDriver({ conversationId: '', stageId: 'catalog', agent, options: { cwd: root, extraDirs: [], resume: null } })
 
   it('lists what Claude Code offers once it has answered every question asked', async () => {
-    const catalog = await probeChatCatalog(driver('claude'), { command: process.execPath, args: ['-e', FAKE_CLAUDE] }, root)
+    const catalog = await probeChatCatalog(driver('claude'), { command: path.basename(process.execPath), args: ['-e', FAKE_CLAUDE], env: { [pathEnvKey(process.env)]: root } }, root)
     expect(catalog?.models).toEqual([{ id: 'sonnet', label: 'Sonnet', description: null, efforts: ['low', 'high'], isDefault: true }])
   })
 

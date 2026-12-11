@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { agentCliInstallations } from './agent-cli-installation'
-import { pathEnvKey } from './runtime-path'
+import { pathEnvKey, runtimeSearchPath } from './runtime-path'
 import { adapterOf } from './agents'
 import { launchFile, nodeLaunchHost } from '@conclave/protocol/node'
 import { AGENT_KINDS, agentDescriptor, agentVersionDrift, ENVIRONMENT_TOOLS, isAgentKind, type DetectedAgent, type Environment, type EnvironmentCheck, type EnvironmentTool } from '@conclave/protocol'
@@ -53,9 +53,10 @@ type Options = {
 }
 
 // The first of the directories holding an executable of that name; null when none does.
-export async function findOnPath(name: string, pathEnv: string, platform: NodeJS.Platform): Promise<string | null> {
+export async function findOnPath(name: string, pathEnv?: string, platform = process.platform): Promise<string | null> {
   const names = platform === 'win32' ? WINDOWS_EXTENSIONS.map((extension) => `${name}${extension}`) : [name]
-  for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
+  const searchPath = pathEnv ?? await runtimeSearchPath()
+  for (const dir of searchPath.split(delimiter).filter(Boolean)) {
     for (const file of names) {
       const candidate = join(dir, file)
       // Windows has no execute bit; existing is as much as can be asked.

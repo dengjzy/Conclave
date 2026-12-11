@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { runtimeProcessEnv } from './runtime-path'
 import os from 'node:os'
 import readline from 'node:readline'
 import type { McpProbe } from '@conclave/protocol'
@@ -20,7 +21,7 @@ type Exchange = (message: Message) => Promise<Message | null>
 export async function probeMcpServer(server: ResolvedMcpServer, now: () => number = Date.now, timeoutMs = TIMEOUT_MS): Promise<McpProbe> {
   let connection: Connection
   try {
-    connection = server.transport.type === 'stdio' ? openCommand(server.transport) : openHttp(server.transport)
+    connection = server.transport.type === 'stdio' ? await openCommand(server.transport) : openHttp(server.transport)
   } catch (error) {
     return { ok: false, tools: [], error: error instanceof Error ? error.message : String(error), stderr: null, at: now() }
   }
@@ -69,13 +70,13 @@ function failed(reply: Message | null, step: string): void {
 
 type Connection = { exchange: Exchange; notify: (message: Message) => Promise<void>; stderr: () => string | null; close: () => Promise<void> }
 
-function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>): Connection {
+async function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>): Promise<Connection> {
   // Its own process group, so what npx started goes with it.
   // npx and the like are .cmd shims on Windows, read for what they run.
   const cwd = transport.cwd ?? os.homedir()
   let launch
   try {
-    launch = planLaunch(transport.command, transport.args, cwd, { ...process.env, ...transport.env })
+    launch = planLaunch(transport.command, transport.args, cwd, await runtimeProcessEnv(transport.env))
   } catch (error) {
     throw new Error(`启动不了 ${transport.command}：${error instanceof Error ? error.message : String(error)}`)
   }

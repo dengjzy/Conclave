@@ -11,6 +11,7 @@ import { CredentialStore } from './credential-store'
 import { mcpCommand } from './mcp-command'
 import { McpHttpSession } from './mcp-http'
 import { McpServerStore } from './mcp-servers'
+import { pathEnvKey } from './runtime-path'
 import { serverEnv } from './user-mcp-launch'
 
 let home: string
@@ -64,7 +65,7 @@ async function exchange(name: string, lines: readonly unknown[], expected: numbe
 describe('the launcher of a user\'s MCP server', () => {
   it('starts a command with its secret env added, and the agent\'s stdio handed to it', async () => {
     const script = 'process.stdin.once("data", () => { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { token: process.env.TOKEN, bundled: process.env.ELECTRON_RUN_AS_NODE ?? null } }) + "\\n"); process.exit(0) })'
-    await save({ name: 'echo', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: process.execPath, args: ['-e', script], cwd: null, env: [{ key: 'TOKEN', value: 'secret-token' }] } })
+    await save({ name: 'echo', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: path.basename(process.execPath), args: ['-e', script], cwd: null, env: [{ key: 'TOKEN', value: 'secret-token' }, { key: pathEnvKey(process.env), value: home }] } })
     expect(await exchange('echo', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1)).toEqual([{ jsonrpc: '2.0', id: 1, result: { token: 'secret-token', bundled: null } }])
   })
 

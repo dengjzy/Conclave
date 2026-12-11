@@ -47,6 +47,8 @@ import { LineOrigin } from './line-origin'
 export const PROTOCOL_VERSION = 19
 
 const NodeScope = z.object({ nodeId: Node.shape.id.optional(), spaceId: SpaceId.optional() })
+export const FilePreviewRequest = NodeScope.extend({ path: z.string().min(1).refine(value => !value.includes('\0')) })
+export type FilePreviewRequest = z.infer<typeof FilePreviewRequest>
 const SessionRef = z.object({ sessionId: z.string().min(1) })
 const Ok = z.object({ ok: z.literal(true) })
 const AccountRef = z.object({ agent: AgentKind, id: AgentAccountId })
@@ -72,7 +74,7 @@ export const CORE_FEATURES = [
   'schedules', 'schedule-images', 'plugins', 'plugin-recommendations',
   'git-plugins', 'skills-library', 'skills-search', 'skills-activation',
   'mcp-servers', 'node-connection-test', 'core-node-federation', 'core-node-endpoints', 'remote-node-workspace',
-  'session-retention', 'node-build-info'
+  'remote-file-preview', 'session-retention', 'node-build-info'
 ] as const
 
 // Whether a start may offer running with nothing asked and nothing sandboxed; the conversation

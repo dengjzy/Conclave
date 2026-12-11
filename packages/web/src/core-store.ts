@@ -21,7 +21,7 @@ import {
   canSplit, closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes
 } from './conversation-split'
 import { receiveChatDelta, receiveChatItems, setChatPage } from './chat-state'
-import { fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
+import { conversationFileScope, fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
 import { usePreferences } from './preferences'
 import { resolveCoreEndpoint } from './core-endpoint'
 import { reasonText } from './labels'
@@ -309,7 +309,8 @@ function hiddenUtilityPanel(s: CoreState, panel: UtilityPanelKind): UtilityPanel
 }
 
 function contextFolder(s: CoreState): string | undefined {
-  return filesContext(s).scope?.roots[0]
+  const scope = filesContext(s).scope
+  return scope?.nodeId ? undefined : scope?.roots[0]
 }
 
 // Keeps the tab the user was on while it exists, else the newest one.
@@ -583,7 +584,8 @@ export function filesContext(s: CoreState): { key: string; scope: FileScope | nu
   if (s.section === 'terminal') return { key: `terminal:${s.terminalWorkTabId ?? ''}`, scope: null }
   if (s.section === 'conversations') {
     const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
-    return { key: `conversation:${s.selectedConversationId ?? ''}`, scope: conversation && !conversation.nodeId ? { conversationId: conversation.id, roots: conversation.projectPaths } : null }
+    const scope = conversation ? conversationFileScope(conversation, conversation.projectPaths, s.rpc?.features.includes('remote-node-workspace') ?? false) : null
+    return { key: `conversation:${s.selectedConversationId ?? ''}`, scope }
   }
   return { key: s.section, scope: null }
 }
@@ -595,19 +597,12 @@ export function filesScope(s: CoreState): FileScope | null {
   return s.filesFolders?.context === context.key ? s.filesFolders.scope : context.scope
 }
 
-// A scope as two plain values, so components re-render only when it changes.
-function useScope(select: (s: CoreState) => FileScope | null): FileScope | null {
-  const conversationId = useCore((s) => select(s)?.conversationId ?? null)
-  const roots = useCore((s) => select(s)?.roots.join('\0') ?? null)
-  return useMemo(() => roots === null ? null : { conversationId, roots: roots ? roots.split('\0') : [] }, [conversationId, roots])
-}
-
 export function useFilesScope(): FileScope | null {
-  return useScope(filesScope)
+  return useCore(useShallow(filesScope))
 }
 
 export function useFilesContextScope(): FileScope | null {
-  return useScope((s) => filesContext(s).scope)
+  return useCore(useShallow((s) => filesContext(s).scope))
 }
 
 export function setFileQuickOpen(open: boolean, workspaceCommand = false): void {

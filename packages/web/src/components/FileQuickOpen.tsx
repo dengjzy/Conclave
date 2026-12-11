@@ -6,7 +6,7 @@ import {
   setSection, setSettingsOpen, showFilesPanel, showNodeDetails, showTerminal, switchSpace, useActiveSpace, useCore, useFilesScope, useUserTerminals
 } from '../core-store'
 import { showResolvedFile } from '../file-actions'
-import { fileScopeKey, revealedFolder, updateFileTabs } from '../file-tabs'
+import { fileScopeKey, revealedFolder, updateFileTabs, type FileScope } from '../file-tabs'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { FileTypeIcon } from './FileTypeIcon'
 import { SearchIcon } from './icons'
@@ -34,7 +34,7 @@ export function FileQuickOpen() {
   const terminals = useUserTerminals()
   const nodes = useCore(s => s.nodes)
   const tabs = usePreferences(s => s.workspaceTabs[space.id]?.tabs)
-  const scope = contextScope ?? (command ? { conversationId: null, roots: space.projectPaths } : null)
+  const scope: FileScope | null = contextScope ?? (command ? { conversationId: null, roots: space.projectPaths } : null)
   const rpc = useCore((s) => s.rpc)
   const dark = useSyncExternalStore(onThemeChange, isDarkTheme, () => false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -48,12 +48,12 @@ export function FileQuickOpen() {
     if (!rpc || roots.length === 0 || (command && !query.trim())) { setMatches([]); return }
     let current = true
     const timer = setTimeout(() => {
-      void rpc.call('projects.searchFiles', { roots: [...roots], query: query.trim() }).catch(() => []).then((found) => {
+      void rpc.call('projects.searchFiles', { nodeId: scope?.nodeId, spaceId: scope?.spaceId, roots: [...roots], query: query.trim() }).catch(() => []).then((found) => {
         if (current) setMatches(found)
       })
     }, SEARCH_DELAY_MS)
     return () => { current = false; clearTimeout(timer) }
-  }, [rpc, query, command, roots.join('\0')])
+  }, [rpc, query, command, scope?.nodeId, scope?.spaceId, roots.join('\0')])
 
   const close = () => setFileQuickOpen(false)
   const choose = (match: ProjectFileMatch | undefined) => {

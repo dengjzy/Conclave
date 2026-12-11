@@ -1,3 +1,4 @@
+import { pathEnvKey } from './runtime-path'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -266,10 +267,13 @@ process.stdout.write(JSON.stringify({ payload: JSON.parse(payload), arg: process
     const shimDir = path.join(home, 'bin')
     const shim = path.join(shimDir, process.platform === 'win32' ? 'conclave.cmd' : 'conclave')
     const cliEntry = realpathSync(new URL('../../../bin/conclave.mjs', import.meta.url))
-    const parentPath = process.env.PATH
+    const key = pathEnvKey(process.env)
+    const augmented = disabled?.env?.[key]?.split(path.delimiter) ?? []
+    const inherited = (process.env[key] ?? '').split(path.delimiter).filter(Boolean)
+    expect(augmented).toEqual(expect.arrayContaining(inherited))
     expect(enabled?.env).toMatchObject({
       CONCLAVE_HOME: home, CONCLAVE_CONVERSATION_ID: ordinary.id, CONCLAVE_BIN: cliEntry,
-      PATH: parentPath ? `${parentPath}${path.delimiter}${shimDir}` : shimDir
+      [key]: [...augmented, shimDir].join(path.delimiter)
     })
     expect(enabled?.unsetEnv).toEqual(['CONCLAVE_PEER_TARGETS'])
     if (process.platform === 'win32') {

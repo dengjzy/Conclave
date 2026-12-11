@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { McpEnvKey, McpHeaderName, McpServerName, type AgentKind, type McpImportCandidate, type McpImportItem, type McpServer, type McpServerInput, type McpTransport } from '@conclave/protocol'
 import { planLaunch, readJsonIfExists } from '@conclave/protocol/node'
+import { runtimeProcessEnv } from './runtime-path'
 import type { ResolvedMcpServer } from './mcp-servers'
 import { Rejection } from './rejection'
 import { geminiHome } from './agents/gemini/gemini-cli'
@@ -92,7 +93,7 @@ function fromCodex(raw: unknown, codexHome: string): FoundMcpServer | null {
 }
 
 const runCodex = async () => {
-  const launch = planLaunch('codex', ['mcp', 'list', '--json'], os.homedir(), process.env)
+  const launch = planLaunch('codex', ['mcp', 'list', '--json'], os.homedir(), await runtimeProcessEnv())
   const { stdout } = await promisify(execFile)(launch.file, launch.args, { env: launch.env, timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })
   return stdout
 }

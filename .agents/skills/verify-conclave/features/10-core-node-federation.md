@@ -63,3 +63,14 @@ python packages/web/test/node-build-info-browser.py --out /tmp/conclave-node-bui
 ```
 
 `result.json` records the source commit, the simulated commit, whether the Core held while busy and whether it exited when idle; `node-build-info.png` and `restart-pending.png` show both card states.
+
+### Remote conversation previews
+
+The viewer advertises `remote-file-preview` and fetches from peers with `file-preview`. Run the two-node Chromium journey directly and with an OpenSSH local forward. The SSH run requires `ssh`, `ssh-keygen`, and `/usr/sbin/sshd` with its privilege-separation directory. Its loopback server accepts the temporary test key and permits forwarding to the secondary Core.
+
+```sh
+node --import tsx scripts/remote-free-session-web.mjs /tmp/conclave-preview-direct /usr/bin/python3
+node --import tsx scripts/remote-free-session-web.mjs /tmp/conclave-preview-ssh /usr/bin/python3 --ssh
+```
+
+Add `--isolate-disks` on Linux with Bubblewrap to mask the secondary’s entire scratch directory from the primary’s filesystem, including after restart. The portable Linux journey uses each Core’s own sample repository at the same process-relative mount path. Only the secondary holds the fixture image. Check the viewer returns 404 locally and the original bytes and length over the paired route. Open the Markdown image link and its thumbnail, expand the tool screenshot, and open the Markdown file in the remote Files panel. Verify the user attachments, tool image and file previews decode after F5, switch spaces, then verify the route after restarting each Core. Inspect `remote-reply-lightbox.png`, `remote-tool-lightbox.png`, `remote-files-image.png`, `browser-errors.json`, and `readback.json`.

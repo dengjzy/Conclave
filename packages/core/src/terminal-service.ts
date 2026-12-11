@@ -7,7 +7,7 @@ import { agentDescriptor, DEFAULT_SPACE_ID, PROCESS_OWNER_ENV, plainOutput, proc
 import { nodeLaunchHost, resolveCommand, type LaunchHost, type SessionInfo } from '@conclave/protocol/node'
 import type { SessionHost } from './daemon-client'
 import { Rejection } from './rejection'
-import { resolveAugmentedRuntimePath } from './runtime-path'
+import { resolveAugmentedRuntimePath, runtimeLaunchEnv } from './runtime-path'
 import { terminalEnv, type ShellPrompt } from './shell-prompt'
 
 // Marks everything a terminal starts as its owner's, so a server the shell outlives still shows.
@@ -200,7 +200,7 @@ export class TerminalService {
   private async runFinite(argv: { command: string; args: string[] }, title: string, command: string, env: Record<string, string> = {}, agent?: AgentKind): Promise<Terminal> {
     const cwd = os.homedir()
     const id = randomUUID()
-    const { sessionId } = await this.daemon.request('spawn', { ...argv, agent, cwd, env: { ...terminalEnv(), ...env, ...ownedBy({ kind: 'terminal', id }) }, cols: 120, rows: 32 })
+    const { sessionId } = await this.daemon.request('spawn', { ...argv, agent, cwd, env: { ...terminalEnv(), ...await runtimeLaunchEnv(env), ...ownedBy({ kind: 'terminal', id }) }, cols: 120, rows: 32 })
     const terminal = { id, sessionId, cwd, title, createdAt: this.now(), command }
     this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at, command) VALUES (?, ?, ?, ?, ?, ?)')
       .run(terminal.id, sessionId, cwd, terminal.title, terminal.createdAt, terminal.command)

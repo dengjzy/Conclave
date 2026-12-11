@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { pathEnvKey } from './runtime-path'
 import { describe, expect, it } from 'vitest'
 import { writeFile } from 'node:fs/promises'
 import { daemonSchemas, type DaemonEvent, type DaemonParams } from '@conclave/protocol/node'
@@ -51,6 +53,7 @@ describe('daemon-owned quota warmup', () => {
     }
     await warmAccount(host, { launch: async (_agent, account) => ({ id: account ?? 'default', env: { CODEX_HOME: '/pinned/account' } }) }, 'codex', 'work', (metering) => recorded.push(metering))
     expect(launches.map((launch) => launch.env.CODEX_HOME)).toEqual(['/pinned/account', '/pinned/account'])
+    for (const launch of launches) expect(launch.env[pathEnvKey(process.env)]?.split(path.delimiter)).toContain(path.dirname(process.execPath))
     expect(launches[1]?.args).toContain('mcp_servers.configured_server.enabled=false')
     expect(launches[1]?.args.at(-2)).toBe('--')
     expect(recorded[0]?.models).toMatchObject([{ input: 10, output: 2 }])

@@ -17,6 +17,10 @@ export function useFilePreviewSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('file-preview') ?? false)
 }
 
+export function useFileImageSupported(nodeId?: string): boolean {
+  return useCore(s => !nodeId || nodeId === 'local' || Boolean(s.rpc?.features.includes('remote-file-preview')))
+}
+
 export function showResolvedFile(scope: FileScope, file: ResolvedFile, line: number | null): void {
   updateFileTabs(fileScopeKey(scope), (state) => openedFile(state, file, line))
   showFilesPanel(scope)
@@ -34,7 +38,7 @@ export async function showChatFile(scope: FileScope, reference: FileReference): 
   if (filePreviewSupported()) {
     const found = await resolveChatFile(scope, reference)
     if (found) showResolvedFile(scope, found, reference.line)
-  } else if (canRevealFile()) {
+  } else if (!scope.nodeId && canRevealFile()) {
     if (await revealFile(fileCandidates(reference.path, scope.roots))) return
     const found = useCore.getState().rpc?.features.includes('find-file')
       ? await perform((rpc) => rpc.call('projects.findFile', { roots: [...scope.roots], path: reference.path })) : null

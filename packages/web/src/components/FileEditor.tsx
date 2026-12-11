@@ -46,7 +46,7 @@ function FileContent({ scope, tab, wrap, writable, source, refresh, preview }: {
     {disk
       ? <FileSource ref={source} scope={scope} tab={tab} disk={disk} wrap={wrap} writable={writable} preview={preview} />
       : result?.kind === 'unavailable' && preview && /\.svg$/i.test(path)
-        ? <FileImage path={path} version={refresh} />
+        ? <FileImage scope={scope} path={path} version={refresh} />
         : <p className="inspector-empty muted" role="status">{result?.kind === 'unavailable' ? REASON[result.reason] : t('FileEditor.readingFile')}</p>}
   </div>
 }
@@ -151,7 +151,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
           </button>
         </div>)}
       </div>
-      {active && canOpenWith() && <OpenWithButton file={active.file} />}
+      {active && !scope.nodeId && canOpenWith() && <OpenWithButton file={active.file} />}
       {text && <button type="button" className="tool-button" aria-label={t('FileEditor.searchFileContents')} title={t('FileEditor.searchF', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })} onClick={() => { setPreview(false); requestAnimationFrame(() => source.current?.search()) }}><SearchIcon /></button>}
       <button type="button" className="tool-button" ref={more} aria-label={t('FileEditor.moreActions')} aria-haspopup="menu" aria-expanded={menu !== null} onClick={(event) => {
         const bounds = event.currentTarget.getBoundingClientRect()
@@ -181,7 +181,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
               <Segmented labelId={modeLabel} value={preview ? 'preview' : 'edit'} options={[{ value: 'edit', label: writable ? t('chatTools.edit') : t('FileEditor.source') }, { value: 'preview', label: t('chatTools.preview') }]} onChange={(mode) => setPreview(mode === 'preview')} />
             </div>}
           </div>
-          {image && !svg ? <FileImage key={active.file.path} path={active.file.path} version={refresh} />
+          {image && !svg ? <FileImage key={active.file.path} scope={scope} path={active.file.path} version={refresh} />
             : <FileContent key={active.file.path} scope={scope} tab={active} wrap={state.wrap} writable={writable} source={source} refresh={refresh} preview={preview} />}
         </> : <p className="inspector-empty muted">{tree ? t('FileEditor.selectAFileOnTheLeft') : t('FileEditor.openTheFileTreeToSelectAFile')}</p>}
       </div>
