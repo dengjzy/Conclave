@@ -246,7 +246,15 @@ export function createBoard({
     const current = currentTask(task)
     if (!isObject(patch)) throw new HttpError(400, 'Task patch must be an object')
     const fields = {}
-    const options = routingOptions(patch)
+    const values = { ...patch }
+    for (const key of ['model', 'effort', 'branch', 'agent']) {
+      if (values[key] === null) { fields[key] = null; delete values[key] }
+    }
+    if (Object.hasOwn(patch, 'projectDir')) {
+      fields.project_dir = workspaceDirectory(patch.projectDir, workspaceRoots)
+      if (fields.project_dir !== current.project_dir) fields.project_id = null
+    }
+    const options = routingOptions(values)
     const column = { nodeId: 'node_id', useWorktree: 'use_worktree', peerCliEnabled: 'peer_cli_enabled', referencePaths: 'reference_paths_json', permissionMode: 'permission_mode' }
     for (const [key, value] of Object.entries(options)) {
       fields[column[key] ?? key] = Array.isArray(value) ? JSON.stringify(value) : typeof value === 'boolean' ? Number(value) : value

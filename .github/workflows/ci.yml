@@ -67,8 +67,6 @@ jobs:
         run: node --import tsx .agents/skills/verify-conclave/scripts/antigravity-catalog-rpc.mjs "$RUNNER_TEMP/antigravity-catalog-evidence"
       - name: Round-trip real Bridge intake and a persisted exit receipt
         run: node --import tsx .agents/skills/verify-conclave/scripts/bridge-rpc.mjs "$RUNNER_TEMP/bridge-evidence"
-      - name: Verify Bridge approvals, review, and restart recovery
-        run: node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs "$RUNNER_TEMP/bridge-workbench"
       - name: Install Playwright Chromium
         run: |
           sudo apt-get update
@@ -77,6 +75,14 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/conclave-venv"
           "$RUNNER_TEMP/conclave-venv/bin/pip" install playwright==1.60.0
           "$RUNNER_TEMP/conclave-venv/bin/playwright" install --with-deps chromium
+      - name: Build and verify the standalone Bridge workbench
+        run: |
+          pnpm --dir conclave-bridge/web-app install --frozen-lockfile --config.registry=https://registry.npmjs.org/
+          pnpm --dir conclave-bridge/web-app typecheck
+          pnpm --dir conclave-bridge/web-app test
+          pnpm --dir conclave-bridge/web-app build
+          node --test conclave-bridge/test/*.test.mjs
+          node --import tsx .agents/skills/verify-conclave/scripts/bridge-workbench.mjs "$RUNNER_TEMP/bridge-workbench" "$RUNNER_TEMP/conclave-venv/bin/python"
       - name: Exercise the Lines shell, Branch Map, and bridge inspector
         run: '"$RUNNER_TEMP/conclave-venv/bin/python" .agents/skills/verify-conclave/scripts/line-workbench-web.py --out "$RUNNER_TEMP/lines-evidence"'
       - name: Verify the launchpad, composer toolbar, and live Antigravity permissions
@@ -104,6 +110,8 @@ jobs:
         with:
           name: line-evidence-${{ matrix.backend }}
           path: |
+            ${{ runner.temp }}/bridge-workbench/*.png
+            ${{ runner.temp }}/bridge-workbench/browser-result.json
             ${{ runner.temp }}/bridge-workbench/workbench-result.json
             ${{ runner.temp }}/bridge-workbench/db-and-git-snapshot.json
             ${{ runner.temp }}/bridge-evidence/bridge-result.json

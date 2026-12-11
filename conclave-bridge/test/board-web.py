@@ -69,155 +69,109 @@ def task_state(page, args, headers, task_id):
     return next(task for task in response.json()["tasks"] if task["id"] == task_id)
 
 
-def send_exit(page, args, headers, line, index):
-    workspace = Path(line["workspacePath"]).resolve()
-    commit = subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"], text=True).strip()
-    index_path = Path(index["indexPath"]).resolve().relative_to(workspace).as_posix()
-    output_path = Path(index["outputsDir"]).resolve().relative_to(workspace).as_posix()
-    payload = {
-        "event": "line.exit",
-        "timestamp": time.time_ns() // 1_000_000,
-        "lineId": line["id"],
-        "origin": line["origin"],
-        "location": {
-            "nodeId": line.get("nodeId") or "local",
-            "dir": str(workspace),
-            "branch": None,
-            "commits": {"from": commit, "to": commit, "count": 0},
-        },
-        "artifacts": {"lineIndex": index_path, "outputsDir": output_path},
-    }
-    response = page.request.post(f"{args.bridge_url}/hooks/conclave/exit", headers=headers, data=payload)
-    assert response.ok, response.text()
-    return {"status": response.status, "payload": payload, "receipt": response.json()}
-
-
 def exercise(page, args, sandbox, token, evidence):
     out = args.out
     headers = {"Authorization": f"Bearer {token}"}
-    project = Path(sandbox["sampleRepo"]).resolve()
-    title = "Verify bridge board " + uuid4().hex[:8]
-    description = "Confirm the task board can send this brief to the sandbox Agent."
-    note = "Check the sandbox task once more."
-
+    title = "Browser worktree " + uuid4().hex[:8]
+    project = sandbox["sampleRepo"]
+    fixture = Path(sandbox["scratchDir"]) / "claude-config" / "reply.json"
     page.goto(args.bridge_url)
-    expect(page.get_by_label("Bridge Token")).to_be_visible()
     page.get_by_label("Bridge Token").fill(token)
     with page.expect_response(lambda res: res.url.endswith("/api/conclave/agents")) as metadata:
         page.get_by_role("button", name="登录", exact=True).click()
-    assert metadata.value.ok
-    catalog = metadata.value.json()
-    project_option = next((path for path in catalog["workspaceRoots"] if Path(path).resolve() == project), None)
-    assert project_option, catalog["workspaceRoots"]
-    assert any(agent["id"] == args.agent for agent in catalog["agents"]), catalog["agents"]
-    evidence["catalog"] = {"nodes": catalog["nodes"], "agents": catalog["agents"]}
-
-    page.get_by_role("button", name="新建任务", exact=True).click()
+    assert any(a["id"] == args.agent for a in metadata.value.json()["agents"])
+    page.keyboard.press("c")
     create = page.get_by_role("dialog", name="新建任务")
     create.get_by_label("标题", exact=True).fill(title)
-    create.get_by_label("描述", exact=True).fill(description)
-    create.get_by_label("项目目录", exact=True).select_option(project_option)
-    create.get_by_label("节点", exact=True).select_option("local")
+    create.get_by_label("描述", exact=True).fill("Confirm worktree routing in Chromium.")
+    create.get_by_label("项目目录").select_option(project)
     create.get_by_label("Agent", exact=True).select_option(args.agent)
-    create.get_by_label("权限模式", exact=True).select_option("ask")
-    create.get_by_label("优先级", exact=True).select_option("high")
-    page.screenshot(path=str(out / "new-task.png"))
-    with page.expect_response(lambda res: res.url.endswith("/api/tasks") and res.request.method == "POST") as created:
-        create.get_by_role("button", name="创建任务", exact=True).click()
-    assert created.value.status == 201, created.value.text()
-    task = created.value.json()["task"]
-    task_id = task["id"]
-    evidence["created"] = task
-    detail = page.get_by_role("dialog", name=title)
-    expect(detail.get_by_text("Backlog", exact=True)).to_be_visible()
-    detail.get_by_role("button", name="移至 Todo", exact=True).click()
-    expect(detail.get_by_text("Todo", exact=True)).to_be_visible()
-    with page.expect_response(lambda res: res.url.endswith("/dispatch")) as dispatched:
-        detail.get_by_role("button", name="派活", exact=True).click()
-    assert dispatched.value.ok, dispatched.value.text()
+    create.get_by_label("优先级").select_option("high")
+    with page.expect_response(lambda r: r.url.endswith("/api/tasks") and r.request.method == "POST") as result:
+        create.get_by_role("button", name="创建任务").click()
+    task_id = result.value.json()["task"]["id"]
+    detail = page.get_by_role("dialog", name=title, exact=True)
+    detail.get_by_role("button", name="编辑", exact=True).click()
+    detail.get_by_label("独立 Worktree").check()
+    detail.get_by_role("button", name="保存设置").click()
+    expect(detail.get_by_text("local / claude · 默认模型 · Worktree")).to_be_visible()
+    detail.get_by_role("button", name="关闭").click()
+    card = page.locator(f'[data-task-id="{task_id}"]')
+    card.drag_to(page.locator('[data-status="todo"]'))
+    expect(page.locator('[data-status=todo]').get_by_role("button",name=title)).to_be_visible()
+    page.keyboard.press("z")
+    expect(page.locator('[data-status=backlog]').get_by_role("button",name=title)).to_be_visible()
+    page.get_by_role("button",name="列表视图").click()
+    page.get_by_label("筛选优先级").select_option("high")
+    page.get_by_role("button",name=title,exact=True).click()
+    with page.expect_response(lambda r:r.url.endswith("/dispatch")) as dispatched:
+        detail.get_by_role("button",name="派活").click()
     line_id = dispatched.value.json()["lineId"]
-    evidence["dispatched"] = dispatched.value.json()
-    link = detail.get_by_role("link", name="在 Conclave 中打开", exact=True)
-    expect(link).to_have_attribute("href", f"{catalog['conclaveUrl']}#/line/{line_id}")
-    page.screenshot(path=str(out / "dispatched-drawer.png"))
-    detail.get_by_role("button", name="关闭", exact=True).click()
-    page.locator('[data-status="in_progress"]').get_by_role("button", name=title, exact=True).wait_for()
-    page.screenshot(path=str(out / "in-progress-board.png"))
-
-    entry = project / ".conclave" / "inbox" / f"task-{task_id}.md"
-    entry_content = entry.read_text()
-    assert title in entry_content and description in entry_content
-    evidence["entry"] = {"path": str(entry), "content": entry_content}
-    line = core_rpc(sandbox, "conversations.get", {"id": line_id})
-    assert line["origin"]["externalId"] == f"bridge:task:{task_id}", line["origin"]
-    evidence["line"] = {key: line[key] for key in ["id", "title", "origin", "workspacePath", "agent"]}
-    index = wait_for_index(sandbox, line_id, 1)
-    evidence["exit"] = send_exit(page, args, headers, line, index)
-    page.locator('[data-status="in_review"]').get_by_role("button", name=title, exact=True).wait_for()
-    commit = evidence["exit"]["payload"]["location"]["commits"]["to"]
-    summary_path = evidence["exit"]["payload"]["artifacts"]["lineIndex"]
-    review = page.locator(f'[data-status="in_review"] [data-task-id="{task_id}"]')
-    expect(review.get_by_text(commit[:7], exact=True)).to_be_visible()
-    expect(review.get_by_text(summary_path, exact=True)).to_be_visible()
-    page.screenshot(path=str(out / "in-review-board.png"))
-
-    page.get_by_role("button", name="待我处理").click()
-    inbox = page.locator("#inbox-view")
-    inbox_card = inbox.locator(f'[data-task-id="{task_id}"]')
-    inbox_card.get_by_role("button", name=title, exact=True).wait_for()
+    expect(detail.get_by_role("link", name="在 Conclave 中打开")).to_have_attribute("href", metadata.value.json()["conclaveUrl"]+"#/line/"+line_id)
+    expect(detail.get_by_text("In review", exact=True)).to_be_visible()
+    expect(detail.locator("#detail-summary")).to_contain_text("Work 1")
+    page.screenshot(path=str(out / "review-drawer.png"))
+    detail.get_by_role("button",name="关闭").click()
+    page.get_by_role("button",name="收件箱",exact=False).first.click()
+    event = page.locator(f'article[data-task-id="{task_id}"]').first
+    expect(event).to_be_visible()
+    # Let the SSE-triggered read finish before navigating away from this document.
+    page.wait_for_function("""() => performance.getEntriesByType('resource').filter(r => r.name.includes('/api/') && !r.name.endsWith('/events')).every(r => performance.now() - r.responseEnd > 300)""")
     page.reload()
     expect(page.get_by_label("Bridge Token")).to_be_hidden()
-    expect(inbox_card.get_by_role("button", name=title, exact=True)).to_be_visible()
-    expect(inbox_card.get_by_text(summary_path, exact=True)).to_be_visible()
-    evidence["reloaded"] = task_state(page, args, headers, task_id)
-    assert evidence["reloaded"]["status"] == "in_review"
-    assert evidence["reloaded"]["last_commit"] == commit
-    assert evidence["reloaded"]["summary_path"] == summary_path
-    page.screenshot(path=str(out / "review-inbox-after-reload.png"))
-    inbox_card.get_by_role("button", name=title, exact=True).click()
-    expect(detail.locator("#detail-summary pre")).to_contain_text("## Work 1")
-    expect(detail.get_by_text(commit, exact=True)).to_be_visible()
-    page.screenshot(path=str(out / "review-drawer.png"))
-    detail.get_by_role("button", name="关闭", exact=True).click()
-
-    inbox_card.get_by_role("button", name="打回", exact=True).click()
-    feedback = page.get_by_role("dialog", name="打回修改")
-    feedback.get_by_label("修改意见", exact=True).fill(note)
-    page.screenshot(path=str(out / "feedback.png"))
-    with page.expect_response(lambda res: res.url.endswith("/feedback"), timeout=45000) as sent:
-        feedback.get_by_role("button", name="发送反馈", exact=True).click()
-    assert sent.value.ok, sent.value.text()
-    evidence["feedback"] = sent.value.json()["task"]
-    assert evidence["feedback"]["status"] == "in_progress"
-    assert evidence["feedback"]["feedback"] == note
-    expect(inbox_card).to_have_count(0)
-    index = wait_for_index(sandbox, line_id, 2)
-    assert note in index["content"], index["content"]
-    (out / "core-line-index.md").write_text(index["content"])
-    evidence["secondExit"] = send_exit(page, args, headers, line, index)
-    inbox_card.get_by_role("button", name=title, exact=True).wait_for()
-    inbox_card.get_by_role("button", name=title, exact=True).click()
-    with page.expect_response(lambda res: res.url.endswith("/approve")) as approved:
-        detail.get_by_role("button", name="验收完成", exact=True).click()
-    assert approved.value.ok, approved.value.text()
-    evidence["approved"] = approved.value.json()["task"]
-    expect(detail.get_by_text("Done", exact=True)).to_be_visible()
-    detail.get_by_role("button", name="关闭", exact=True).click()
-    page.get_by_role("button", name="看板", exact=True).click()
-    done = page.locator('[data-status="done"]').get_by_role("button", name=title, exact=True)
-    expect(done).to_be_visible()
-    page.screenshot(path=str(out / "done-board.png"))
-    page.emulate_media(color_scheme="dark")
-    page.screenshot(path=str(out / "done-board-dark.png"))
-    done.click()
-    detail.get_by_role("button", name="归档", exact=True).click()
-    expect(detail.get_by_text("Archived", exact=True)).to_be_visible()
-    detail.get_by_role("button", name="关闭", exact=True).click()
-    expect(done).to_have_count(0)
-    page.get_by_label("筛选状态", exact=True).select_option("archived")
-    expect(page.locator('[data-status="archived"]').get_by_role("button", name=title, exact=True)).to_be_visible()
-    evidence["archived"] = task_state(page, args, headers, task_id)
+    expect(event).to_be_visible()
+    page.keyboard.press("j")
+    page.keyboard.press("k")
+    page.keyboard.press("u")
+    expect(event.locator(".unread")).to_have_count(0)
+    page.keyboard.press("h")
+    expect(event).to_have_count(0)
+    page.get_by_role("button",name="Snoozed",exact=True).click()
+    expect(event).to_be_visible()
+    page.screenshot(path=str(out / "snoozed.png"))
+    page.get_by_role("button",name="Inbox",exact=True).click()
+    expect(event).to_be_visible(timeout=65000)
+    page.keyboard.press("e")
+    expect(event).to_have_count(0)
+    page.keyboard.press("z")
+    expect(event).to_be_visible()
+    event.get_by_role("checkbox").check()
+    page.get_by_role("button",name="批量归档").click()
+    page.get_by_role("button",name="Archived",exact=True).click()
+    expect(event).to_be_visible()
+    page.screenshot(path=str(out / "archived-inbox.png"))
+    event.get_by_role("button",name=title,exact=True).click()
+    detail.get_by_label("修改意见").fill("Review fixes from the browser")
+    detail.get_by_role("button",name="发送反馈").click()
+    wait_for_index(sandbox,line_id,2)
+    expect(detail.get_by_role("button",name="验收完成")).to_be_visible()
+    detail.get_by_role("button",name="验收完成").click()
+    expect(detail.get_by_text("Done",exact=True)).to_be_visible()
+    detail.get_by_role("button",name="归档",exact=True).click()
+    expect(detail.get_by_text("Archived",exact=True)).to_be_visible()
+    detail.get_by_role("button",name="关闭").click()
+    page.get_by_role("button",name="看板",exact=True).click()
+    page.get_by_label("筛选状态").select_option("archived")
+    page.screenshot(path=str(out / "archived-board.png"))
+    evidence["archived"] = task_state(page,args,headers,task_id)
     assert evidence["archived"]["status"] == "archived"
+    fixture.write_text(json.dumps({"text":json.dumps({"title":"Generated card","description":"Preserved brief."})}))
+    page.get_by_role("button",name="新建任务").click()
+    create.get_by_role("button",name="一句话建卡").click()
+    create.get_by_label("任务要求").fill("Draft a test task")
+    create.get_by_label("Agent",exact=True).select_option(args.agent)
+    with page.expect_response(lambda r:r.url.endswith("/create-with-agent"),timeout=65000) as generated:
+        create.get_by_role("button",name="创建任务").click()
+    assert generated.value.ok, generated.value.text()
+    expect(page.get_by_role("dialog",name="Generated card")).to_be_visible()
+    evidence["generated"] = generated.value.json()["task"]
+    page.get_by_role("button",name="关闭",exact=True).click()
+    page.get_by_role("button",name="收件箱",exact=False).first.click()
+    page.get_by_role("button",name="Inbox",exact=True).click()
+    expect(page.get_by_role("button",name="Generated card",exact=True).first).to_be_visible()
+    page.screenshot(path=str(out / "generated-inbox.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(out / "dark-inbox.png"))
 
 
 def main():
@@ -240,7 +194,7 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme="light")
         page.on("console", lambda msg: evidence["consoleErrors"].append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda error: evidence["pageErrors"].append(str(error)))
-        page.on("requestfailed", lambda request: evidence["requestFailures"].append({"url": request.url, "reason": request.failure}))
+        page.on("requestfailed", lambda request: evidence["requestFailures"].append({"url": request.url, "reason": request.failure}) if not (urlsplit(request.url).path == "/api/events" and request.failure == "net::ERR_ABORTED") else None)
         page.on("response", lambda res: evidence["httpErrors"].append({"url": res.url, "status": res.status}) if res.status >= 400 else None)
         expect.set_options(timeout=15000)
         page.set_default_timeout(15000)

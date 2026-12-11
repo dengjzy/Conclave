@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, readFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { startAutopilot } from './autopilot.mjs'
 import { createBoard } from './board.mjs'
@@ -12,28 +12,12 @@ import { normalizeGitHubIssue, normalizeWebhookEvent, parseFeedItems, submitInta
 import { dispatchExit } from './exit.mjs'
 import { HttpError, isObject, MAX_JSON_BYTES, readJson } from './http.mjs'
 import { localArtifact, workspaceDirectory } from './paths.mjs'
+import { createWithAgent } from './task-draft.mjs'
+import { serveWorkbench } from './web-assets.mjs'
 import { TASK_STATUSES } from './store.mjs'
 
 export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_PORT = 43600
-
-const assets = new Map([
-  ['/', ['index.html', 'text/html']],
-  ['/board.mjs', ['board.mjs', 'text/javascript']],
-  ['/board.css', ['board.css', 'text/css']],
-])
-
-async function serveAsset(response, [name, type]) {
-  const body = await readFile(new URL(`../web/${name}`, import.meta.url))
-  response.writeHead(200, {
-    'Content-Type': `${type}; charset=utf-8`,
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-    'Cache-Control': 'no-cache',
-  })
-  response.end(body)
-}
 
 function authenticate(request, token) {
   const header = request.headers.authorization
@@ -104,7 +88,7 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       const path = request.url.split('?', 1)[0]
       const method = request.method
       if (method === 'GET' && path === '/health') return send(response, 200, { ok: true })
-      if (method === 'GET' && assets.has(path)) return await serveAsset(response, assets.get(path))
+      if (method === 'GET' && await serveWorkbench(path, response)) return
 
       if (method !== 'GET') response.once('finish', () => {
         if (response.statusCode < 300) events.publish()
@@ -132,6 +116,11 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         if (fields.status !== undefined && !['backlog', 'todo'].includes(fields.status)) throw new HttpError(400, 'New tasks must be Backlog or Todo')
         const task = await board.createTask(fields)
         return send(response, 201, { task })
+      }
+
+      if (method === 'POST' && path === '/api/tasks/create-with-agent') {
+        authenticate(request, token)
+        return send(response, 201, await createWithAgent({ input: await requestJson(request), board, core, store, workspaceRoots }))
       }
 
       const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|send-fixes|review|runs|approve|archive|summary))?$/.exec(path)
