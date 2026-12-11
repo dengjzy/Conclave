@@ -23,7 +23,7 @@ import { daemonLaunch } from './daemon-launch.mjs'
 import { requestDaemon } from './daemon-rpc.mjs'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
+const REQUIRED_FEATURES = ['node-connection-test', 'usage-analytics', 'schedules', 'conversation-archive', 'core-node-federation', 'node-agent-cli-maintenance', 'core-node-endpoints', 'remote-node-workspace', 'remote-file-preview', 'session-retention', 'line-bridge', 'line-bridge-options', 'agent-compatibility', 'antigravity-client-bypass', 'context-receipt', 'conversation-git-anchors']
 const START_TIMEOUT_MS = 90_000
 
 const args = process.argv.slice(2)
@@ -117,6 +117,8 @@ async function main() {
     const hello = await call('system.hello', { protocolVersion: PROTOCOL_VERSION })
     if (hello.protocolVersion !== PROTOCOL_VERSION) throw new Error(`protocol ${hello.protocolVersion}, expected ${PROTOCOL_VERSION}`)
     assert.ok(!hello.features.includes('model-providers'))
+    assert.ok(!hello.features.includes('routines'))
+    await assert.rejects(call('routines.create', {}), /unknown method routines.create/)
     const missing = REQUIRED_FEATURES.filter((feature) => !hello.features.includes(feature))
     if (missing.length > 0) throw new Error(`features missing: ${missing.join(', ')}`)
     if (hello.features.includes('rust-daemon') !== rust) throw new Error('unexpected rust-daemon feature')
@@ -128,7 +130,7 @@ async function main() {
     await assert.rejects(call('conversations.create', { agent: 'claude', projectPaths: [dir], worktree: true, deferStart: true }), /Choose a Git checkout.*\(worktree-not-git\)$/)
     assert.deepEqual(await call('conversations.list'), [])
     await writeFile(path.join(dir, entryFile), '# Smoke entry\n')
-    const entry = { dir, entryFile, origin: { source: 'smoke', externalId: 'line-smoke' } }
+    const entry = { dir, entryFile, referencePaths: [dir], peerCliEnabled: false, origin: { source: 'smoke', externalId: 'line-smoke' } }
     const url = `http://127.0.0.1:${endpoint.port}/api/lines`
     const body = JSON.stringify(entry)
     if ((await fetch(url, { method: 'POST', body })).status !== 401) throw new Error('line entry accepted an unauthenticated request')
@@ -140,6 +142,8 @@ async function main() {
     const duplicate = await call('lines.create', entry)
     if (!duplicate.deduplicated || duplicate.conversation.id !== line.id) throw new Error('line entry duplicated across HTTP and RPC')
     const index = await call('lines.index', { id: line.id })
+    assert.deepEqual(line.referencePaths, [dir])
+    assert.deepEqual(index.usage, { inputTokens: 0, outputTokens: 0, totalTokens: 0, turns: 0, contextUsedTokens: null, contextWindowTokens: null })
     if (await readFile(index.indexPath, 'utf8') !== index.content) throw new Error('line index was not written')
     await call('conversations.setPeerCli', { id: line.id, enabled: true })
     if (!(await call('conversations.get', { id: line.id })).peerCliEnabled) throw new Error('line peer CLI setting was not stored')
@@ -155,6 +159,9 @@ async function main() {
       ['intake.list', { spaceId: space.id }, 'assembly-hub-retired'],
       ['workspace.activity', { spaceId: space.id }, 'workspace-activity-retired'],
       ['runs.list', { spaceId: space.id }, 'workflow-runs-retired'],
+      ['triggers.save', { spaceId: space.id, name: 'Smoke daily', workflowId: 'smoke',
+        source: { kind: 'schedule', schedule: { kind: 'daily', time: '09:00' } } }, 'workflow-runs-retired'],
+      ['triggers.fire', { id: line.id, eventId: 'smoke' }, 'workflow-runs-retired'],
       ['peer.messages', { runId: line.id }, 'peer-bus-retired']
     ]) {
       await assert.rejects(call(method, params), new RegExp(`\\(${reason}\\)$`))
@@ -180,6 +187,10 @@ async function main() {
     assert.ok(secondTerminals.some(row => row.id === terminal.id))
     assert.ok(!defaultTerminals.some(row => row.id === terminal.id))
     await call('terminals.close', { id: terminal.id })
+    const scheduled = await call('schedules.create', { target: { kind: 'conversation', conversationId: line.id, text: 'Once' },
+      notBefore: Date.now() + 3600000 })
+    assert.equal(scheduled.status, 'waiting')
+    assert.equal((await call('schedules.cancel', { id: scheduled.id })).status, 'cancelled')
     for (const method of ['schedules.list', 'usage.list', 'conversations.list']) await call(method, {})
     console.log(`self-smoke: ok · protocol ${hello.protocolVersion} · ${hello.features.length} features · ${daemonEntry.backend} daemon · deduplicated Line entry · explicit v19 rejections · node health · space-scoped PTY`)
     return 0

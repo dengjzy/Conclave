@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": { "node": ">=22.13" },
-  "bin": { "conclave-bridge": "./bin/conclave-bridge.mjs" },
+  "bin": { "conclave-bridge": "./bin/conclave-bridge.mjs", "ccb": "./bin/conclave-bridge.mjs" },
+  "files": ["bin", "src", "web/dist", "README.md", "LICENSE"],
   "scripts": { "test": "node --test test/*.test.mjs" }
 }

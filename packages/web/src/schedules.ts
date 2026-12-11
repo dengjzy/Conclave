@@ -80,9 +80,9 @@ export function scheduleState(run: ScheduledRun, now: number): string {
     case 'started':
       return t('schedules.started', { value1: scheduleTime(run.settledAt ?? now, now) })
     case 'failed':
-      return t('routines.couldNotStart', { value1: reasonText(run.error ?? '', run.error ?? t('DiscussionView.unknownReason')) })
+      return t('schedules.couldNotStart', { value1: reasonText(run.error ?? '', run.error ?? t('DiscussionView.unknownReason')) })
     case 'cancelled':
-      return run.error ? t('routines.cancelled', { value1: reasonText(run.error, run.error) }) : t('ChatRequestCards.cancelled')
+      return run.error ? t('schedules.cancelledWithReason', { value1: reasonText(run.error, run.error) }) : t('ChatRequestCards.cancelled')
   }
 }
 

@@ -36,7 +36,7 @@ export function postJson(url, payload, { token, key } = {}) {
   })
 }
 
-export async function readJson(chunks, oversizedStatus = 413) {
+export async function readBytes(chunks, oversizedStatus = 413) {
   const buffers = []
   let size = 0
   for await (const chunk of chunks) {
@@ -44,9 +44,17 @@ export async function readJson(chunks, oversizedStatus = 413) {
     if (size > MAX_JSON_BYTES) throw new HttpError(oversizedStatus, 'JSON body exceeds 1 MiB')
     buffers.push(chunk)
   }
+  return Buffer.concat(buffers, size)
+}
+
+export function decodeJson(bytes) {
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(buffers, size)))
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
   } catch {
     throw new HttpError(400, 'Invalid JSON body')
   }
+}
+
+export async function readJson(chunks, oversizedStatus = 413) {
+  return decodeJson(await readBytes(chunks, oversizedStatus))
 }

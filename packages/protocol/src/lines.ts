@@ -17,12 +17,29 @@ export const LineEntryRequest = z.object({
   agent: AgentKind.optional(),
   permissionMode: ChatPermissionMode.optional(),
   clientBypass: z.boolean().optional(),
-  autoStart: z.boolean().optional()
+  autoStart: z.boolean().optional(),
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.string().trim().min(1).max(200).optional(),
+  worktree: z.boolean().optional(),
+  branch: z.string().trim().max(500).regex(/^(?:HEAD|refs\/(?:heads|remotes)\/\S+)$/).optional(),
+  referencePaths: z.array(z.string().min(1)).optional(),
+  peerCliEnabled: Conversation.shape.peerCliEnabled
 })
 export type LineEntryRequest = z.infer<typeof LineEntryRequest>
 
 export const LineEntryResult = z.object({ conversation: Conversation, deduplicated: z.boolean() })
 export type LineEntryResult = z.infer<typeof LineEntryResult>
+
+const Tokens = z.number().int().nonnegative()
+export const LineUsage = z.object({
+  inputTokens: Tokens,
+  outputTokens: Tokens,
+  totalTokens: Tokens,
+  contextUsedTokens: Tokens.nullable(),
+  contextWindowTokens: Tokens.nullable(),
+  turns: Tokens
+})
+export type LineUsage = z.infer<typeof LineUsage>
 
 export const LineIndexSnapshot = z.object({
   slug: z.string(),
@@ -30,7 +47,8 @@ export const LineIndexSnapshot = z.object({
   worksDir: z.string(),
   outputsDir: z.string(),
   content: z.string(),
-  workCount: z.number().int().nonnegative()
+  workCount: z.number().int().nonnegative(),
+  usage: LineUsage.optional()
 })
 export type LineIndexSnapshot = z.infer<typeof LineIndexSnapshot>
 

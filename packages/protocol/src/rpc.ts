@@ -63,7 +63,7 @@ export const CORE_FEATURES = [
   'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees',
   'conversation-start-branch', 'deferred-conversation-start', 'conversation-archive', 'translate',
   'release-idle-chats', 'durable-initial-message', 'conversation-stats', 'prompt-suggestions',
-  'wire-log', 'session-import', 'turn-checkpoints', 'line-bridge', 'context-receipt', 'worktrees',
+  'wire-log', 'session-import', 'turn-checkpoints', 'line-bridge', 'line-bridge-options', 'context-receipt', 'worktrees',
   'find-file', 'git-management', 'git-commit-branches', 'commit-message',
   'git-commit-actions', 'file-editor', 'file-preview', 'git-update',
   'git-push-target', 'git-favorites', 'project-files', 'project-config',
@@ -254,7 +254,7 @@ export const rpcMethods = {
       // worktree, the one it starts from (a remote one fetched first); without, the one the project
       // is switched to before the agent starts, as conversations.switchBranch would. Needs
       // conversation-start-branch.
-      branch: z.string().trim().max(500).regex(/^(?:HEAD|refs\/(?:heads|remotes)\/\S+)$/).optional(),
+      branch: LineEntryRequest.shape.branch,
       allowBypass: AllowBypass,
       // Older clients sent 'bypass' for the Antigravity option labelled Auto.
       clientBypass: z.boolean().optional(),
@@ -267,8 +267,8 @@ export const rpcMethods = {
       helperOf: z.string().uuid().optional(),
       toolkit: ToolkitContext.pick({ tabId: true, recipeId: true }).optional(),
       toolSelection: ToolSelection.optional(),
-      model: z.string().trim().min(1).max(200).optional(),
-      effort: z.string().trim().min(1).max(200).optional(),
+      model: LineEntryRequest.shape.model,
+      effort: LineEntryRequest.shape.effort,
       agentPreset: z.string().trim().min(1).max(100).optional(),
       // Retired v19 selection: only omitted or null is accepted by current Core.
       modelProvider: ModelProviderId.nullable().optional(),

@@ -1,67 +1,21 @@
+import { automationRecords } from './automation-records.mjs'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { configuredFile } from './paths.mjs'
 
-export const TASK_STATUSES = Object.freeze(['backlog', 'todo', 'in_progress', 'in_review', 'done', 'archived'])
-export const TASK_PRIORITIES = Object.freeze(['low', 'medium', 'high'])
+import { dagRecords } from './dag-records.mjs'
+import { migrateStore, timestamp } from './store-migrations.mjs'
+import { knowledgeRecords } from './knowledge-store.mjs'
+import { workbenchRecords } from './workbench-records.mjs'
+export { TASK_STATUSES, TASK_PRIORITIES } from './store-migrations.mjs'
 
-const timestamp = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
-const patchFields = ['status', 'title', 'priority', 'description']
+const patchFields = ['status', 'title', 'priority', 'description', 'feedback', 'project_id', 'project_dir', 'node_id', 'agent',
+  'permission_mode', 'model', 'effort', 'use_worktree', 'branch', 'reference_paths_json', 'peer_cli_enabled', 'kind', 'gate_mode']
 
 export function openStore(filename = ':memory:') {
-  const db = new DatabaseSync(filename)
+  const db = new DatabaseSync(filename === ':memory:' ? filename : configuredFile(filename, { createParent: true, sqlite: true }))
   try {
-    db.exec(`
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS intake_items (
-        external_id TEXT PRIMARY KEY NOT NULL,
-        source TEXT NOT NULL,
-        title TEXT NOT NULL,
-        entry_file TEXT NOT NULL,
-        line_id TEXT,
-        status TEXT NOT NULL DEFAULT 'pending',
-        error TEXT,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS delivery_receipts (
-        idempotency_key TEXT PRIMARY KEY NOT NULL,
-        line_id TEXT NOT NULL,
-        origin TEXT,
-        target TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending',
-        receipt_url TEXT,
-        payload_json TEXT NOT NULL,
-        result_json TEXT,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS tasks (
-        id TEXT PRIMARY KEY NOT NULL,
-        title TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'backlog' CHECK (status IN ('${TASK_STATUSES.join("', '")}')),
-        priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('${TASK_PRIORITIES.join("', '")}')),
-        project_dir TEXT NOT NULL,
-        node_id TEXT NOT NULL DEFAULT 'local',
-        agent TEXT,
-        permission_mode TEXT NOT NULL DEFAULT 'ask',
-        line_id TEXT UNIQUE,
-        source TEXT NOT NULL DEFAULT 'manual',
-        external_id TEXT UNIQUE,
-        external_url TEXT,
-        summary_path TEXT,
-        last_commit TEXT,
-        feedback TEXT,
-        error TEXT,
-        created_at TEXT NOT NULL DEFAULT (${timestamp}),
-        updated_at TEXT NOT NULL DEFAULT (${timestamp})
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks (status, updated_at DESC);
-      CREATE TABLE IF NOT EXISTS task_exits (
-        task_id TEXT NOT NULL REFERENCES tasks (id),
-        event_key TEXT NOT NULL,
-        occurred_at INTEGER,
-        UNIQUE (task_id, event_key)
-      ) STRICT;
-    `)
+    migrateStore(db)
     const insertIntake = db.prepare(`
       INSERT INTO intake_items (external_id, source, title, entry_file)
       VALUES (?, ?, ?, ?) ON CONFLICT(external_id) DO NOTHING
@@ -82,8 +36,9 @@ export function openStore(filename = ':memory:') {
     const listDeliveries = db.prepare('SELECT * FROM delivery_receipts ORDER BY rowid DESC LIMIT 100')
     const insertTask = db.prepare(`
       INSERT INTO tasks (id, title, description, status, priority, project_dir, node_id, agent,
-                         permission_mode, source, external_id, external_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(external_id) DO NOTHING
+                         permission_mode, source, external_id, external_url, project_id, model, effort, use_worktree, branch,
+                         reference_paths_json, peer_cli_enabled, kind, gate_mode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(external_id) DO NOTHING
     `)
     const selectTask = db.prepare('SELECT * FROM tasks WHERE id = ?')
     const selectTaskByLine = db.prepare('SELECT * FROM tasks WHERE line_id = ?')
@@ -129,6 +84,10 @@ export function openStore(filename = ':memory:') {
       return selectTask.get(id)
     }
     return {
+      ...workbenchRecords(db),
+      ...automationRecords(db),
+      ...knowledgeRecords(db),
+      ...dagRecords(db),
       claimIntake: (id, source, title, entryFile) => insertIntake.run(id, source, title, entryFile).changes === 1,
       getIntake: (id) => selectIntake.get(id),
       finishIntake: (id, status, lineId = null, error = null) => updateIntake.run(status, lineId, error, id),
@@ -140,11 +99,14 @@ export function openStore(filename = ':memory:') {
       listReceipts: () => listDeliveries.all(),
       createTask({
         title, description = '', status = 'backlog', priority = 'medium', projectDir, nodeId = 'local', agent = null,
+        projectId = null, model = null, effort = null, useWorktree = null, branch = null, referencePaths = null,
+        peerCliEnabled = null, kind = 'task', gateMode = 'manual',
         permissionMode = 'ask', source = 'manual', externalId = null, externalUrl = null,
       }) {
         const id = randomUUID()
         const result = insertTask.run(id, title, description, status, priority, projectDir, nodeId, agent,
-          permissionMode, source, externalId, externalUrl)
+          permissionMode, source, externalId, externalUrl, projectId, model, effort, useWorktree == null ? null : Number(useWorktree),
+          branch, referencePaths == null ? null : JSON.stringify(referencePaths), peerCliEnabled == null ? null : Number(peerCliEnabled), kind, gateMode)
         return result.changes ? selectTask.get(id) : selectTaskByExternal.get(externalId)
       },
       getTask: (id) => selectTask.get(id),

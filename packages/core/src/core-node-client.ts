@@ -2,6 +2,8 @@ import { WebSocket } from 'ws'
 import { PROTOCOL_VERSION, RpcFrame, rpcSchemas, type RpcMethod, type RpcResult } from '@conclave/protocol'
 import { Rejection } from './rejection'
 
+export type RequiredFeature = { feature: string; rejection: Rejection }
+
 type Notification = Extract<RpcFrame, { method: string; params: unknown; id?: never }>
 type Pending = { resolve: (data: unknown) => void; reject: (error: Rejection) => void }
 type Endpoint = { url: string; http: URL; ws: URL }
@@ -139,10 +141,12 @@ export class CoreNodeClient {
     }
   }
 
-  async call<M extends RpcMethod>(method: M, params: unknown, required?: { feature: string; rejection: Rejection }): Promise<RpcResult<M>> {
+  async call<M extends RpcMethod>(method: M, params: unknown, required: readonly RequiredFeature[] = []): Promise<RpcResult<M>> {
     const hello = await this.connect()
     if (!this.compatible) throw new Rejection('node-protocol-incompatible')
-    if (required && !hello.features?.includes(required.feature)) throw required.rejection
+    for (const { feature, rejection } of required) {
+      if (!hello.features?.includes(feature)) throw rejection
+    }
     if (!this.socket) throw new Rejection('node-offline')
     return this.request(this.socket, method, params, callTimeouts[method] ?? 45_000)
   }

@@ -1,0 +1,819 @@
+.kanban-viewport {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 16px;
+}
+.kanban {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-columns: minmax(180px, 1fr);
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 10px;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+@media (min-width: 1200px) {
+  .workspace-body:has(> .drawer) .kanban {
+    grid-auto-columns: max(180px, calc((100% - 30px) / 4));
+  }
+}
+.kanban-column {
+  min-width: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 2.5%, var(--bg));
+}
+.column-cards {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 2px;
+  margin: -2px;
+}
+.kanban-viewport:has(.intake-drops) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.intake-drops {
+  flex: none;
+  display: flex;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.intake-drops button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px dashed var(--border-2);
+  color: var(--muted);
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.intake-drops svg {
+  width: 12px;
+  height: 12px;
+}
+.intake-drops button[data-over='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.board-empty {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  color: var(--muted);
+}
+.board-empty button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.kanban-column[data-over='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.column-head,
+.column-head h2,
+.card-top,
+.card-foot,
+.card-identity,
+.agent-chip,
+.task-status,
+.preview-actions,
+.drawer-head,
+.section-head,
+.review-actions,
+.form-head,
+.form-footer {
+  display: flex;
+  align-items: center;
+}
+.column-head {
+  justify-content: space-between;
+  min-height: 26px;
+  padding-inline: 3px;
+}
+.column-head h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.task-status {
+  gap: 6px;
+}
+.task-status::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--stage-color, var(--subtle));
+}
+.task-status[data-stage='blocked'] {
+  --stage-color: var(--danger);
+}
+.task-status[data-stage='in_progress'] {
+  --stage-color: var(--accent);
+}
+.task-status[data-stage='in_review'] {
+  --stage-color: var(--warning);
+}
+.task-status[data-stage='done'] {
+  --stage-color: var(--success);
+}
+.column-count {
+  margin-left: 1px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 450;
+}
+.column-head .column-add {
+  width: 24px;
+  height: 24px;
+  color: var(--subtle);
+}
+.column-add svg,
+.empty-add svg {
+  width: 13px;
+  height: 13px;
+}
+.task-card {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  border-radius: 9px;
+  padding: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: grab;
+  transition: border-color 120ms ease-in-out;
+}
+.task-card:active {
+  cursor: grabbing;
+}
+.task-card:hover,
+.task-card:focus-within {
+  border-color: color-mix(in srgb, var(--subtle) 65%, var(--border));
+}
+.task-card[data-selected='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+.card-top,
+.card-foot {
+  justify-content: space-between;
+  gap: 4px;
+}
+.card-identity {
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.task-card code,
+.commit-chip {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.priority-badge,
+.node-tag,
+.dag-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-xs);
+  padding: 1px 5px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.priority-badge {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  font-weight: 550;
+}
+.priority-badge[data-priority='high'] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.priority-badge[data-priority='medium'] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 9%, transparent);
+}
+.node-tag {
+  display: block;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  background: var(--bg);
+}
+.task-card h3 {
+  margin: 0;
+  line-height: 1.43;
+}
+.kanban .title,
+.task-list .title {
+  color: var(--text);
+  display: block;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.43;
+  text-align: left;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.kanban .title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kanban .title:hover,
+.task-list .title:hover {
+  color: var(--accent);
+}
+.card-error {
+  color: var(--danger);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+}
+.card-context {
+  font-size: 11px;
+  color: var(--muted);
+}
+.card-context > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.card-context progress,
+.drawer .run-knowledge progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  margin-top: 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--border);
+  overflow: hidden;
+}
+.card-context progress::-webkit-progress-bar,
+.drawer progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.card-context progress::-webkit-progress-value,
+.drawer progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+}
+.card-context progress::-moz-progress-bar,
+.drawer progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: var(--radius-xs);
+}
+.card-foot {
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+.agent-chip,
+.agent-chip > span:last-child {
+  min-width: 0;
+}
+.agent-chip {
+  gap: 5px;
+}
+.agent-chip > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 8.5px;
+  font-weight: 700;
+}
+.agent-mark svg,
+.dag-chip svg {
+  width: 12px;
+  height: 12px;
+}
+.dag-chip {
+  gap: 3px;
+  white-space: nowrap;
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.empty-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 13px 4px;
+  width: 100%;
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--border-2);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+.empty-add:hover {
+  background: var(--surface-2);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.task-list-scroll {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  padding: 14px 16px;
+  scrollbar-gutter: stable;
+}
+.task-list {
+  width: 100%;
+  min-width: 610px;
+  border-spacing: 0;
+  border-collapse: separate;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.task-list thead {
+  background: var(--surface-2);
+}
+.task-list th,
+.task-list td {
+  padding: 10px 14px;
+  text-align: left;
+  border: 0;
+  white-space: nowrap;
+}
+.task-list th,
+.task-list .agent-chip {
+  font-size: 12px;
+  color: var(--muted);
+}
+.task-list th {
+  font-weight: 550;
+}
+.task-list td {
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.task-list td:first-child {
+  width: 44%;
+  white-space: normal;
+}
+.task-list tbody tr:hover {
+  background: var(--surface-2);
+}
+.task-list tr[data-selected='true'] {
+  background: var(--accent-soft);
+}
+.board-no-results {
+  color: var(--muted);
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 368px;
+  width: 368px;
+  height: 100%;
+  min-height: 0;
+  max-width: 100%;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+}
+.drawer-head {
+  height: 48px;
+  flex: none;
+  gap: 8px;
+  padding-inline: 16px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.status-pill {
+  display: inline-flex;
+  border-radius: var(--radius-full);
+  padding: 2px 8px;
+  background: color-mix(in srgb, var(--stage-color, var(--subtle)) 10%, var(--surface));
+  color: var(--stage-color, var(--muted));
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.drawer-head .drawer-dag {
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+.drawer button:not(.icon-btn),
+.preview-actions a,
+.form-footer button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 29px;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  line-height: 1.4;
+  text-decoration: none;
+}
+.drawer button svg,
+.preview-actions a svg {
+  width: 14px;
+  height: 14px;
+}
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px 18px 28px;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+.task-intro h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 620;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.task-intro h2:focus {
+  outline: none;
+}
+.task-description {
+  margin: 6px 0 0;
+  white-space: pre-line;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.preview-actions {
+  gap: 7px;
+  margin-top: 12px;
+}
+.preview-actions .primary {
+  flex: 1;
+}
+.task-alert {
+  margin-block: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+  border-radius: var(--radius-sm);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+}
+.property-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 0;
+  border-block: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.property-grid dt,
+.section-head small,
+.timeline p,
+.run-history > p {
+  color: var(--muted);
+}
+.property-grid dd {
+  margin: 0;
+}
+.property-grid code,
+.timeline code {
+  font-size: 11.5px;
+}
+.drawer h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.section-head {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.section-head small,
+.timeline time {
+  font-size: 11px;
+  color: var(--muted);
+}
+.drawer .run-knowledge {
+  margin: 0;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.drawer .run-knowledge p {
+  margin: 7px 0 0;
+  font-size: 12px;
+}
+.drawer .run-knowledge form {
+  margin-top: 8px;
+}
+.context-actions,
+.review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.context-actions:not(:empty) {
+  margin-top: 9px;
+}
+.drawer .context-actions button {
+  font-size: 12px;
+}
+.run-history > p {
+  margin: 5px 0 0;
+  font-size: 12px;
+}
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.timeline li {
+  position: relative;
+  padding: 0 0 14px 19px;
+  font-size: 12px;
+}
+.timeline li:last-child {
+  padding-bottom: 0;
+}
+.timeline li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 11px;
+  bottom: -5px;
+  width: 1px;
+  background: var(--border);
+}
+.timeline li::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border: 2px solid var(--subtle);
+  border-radius: var(--radius-full);
+  background: var(--surface);
+}
+.timeline li[data-run-state='running']::before {
+  border-color: var(--accent);
+}
+.timeline li[data-run-state='failed']::before {
+  border-color: var(--danger);
+}
+.timeline li[data-run-state='completed']::before {
+  border-color: var(--success);
+}
+.timeline li[data-run-state='awaiting']::before {
+  border-color: var(--warning);
+}
+.timeline header,
+.run-commit {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.timeline header {
+  justify-content: space-between;
+}
+.timeline p,
+.run-commit {
+  margin: 3px 0;
+}
+.run-commit {
+  color: var(--muted);
+}
+.run-commit svg {
+  width: 13px;
+}
+.drawer .rate-run {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  width: fit-content;
+}
+.drawer .rate-run select {
+  width: auto;
+  font-size: 11.5px;
+  min-height: 24px;
+  padding-block: 1px;
+}
+.drawer #detail-summary > .vault-prose {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.drawer #detail-summary :is(h3, h4):not(:first-child) {
+  margin-top: 12px;
+}
+.drawer #detail-summary .vault-prose > :first-child {
+  margin-top: 0;
+}
+.drawer #detail-summary .vault-prose > :last-child {
+  margin-bottom: 0;
+}
+.drawer .cross-review {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: grid;
+  gap: 9px;
+}
+.cross-review form,
+.drawer .route-edit {
+  display: grid;
+  gap: 9px;
+}
+.cross-review form button,
+.route-edit > button,
+.drawer-secondary-action {
+  justify-self: start;
+  align-self: flex-start;
+}
+
+.task-modal {
+  width: min(500px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  margin: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+.task-modal::backdrop {
+  background: color-mix(in srgb, var(--text) 19%, transparent);
+}
+.task-form-content {
+  max-height: calc(100dvh - 34px);
+  display: flex;
+  flex-direction: column;
+}
+.task-form-content form {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.form-head,
+.form-footer {
+  flex: none;
+  padding: 12px 18px;
+}
+.form-head {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+.form-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.form-scroll {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.form-modes {
+  justify-self: start;
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.form-modes button {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+}
+.form-modes button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.routing {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: start;
+}
+.routing > label:first-child,
+.routing .routing-hint,
+.routing .check {
+  grid-column: 1 / -1;
+}
+.routing .check {
+  justify-self: start;
+}
+.routing :is(select, input:not([type='checkbox'])),
+.task-form-content :is(input:not([type='checkbox']), textarea),
+.cross-review :is(select, input, textarea) {
+  width: 100%;
+}
+.routing select,
+.task-modal select {
+  text-overflow: ellipsis;
+}
+.form-footer {
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.form-footer span {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.form-footer strong {
+  color: var(--text);
+  font-weight: 550;
+}
+.form-footer .primary {
+  padding-inline: 14px;
+}
+@media (max-width: 768px) {
+  .kanban-viewport {
+    padding: 10px;
+  }
+  .kanban {
+    grid-auto-columns: minmax(212px, 70%);
+  }
+  .drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 3;
+    width: min(368px, 100%);
+    box-shadow: var(--shadow-float);
+  }
+  .task-list-scroll {
+    padding: 8px;
+  }
+}

@@ -16,3 +16,6 @@ target/
 packages/web/remote-dist/
 packages/mobile/.cache/
 .conclave-bridge/
+
+# Python browser acceptance drivers
+__pycache__/

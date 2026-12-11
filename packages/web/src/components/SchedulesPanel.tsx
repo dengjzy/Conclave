@@ -126,9 +126,9 @@ export function SchedulesPanel() {
   if (failed) return <p className="worktrees-empty muted" role="status">{t('SchedulesPanel.loadFailed')}</p>
   return (
     <>
-      {problem && <p className="routines-notice" role="note">{problem}</p>}
+      {problem && <p className="schedule-notice" role="note">{problem}</p>}
       {!problem && awake?.mode === 'off' && open.length > 0 && (
-        <p className="routines-notice" role="note">{tr('SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot', { value1: <button type="button" className="link-button" onClick={() => void setAwakeMode('auto')}>{t('SchedulesPanel.keepAwakeWhenSchedulesArePending')}</button> })}</p>
+        <p className="schedule-notice" role="note">{tr('SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot', { value1: <button type="button" className="link-button" onClick={() => void setAwakeMode('auto')}>{t('SchedulesPanel.keepAwakeWhenSchedulesArePending')}</button> })}</p>
       )}
       <section className="worktree-group" aria-label={t('SchedulesPanel.waiting')}>
         <h3 className="worktree-group-title">{tr('SchedulesPanel.waiting_1507', { value1: open.length })}</h3>

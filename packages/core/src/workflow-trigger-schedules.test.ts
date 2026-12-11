@@ -1,3 +1,4 @@
+import { RPC_ERROR } from '@conclave/protocol'
 import { expect, it } from 'vitest'
 import { ref, retiredError, retiredWireFixture, scope } from '../test/retired-wire-fixture'
 
@@ -71,4 +72,14 @@ it('does not advertise assembly-hub', async () => {
 
 it('does not advertise workspace-activity', async () => {
   expect((await core.live('system.hello', { protocolVersion: 19 })).features ?? []).not.toContain('workspace-activity')
+})
+
+it('returns method-not-found to a v18 caller for retired recurring routines', async () => {
+  const before = core.db.prepare('SELECT * FROM _legacy_routines').all()
+  for (const method of ['routines.list', 'routines.create', 'routines.runNow']) {
+    const frame = await core.raw(method, {})
+    expect(frame).toMatchObject({ error: { code: RPC_ERROR.methodNotFound } })
+  }
+  expect(core.db.prepare('SELECT * FROM _legacy_routines').all()).toEqual(before)
+  expect(core.db.prepare('SELECT count(*) AS n FROM scheduled_runs').get()?.n).toBe(0)
 })

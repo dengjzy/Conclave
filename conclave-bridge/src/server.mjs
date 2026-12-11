@@ -1,37 +1,30 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, readFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { automationRoute } from './automation-routes.mjs'
+import { startExternalSync } from './external-sync.mjs'
+import { verifyGithubWebhook } from './channels/github.mjs'
+import { channelRegistry } from './channels/registry.mjs'
 import { startAutopilot } from './autopilot.mjs'
+import { createDag, dagFields } from './dag.mjs'
+import { dagRequest } from './dag-routes.mjs'
 import { createBoard } from './board.mjs'
 import { discoverConclaveAgents, readConclaveUiUrl } from './conclave.mjs'
+import { createCoreSync } from './core-sync.mjs'
+import { createWorkbenchRoutes, createEventStream } from './workbench-routes.mjs'
+import { createProjectKnowledge } from './project-knowledge.mjs'
 import { prepareConfig } from './config.mjs'
 import { normalizeGitHubIssue, normalizeWebhookEvent, parseFeedItems, submitIntake } from './entry.mjs'
 import { dispatchExit } from './exit.mjs'
-import { HttpError, isObject, MAX_JSON_BYTES, readJson } from './http.mjs'
+import { HttpError, isObject, MAX_JSON_BYTES, readBytes, readJson, decodeJson } from './http.mjs'
 import { localArtifact, workspaceDirectory } from './paths.mjs'
+import { createWithAgent } from './task-draft.mjs'
+import { serveWorkbench } from './web-assets.mjs'
 import { TASK_STATUSES } from './store.mjs'
 
 export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_PORT = 43600
-
-const assets = new Map([
-  ['/', ['index.html', 'text/html']],
-  ['/board.mjs', ['board.mjs', 'text/javascript']],
-  ['/board.css', ['board.css', 'text/css']],
-])
-
-async function serveAsset(response, [name, type]) {
-  const body = await readFile(new URL(`../web/${name}`, import.meta.url))
-  response.writeHead(200, {
-    'Content-Type': `${type}; charset=utf-8`,
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-    'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
-    'Cache-Control': 'no-cache',
-  })
-  response.end(body)
-}
 
 function authenticate(request, token) {
   const header = request.headers.authorization
@@ -93,13 +86,61 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
   if (!store) throw new Error('A Bridge store is required')
   const settings = prepareConfig(config)
   const { token, connectors, conclaveUrl, conclaveToken, exitTargets, workspaceRoots, autopilots } = settings
-  const board = createBoard({ ...settings, store, runConclave })
+  const channels = channelRegistry(settings.channels, workspaceRoots)
+  const events = createEventStream()
+  let dag
+  function changed() {
+    events.publish()
+    dag?.schedule()
+    void knowledge.reconcile()
+  }
+  const core = createCoreSync({ ...settings, store, onChange: changed })
+  const board = createBoard({ ...settings, store, runConclave, core })
+  const knowledge = createProjectKnowledge({ store, core, board, settings, onError, onChange: events.publish })
+  board.setKnowledge(knowledge)
+  dag = createDag({ store, board, core, knowledge, maxConcurrentNodes: config.maxConcurrentNodes, onChange: events.publish, onError })
+  const workbench = createWorkbenchRoutes({ store, core, workspaceRoots, knowledge, board, dag })
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 30_000 }, async (request, response) => {
     try {
       const path = request.url.split('?', 1)[0]
       const method = request.method
       if (method === 'GET' && path === '/health') return send(response, 200, { ok: true })
-      if (method === 'GET' && assets.has(path)) return await serveAsset(response, assets.get(path))
+      if (method === 'GET' && await serveWorkbench(path, response)) return
+
+      if (method !== 'GET') response.once('finish', () => {
+        if (response.statusCode < 300) changed()
+      })
+      if (method === 'GET' && path === '/api/events') {
+        authenticate(request, token)
+        return events.connect(response)
+      }
+      if (/^\/api\/(?:stats$|fresh-resume\/settings$|projects\/[\w-]+\/vault(?:\/memory)?$|tasks\/[\w-]+\/(?:fresh-resume|distill|context)$|runs\/[\w-]+\/rating$)/.test(path)) {
+        authenticate(request, token)
+        return send(response, 200, await knowledge.route({ path, method, query: new URLSearchParams(request.url.slice(path.length)), body: () => requestJson(request),
+          memoryToken: request.headers['x-vault-memory-token'] }))
+      }
+      if (/^\/api\/(?:autopilots(?:\/|$)|channels\/|projects\/[\w-]+\/external-sync(?:\/|$))/.test(path)) {
+        authenticate(request, token)
+        const result = await automationRoute({path, method, body: () => requestJson(request)},
+          {store, autopilot, external, channels, workspaceRoots})
+        return send(response, path === '/api/autopilots' && method === 'POST' ? 201 : 200, result)
+      }
+      const channel = /^\/hooks\/channels\/([\w.-]+)$/.exec(path)
+      if (channel && method === 'POST') {
+        const raw = await readBytes(request.iterator({destroyOnReturn:false}))
+        return send(response, 200, await channels.receive(channel[1], request.headers, raw, board))
+      }
+      if (/^\/api\/(projects|inbox)(?:\/|$)/.test(path)) {
+        authenticate(request, token)
+        const result = await workbench({ path, method, query: new URLSearchParams(request.url.slice(path.length)), body: () => requestJson(request) })
+        return send(response, method === 'POST' && path === '/api/projects' ? 201 : 200, result)
+      }
+
+      if (path.startsWith('/api/dag/') || /^\/api\/tasks\/[\w-]+\/(dag|edges|release|rework|resume-council|apply-template)(?:\/|$)/.test(path)) {
+        authenticate(request, token)
+        const result = await dagRequest({ path, method, body: () => requestJson(request), store, board, dag })
+        return send(response, 200, result)
+      }
 
       if (path === '/api/tasks' && (method === 'GET' || method === 'POST')) {
         authenticate(request, token)
@@ -110,27 +151,62 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
         }
         const input = await requestJson(request)
         if (!isObject(input)) throw new HttpError(400, 'Task must be an object')
-        const { title, description, priority, projectDir, nodeId, agent, permissionMode, source, externalUrl } = input
-        const task = await board.createTask({ title, description, priority, projectDir, nodeId, agent, permissionMode, source, externalUrl })
+        const { externalId, ...fields } = input
+        if (fields.status !== undefined && !['backlog', 'todo'].includes(fields.status)) throw new HttpError(400, 'New tasks must be Backlog or Todo')
+        const task = await board.createTask(fields)
         return send(response, 201, { task })
       }
 
-      const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|approve|archive|summary))?$/.exec(path)
+      if (method === 'POST' && path === '/api/tasks/create-with-agent') {
+        authenticate(request, token)
+        return send(response, 201, await createWithAgent({ input: await requestJson(request), board, core, store, workspaceRoots }))
+      }
+
+      const reviewResult = /^\/api\/tasks\/([\w-]+)\/runs\/([\w-]+)\/review-summary$/.exec(path)
+      if (method === 'GET' && reviewResult) {
+        authenticate(request, token)
+        const [, taskId, runId] = reviewResult
+        const run = store.getRun(runId)
+        if (!run || run.task_id !== taskId || run.role !== 'review') throw new HttpError(404, 'Review Run not found')
+        const messages = await core.request('conversations.messages', { id: run.line_id })
+        const reply = messages.findLast(message => message.role === 'assistant' && message.complete)
+        return send(response, 200, { summary: reply?.text ?? null })
+      }
+
+      const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(dispatch|feedback|send-fixes|review|runs|approve|archive|summary))?$/.exec(path)
       if (taskRoute) {
         const [, id, action] = taskRoute
-        if (method !== (action === 'summary' ? 'GET' : action ? 'POST' : 'PATCH')) {
+        if (method !== (['runs', 'summary'].includes(action) ? 'GET' : action ? 'POST' : 'PATCH')) {
           throw new HttpError(404, 'Not found')
         }
         authenticate(request, token)
         const task = store.getTask(id)
         if (!task) throw new HttpError(404, 'Task not found')
+        if (action === 'runs') return send(response, 200, { runs: store.listRuns(task.id) })
+        if ((task.parent_id || task.council_config_json) && action === 'dispatch') return send(response, 200, { task: dag.release(task) })
+        if ((task.parent_id || task.council_config_json) && action === 'approve' && task.status !== 'in_review') throw new HttpError(409, 'Complete this run before approval')
         if (action === 'dispatch') return send(response, 200, await board.dispatchTask(task))
         if (action === 'approve') return send(response, 200, { task: await board.approveTask(task) })
         if (action === 'archive') return send(response, 200, { task: await board.archiveTask(task) })
-        if (action === 'summary') return send(response, 200, await taskSummary(task, workspaceRoots))
+        if (action === 'summary') {
+          const run = task.line_id && store.getRunByLineId(task.line_id)
+          if (run && (run.node_id !== 'local' || run.workspace_path !== task.project_dir)) {
+            const index = await core.request('lines.index', { id: run.line_id })
+            return send(response, 200, { summary: index.content })
+          }
+          return send(response, 200, await taskSummary(task, workspaceRoots))
+        }
         const input = await requestJson(request)
         if (!isObject(input)) throw new HttpError(400, 'Task update must be an object')
-        const updated = action === 'feedback' ? await board.requestChanges(task, input.note) : await board.patchTask(task, input)
+        if (!action && (task.parent_id || task.council_config_json || input.councilConfig)) {
+          if (input.status === 'in_progress') return send(response, 200, { task: dag.release(task) })
+          if (input.status === 'done' && task.status !== 'in_review') throw new HttpError(409, 'Complete this run before approval')
+          const fields = dagFields(input)
+          const updated = await board.patchTask(task, input, (_, base) => dag.setFields(task, fields, base))
+          return send(response, 200, { task: updated })
+        }
+        if (action === 'review') return send(response, 200, await board.reviewTask(task, input))
+        const updated = ['feedback', 'send-fixes'].includes(action) ? await board.requestChanges(task, input.note, action) : await board.patchTask(task, input)
         return send(response, 200, { task: updated })
       }
 
@@ -146,8 +222,15 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
       if (method === 'POST' && intakeRoute) {
         const connector = connectors.get(intakeRoute[1])
         if (!connector) throw new HttpError(404, 'Intake connector not found')
-        authenticate(request, connector.token)
-        const payload = await requestJson(request)
+        let payload
+        if (connector.kind === 'github' && connector.webhookSecret) {
+          const raw = await readBytes(request.iterator({destroyOnReturn:false}))
+          verifyGithubWebhook(connector.webhookSecret, request.headers['x-hub-signature-256'], raw)
+          payload = decodeJson(raw)
+        } else {
+          authenticate(request, connector.token)
+          payload = await requestJson(request)
+        }
         if (!isObject(payload)) throw new HttpError(400, 'Intake payload must be an object')
         const { kind, routing, taskStatus } = connector
         if (kind === 'rss') {
@@ -191,16 +274,36 @@ export function createBridgeServer({ store, config = {}, runConclave, now, onErr
     } catch (error) {
       if (response.destroyed) return
       if (error instanceof HttpError) return send(response, error.status, { error: error.message })
+      if (error.code?.toString().startsWith('CORE_') || Number.isInteger(error.code)) {
+        return send(response, error.code === 'CORE_OFFLINE' ? 503 : 502, { error: error.message })
+      }
+      onError(error)
       send(response, 500, { error: 'Bridge could not complete the request' })
     }
   })
-  let autopilot
+  let autopilot, external
+  let wakeTimer
   server.once('listening', () => {
+    core.start()
+    void knowledge.reconcile()
+    dag.schedule()
+    wakeTimer = setInterval(() => {
+      void knowledge.reconcile()
+      if (store.wakeSnoozed()) events.publish()
+    }, 30_000)
+    wakeTimer.unref()
+    external = startExternalSync({store, board, core, onChange: changed, onError})
     autopilot = startAutopilot({
-      autopilots, board, store, now, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
+      autopilots, board, store, core, workspaceRoots, now, onChange: changed, onError: (error, job) => onError(`Autopilot ${job.id}: ${error.message}`),
     })
   })
-  server.stopAutopilot = () => autopilot?.close()
+  server.stopAutopilot = () => Promise.all([autopilot?.close(), external?.close(), dag.close(), knowledge.close()])
+  server.stopEvents = () => events.close()
+  server.once('close', () => {
+    clearInterval(wakeTimer)
+    events.close()
+    core.close()
+  })
   server.once('close', server.stopAutopilot)
   return server
 }

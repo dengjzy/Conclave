@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { mkdir, open, readFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { open, readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { configuredFile } from '../src/paths.mjs'
 import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
 import { createBoard } from '../src/board.mjs'
@@ -34,7 +35,7 @@ const flags = new Map([
 
 async function loadConfig(path) {
   try {
-    return JSON.parse(await readFile(path ?? 'bridge.json', 'utf8'))
+    return JSON.parse(await readFile(configuredFile(path ?? 'bridge.json'), 'utf8'))
   } catch (error) {
     if (path === undefined && error.code === 'ENOENT') return {}
     throw error
@@ -43,8 +44,7 @@ async function loadConfig(path) {
 
 async function openState(path = process.env.CONCLAVE_BRIDGE_STATE ?? '.conclave-bridge/state.sqlite') {
   if (path === ':memory:') return openStore()
-  const filename = resolve(path)
-  await mkdir(dirname(filename), { recursive: true, mode: 0o700 })
+  const filename = configuredFile(path, { createParent: true })
   try {
     const handle = await open(filename, 'wx', 0o600)
     await handle.close()
@@ -77,7 +77,10 @@ async function start(values) {
     store.close()
     throw error
   }
-  const shutdown = () => server.close()
+  const shutdown = () => {
+    server.stopEvents()
+    server.close()
+  }
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, shutdown)
   server.once('close', async () => {
     for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, shutdown)

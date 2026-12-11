@@ -58,7 +58,6 @@ export const CLAUDE_MODE_NAMES: Record<string, string> = {
   auto: 'auto',
   bypass: 'bypassPermissions'
 }
-const ONE_MILLION = 1_000_000
 const CHOSEN: Record<string, string> = { allowed: 'allow', allowedForSession: 'allowForSession', denied: 'deny' }
 
 const Head = z.looseObject({ type: z.string() })
@@ -898,7 +897,7 @@ export class ClaudeStream implements ChatDriver {
       // The last request's fill is gone with what was compacted. An older CLI says nothing of
       // what is left, so the ring waits for the next request rather than show the old figure.
       const left = compact_metadata?.post_tokens
-      this.state.set({ context: left === undefined ? null : { used: left, window: this.contextWindow ?? this.guessedWindow() } })
+      this.state.set({ context: left === undefined ? null : { used: left, window: this.contextWindow } })
     }
     const changed = CommandsChanged.safeParse(frame)
     if (changed.success) this.commands = commandRows(changed.data.commands)
@@ -956,7 +955,9 @@ export class ClaudeStream implements ChatDriver {
     if (usage) {
       const used = (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
       this.modelRequests.set(message, { model: model ?? this.currentModel()?.resolvedModel ?? this.reportedModel, input: used })
-      this.state.setContext({ used, window: this.contextWindow ?? this.guessedWindow() })
+      if (usage.input_tokens !== undefined || usage.cache_creation_input_tokens !== undefined || usage.cache_read_input_tokens !== undefined) {
+        this.state.setContext({ used, window: this.contextWindow })
+      }
       this.turnOutput += usage.output_tokens ?? 0
       if (this.turn) this.state.set({ turnUsage: { input: used, output: this.turnOutput } })
     }
@@ -1187,12 +1188,6 @@ export class ClaudeStream implements ChatDriver {
     const names = [this.reportedModel, model?.resolvedModel, model?.value].filter((name): name is string => Boolean(name))
     const match = names.map((name) => usage[name]?.contextWindow).find((window) => typeof window === 'number')
     return match ?? null
-  }
-
-  // Before the first turn reports it: a 1M model says so in its name.
-  private guessedWindow(): number | null {
-    const names = [this.reportedModel, this.currentModel()?.value].filter((name): name is string => Boolean(name))
-    return names.some((name) => name.includes('[1m]')) ? ONE_MILLION : null
   }
 
   // Background subagents the CLI counts as finished beyond those already settled by their own

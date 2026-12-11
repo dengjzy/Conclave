@@ -1918,12 +1918,13 @@ export class ConversationService {
   }
 
   // Who ran a chat stage, for what, and on which model as its state item last said; null once gone.
-  stageFacts(id: string, stageId: string): { taskId: string | null; agent: AgentKind; model: string | null } | null {
+  stageFacts(id: string, stageId?: string) {
     const conversation = this.store.get(id)
-    const stage = conversation ? this.store.stages(id).find((each) => each.id === stageId) : undefined
+    const stages = conversation ? this.store.stages(id) : []
+    const stage = stageId ? stages.find((each) => each.id === stageId) : stages.at(-1)
     if (!conversation || !stage) return null
-    const state = this.stageChatItems(id, stageId).findLast((item) => item.kind === 'state')
-    return { taskId: conversation.taskId ?? null, agent: stage.agent, model: state?.kind === 'state' ? state.model : null }
+    const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
+    return { taskId: conversation.taskId ?? null, agent: stage.agent, model: state?.model ?? null, context: state?.context ?? null }
   }
 
   costBaseline(id: string): CostBaseline {
