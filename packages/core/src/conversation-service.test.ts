@@ -1897,4 +1897,77 @@ describe('ConversationService', () => {
     daemon.reply = echo
   })
 
+  it('keeps updatedAt at the last real turn across idle release, continue and archive', async () => {
+    let clock = 1_796_900_000_000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    try {
+      const created = await service.create('claude', [root])
+      clock += 10_000
+      await service.send(created.id, 'first')
+      await settle()
+      const afterTurn = service.get(created.id).updatedAt
+      const turn = service.chatPage(created.id).items.findLast((item) => item.kind === 'turn')
+      expect(turn?.at).toBe(afterTurn)
+
+      clock += 35 * 60_000
+      expect(await service.releaseIdle(clock)).toBe(1)
+      expect(service.get(created.id)).toMatchObject({ sessionId: null, updatedAt: afterTurn })
+
+      clock += 10 * 60_000
+      await service.continue(created.id)
+      expect(service.get(created.id)).toMatchObject({ sessionId: expect.any(String), updatedAt: afterTurn })
+
+      clock += 5 * 60_000
+      const archived = await service.setArchived(created.id, true)
+      expect(archived).toMatchObject({ sessionId: null, archivedAt: clock, updatedAt: afterTurn })
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('advances updatedAt during long turns and stamps terminal turns even without assistant text', async () => {
+    let clock = 1_796_900_000_000
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    const echo = daemon.reply
+    daemon.reply = () => {}
+    try {
+      const created = await service.create('claude', [root])
+      clock += 5_000
+      await service.send(created.id, 'long job')
+      await settle()
+      const sentAt = service.get(created.id).updatedAt
+      expect(sentAt).toBe(clock)
+
+      clock += 2 * 60_000
+      const toolAt = clock
+      daemon.emit(created.sessionId!, {
+        type: 'assistant', uuid: 'u-tool-1',
+        message: { id: 'm-tool-1', content: [{ type: 'tool_use', id: 'tool-1', name: 'Read', input: { file_path: 'a.ts' } }] },
+        parent_tool_use_id: null
+      })
+      await settle()
+      expect(service.get(created.id).updatedAt).toBe(toolAt)
+
+      clock += 20_000
+      daemon.emit(created.sessionId!, {
+        type: 'assistant', uuid: 'u-tool-2',
+        message: { id: 'm-tool-2', content: [{ type: 'tool_use', id: 'tool-2', name: 'Read', input: { file_path: 'b.ts' } }] },
+        parent_tool_use_id: null
+      })
+      await settle()
+      expect(service.get(created.id).updatedAt).toBe(toolAt)
+
+      clock += 10_000
+      const endAt = clock
+      daemon.emit(created.sessionId!, { type: 'result', subtype: 'error_during_execution', is_error: true, result: '', duration_ms: 150_000 })
+      await settle()
+      expect(service.get(created.id).updatedAt).toBe(endAt)
+      const turn = service.chatPage(created.id).items.findLast((item) => item.kind === 'turn')
+      expect(turn).toMatchObject({ state: 'failed', at: endAt })
+    } finally {
+      daemon.reply = echo
+      nowSpy.mockRestore()
+    }
+  })
+
 })

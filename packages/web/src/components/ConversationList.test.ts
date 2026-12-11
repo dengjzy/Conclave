@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation } from '@conclave/protocol'
-import { GROUP_LIMIT, groupOf, metaProjects, shownRows } from './ConversationList'
+import { conversationAge, GROUP_LIMIT, groupOf, metaProjects, shownRows } from './ConversationList'
+import { dayAndTime } from '../labels'
 
 const base: Conversation = {
   id: '11111111-1111-4111-8111-111111111111', title: 't', titleLocked: false, agent: 'claude', workspacePath: '/w',
@@ -37,5 +38,13 @@ describe('shownRows', () => {
   it('shows a few more rows each time the group is asked for them', () => {
     expect(shownRows(items, null, GROUP_LIMIT + 2).map((each) => each.id)).toEqual(items.slice(0, GROUP_LIMIT + 2).map((each) => each.id))
     expect(shownRows(items, null, GROUP_LIMIT * 2)).toHaveLength(9)
+  })
+})
+
+describe('conversationAge', () => {
+  it('clamps future timestamps to just now and pairs the relative age with the exact timestamp title', () => {
+    const at = new Date(2026, 11, 11, 13, 19).getTime()
+    expect(conversationAge(at, at - 45_000)).toEqual({ label: '刚刚', title: dayAndTime(at) })
+    expect(conversationAge(at, at + 5 * 60_000)).toEqual({ label: '5 分钟前', title: dayAndTime(at) })
   })
 })

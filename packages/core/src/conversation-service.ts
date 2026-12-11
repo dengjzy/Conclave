@@ -322,6 +322,7 @@ export class ConversationService {
         this.emit({ type: 'chatItems', conversationId, items })
         this.settleTurnWaiters(conversationId)
         this.answerUnattended(conversationId, items)
+        this.touchActivity(conversationId, items)
         let completed = false
         for (const item of items) {
           if (item.kind === 'turn' && item.state === 'completed') {
@@ -359,7 +360,7 @@ export class ConversationService {
         // period in the following microtask so the cancellation is always first.
         queueMicrotask(() => { void this.stopAfterCancel(sessionId, grace) })
       }
-    }, Date.now, wire)
+    }, () => Date.now(), wire)
   }
 
   // Takes effect in running chats at once: off pauses their suggestions and takes away the one
@@ -1315,7 +1316,7 @@ export class ConversationService {
     }
     try {
       this.store.attachStage(stage.id, sessionId)
-      this.changed(this.store.update(id, { agent, sessionId }))
+      this.changed(this.store.update(id, { agent, sessionId }, { touch: false }))
       if (launch) {
         this.wire?.record(id, stage.id, [{
           dir: 'note',
@@ -1348,11 +1349,11 @@ export class ConversationService {
         this.store.deleteStage(stage.id)
         await rm(ChatLog.of(this.sessionsRoot, id, stage.id).file, { force: true })
       }
-      this.changed(this.store.update(id, { sessionId: null }))
+      this.changed(this.store.update(id, { sessionId: null }, { touch: false }))
       throw error
     }
     // Announced again now that the agent can take a message: clients learn it is idle.
-    return this.changed(this.store.touch(id))
+    return this.changed(this.get(id))
   }
 
   // A picture a tool returned in its bytes (an MCP screenshot), kept so the chat can show it after
@@ -2151,7 +2152,7 @@ export class ConversationService {
     if (this.store.get(id)?.sessionId === null) return this.get(id)
     const stage = this.store.activeStage(id)
     if (stage) this.store.endStage(stage.id, null)
-    const stopped = this.changed(this.store.update(id, { sessionId: null }))
+    const stopped = this.changed(this.store.update(id, { sessionId: null }, { touch: false }))
     this.capacityReleased?.()
     return stopped
   }
@@ -2288,6 +2289,23 @@ export class ConversationService {
     } finally { this.retiring.delete(id) }
   }
 
+  // Keep updatedAt aligned with real turn activity rather than process attach/exit housekeeping.
+  private touchActivity(conversationId: string, items: readonly ChatItem[]): void {
+    const current = this.store.get(conversationId)
+    if (!current) return
+    let immediate: number | null = null
+    let progress: number | null = null
+    for (const item of items) {
+      if (item.kind === 'turn' || item.kind === 'approval' || item.kind === 'question') {
+        immediate = Math.max(immediate ?? 0, item.at)
+      } else if (item.kind === 'tool' || item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'todos') {
+        progress = Math.max(progress ?? 0, item.at)
+      }
+    }
+    const target = immediate ?? (progress !== null && progress - current.updatedAt >= 60_000 ? progress : null)
+    if (target !== null && target > current.updatedAt) this.changed(this.store.touch(conversationId, target))
+  }
+
   // The message itself, then what it says about the rest.
   private recordChatMessage(chat: ChatStage, message: StageMessage): void {
     void this.rememberNativeSession(chat.stageId)
@@ -2333,7 +2351,7 @@ export class ConversationService {
     if (current) {
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
-      this.changed(this.store.update(current.id, { sessionId: null }))
+      this.changed(this.store.update(current.id, { sessionId: null }, { touch: false }))
     }
     this.exitWaiters.get(sessionId)?.()
     if (current) this.capacityReleased?.()
@@ -2378,7 +2396,7 @@ export class ConversationService {
           await this.stop(conversation.id, true)
         } else if (!info || !stage) {
           if (stage) this.store.endStage(stage.id, null)
-          this.changed(this.store.update(conversation.id, { sessionId: null }))
+          this.changed(this.store.update(conversation.id, { sessionId: null }, { touch: false }))
           this.capacityReleased?.()
         } else {
           // Still its process's, until it exits; one the daemon says exited goes whatever else fails.

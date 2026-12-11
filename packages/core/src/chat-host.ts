@@ -140,7 +140,7 @@ export class ChatHost {
     // Where a message's images are read from; the caller has checked they are there.
     private readonly attachments: Pick<AttachmentStore, 'fileOf'>,
     private readonly sink: ChatSink,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => Date.now(),
     private readonly wire: WireTap | null = null
   ) {}
 

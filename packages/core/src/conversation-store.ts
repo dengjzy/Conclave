@@ -92,7 +92,7 @@ function message(row: Record<string, unknown>): ConversationMessage {
 export class ConversationStore {
   protected readonly db: DatabaseSync
 
-  constructor(file: string, private readonly now: () => number = Date.now) {
+  constructor(file: string, private readonly now: () => number = () => Date.now()) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
   }
@@ -258,15 +258,22 @@ export class ConversationStore {
       : {}
   }
 
-  update(id: string, patch: { title?: string; titleLocked?: boolean; agent?: AgentKind; sessionId?: string | null }): Conversation {
+  update(
+    id: string,
+    patch: { title?: string; titleLocked?: boolean; agent?: AgentKind; sessionId?: string | null },
+    options: { touch?: boolean } = {}
+  ): Conversation {
     const entries: Array<[string, string | number | null]> = []
     if (patch.title !== undefined) entries.push(['title', patch.title])
     if (patch.titleLocked !== undefined) entries.push(['title_locked', Number(patch.titleLocked)])
     if (patch.agent !== undefined) entries.push(['agent', patch.agent])
     if (patch.sessionId !== undefined) entries.push(['session_id', patch.sessionId])
     if (entries.length) {
-      this.db.prepare(`UPDATE conversations SET ${entries.map(([key]) => `${key} = ?`).join(', ')}, updated_at = ? WHERE id = ?`)
-        .run(...entries.map(([, value]) => value), this.now(), id)
+      const touch = options.touch ?? true
+      const sql = touch
+        ? `UPDATE conversations SET ${entries.map(([key]) => `${key} = ?`).join(', ')}, updated_at = ? WHERE id = ?`
+        : `UPDATE conversations SET ${entries.map(([key]) => `${key} = ?`).join(', ')} WHERE id = ?`
+      this.db.prepare(sql).run(...entries.map(([, value]) => value), ...(touch ? [this.now()] : []), id)
     }
     return this.get(id)!
   }
@@ -306,8 +313,8 @@ export class ConversationStore {
     this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?').run(JSON.stringify({ ...this.chatOptions(id), ...patch }), id)
   }
 
-  touch(id: string): Conversation {
-    this.db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(this.now(), id)
+  touch(id: string, at = this.now()): Conversation {
+    this.db.prepare('UPDATE conversations SET updated_at = MAX(updated_at, ?) WHERE id = ?').run(at, id)
     return this.get(id)!
   }
 

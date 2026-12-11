@@ -6,7 +6,7 @@ import { filterConversationsForSpace } from '../workbench-filter'
 import { arrangeHistory, conversationHistory, historyByStatus, historyGroupOf, historyMatches, LINE_FILTERS, lineNodeLabel, shownHistoryRows, sortHistory, type ConversationHistoryEntry, type LineFilter } from '../conversation-history'
 import { aggregateLineStatus, peerChildrenOf } from '../peer-child-lines'
 import { conversationState, timeAgo } from '../conversation-state'
-import { agentLabel } from '../labels'
+import { agentLabel, dayAndTime } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_SORTS, setPreference, usePreferences, type Preferences } from '../preferences'
 import { archiveConversation, beginHandoff, ConversationContextMenu, renameConversation } from './ConversationActions'
 import { ConversationStatus } from './ConversationStatus'
@@ -117,12 +117,24 @@ function ConversationMeta({ conversation, childCount, heading = 'none' }: { conv
   )
 }
 
-// The time, a minute at a time, for how long ago each row last changed.
+export function conversationAge(updatedAt: number, now: number): { label: string; title: string } {
+  return { label: timeAgo(updatedAt, Math.max(now, updatedAt)), title: dayAndTime(updatedAt) }
+}
+
+// Keep relative row ages current across minute boundaries and backgrounded tabs.
 function useMinute(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
+    const refresh = () => setNow(Date.now())
+    const onVisible = () => { if (!document.hidden) refresh() }
+    const timer = setInterval(refresh, 15_000)
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
   return now
 }
@@ -340,7 +352,10 @@ export function ConversationList() {
           <span className="task-row-title">{conversation.title}</span>
           {statusGroup && status !== 'idle'
             ? <span className="line-row-status"><LineStatusMark status={status} animated /></span>
-            : <span className="conversation-age">{timeAgo(conversation.updatedAt, now)}</span>}
+            : (() => {
+              const age = conversationAge(conversation.updatedAt, now)
+              return <span className="conversation-age" title={age.title}>{age.label}</span>
+            })()}
           <span className="task-row-meta"><ConversationMeta conversation={conversation} childCount={children.length} heading={statusGroup ? 'status' : heading} /></span>
           {snippet && <span className="conversation-snippet"><Highlighted text={snippet} query={needle} /></span>}
         </button>}
