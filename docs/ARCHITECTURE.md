@@ -166,6 +166,8 @@ Web 按节点和 Agent 将目录保存在共享状态和 `localStorage`。草稿
 
 Claude Code 以 `claude -p --input-format stream-json --output-format stream-json` 运行，Codex 以 `codex app-server` 运行，Cursor 以 `cursor-agent acp` 或 `agent acp` 运行，OpenCode 以 `opencode acp` 运行，Pi 以 `pi --mode rpc` 运行。它们由 daemon 托管：关闭窗口、重启 core 都不会中断 Agent，core 重启后会接着读它的输出，没回答的确认请求也还在。
 
+Codex 的推理档位来自当前 CLI 的 `model/list`。例如 0.177.3 下，GPT-6.3 Astra 可以列出 `low`、`medium`、`high`、`xhigh`、`max`、`ultra` 和 `persistent`（持久）。`ultra` 可自动分派子任务，`persistent` 适合持续推进长任务。菜单按服务商和模型实际返回的档位显示。切换模型时保留兼容的选择，原档位不可用时由目标模型的默认设置接替。
+
 - **显示**：Markdown 格式的回复；工具调用卡片，包括命令和输出、文件改动的 diff；每个回合是完成、中断还是失败。等你处理的确认请求、提问和计划固定在输入框上方，不会被滚走：确认请求可以允许、本会话都允许或拒绝（可以附一句理由告诉 Agent）。输入框上方还有项目里未提交的改动（点开检查器）和 Agent 的待办进度，↑ 跳回你的上一条消息。
 - **回复里的链接和图片**：网页链接（`http://`、`https://`）用系统浏览器打开。本机文件链接和行内代码中的文件名，点击后在右侧的文件面板中打开；支持多个标签、代码高亮、行号定位、搜索、自动换行、调宽和最大化。Markdown 显示源码，超过 2 MiB 或非 UTF-8 文本的文件会说明无法预览。图片文件（PNG、JPEG、GIF、WebP、SVG）仍显示缩略图，点开放大；网络图片不加载，只显示链接。连接旧版 core 时，文件点击仍在文件管理器中定位。
 - **文件面板**：右侧工具栏的「文件」面板（状态栏按钮或 <kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>E</kbd>）浏览和编辑当前会话的项目目录或 worktree，头部写明项目名和分支，切换会话时跟着换。没有会话时（例如事项看板），或想看别的项目，可在头部选择最近用过的项目主目录；所选只在看同一个会话或页面时有效，换走就回到跟随。打开的文件按目录记录，同一 worktree 上的几个会话共用一组标签。<kbd>⌘</kbd> <kbd>P</kbd> 按名称在这些目录里查找文件（`projects.searchFiles`），在面板中打开。面板和检查器、终端、端口占同一侧，打开一个会收起另一个。`files.*` 方法除会话 id 外也接受目录列表 `roots`（core 声明 `project-files`），旧 core 只能浏览带会话的目录。

@@ -1,7 +1,7 @@
 import { stripAnsi } from '../../ansi-text'
 import type { ModelTokens } from '@conclave/protocol'
 import { z } from 'zod'
-import { browserToolKind, ChatPermissionMode, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@conclave/protocol'
+import { browserToolKind, ChatPermissionMode, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, sanitizeWireLogText, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@conclave/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
@@ -183,12 +183,12 @@ const SkillEntry = z.looseObject({
 // The requests that start a turn: a message, and the commands Conclave offers.
 const TURN_METHODS: ReadonlySet<string> = new Set(['turn/start', 'thread/compact/start', 'review/start'])
 const Notification = z.enum([
-  'account/rateLimits/updated', 'account/updated', 'error', 'hook/completed', 'hook/started',
+  'account/rateLimits/updated', 'account/updated', 'configWarning', 'error', 'hook/completed', 'hook/started',
   'item/agentMessage/delta', 'item/commandExecution/outputDelta', 'item/commandExecution/terminalInteraction',
   'item/completed', 'item/started', 'mcpServer/startupStatus/updated', 'remoteControl/status/changed',
-  'serverRequest/resolved', 'skills/changed', 'thread/goal/cleared', 'thread/settings/updated', 'thread/started',
+  'serverRequest/resolved', 'skills/changed', 'thread/goal/cleared', 'thread/readState/changed', 'thread/settings/updated', 'thread/started',
   'thread/status/changed', 'thread/tokenUsage/updated', 'turn/completed', 'turn/moderationMetadata',
-  'turn/plan/updated', 'turn/started'
+  'turn/plan/updated', 'turn/started', 'warning'
 ])
 // The text of a turn/start or turn/steer's input, its text parts joined.
 function inputText(params: unknown): string {
@@ -199,6 +199,9 @@ function inputText(params: unknown): string {
 // thread/backgroundTerminals/list (experimental): each running terminal's item and process.
 const TerminalList = z.looseObject({ data: z.array(z.looseObject({ itemId: z.string(), processId: z.string() })) })
 const ConfigRead = z.looseObject({ config: z.looseObject({ model: z.string().nullish() }) })
+const WarningText = z.string().transform((text) => sanitizeWireLogText(text))
+const ConfigWarning = z.object({ summary: WarningText, details: WarningText.nullish(), path: WarningText.optional() })
+const Warning = z.object({ message: WarningText, threadId: z.string().nullish() })
 const ErrorEvent = z.looseObject({
   error: z.looseObject({ message: z.string().optional(), codexErrorInfo: z.unknown().optional() }).catch({}),
   willRetry: z.boolean().optional()
@@ -523,8 +526,10 @@ export class CodexAppServer implements ChatDriver {
   private messages: StageMessage[] = []
   private readonly state: StageState
   private readonly queue = new ChatQueue()
-  private modelsRequested = false
+  private modelList: 'idle' | 'pending' | 'received' = 'idle'
   private configRequested = false
+  // Startup diagnostics can be repeated as ordinary warnings when the thread opens.
+  private readonly configWarnings = new Set<string>()
   private skillsRequested = false
   private skills: CodexSkill[] = []
   private catalog: ModelEntry[] = []
@@ -617,7 +622,7 @@ export class CodexAppServer implements ChatDriver {
     if (!this.initialized || this.startError) return frames
     if (!this.initializedSent) frames.push({ method: 'initialized' })
     if (!this.threadRequested) frames.push(this.openThread())
-    if (!this.modelsRequested) frames.push({ id: 'conclave-models', method: 'model/list', params: {} })
+    if (this.modelList === 'idle') frames.push({ id: 'conclave-models', method: 'model/list', params: {} })
     if (!this.configRequested) frames.push({ id: 'conclave-config', method: 'config/read', params: { cwd: this.options.cwd } })
     if (!this.skillsRequested) frames.push({ id: 'conclave-skills', method: 'skills/list', params: { cwds: [this.options.cwd] } })
     if (this.threadId && !this.listingTerminals && this.unlistedBackground().length > 0) {
@@ -635,7 +640,9 @@ export class CodexAppServer implements ChatDriver {
   }
 
   ready(): boolean {
-    return this.threadId !== null && !this.exited
+    // A saved effort or a resumed thread's effort may be invalid for the selected model.
+    const checkEffort = this.chosen.effort || (this.chosen.model && this.effort)
+    return this.threadId !== null && !this.exited && (!checkEffort || this.modelList === 'received')
   }
 
   failure(): string | null {
@@ -818,6 +825,14 @@ export class CodexAppServer implements ChatDriver {
     if (this.childThread(method, parsed.data.params)) {
       return method === 'turn/completed' || (method === 'item/started' && ItemEvent.safeParse(parsed.data.params).data?.item.type === 'fileChange') ? frame : null
     }
+    if (method === 'configWarning') {
+      const params = ConfigWarning.safeParse(parsed.data.params).data
+      return params ? { method, params } : null
+    }
+    if (method === 'warning') {
+      const params = Warning.safeParse(parsed.data.params).data
+      return params && !this.configWarnings.has(params.message) ? { method, params } : null
+    }
     if (method === 'item/agentMessage/delta' && includeStreaming) {
       const delta = Delta.safeParse(parsed.data.params).data
       return delta ? { method, params: { itemId: delta.itemId, delta: delta.delta } } : null
@@ -980,9 +995,21 @@ export class CodexAppServer implements ChatDriver {
   // Shows the choice at once; the next turn carries it to Codex, and its settings update confirms it.
   private choose(option: ChatOption, value: string): void {
     this.chosen[option] = value
-    if (option === 'model') this.model = value
+    if (option === 'model') this.setModelAndEffort(value, this.chosen.effort ?? this.effort)
     if (option === 'effort') this.effort = value
     if (option === 'permissionMode') this.showMode(value)
+  }
+
+  private setModelAndEffort(model: string | null, effort: string | null): void {
+    this.model = model
+    const entry = this.catalog.find(each => each.id === model)
+    if (effort && entry?.supportedReasoningEfforts && !entry.supportedReasoningEfforts.some(each => each.reasoningEffort === effort)) {
+      // Codex retains the previous turn's effort unless the next turn overrides it.
+      this.chosen.effort = entry.defaultReasoningEffort ?? undefined
+      this.effort = this.chosen.effort ?? null
+    } else {
+      this.effort = effort
+    }
   }
 
   private showMode(permissionMode: string): void {
@@ -1047,8 +1074,7 @@ export class CodexAppServer implements ChatDriver {
       // The stage's thread is the first one opened: another would take its turns for a subagent's.
       if (thread.success && !this.threadId) {
         this.threadId = thread.data.thread.id
-        this.model = thread.data.model ?? this.model
-        this.effort = thread.data.reasoningEffort ?? this.effort
+        this.setModelAndEffort(this.chosen.model ?? thread.data.model ?? this.model, this.chosen.effort ?? thread.data.reasoningEffort ?? this.effort)
         this.approvalPolicy = thread.data.approvalPolicy ?? this.approvalPolicy
         this.sandbox = sandboxName(thread.data.sandbox?.type) ?? this.sandbox
         // A thread opened for a plan-mode start is not in plan mode until its first turn says so.
@@ -1071,8 +1097,12 @@ export class CodexAppServer implements ChatDriver {
         this.items.notice('warning', `没能停止后台命令：${error ?? '它已经结束了'}`, at)
       }
     } else if (method === 'model/list') {
+      this.modelList = 'received'
       const list = ModelList.safeParse(frame.result)
-      if (list.success) this.catalog = this.modelEntries(list.data.data)
+      if (list.success) {
+        this.catalog = this.modelEntries(list.data.data)
+        this.setModelAndEffort(this.model, this.chosen.effort ?? this.effort)
+      }
     } else if (method === 'config/read') {
       this.configModel = ConfigRead.safeParse(frame.result).data?.config.model ?? null
     } else if (method === 'skills/list') {
@@ -1119,6 +1149,21 @@ export class CodexAppServer implements ChatDriver {
       if (named && (this.closedTurnIds.has(named) || (this.turn.turnId && this.turn.turnId !== named))) return
     }
     switch (method) {
+      case 'configWarning': {
+        const config = ConfigWarning.safeParse(params).data
+        if (!config) return false
+        const message = [config.summary, config.details].filter(Boolean).join('\n')
+        this.configWarnings.add(config.summary)
+        this.configWarnings.add(message)
+        this.items.notice('warning', config.path ? `${message}\n${config.path}` : message, at)
+        return
+      }
+      case 'warning': {
+        const warning = Warning.safeParse(params).data
+        if (!warning) return false
+        if (!this.configWarnings.has(warning.message)) this.items.notice('warning', warning.message, at)
+        return
+      }
       case 'skills/changed':
         this.skillsRequested = false
         return
@@ -1556,7 +1601,7 @@ export class CodexAppServer implements ChatDriver {
       this.requests.set(String(frame.id), frame.method)
       if (frame.method === 'initialize') this.initSent = true
       if (frame.method === 'thread/start' || frame.method === 'thread/resume' || frame.method === 'thread/fork') this.threadRequested = true
-      if (frame.method === 'model/list') this.modelsRequested = true
+      if (frame.method === 'model/list') this.modelList = 'pending'
       if (frame.method === 'config/read') this.configRequested = true
       if (frame.method === 'skills/list') this.skillsRequested = true
       if (frame.method === 'turn/interrupt') {

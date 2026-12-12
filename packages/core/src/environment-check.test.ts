@@ -112,7 +112,7 @@ describe('environment check', () => {
     writeFileSync(file, '#!/bin/sh\nexit 1\n')
     chmodSync(file, 0o755)
     const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: { codex: async () => { throw new Error('no') } } })
-    expect((await service.check()).checks[2]).toEqual({ tool: 'codex', status: 'unknown', version: null, path: file, signedIn: null, problem: 'probe-failed', compatibility: { state: 'unknown', verifiedVersion: '0.174.0', protocolFamily: 'app-server' } })
+    expect((await service.check()).checks[2]).toEqual({ tool: 'codex', status: 'unknown', version: null, path: file, signedIn: null, problem: 'probe-failed', compatibility: { state: 'unknown', verifiedVersion: '0.177.3', protocolFamily: 'app-server' } })
   })
 
   it.skipIf(process.platform === 'win32')('finds an application without its CLI, then groups both installations', async () => {

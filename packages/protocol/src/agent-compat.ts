@@ -5,7 +5,7 @@ export type AgentCompatEntry = { protocolFamily: AgentProtocolFamily; verifiedVe
 
 export const AGENT_COMPAT_BASELINE: Record<AgentKind, AgentCompatEntry> = {
   claude: { protocolFamily: 'stream-json', verifiedVersion: '2.1.288' },
-  codex: { protocolFamily: 'app-server', verifiedVersion: '0.174.0' },
+  codex: { protocolFamily: 'app-server', verifiedVersion: '0.177.3' },
   cursor: { protocolFamily: 'acp', verifiedVersion: '2026.10.01', minVersion: '2026.10.01' },
   opencode: { protocolFamily: 'acp', verifiedVersion: '2.0.29', minVersion: '2.0.0' },
   pi: { protocolFamily: 'rpc', verifiedVersion: '1.8.0', minVersion: '0.99.0' },

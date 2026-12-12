@@ -21,6 +21,8 @@ python3 packages/web/test/composer-focus-browser.py --out /tmp/conclave-focus-en
 
 Inspect `composer-layout.json`, `launchpad-2560x1440.png`, `launchpad-1440x900.png`, `launchpad-900x640.png`, `active-model.png`, `handoff-model.png` and `browser-errors.json`.
 
+In the Codex draft, select GPT-6.3 Astra and check all seven reasoning efforts advertised by the fixture. Choose **Persistent** (**持久**), send a message and reload the Line. Switch to GPT-6 Luna, check its five efforts and send another message. The replies identify the model and effort received by the app-server. Inspect `codex-astra-efforts.png` and `codex-switched-model.png`.
+
 Hover over the Sessions sidebar header to reveal **Create New Project** before **Customize Sidebar**. Open the menu and choose **New Project**. In **This Computer**, add a folder, check its name and path, and choose **Create** to open a Line draft with that folder. Reopen the dialog and choose **Skip** to open a blank draft. A fresh draft omits the default hint, while a draft that reuses a Line configuration still shows its configuration hint. In **Remote**, select an online remote Agent node in the active workbench, enter or browse to a directory, and verify the draft targets that node and directory. In a workbench with no remote Agent nodes, **Connect Remote Node…** opens node configuration. **SSH Host…** in the sidebar menu opens the same configuration.
 
 For a draft with **New worktree** checked, change to a target with no Git checkout and try to send. The worktree choice stays checked and the start is refused; no Line or Agent opens in place. Uncheck it to continue without isolation. `pnpm self:smoke` checks the non-Git refusal over RPC.

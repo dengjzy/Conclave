@@ -1283,6 +1283,21 @@ describe('ConversationService', () => {
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--permission-mode', 'plan', '--allow-dangerously-skip-permissions']))
   })
 
+  it('remembers a Codex model switch with the effort supported by the destination model', async () => {
+    const line = await codexOpens(service.create('codex', []))
+    const session = line.sessionId!
+    daemon.emit(session, { id: 'conclave-models', result: { data: [
+      { id: 'gpt-6.3-astra', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'persistent' }], defaultReasoningEffort: 'medium' },
+      { id: 'gpt-6.2-astra', supportedReasoningEfforts: [{ reasoningEffort: 'low' }], defaultReasoningEffort: 'low' }
+    ] } })
+    await service.setOption(line.id, 'model', 'gpt-6.3-astra')
+    await service.setOption(line.id, 'effort', 'persistent')
+    expect(store.chatOptions(line.id).codex).toEqual({ model: 'gpt-6.3-astra', effort: 'persistent' })
+    await service.setOption(line.id, 'model', 'gpt-6.2-astra')
+    await service.stop(line.id)
+    expect(store.chatOptions(line.id).codex).toEqual({ model: 'gpt-6.2-astra', effort: 'low' })
+  })
+
   it('remembers the mode the stage was left in, as approving a plan leaves it', async () => {
     const created = await service.create('claude', [])
     await service.setOption(created.id, 'permissionMode', 'plan')

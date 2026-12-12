@@ -478,6 +478,43 @@ describe('CodexAppServer commands', () => {
     expect(() => driver.setOption('model', 'historical-model')).toThrow(expect.objectContaining({ reason: 'chat-option-invalid' }))
   })
 
+  const astraModels = { id: 'conclave-models', result: { data: [
+    { id: 'gpt-6.3-astra', defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].map(reasoningEffort => ({ reasoningEffort })) },
+    { id: 'gpt-6.2-astra', defaultReasoningEffort: 'low', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map(reasoningEffort => ({ reasoningEffort })) }
+  ] } }
+
+  it('sends persistent in Astra plan turns and falls back to the destination model default after a switch', () => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, planOnly: true })
+    handshake(driver, 'thread-1', { model: 'gpt-6.3-astra' })
+    driver.apply({ dir: 'in', at, frame: astraModels })
+    const pick = (option: 'model' | 'effort', value: string) => {
+      driver.setOption(option, value)
+      driver.apply({ dir: 'option', at, option, value })
+    }
+    pick('effort', 'persistent')
+    expect(driver.send('plan').wire).toMatchObject({ params: { effort: 'persistent', collaborationMode: { settings: { reasoning_effort: 'persistent' } } } })
+    pick('model', 'gpt-6.2-astra')
+    expect(ofKind(driver.items.list(), 'state').at(-1)).toMatchObject({ model: 'gpt-6.2-astra', effort: 'low' })
+    expect(driver.send('plan again').wire).toMatchObject({ params: { effort: 'low', collaborationMode: { settings: { reasoning_effort: 'low' } } } })
+    expect(() => driver.setOption('effort', 'persistent')).toThrow(expect.objectContaining({ reason: 'chat-option-invalid' }))
+    pick('effort', 'ultra')
+    pick('model', 'gpt-6.3-astra')
+    expect(driver.send('continue').wire).toMatchObject({ params: { effort: 'ultra', collaborationMode: { settings: { reasoning_effort: 'ultra' } } } })
+  })
+
+  it.each([
+    { resume: null, preferred: { model: 'gpt-6.2-astra', effort: 'persistent' }, opened: 'gpt-6.2-astra' },
+    { resume: 'thread-1', preferred: { model: 'gpt-6.2-astra' }, opened: 'gpt-6.3-astra' }
+  ])('checks a saved or resumed effort against the live catalog before sending from $opened', ({ resume, preferred, opened }) => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, resume, preferred })
+    handshake(driver, 'thread-1', { model: opened, reasoningEffort: 'persistent' })
+    expect(driver.ready()).toBe(false)
+    driver.apply({ dir: 'in', at, frame: astraModels })
+    expect(driver.ready()).toBe(true)
+    expect(ofKind(driver.items.list(), 'state').at(-1)).toMatchObject({ model: 'gpt-6.2-astra', effort: 'low' })
+    expect(driver.send('continue').wire).toMatchObject({ params: { model: 'gpt-6.2-astra', effort: 'low' } })
+  })
+
   const skillsReply = {
     id: 'conclave-skills',
     result: {
@@ -766,6 +803,35 @@ describe('CodexAppServer commands', () => {
     expect(reply).toMatchObject({ id: 7, error: { code: -32601 } })
     driver.apply({ dir: 'out', at, frame: reply })
     expect(driver.due()).toEqual([])
+  })
+
+  it('replays startup and thread warnings once and leaves read markers to Conclave', () => {
+    const driver = new CodexAppServer('stage-1', OPTIONS)
+    const summary = 'Codex is ignoring an unrecognized configuration setting.'
+    const frames = [
+      { method: 'configWarning', params: { summary, details: null } },
+      { method: 'configWarning', params: { summary: 'Invalid provider header', details: 'Remove Bearer test-token', path: '/work/config.toml', extra: 'discarded' } },
+      { method: 'thread/started', params: { thread: { id: 'thread-1' } } },
+      { method: 'warning', params: { threadId: 'thread-1', message: summary } },
+      { method: 'warning', params: { threadId: null, message: 'Background task stopped' } },
+      { method: 'warning', params: { threadId: 'child', message: 'Child-only warning' } },
+      { method: 'warning', params: { threadId: 'thread-1', message: 'Model setting changed' } },
+      { method: 'thread/readState/changed', params: { threadId: 'thread-1', readState: { firstUnread: null, revision: 'revision' } } }
+    ]
+    const kept: ChatRecord[] = []
+    for (const frame of frames) {
+      expect(driver.apply({ dir: 'in', at, frame })).not.toBe(false)
+      const logged = driver.logged(frame)
+      if (logged !== null) kept.push({ dir: 'in', at, frame: logged })
+    }
+    const notices = ofKind(driver.items.list(), 'notice')
+    expect(notices.map(({ text }) => text)).toEqual([
+      summary, 'Invalid provider header\nRemove Bearer [REDACTED]\n/work/config.toml',
+      'Background task stopped', 'Model setting changed'
+    ])
+    expect(kept).toHaveLength(5)
+    expect(JSON.stringify(kept)).not.toMatch(/test-token|discarded|Child-only|readState/)
+    expect(ofKind(replay(kept).items.list(), 'notice')).toEqual(notices)
   })
 
   it('says plainly when the installed Codex has no app-server', () => {

@@ -7637,7 +7637,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 12px;
   cursor: pointer;
 }
-.chat-picker-chip:hover:not(:disabled),
+.chat-picker-chip:where(:hover:not(:disabled)),
 .chat-picker-chip:focus-visible { background: var(--surface-muted); outline: none; }
 .chat-picker-chip[aria-checked='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
 .chat-picker-chip:disabled { cursor: default; opacity: 0.5; }

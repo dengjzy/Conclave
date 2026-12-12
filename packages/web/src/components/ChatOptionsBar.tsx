@@ -35,7 +35,8 @@ const EFFORT_LABEL: Record<string, string> = localized(() => ({
   high: t('ChatOptionsBar.high'),
   xhigh: t('ChatOptionsBar.extraHigh'),
   max: t('ChatOptionsBar.maximum'),
-  ultra: t('ChatOptionsBar.ultra')
+  ultra: t('ChatOptionsBar.ultra'),
+  persistent: t('ChatOptionsBar.persistent')
 }))
 
 export function effortLabel(effort: string): string {
@@ -118,10 +119,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, children,
   }
 
   const currentModel = availableModels.find((each) => each.id === modelId)
-  let effort = (running && activeState) ? activeState.effort : (next?.effort ?? (next?.model && next.model !== activeState?.model ? null : activeState?.effort))
-  if (effort && currentModel && !currentModel.efforts.includes(effort)) {
-    effort = currentModel.efforts[0] ?? null
-  }
+  const effort = (running && activeState) ? activeState.effort : (next?.effort ?? (next?.model && next.model !== activeState?.model ? null : activeState?.effort))
 
   const descriptor = agentDescriptor(agent)
   const offered = (running && activeState

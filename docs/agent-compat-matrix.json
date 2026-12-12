@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "agents": {
     "claude": { "protocolFamily": "stream-json", "verifiedVersion": "2.1.288", "notes": "Claude Code stream-json wire recordings" },
-    "codex": { "protocolFamily": "app-server", "verifiedVersion": "0.174.0", "notes": "codex app-server" },
+    "codex": { "protocolFamily": "app-server", "verifiedVersion": "0.177.3", "notes": "codex app-server" },
     "cursor": { "protocolFamily": "acp", "verifiedVersion": "2026.10.01", "minVersion": "2026.10.01", "notes": "cursor-agent acp, date-based CLI releases" },
     "opencode": { "protocolFamily": "acp", "verifiedVersion": "2.0.29", "minVersion": "2.0.0", "notes": "OpenCode 2 ACP" },
     "pi": { "protocolFamily": "rpc", "verifiedVersion": "1.8.0", "minVersion": "0.99.0", "notes": "pi --mode rpc" },

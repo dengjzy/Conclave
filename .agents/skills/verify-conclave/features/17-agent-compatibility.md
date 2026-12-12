@@ -11,6 +11,8 @@ pnpm self:smoke
 
 The live command uses the CLI's active account. With no `--agent`, it selects agents whose detectors confirm sign-in. An explicit `--agent` also permits CLIs whose detectors cannot report account state. Check `drift-report.json` for the detected version, catalog count, turn outcome, any unknown frames, and replay errors. Inspect `drift-report.md` and `fixtures/*.jsonl` for redaction. The live command owns its temporary Core, daemon and Git repositories and removes them after capture. The provider may retain the test turn in its native history. Reports remain in the output folder. `--update-matrix <id>` synchronizes the documented and protocol baselines after a version is verified.
 
+Run `pnpm agent:compat --live --agent codex --out /tmp/conclave-codex-live` to verify the installed Codex app-server. Compare each model's `supportedReasoningEfforts` in the captured `model/list` response with the [composer journey](16-line-workbench.md). In 0.177.3, providers can omit Persistent even for GPT-6.3 Astra.
+
 Run the [Freehand chat journey](14-freehand-chat.md) to exercise Wire Log display and copy on the final Web build. Its shim adds an unknown frame during a turn. The reply must complete and survive reload, and the inspected and copied frame must retain its type with the dummy credential redacted.
 
 The [Line workbench journey](16-line-workbench.md) uses a newer version of the fake Claude CLI. Confirm Settings → Local Agents shows the advisory with the verified baseline and `pnpm agent:compat` tooltip (`agent-compatibility.png`). The same CLI must still start and finish a real sandbox Line.

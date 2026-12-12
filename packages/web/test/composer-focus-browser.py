@@ -26,8 +26,10 @@ def sandbox(*args):
 
 
 def seed_launchpad(info):
-    # Three additional detection-only CLIs complete the row beside the three runnable fixtures.
-    extra = {"codex": "0.130.0", "gemini": "0.40.0", "opencode": "2.0.29"}
+    codex = Path(info["scratchDir"], "bin", "codex")
+    shutil.copyfile(SANDBOX.parent / "fixtures" / "fake-codex.mjs", codex)
+    codex.chmod(0o755)
+    extra = {"gemini": "0.40.0", "opencode": "2.0.29"}
     for name, version in extra.items():
         command = Path(info["scratchDir"], "bin", name)
         command.write_text(f"#!/bin/sh\n[ \"$1\" = --version ] && echo {version}\n")
@@ -46,7 +48,7 @@ def seed_launchpad(info):
         rpc.close()
       }
     """, info["home"]], cwd=ROOT, text=True)
-    return [name for name in json.loads(detected) if name not in {"git", "claude", "pi", "antigravity", *extra}]
+    return [name for name in json.loads(detected) if name not in {"git", "claude", "pi", "antigravity", "codex", *extra}]
 
 
 def verify_blank_focus(page, card, editor):
@@ -201,6 +203,46 @@ def composer_widths(page, card, *, draft):
     return widths
 
 
+def verify_codex_efforts(page, out, locale):
+    labels = (["Low", "Medium", "High", "Extra high", "Maximum", "Ultra", "Persistent"] if locale == "en-US"
+              else ["低", "中", "高", "很高", "最高", "超高", "持久"])
+    page.get_by_test_id("sidebar-new-conversation").click()
+    draft = page.get_by_role("region", name=NEW)
+    draft.get_by_role("radio", name=re.compile("^Codex")).click()
+    card = page.locator(".chat-input-card:visible")
+    picker = card.get_by_role("button", name=MODEL)
+    expect(picker).to_be_visible(timeout=25_000)
+    picker.click()
+    menu = page.get_by_role("menu")
+    menu.get_by_role("menuitemradio", name=re.compile("^GPT-6.3 Astra")).click()
+    chips = menu.locator(".chat-picker-chips").get_by_role("menuitemradio")
+    expect(chips).to_have_text(labels)
+    chips.last.click()
+    expect(chips.last).to_have_attribute("aria-checked", "true")
+    page.mouse.move(0, 0)
+    page.screenshot(path=out / "codex-astra-efforts.png")
+    page.keyboard.press("Escape")
+    editor = card.locator('[contenteditable="true"]')
+    send = card.get_by_role("button", name=SEND)
+    editor.fill("Check Astra effort")
+    send.click()
+    first = page.get_by_text("Codex received gpt-6.3-astra / persistent", exact=True)
+    expect(first).to_be_visible(timeout=25_000)
+    page.reload()
+    expect(first).to_be_visible(timeout=25_000)
+    expect(picker).to_contain_text(labels[-1])
+    picker.click()
+    menu.get_by_role("menuitemradio", name=re.compile("^GPT-6 Luna")).click()
+    expect(chips).to_have_text(labels[:-2])
+    page.keyboard.press("Escape")
+    expect(picker).to_contain_text("GPT-6 Luna")
+    editor.fill("Check Luna effort")
+    send.click()
+    expect(page.get_by_text("Codex received gpt-6-luna / medium", exact=True)).to_be_visible(timeout=25_000)
+    expect(picker).to_contain_text(labels[1])
+    page.screenshot(path=out / "codex-switched-model.png")
+
+
 def drive(page, info, out, locale, project):
     seed_resumable(info, project)
     page.goto(info["url"])
@@ -291,6 +333,7 @@ def drive(page, info, out, locale, project):
     card.get_by_role("button", name=re.compile("^Agent")).click()
     page.get_by_role("menuitemradio", name="Claude Code").click()
     verify_toolbar(page, card, card.locator(".chat-handoff-send"), out, "handoff")
+    verify_codex_efforts(page, out, locale)
 
 
 def main():
@@ -335,11 +378,13 @@ def main():
         sandbox("stop", "--sandbox", descriptor)
     snapshot = json.loads((out / "db-and-git-snapshot.json").read_text())
     conversations = snapshot["database"]["tables"]["conversations"]
-    assert conversations["count"] == 1 and conversations["rows"][0]["agent"] == "antigravity"
-    assert json.loads(conversations["rows"][0]["chat_options"])["permissionMode"] == "auto"
+    assert conversations["count"] == 2
+    options = {row["agent"]: json.loads(row["chat_options"]) for row in conversations["rows"]}
+    assert options["antigravity"]["permissionMode"] == "auto"
+    assert options["codex"]["codex"] == {"model": "gpt-6-luna", "effort": "medium"}
     assert snapshot["gitWorktrees"]["exists"] and "error" not in snapshot["gitWorktrees"]
     assert snapshot["daemonSessions"]["ok"]
-    print(f"Launchpad, toolbar, composer focus, live permissions and F5 verified ({args.locale}): {out}")
+    print(f"Launchpad, toolbar, composer focus, Codex efforts, live permissions and F5 verified ({args.locale}): {out}")
 
 
 if __name__ == "__main__":

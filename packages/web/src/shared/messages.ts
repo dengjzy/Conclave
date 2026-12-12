@@ -1944,6 +1944,10 @@ export const MESSAGES = {
     "zh": "超高",
     "en": "Ultra"
   },
+  "ChatOptionsBar.persistent": {
+    "zh": "持久",
+    "en": "Persistent"
+  },
   "ChatOptionsBar.contextTokens": {
     "zh": "上下文 {value1} tokens",
     "en": "Context: {value1} {value1, plural, one {token} other {tokens}}"
